@@ -580,7 +580,7 @@ class AngelPayPublicPrinterTest {
         val atorado = async { gateway.printTicket(ticket("atorado")) }
         runCurrent()
         val conAtorada = async { gateway.esperarElPapel() }
-        advanceTimeBy(AngelPaySdkGateway.ESPERA_DEL_LECTOR_MS + 1)
+        advanceTimeBy(8_001)
         assertTrue("una impresora atorada nunca impide cobrar", conAtorada.isCompleted)
         callbacks.removeAt(0).onPrintResult(0)
         assertTrue(atorado.await().isSuccess)

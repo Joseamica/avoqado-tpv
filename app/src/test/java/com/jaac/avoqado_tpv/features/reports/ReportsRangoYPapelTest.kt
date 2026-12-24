@@ -172,6 +172,23 @@ class ReportsRangoYPapelTest {
     }
 
     @Test
+    fun `volver a cargar el Historial pide hasta este momento y cargar mas conserva el rango`() {
+        val finales = mutableListOf<Instant>()
+        val vm = negocio.viewModel()
+        coEvery { negocio.repo.getHistoricalSummaries(any(), any(), any(), capture(finales), any(), any()) } returns
+            Result.Success(PaginatedHistoricalData(listOf(periodo(1)), nextCursor = "2", hasMore = true))
+        vm.loadHistoricalSummaries()
+        val antesDeRecargar = Instant.now()
+        Thread.sleep(5)
+
+        vm.loadHistoricalSummaries()
+        vm.loadMoreHistoricalSummaries()
+
+        assertTrue("${finales[1]} es de cuando se abrió", finales[1].isAfter(antesDeRecargar))
+        assertEquals(finales[1], finales[2])
+    }
+
+    @Test
     fun `actualizar un rango personalizado conserva sus fechas`() {
         val vm = negocio.viewModel()
         vm.loadCustomDateRange(dia("2026-11-01"), dia("2026-11-15"))

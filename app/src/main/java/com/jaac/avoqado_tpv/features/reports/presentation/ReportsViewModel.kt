@@ -508,6 +508,11 @@ class ReportsViewModel @Inject constructor(
     fun loadHistoricalSummaries(resetPagination: Boolean = true) {
         viewModelScope.launch {
             try {
+                // Lista nueva: hasta este momento, o falta lo cobrado después de abrir Reportes. «Cargar más» sigue con el mismo rango.
+                if (resetPagination) {
+                    historicalEndDate = Instant.now()
+                    historicalStartDate = historicalEndDate.minus(30, java.time.temporal.ChronoUnit.DAYS)
+                }
                 Timber.d("📊 Loading historical summaries: grouping=${_historicalGrouping.value}, range=${historicalStartDate}..${historicalEndDate}")
 
                 // Reset pagination if requested (new query)

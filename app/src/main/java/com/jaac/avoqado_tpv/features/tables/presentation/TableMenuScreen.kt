@@ -284,7 +284,7 @@ private fun PieDelMenu(
         ) {
             AvoqadoSecondaryButton(text = "Ver cuenta", onClick = onVerCuenta, modifier = if (total == null) Modifier.weight(1f) else Modifier)
             total?.let {
-                AvoqadoButton(text = "Enviar ronda · ${pesos(it)}", onClick = onEnviar, loading = enviando, modifier = Modifier.weight(1f))
+                AvoqadoButton(text = "Enviar ronda · ${pesos(it)}", onClick = onEnviar, loading = enviando, modifier = Modifier.weight(1f).sinToquesDeAntes(!enviando))
             }
         }
     }

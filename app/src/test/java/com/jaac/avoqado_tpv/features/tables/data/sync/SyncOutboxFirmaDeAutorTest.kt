@@ -121,4 +121,25 @@ class SyncOutboxFirmaDeAutorTest {
         assertThat(Gson().toJson(intents.first())).doesNotContain("firma")
         assertThat(intents.map { it.payload.keySet() }.toSet()).containsExactly(setOf("orderId", "amountCents"))
     }
+
+    /**
+     * hz:9a3fa1e1:D4 (auditoría r10 #1): una cuenta de barra va por la cola aunque haya red, y ahí el SERVIDOR no pone el cargo por grupo: si se abrió
+     * sin red pudo cobrarse aquí mismo. Con cuánto lleva guardada al salir sabe si acaba de abrirse, sin depender del reloj del aparato.
+     */
+    @Test
+    fun `D4 la apertura dice cuanto lleva guardada al salir y lo demas viaja como siempre`() = runTest {
+        servidor { true }
+        fun fila(id: String, tipo: String, haceMs: Long) = com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity(
+            id = id, venueId = "venue", seq = 0, type = tipo, payloadJson = "{}", createdAt = System.currentTimeMillis() - haceMs,
+        )
+        db.syncIntentDao().insertWithSeq(fila("vieja", SyncIntentTypes.OPEN_TABLE, 3_600_000))
+        db.syncIntentDao().insertWithSeq(fila("ronda", SyncIntentTypes.ADD_ITEMS, 0))
+        outbox.enqueue("venue", SyncIntentTypes.OPEN_TABLE, JsonObject(), id = "nueva")
+        outbox.replayNow("venue")
+
+        val intents = enviados.flatMap { it.intents }.associateBy { it.id }
+        assertThat(intents.getValue("nueva").edadMs).isIn(com.google.common.collect.Range.closed(0L, 10_000L))
+        assertThat(intents.getValue("vieja").edadMs).isAtLeast(3_600_000L)
+        assertThat(Gson().toJson(intents.getValue("ronda"))).doesNotContain("edadMs")
+    }
 }

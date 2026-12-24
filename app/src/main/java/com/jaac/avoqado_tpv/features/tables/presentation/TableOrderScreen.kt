@@ -48,6 +48,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -80,7 +81,6 @@ import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
 import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
-import com.jaac.avoqado_tpv.features.tables.data.SALDO_NO_RECUPERADO
 import com.jaac.avoqado_tpv.features.tables.data.SaldoSinRed
 import com.jaac.avoqado_tpv.features.tables.data.SepararCuenta
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
@@ -283,7 +283,7 @@ fun TableOrderScreen(
         notice?.let {
             // También si se sale a media frase: al volver de «Cobrar» salía otra vez «Ronda enviada a cocina» (N86, 23-dic).
             try {
-                snackbarHostState.showSnackbar(it)
+                snackbarHostState.avisar(it)
             } finally {
                 viewModel.consumeNotice(it)
             }
@@ -295,8 +295,11 @@ fun TableOrderScreen(
     val cortesias = compTerminadas
     LaunchedEffect(error, cortesias) {
         error?.let {
-            snackbarHostState.showSnackbar(it)
-            viewModel.consumeError(it, cortesias)
+            try {
+                snackbarHostState.avisar(it)
+            } finally {
+                viewModel.consumeError(it, cortesias)
+            }
         }
     }
 
@@ -471,8 +474,8 @@ fun TableOrderScreen(
 
     if (showEditDetailsSheet) {
         EditDetailsSheet(
-            initialName = check?.customerName,
-            initialCovers = check?.covers,
+            initialName = nombreDeLaCuenta(check, session),
+            initialCovers = check?.covers ?: session?.personas,
             isSaving = isUpdatingDetails,
             onDismiss = { if (!isUpdatingDetails) showEditDetailsSheet = false },
             onConfirm = { name, covers ->
@@ -596,11 +599,7 @@ internal fun TableOrderScreenContent(
     val deLaCola = separable?.cuenta?.renglones.orEmpty().takeIf { check == null && sinSubir }.orEmpty()
     val regaladaCompleta = !sinSubir && check?.regaladaCompleta() == true
     // hz:403fe421:D5: la app se reinició con rondas en la cola: aquí ya no se pueden listar (la cola no trae nombres), pero se dice.
-    val mandadoSinVer = queuedLines.isEmpty() && !isSending && if (session.isProvisional) {
-        (saldoSinRed as? SaldoSinRed.EnGris)?.motivo == SALDO_NO_RECUPERADO
-    } else {
-        rondaSinSubir
-    }
+    val mandadoSinVer = queuedLines.isEmpty() && !isSending && rondaSinSubir
     val porSincronizar = queuedLines.isNotEmpty() || mandadoSinVer || totalPorCambiar
     val motivoSinPagar = if (sinSubir && (porSincronizar || deLaCola.isNotEmpty())) {
         (saldoSinRed as? SaldoSinRed.EnGris)?.motivo
@@ -639,7 +638,7 @@ internal fun TableOrderScreenContent(
         topBar = {
             Column {
                 AvoqadoTopBar(
-                    title = session.titulo(if (check == null) session.nombre else check.customerName),
+                    title = session.titulo(nombreDeLaCuenta(check, session)),
                     subtitle = if (separada) "Por sincronizar" else subtituloDeLaCuenta(check, sinSubir),
                     onNavigationClick = onNavigateBack,
                     actions = {
@@ -974,6 +973,10 @@ private const val OTRO_MESERO = "otro mesero"
 internal fun textoDeMesaAjena(dueno: String?, sePuedeCobrar: Boolean): String =
     "Cuenta de ${dueno ?: OTRO_MESERO}. " + if (sePuedeCobrar) "Puedes cobrarla, no cambiarla." else "Sólo puedes verla."
 
+/** hz:d5513640:D2: sin cargar o sin subir, el que dijo el plano o se escribió al abrirla. En blanco, «Nombre y personas» lo borraba al guardar. */
+internal fun nombreDeLaCuenta(check: OrderDetail?, session: TableSession.Active?): String? =
+    if (check == null) session?.nombre else check.customerName
+
 /** Debajo de la mesa y el nombre de la cuenta: cuántos son y quién la atiende (lo que haya). */
 internal fun subtituloDeLaCuenta(check: OrderDetail?, isProvisional: Boolean): String? = when {
     isProvisional -> "Abierta sin internet"
@@ -1217,7 +1220,7 @@ private fun TableOrderBottomBar(
                         onClick = onSendRound,
                         enabled = puedeEditar && !isSending,
                         loading = isSending,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).sinToquesDeAntes(puedeEditar && !isSending),
                     )
                 } else {
                     if (puedeEditar && !canCheckout && !cargando) {
@@ -1639,4 +1642,13 @@ private fun TableOrderScreenLoadFailedPreview() {
             onNavigateToCheckout = {},
         )
     }
+}
+
+/** Lo que se alcanza a leer en los 4 segundos de un aviso corto. */
+private const val AVISO_CORTO = 60
+
+/** Un aviso de Mesas. El porqué de un rechazo, en tres renglones, se iba a los 4 segundos (N86, 23-dic): el largo dura 10 y lo quita el que sigue. */
+internal suspend fun SnackbarHostState.avisar(texto: String) {
+    currentSnackbarData?.takeIf { it.visuals.duration == SnackbarDuration.Long }?.dismiss()
+    showSnackbar(texto, duration = if (texto.length > AVISO_CORTO) SnackbarDuration.Long else SnackbarDuration.Short)
 }

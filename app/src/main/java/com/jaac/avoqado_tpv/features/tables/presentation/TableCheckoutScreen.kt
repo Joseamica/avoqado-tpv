@@ -32,7 +32,6 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CreditCard
@@ -49,7 +48,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -79,7 +77,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -313,15 +310,21 @@ fun TableCheckoutScreen(
     LaunchedEffect(state.notice) {
         state.notice?.let {
             // hz:9a3fa1e1:D4: con el recibo arriba sobra: ahí ya lo dice, y el aviso asomaba por los lados.
-            if (state.cashReceipt == null) snackbarHostState.showSnackbar(it)
-            viewModel.consumeNotice()
+            try {
+                if (state.cashReceipt == null) snackbarHostState.avisar(it)
+            } finally {
+                viewModel.consumeNotice(it)
+            }
         }
     }
     LaunchedEffect(state.error) {
         state.error?.let {
             // Sin la cuenta, el centro de la pantalla ya lo dice y se queda.
-            if (sinNadaQueCobrar(state) == null) snackbarHostState.showSnackbar(it)
-            viewModel.consumeError()
+            try {
+                if (sinNadaQueCobrar(state) == null) snackbarHostState.avisar(it)
+            } finally {
+                viewModel.consumeError(it)
+            }
         }
     }
 
@@ -518,7 +521,7 @@ internal fun TableCheckoutScreenContent(
         modifier = modifier.sinDobleToque(listOf(efectivoDisponible(state, chargeableAmount), state.cierraEnCero, state.cobroEnCurso, state.splitType, state.deshacer != null)).imePadding(),
         topBar = {
             AvoqadoTopBar(
-                title = "Cobrar · ${session.titulo(if (state.check == null) session.nombre else state.check.customerName)}",
+                title = "Cobrar · ${session.titulo(nombreDeLaCuenta(state.check, session))}",
                 // D86: sin cuenta ni saldo seguro no se enseña un «Restante $0.00» que no es cierto.
                 subtitle = subtituloDelCobro(state),
                 onNavigationClick = onNavigateBack,
@@ -795,20 +798,14 @@ private fun CampoDeDinero(
         // Cada vez que el teclado cambia de alto, y un cuadro después: antes de eso la pantalla todavía no se acomoda.
         if (escribiendo) snapshotFlow { teclado.getBottom(densidad) }.collectLatest { withFrameNanos { }; completo.bringIntoView() }
     }
-    // Lo que se teclea se ve desde aquí, no desde [valor]: al abrirse el teclado la lista se recorre y pinta el campo con el valor de antes, el
-    // cursor se quedaba atrás y «12.5» terminaba en «1.52». De afuera sólo se toma cuando cambia: al cobrar se vacía.
-    var texto by remember(valor) { mutableStateOf(valor) }
-    OutlinedTextField(
-        value = texto,
-        onValueChange = { texto = it; onCambio(it) },
+    CampoDeCifras(
+        valor = valor,
+        onCambio = onCambio,
+        titulo = titulo,
+        malEscrito = malEscrito,
+        debajo = debajo,
         enabled = enabled,
-        label = { Text(titulo) },
-        prefix = { Text("$") },
-        singleLine = true,
-        isError = malEscrito,
-        supportingText = debajo?.let { { Text(it) } },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-        modifier = modifier.fillMaxWidth().bringIntoViewRequester(completo).onFocusChanged { escribiendo = it.isFocused },
+        modifier = modifier.bringIntoViewRequester(completo).onFocusChanged { escribiendo = it.isFocused },
     )
 }
 
@@ -1594,12 +1591,13 @@ private fun CheckoutBottomBar(
         ) {
             // hz:f0b1dac7:D1: una cuenta regalada completa (Total $0.00) no tenía con qué cerrarse; se cierra con un efectivo de $0.00.
             if (state.cierraEnCero) {
+                val puedeCerrar = !cobroEnCurso && efectivoBloqueadoPor == null && state.cierreEnCeroEsperaPor == null
                 AvoqadoButton(
                     text = TEXTO_CERRAR_EN_CERO,
                     onClick = onPayCash,
-                    enabled = !cobroEnCurso && efectivoBloqueadoPor == null && state.cierreEnCeroEsperaPor == null,
+                    enabled = puedeCerrar,
                     loading = state.isProcessingCash,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).sinToquesDeAntes(puedeCerrar),
                 )
             } else {
                 CheckoutChargeButton(
@@ -1609,7 +1607,7 @@ private fun CheckoutBottomBar(
                     enabled = cashEnabled,
                     loading = state.isProcessingCash,
                     icon = Icons.Default.Payments,
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    modifier = Modifier.weight(1f).fillMaxHeight().sinToquesDeAntes(cashEnabled),
                 )
                 CheckoutChargeButton(
                     label = "Tarjeta",

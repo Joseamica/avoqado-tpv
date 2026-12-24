@@ -8,7 +8,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -18,7 +22,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
@@ -28,8 +34,11 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import com.jaac.avoqado_tpv.core.domain.variantes.EntradaDeCatalogo
 import com.jaac.avoqado_tpv.core.printer.QrDelRecibo
+import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPayAuthState
+import com.jaac.avoqado_tpv.features.payment.presentation.angelpay.AngelPayAuthBanner
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.domain.EsperaDeMesa
@@ -45,6 +54,9 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDiscountLine
 import com.jaac.avoqado_tpv.features.tables.domain.model.SIN_MESA
 import com.jaac.avoqado_tpv.features.tables.domain.model.SaldoDeLaCuenta
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -142,6 +154,11 @@ class MesasEnPantallaTest {
         assertThat(mesaDeLaVentana(libre, plano(m1))).isEqualTo(m1)
         assertThat(mesaDeLaVentana(lugarLibre, plano(lugarLibre.copy(openOrders = listOf(cuenta("c3"))), deJuan))).isNull()
         assertThat(mesaDeLaVentana(m1, TablesUiState(isLoading = true))).isEqualTo(m1)
+        // Mientras abre no se mueve: esa cuenta es la suya.
+        val siguiente = lugarLibre.copy(id = "b9", number = "Barra 9")
+        val yaAbierta = plano(lugarLibre.copy(openOrders = listOf(cuenta("c3"))), siguiente)
+        assertThat(mesaDeLaVentana(lugarLibre, yaAbierta)).isEqualTo(siguiente)
+        assertThat(mesaDeLaVentana(lugarLibre, yaAbierta, abriendo = true)).isEqualTo(lugarLibre)
     }
 
     /** N86, 23-dic: puesto por fuera del botón, al número lo cortaban la orilla de la pantalla y el botón de al lado. */
@@ -255,13 +272,15 @@ class MesasEnPantallaTest {
         assertThat(textos).doesNotContain("Cargando plano de mesas…")
     }
 
+    private var nombreAlAbrir: String? = null
+
     private fun ventana(mesa: DiningTable, aviso: String? = null, cobrar: String? = null, agregar: Boolean = true, onAbrir: (Int) -> Unit = {}) =
         nodos(enVentana = true) {
             TableSheet(
                 table = mesa,
                 isMySession = false,
                 onDismiss = {},
-                onOpenTable = onAbrir,
+                onOpenTable = { personas, nombre -> onAbrir(personas); nombreAlAbrir = nombre },
                 onAgregar = if (agregar) ({}) else null,
                 avisoAjena = aviso,
                 textoDeCobrar = cobrar,
@@ -276,6 +295,110 @@ class MesasEnPantallaTest {
         assertThat(libre.textos()).containsAtLeast("Mesa M10", "Salón · Libre", "¿Cuántas personas?", "1", "20")
         libre.queSeTocan().single { it.seLlama("4 personas") }.tocar()
         assertThat(personas).isEqualTo(4)
+    }
+
+    /** hz:d5513640:D2: como «+ Abrir cuenta» del POS; sin escribir nada, un toque la abre igual que antes. */
+    @Test
+    fun D2_una_cuenta_sin_mesa_pide_su_nombre_y_una_mesa_no() {
+        fun campo(hoja: List<SemanticsNode>) = hoja.filter { it.config.getOrNull(SemanticsActions.SetText) != null }
+        assertThat(campo(ventana(enSalon))).isEmpty()
+
+        val barra = enSalon.copy(number = "Barra 1", isTabSlot = true, areaName = null)
+        ventana(barra).queSeTocan().single { it.seLlama("2 personas") }.tocar()
+        assertThat(nombreAlAbrir).isNull()
+
+        val hoja = ventana(barra)
+        campo(hoja).single().config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("  " + "Juan Pérez de la mesa del fondo y sus amigos"))
+        laVentanaAhora().queSeTocan().single { it.seLlama("2 personas") }.tocar()
+        assertThat(nombreAlAbrir).isEqualTo("Juan Pérez de la mesa del fo")
+    }
+
+    /** Al apagar el campo el teclado se guardaba, la hoja bajaba y el segundo toque caía en lo oscuro: se abría la cuenta y el mesero se quedaba en el plano. */
+    @Test
+    fun D2_mientras_abre_el_campo_no_suelta_el_teclado_ni_pierde_el_nombre_si_cambia_de_lugar() {
+        val lugar = mutableStateOf(lugarLibre)
+        val abriendo = mutableStateOf(false)
+        nodos(enVentana = true) { TableSheet(lugar.value, isMySession = false, onDismiss = {}, isOpening = abriendo.value) }
+        fun campo() = laVentanaAhora().single { it.config.getOrNull(SemanticsActions.SetText) != null }
+        campo().tocar()
+        campo().config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("Juan"))
+        assertThat(campo().config[SemanticsProperties.Focused]).isTrue()
+
+        abriendo.value = true
+        lugar.value = lugarLibre.copy(id = "b3", number = "Barra 3") // otro aparato ocupó el 2
+
+        assertThat(campo().config[SemanticsProperties.Focused]).isTrue()
+        // Y lo que se escriba ahora ya no va con la cuenta: no se enseña como si fuera.
+        campo().config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("Juan Carlos"))
+        assertThat(campo().config[SemanticsProperties.EditableText].text).isEqualTo("Juan")
+    }
+
+    /** Mandaba los dos siempre: sin internet eran los de antes, y regresaba el nombre viejo o dejaba la cuenta con 1 persona. */
+    @Test
+    fun D2_Nombre_y_personas_manda_solo_lo_que_se_cambio() {
+        val mandado = mutableListOf<Pair<String?, Int?>>()
+        var cerrada = 0
+        nodos(enVentana = true) {
+            EditDetailsSheet(initialName = "Juan", initialCovers = null, isSaving = false, onDismiss = { cerrada++ }, onConfirm = { n, p -> mandado += n to p })
+        }
+        fun guardar() = laVentanaAhora().queSeTocan().single { it.dice("Guardar") }.tocar()
+
+        guardar()
+        assertThat(mandado).isEmpty()
+        assertThat(cerrada).isEqualTo(1)
+        laVentanaAhora().queSeTocan().single { it.seLlama("Una persona más") }.tocar()
+        guardar()
+        laVentanaAhora().single { it.config.getOrNull(SemanticsActions.SetText) != null }.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString(""))
+        guardar()
+        assertThat(mandado).containsExactly(null to 2, "" to 2).inOrder()
+    }
+
+    /** Sin internet dos aparatos toman el mismo lugar, y al subir quedan las dos: decía «Barra 1 · 2 cuentas» y no de quién. */
+    @Test
+    fun D2_dos_cuentas_en_el_mismo_lugar_de_barra_dicen_los_dos_nombres() {
+        val dos = deJuan.copy(openOrders = listOf(cuenta("c2", nombre = "Juan"), cuenta("c4", nombre = "Ana"), cuenta("c5", nombre = "Juan")))
+
+        assertThat(pantalla(TableViewMode.CANVAS, area = SIN_MESA, mesas = listOf(dos, lugarLibre)).textos()).containsAtLeast("Juan · Ana", " · Barra 1")
+        assertThat(dos.copy(openOrders = listOf(cuenta("c2"), cuenta("c4"))).nombre()).isEqualTo("Barra 1")
+        assertThat(m1.copy(openOrders = dos.openOrders).nombre()).isEqualTo("Mesa M1")
+    }
+
+    /** 380 dp es lo que deja el teclado en una pantalla de 640. El aviso de un rechazo iba debajo de las personas, donde el teclado lo tapaba. */
+    @Test
+    @Config(qualifiers = "w360dp-h380dp-xhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun D2_con_el_teclado_y_la_letra_grande_se_ven_el_nombre_las_personas_y_por_que_no_se_abrio() {
+        conLetraGrande()
+        val rechazo = mutableStateOf<String?>(null)
+        nodos(enVentana = true) { TableSheet(lugarLibre, isMySession = false, onDismiss = {}, openError = rechazo.value) }
+        fun seVeCompleto(cual: (SemanticsNode) -> Boolean) = laVentanaAhora().last(cual).let { it.size.height > 0 && it.boundsInRoot.height >= it.size.height - 1 }
+
+        assertThat(seVeCompleto { it.config.getOrNull(SemanticsActions.SetText) != null }).isTrue()
+        assertThat(seVeCompleto { it.seLlama("1 persona") }).isTrue()
+        rechazo.value = "Ese lugar de barra ya lo ocupa otra cuenta. Actualiza y elige otro."
+        assertThat(seVeCompleto { it.dice(rechazo.value!!) }).isTrue()
+    }
+
+    /** Al salir el teclado la hoja sube: el segundo toque sobre «Nombre» abría la cuenta con las personas que quedaron bajo el dedo. */
+    @Test
+    fun D2_al_salir_o_guardarse_el_teclado_el_segundo_toque_no_entra_en_lo_que_quedo_ahi() {
+        var toques = 0
+        val donde = nodos(enVentana = true) {
+            HojaDeMesas(titulo = "Abrir cuenta", onDismiss = {}) { Box(Modifier.fillMaxSize().clickable { toques++ }) { Text("4") } }
+        }.queSeTocan().single { it.dice("4") }.boundsInRoot.topCenter + Offset(0f, 100f)
+        tocarConElDedo(donde, enVentana = true)
+        esperar()
+
+        for (altoDelTeclado in listOf(520, 0)) {
+            tocarConElDedo(donde, enVentana = true)
+            val antes = toques
+            elTecladoTapa(altoDelTeclado)
+            tocarConElDedo(donde, enVentana = true)
+            assertThat(toques).isEqualTo(antes)
+            esperar()
+            tocarConElDedo(donde, enVentana = true)
+            assertThat(toques).isEqualTo(antes + 1)
+        }
     }
 
     @Test
@@ -329,11 +452,50 @@ class MesasEnPantallaTest {
     fun D4_la_ventana_dice_el_tiempo_junto_al_nombre_de_la_mesa() {
         val abierta = nodos(enVentana = true) {
             TableSheet(
-                table = m1, isMySession = true, onDismiss = {}, onOpenTable = {}, onAgregar = {}, textoDeCobrar = "Cobrar $124.00",
+                table = m1, isMySession = true, onDismiss = {}, onAgregar = {}, textoDeCobrar = "Cobrar $124.00",
                 espera = EsperaDeMesa(32, NivelDeEspera.NORMAL),
             )
         }
         assertThat(abierta.textos().take(4)).containsExactly("Mesa M1", "32 min", "Tu mesa", "Barra\n4 personas · Atiende Luis").inOrder()
+    }
+
+    /** N86, 23-dic: una cuenta sin mesa y sin nombre decía «Barra 1» dos veces, arriba y abajo. */
+    @Test
+    fun D4_la_ventana_de_una_cuenta_sin_mesa_dice_su_lugar_una_sola_vez() {
+        val sinNombre = lugarLibre.copy(openOrders = listOf(cuenta("c3")))
+        assertThat(ventana(sinNombre).textos().filter { "Barra 2" in it }).containsExactly("Barra 2")
+        assertThat(ventana(deJuan).textos()).containsAtLeast("Juan", "Barra 1\n4 personas · Atiende Luis")
+        assertThat(ventana(lugarLibre).textos()).contains("Barra 2")
+    }
+
+    /** N86, 23-dic: el porqué de «no se pudo separar la cuenta», en tres renglones, se iba a los 4 segundos. */
+    @Test
+    fun D4_un_aviso_largo_dura_mas_y_lo_nuevo_quita_lo_anterior() = runTest(UnconfinedTestDispatcher()) {
+        val avisos = SnackbarHostState()
+        val largo = launch { avisos.avisar("Quita los descuentos (o la recompensa) antes de separar la cuenta: su monto se calculó sobre la cuenta completa.") }
+        assertThat(avisos.currentSnackbarData!!.visuals.duration).isEqualTo(SnackbarDuration.Long)
+
+        val corto = launch { avisos.avisar("Ronda enviada a cocina") }
+        assertThat(largo.isCompleted).isTrue()
+        assertThat(avisos.currentSnackbarData!!.visuals.message).isEqualTo("Ronda enviada a cocina")
+        assertThat(avisos.currentSnackbarData!!.visuals.duration).isEqualTo(SnackbarDuration.Short)
+        corto.cancel()
+    }
+
+    /** N86, 23-dic: en «Forma de pago» el aviso iba en amarillo sobre amarillo y decía «selecciona merchant». */
+    @Test
+    fun D4_el_aviso_de_angelpay_se_lee_y_no_habla_en_tecnico() {
+        listOf(
+            AngelPayAuthState.SelectingMerchant(emptyList(), "t") to "AngelPay: elige la cuenta de cobro",
+            AngelPayAuthState.ConfigMismatchBanner(setOf(1), emptySet()) to "AngelPay: una cuenta de cobro no coincide con el panel",
+            AngelPayAuthState.ConfigMismatchBanner(setOf(1), setOf(2)) to "AngelPay: 2 cuentas de cobro no coinciden con el panel",
+        ).forEach { (estado, texto) ->
+            var letra = Color.Unspecified
+            nodos { letra = MaterialTheme.colorScheme.onSurface; AngelPayAuthBanner(estado, activeMerchantName = null) }
+            val (nodo, medida) = textosPintados().single()
+            assertThat(listOf(nodo).textos()).containsExactly(texto)
+            assertThat(medida.layoutInput.style.color).isEqualTo(letra)
+        }
     }
 
     private fun cuentaDe(check: OrderDetail?, cargando: Boolean = false, porActualizar: Boolean = false, totalPorCambiar: Boolean = false) = nodos {
@@ -621,6 +783,183 @@ class MesasEnPantallaTest {
         assertThat(cobros).isEqualTo(1)
     }
 
+    /** N86, 23-dic: picando sin parar (uno cada medio segundo), el toque que caía pasado el medio segundo cobraba. Con una pausa, cobra (founder: «B»). */
+    @Test
+    fun D4_picar_sin_parar_no_cobra_aunque_pase_el_medio_segundo() {
+        var cobros = 0
+        val efectivo = nodos { Cobro(debe90) }.queSeTocan().single { it.dice("Efectivo") }.boundsInRoot.center
+        val pantalla = mutableStateOf(TableCheckoutState(isLoading = true))
+        nodos { Cobro(pantalla.value, onPayCash = { cobros++ }) }
+        yaTeniaRato()
+        repeat(16) { i ->
+            if (i == 6) pantalla.value = debe90
+            tocarConElDedo(efectivo)
+            esperarMs(400)
+        }
+        assertThat(cobros).isEqualTo(0)
+
+        esperar()
+        tocarConElDedo(efectivo)
+        assertThat(cobros).isEqualTo(1)
+    }
+
+    /** Lo que la pantalla no sabe que cambió (falta en su clave) lo sabe el botón: salió, se movió o se prendió debajo del dedo. */
+    @Test
+    fun D4_el_boton_que_sale_se_mueve_o_se_prende_no_toma_los_toques_que_ya_venian() {
+        listOf("sale", "se mueve", "se prende").forEach { caso ->
+            var cobros = 0
+            val listo = mutableStateOf(false)
+            val vista = nodos {
+                Box(Modifier.sinDobleToque().fillMaxSize()) {
+                    Box(Modifier.size(200.dp).clickable {})
+                    val prendido = listo.value || caso != "se prende"
+                    if (listo.value || caso != "sale") Box(
+                        Modifier.offset(y = if (caso == "se mueve" && !listo.value) 300.dp else 0.dp).size(200.dp)
+                            .sinToquesDeAntes(prendido).clickable(enabled = prendido) { cobros++ },
+                    )
+                }
+            }
+            val dedo = vista.queSeTocan().first().boundsInRoot.center
+            yaTeniaRato()
+            tocarConElDedo(dedo)
+            esperarMs(300)
+            listo.value = true
+            repeat(5) {
+                tocarConElDedo(dedo)
+                esperarMs(400)
+            }
+            assertWithMessage(caso).that(cobros).isEqualTo(0)
+
+            esperar()
+            tocarConElDedo(dedo)
+            assertWithMessage(caso).that(cobros).isEqualTo(1)
+        }
+    }
+
+    /** Quien llega a un botón que ya estaba ahí no espera nada: el primer toque entra, y dos seguidos los resuelve quien cobra. */
+    @Test
+    fun D4_el_primer_toque_en_un_boton_que_ya_estaba_entra() {
+        var cobros = 0
+        val efectivo = nodos { Cobro(debe90, onPayCash = { cobros++ }) }.queSeTocan().single { it.dice("Efectivo") }.boundsInRoot.center
+        yaTeniaRato()
+        tocarConElDedo(efectivo)
+        assertThat(cobros).isEqualTo(1)
+    }
+
+    /** Los que cobran, mandan la ronda o cancelan la cuenta. Uno nuevo que haga eso va aquí, con su seguro. */
+    @Test
+    fun D4_los_seis_botones_delicados_llevan_su_seguro() {
+        val carpeta = File("src/main/java/com/jaac/avoqado_tpv/features/tables/presentation")
+        val conSeguro = carpeta.listFiles()!!.filter { it.name != "SinDobleToque.kt" }
+            .associate { it.name to it.readText().split(".sinToquesDeAntes(").size - 1 }.filterValues { it > 0 }
+        assertThat(conSeguro).containsExactly(
+            "CalcularElCambio.kt", 1, "CancelOrderSheet.kt", 1, "TableMenuScreen.kt", 1, "TableOrderScreen.kt", 1, "TableCheckoutScreen.kt", 2,
+        )
+    }
+
+    /** N86, 23-dic: dos toques en «Propina» y el segundo caía en el «4» del teclado: $4 que nadie escribió. */
+    @Test
+    fun D4_el_segundo_toque_en_propina_no_escribe_una_cifra() {
+        var propina = ""
+        val campo = nodos { Cobro(debe90, alEscribir = { propina = it }) }.single { it.config.getOrNull(SemanticsActions.SetText) != null }
+        yaTeniaRato()
+        tocarConElDedo(campo.boundsInRoot.center)
+        fun escribe(texto: String) = campo.config[SemanticsActions.SetText].action!!(AnnotatedString(texto))
+        escribe("4")
+        assertThat(propina).isEmpty()
+
+        // Auditoría r9 #2: el campo se quedaba creyendo que ya había avisado ese «4», y al teclearlo otra vez no pasaba nada.
+        esperar()
+        escribe("4")
+        assertThat(propina).isEqualTo("4")
+    }
+
+    /** Auditoría r9 #2: con el teclado ya abierto no hay teclado que salga debajo del dedo: quien pasa a la casilla y teclea de inmediato no pierde la cifra. */
+    @Test
+    fun D4_con_el_teclado_abierto_la_primera_cifra_entra_aunque_se_teclee_de_inmediato() {
+        var propina = ""
+        val campo = nodos { Cobro(debe90, alEscribir = { propina = it }) }.single { it.config.getOrNull(SemanticsActions.SetText) != null }
+        yaTeniaRato()
+        elTecladoMide(300)
+        tocarConElDedo(campo.boundsInRoot.center)
+        campo.config[SemanticsActions.SetText].action!!(AnnotatedString("4"))
+        assertThat(propina).isEqualTo("4")
+    }
+
+    /** Auditoría r9 #4: con el pulgar que sostiene la terminal apoyado en la orilla, los toques de la otra mano contaban como uno solo y el botón no respondía. */
+    @Test
+    fun D4_con_otro_dedo_apoyado_el_boton_responde_tras_la_pausa() {
+        var cobros = 0
+        val listo = mutableStateOf(false)
+        val vista = nodos {
+            Box(Modifier.sinDobleToque().fillMaxSize()) {
+                Box(Modifier.size(200.dp).clickable {})
+                if (listo.value) Box(Modifier.size(200.dp).sinToquesDeAntes(true).clickable { cobros++ })
+            }
+        }
+        val dedo = vista.queSeTocan().first().boundsInRoot.center
+        yaTeniaRato()
+        val laOrilla = vista.first().boundsInRoot.let { Offset(it.right - 20f, it.bottom - 20f) }
+        conElPulgarApoyado(laOrilla) { toca ->
+            toca(dedo)
+            esperarMs(300)
+            listo.value = true
+            esperarMs(50)
+            toca(dedo)
+            assertThat(cobros).isEqualTo(0)
+            esperar()
+            toca(dedo)
+            assertThat(cobros).isEqualTo(1)
+        }
+    }
+
+    /** Auditoría r10 #3: el pulgar ya estaba apoyado en «Cargando cuenta…» y al llegar la cuenta «Efectivo» no respondía hasta levantarlo. */
+    @Test
+    fun D4_con_el_pulgar_apoyado_desde_antes_de_que_llegue_la_cuenta_Efectivo_responde() {
+        var cobros = 0
+        val vista = nodos { Cobro(debe90) }
+        val efectivo = vista.queSeTocan().single { it.dice("Efectivo") }.boundsInRoot.center
+        val laOrilla = vista.first().boundsInRoot.let { Offset(it.right - 4f, it.center.y) }
+        val pantalla = mutableStateOf(TableCheckoutState(isLoading = true))
+        nodos { Cobro(pantalla.value, onPayCash = { cobros++ }) }
+        yaTeniaRato()
+        conElPulgarApoyado(laOrilla) { toca ->
+            esperar()
+            pantalla.value = debe90
+            esperar()
+            toca(efectivo)
+            assertThat(cobros).isEqualTo(1)
+        }
+    }
+
+    /** Auditoría r10 #5: picando sin parar donde salió «Efectivo», un roce de la otra mano hacía que el siguiente toque contara como nuevo y cobraba. */
+    @Test
+    fun D4_un_roce_de_la_otra_mano_no_vuelve_nuevo_al_toque_impaciente() {
+        var cobros = 0
+        val listo = mutableStateOf(false)
+        val vista = nodos {
+            Box(Modifier.sinDobleToque().fillMaxSize()) {
+                Box(Modifier.size(200.dp).clickable {})
+                if (listo.value) Box(Modifier.size(200.dp).sinToquesDeAntes(true).clickable { cobros++ })
+            }
+        }
+        val dedo = vista.queSeTocan().first().boundsInRoot.center
+        val laOrilla = vista.first().boundsInRoot.let { Offset(it.right - 20f, it.bottom - 20f) }
+        yaTeniaRato()
+        tocarConElDedo(dedo)
+        esperarMs(150)
+        listo.value = true
+        repeat(4) {
+            esperarMs(150)
+            conElPulgarApoyado(dedo) { roza -> roza(laOrilla) }
+        }
+        assertThat(cobros).isEqualTo(0)
+
+        esperar()
+        tocarConElDedo(dedo)
+        assertThat(cobros).isEqualTo(1)
+    }
+
     /** Auditoría r7 #1: el medio segundo se empezaba a contar después de pintar, y el toque que caía en ese mismo cuadro todavía cobraba. */
     @Test
     fun D4_el_toque_que_cae_justo_cuando_llega_la_cuenta_tampoco_cobra() {
@@ -790,6 +1129,20 @@ class MesasEnPantallaTest {
         esperar()
         tocarConElDedo(efectivo)
         assertThat(cobros).isEqualTo(2)
+
+        // El que cae pasado el medio segundo, sin pausa desde «Listo», tampoco (founder: «B»). El primero va junto al botón: en el botón, su animación
+        // se come 0.3 s de este reloj y ya sería una pausa.
+        esperar()
+        tocarConElDedo(efectivo + Offset(0f, 76f))
+        laPantallaQueda(alFrente = false)
+        laPantallaQueda(alFrente = true)
+        esperarMs(450)
+        tocarConElDedo(efectivo)
+        assertThat(cobros).isEqualTo(2)
+
+        esperar()
+        tocarConElDedo(efectivo)
+        assertThat(cobros).isEqualTo(3)
     }
 
     @Test

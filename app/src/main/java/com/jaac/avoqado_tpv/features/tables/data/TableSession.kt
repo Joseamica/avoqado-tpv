@@ -77,6 +77,8 @@ class TableSession @Inject constructor() {
         val sinBorradorAlEntrar: Boolean = false,
         /** hz:9a3fa1e1:D4: cómo se llama y quién la atiende, según el plano. Mientras la cuenta no carga es lo único que lo dice. */
         val nombre: String? = null,
+        /** hz:d5513640:D2: cuántas personas, según el plano. Sin internet «Nombre y personas» decía 1 en una cuenta de 3. */
+        val personas: Int? = null,
         /** hz:14c40593:D5: qué lugar tiene esta cuenta entre las [cuentas] que tenía la mesa al entrar: la segunda es «Mesa 4 - 2» ([titulo]). */
         val lugar: Int = 1,
         val cuentas: Int = 1,
@@ -156,6 +158,8 @@ class TableSession @Inject constructor() {
         areaName: String? = null,
         mode: Mode = Mode.ORDERING,
         sinBorradorAlEntrar: Boolean = false,
+        nombre: String? = null,
+        personas: Int? = null,
         lugar: Int = 1,
         cuentas: Int = 1,
     ) {
@@ -168,6 +172,8 @@ class TableSession @Inject constructor() {
             mode = mode,
             isProvisional = true,
             sinBorradorAlEntrar = sinBorradorAlEntrar,
+            nombre = nombre,
+            personas = personas,
             lugar = lugar,
             cuentas = cuentas,
         )
@@ -193,6 +199,15 @@ class TableSession @Inject constructor() {
     /** hz:d0449812:D1: como [updateTotal], no arranca otra sesión. */
     fun updatePartes(partes: PartesPorCobrar?) {
         _active.update { it?.copy(partes = partes) }
+    }
+
+    /** hz:d5513640:D2: «Nombre y personas» u otro aparato se lo cambió: el menú y, sin internet, el encabezado dicen el nuevo, no el de cuando se abrió. */
+    fun renombrar(orderId: String, nombre: String?) {
+        _active.update { a -> a?.takeIf { it.orderId == orderId || it.localOrderId == orderId }?.copy(nombre = nombre) ?: a }
+    }
+
+    fun cambiarPersonas(orderId: String, personas: Int) {
+        _active.update { a -> a?.takeIf { it.orderId == orderId || it.localOrderId == orderId }?.copy(personas = personas) ?: a }
     }
 
     fun clear() {

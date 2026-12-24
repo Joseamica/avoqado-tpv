@@ -17,14 +17,13 @@ import java.math.BigDecimal
 class DiningTableTest {
 
     @Test
-    fun D4_Abrir_cuenta_toma_el_primer_lugar_de_barra_libre_que_no_se_haya_intentado() {
+    fun D4_Abrir_cuenta_toma_el_primer_lugar_de_barra_libre() {
         fun barra(n: Int, vararg cuentas: OpenCheckSummary) =
             DiningTable(id = "b$n", number = "Barra $n", isTabSlot = true, openOrders = cuentas.toList())
         val plano = listOf(DiningTable(id = "m1", number = "M1"), barra(10), barra(1, OpenCheckSummary(id = "c", total = BigDecimal("50.00"))), barra(3), barra(2))
 
         assertThat(plano.lugarLibre()?.id).isEqualTo("b2")
-        assertThat(plano.lugarLibre(excepto = setOf("b2"))?.id).isEqualTo("b3")
-        assertThat(plano.lugarLibre(excepto = setOf("b2", "b3", "b10"))).isNull()
+        assertThat(plano.take(1).lugarLibre()).isNull()
     }
 
     // region — hz:9a3fa1e1:D4 (22-dic): cómo se leen los importes y las cuentas

@@ -7,8 +7,8 @@ import java.io.IOException
 import javax.inject.Inject
 
 sealed class ErrorDeAutorizacion(val texto: String) : Exception(texto) {
-    object PinIncorrecto : ErrorDeAutorizacion("Código incorrecto")
-    object SinEstePermiso : ErrorDeAutorizacion("Ese código tampoco tiene este permiso")
+    object PinIncorrecto : ErrorDeAutorizacion("PIN incorrecto")
+    object SinEstePermiso : ErrorDeAutorizacion("Ese PIN tampoco tiene este permiso")
     object PinApagado : ErrorDeAutorizacion("En este negocio el PIN de gerente está apagado. La cortesía la da un gerente con su sesión")
     object DemasiadosIntentos : ErrorDeAutorizacion("Demasiados intentos. Espera 15 minutos")
     object SinConexion : ErrorDeAutorizacion("Sin conexión: el PIN del gerente necesita internet")

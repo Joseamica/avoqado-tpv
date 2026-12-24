@@ -8,6 +8,9 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
 import java.math.BigDecimal
 import java.time.Instant
 
+/** Cómo se llama en el plano la que no tiene nombre. */
+internal const val ABIERTA_SIN_INTERNET = "Abierta sin internet"
+
 /**
  * hz:403fe421:D5: una cuenta que esta terminal abrió sin red, con la mesa donde está. Desde hz:14c40593:D5 también las dos de una separación sin
  * red: la nueva y la original, que ya está en el plano (no es `sinSubir`) y sólo se corrige; [cerrada] = la original ya no se debe.
@@ -58,8 +61,10 @@ internal fun cuentasSinSubir(
             tableId = mesa,
             cuenta = OpenCheckSummary(
                 id = id,
-                name = "Abierta sin internet".takeIf { nace.type == SyncIntentTypes.OPEN_TABLE },
-                covers = datos.get("covers")?.takeIf { it.isJsonPrimitive }?.let { runCatching { it.asInt }.getOrNull() },
+                // El último que le pusieron: el de «Nombre y personas» también espera en la cola.
+                name = suyas.mapNotNull { (fila, p) -> p.texto(if (fila.type == SyncIntentTypes.UPDATE_DETAILS) "name" else "customerName") }
+                    .lastOrNull()?.ifBlank { null } ?: ABIERTA_SIN_INTERNET.takeIf { nace.type == SyncIntentTypes.OPEN_TABLE },
+                covers = suyas.mapNotNull { (_, p) -> p.get("covers")?.takeIf { it.isJsonPrimitive }?.let { runCatching { it.asInt }.getOrNull() } }.lastOrNull(),
                 total = saldo?.porPagar ?: BigDecimal.ZERO,
                 itemCount = productos + suyas.filter { (fila, _) -> fila.type == SyncIntentTypes.ADD_ITEMS }.sumOf { (_, p) ->
                     p.get("items")?.takeIf { it.isJsonArray }?.asJsonArray?.sumOf { runCatching { it.asJsonObject.get("quantity").asInt }.getOrDefault(1) } ?: 0
@@ -94,7 +99,7 @@ internal fun List<DiningTable>.conCuentasSinSubir(
         val delSalon = mesa.openOrders.mapNotNull { cuenta ->
             if (!cuenta.sinSubir) return@mapNotNull cuenta
             confirmadas[cuenta.id]?.takeIf { it.orderId !in yaEstan }?.let {
-                cuenta.copy(id = it.orderId, orderNumber = it.orderNumber.orEmpty(), version = it.version ?: 1, name = null, sinSubir = false, importeDesconocido = true)
+                cuenta.copy(id = it.orderId, orderNumber = it.orderNumber.orEmpty(), version = it.version ?: 1, name = cuenta.name.takeIf { n -> n != ABIERTA_SIN_INTERNET }, sinSubir = false, importeDesconocido = true)
             }
         }
         mesa.copy(openOrders = (delSalon + suyas).distinctBy { it.id })

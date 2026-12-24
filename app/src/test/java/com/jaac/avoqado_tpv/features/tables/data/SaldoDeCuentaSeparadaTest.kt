@@ -241,6 +241,17 @@ class SaldoDeCuentaSeparadaTest {
     }
 
     @Test
+    fun `P1 cambiarle el nombre a cualquiera de las dos no impide cobrarla, las personas sí`() = runBlocking<Unit> {
+        val nueva = separar(MESA_4, REFRESCO, POZOLE)
+        encolar(SyncIntentTypes.UPDATE_DETAILS, """{"localOrderId":"$nueva","name":"Juan"}""")
+        encolar(SyncIntentTypes.UPDATE_DETAILS, """{"orderId":"$ORIGINAL","name":"Ana"}""")
+        assertThat(listOf(debe(nueva), debe(ORIGINAL))).containsExactly("128.70", "118.80").inOrder()
+
+        encolar(SyncIntentTypes.UPDATE_DETAILS, """{"localOrderId":"$nueva","covers":8}""")
+        assertThat(debe(nueva)).isEqualTo(CAMBIOS_SIN_SINCRONIZAR)
+    }
+
+    @Test
     fun `un efectivo rechazado se resuelve antes de volver a cobrar esa cuenta`() = runBlocking<Unit> {
         val nueva = separar(MESA_4, REFRESCO, POZOLE)
         outbox.applyAck(cobrar("localOrderId", nueva, 12_870), SyncIntentEntity.STATUS_REJECTED, "SHIFT_CLOSED")

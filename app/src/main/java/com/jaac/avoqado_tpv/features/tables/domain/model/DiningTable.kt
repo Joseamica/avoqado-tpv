@@ -160,8 +160,8 @@ internal const val SIN_AREA = "sin_area"
 internal const val SIN_MESA = "sin_mesa"
 
 /** El lugar de barra que toma «Abrir cuenta»: el primero libre. */
-internal fun List<DiningTable>.lugarLibre(excepto: Set<String> = emptySet()): DiningTable? =
-    filter { it.isTabSlot && it.isAvailable && it.id !in excepto }.minWithOrNull(compareBy(ordenDeMesas) { it.number })
+internal fun List<DiningTable>.lugarLibre(): DiningTable? =
+    filter { it.isTabSlot && it.isAvailable }.minWithOrNull(compareBy(ordenDeMesas) { it.number })
 
 /**
  * Resumen ligero de una cuenta abierta en la mesa (picker multi-cheque) — espejo

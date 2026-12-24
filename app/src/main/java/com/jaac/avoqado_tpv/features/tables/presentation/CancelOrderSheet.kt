@@ -39,6 +39,7 @@ fun CancelOrderSheet(
                 loading = isCancelling,
                 fullWidth = true,
                 destructive = true,
+                modifier = Modifier.sinToquesDeAntes(!isCancelling),
             )
         },
     ) {

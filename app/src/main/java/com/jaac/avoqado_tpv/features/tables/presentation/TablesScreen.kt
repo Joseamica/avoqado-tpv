@@ -163,7 +163,7 @@ fun TablesScreen(
         )
     }
 
-    val mesaDeLaHoja = selectedTable?.let { mesaDeLaVentana(it, uiState) }
+    val mesaDeLaHoja = selectedTable?.let { mesaDeLaVentana(it, uiState, abriendo = isOpeningTable) }
     val alcance = rememberCoroutineScope()
     LaunchedEffect(selectedTable, mesaDeLaHoja) {
         val copia = selectedTable
@@ -198,9 +198,10 @@ fun TablesScreen(
             esperaDeLaCuenta = { it.espera(tiempo.ajuste, hora) },
             isOpening = isOpeningTable,
             openError = openTableError,
-            onOpenTable = { covers ->
+            onOpenTable = { covers, nombre ->
+                if (selectedTable != null) selectedTable = table // «Abrir cuenta» pudo pasar al siguiente lugar: es éste el que se abre
                 val abierta = selectedTable
-                viewModel.openTableAndOrder(table, covers) { yaExistia ->
+                viewModel.openTableAndOrder(table, covers, nombre) { yaExistia ->
                     // Si cerró la ventana mientras abría, la mesa queda abierta en el plano y nadie lo mueve de donde está.
                     if (abierta != null && selectedTable == abierta) {
                         selectedTable = null
@@ -233,9 +234,11 @@ fun TablesScreen(
  * cuenta de la terminal, aparece ahí mismo sin cerrarla y abrirla otra vez. `null` = se cierra: la mesa salió del plano (una archivada
  * que sólo se veía por una cuenta que se movió, Codex r2 #1; no se revive la copia) o ya no tiene la cuenta que enseñaba.
  */
-internal fun mesaDeLaVentana(copia: DiningTable, plano: TablesUiState): DiningTable? {
+internal fun mesaDeLaVentana(copia: DiningTable, plano: TablesUiState, abriendo: Boolean = false): DiningTable? {
     val vigente = plano.tables.firstOrNull { it.id == copia.id }
     return when {
+        // hz:9a3fa1e1:D4 (N86, 23-dic): la cuenta propia ya salió en el plano y su respuesta no llega: «Barra 6» decía «Barra 7» en «Abriendo…».
+        abriendo -> copia
         // hz:518a5782:D7 (Codex r1 #1): una lista vacía YA LEÍDA (el DUEÑO quitó la última mesa) también cierra; sólo mientras carga
         // se conserva la copia.
         plano.tables.isEmpty() && plano.isLoading -> copia

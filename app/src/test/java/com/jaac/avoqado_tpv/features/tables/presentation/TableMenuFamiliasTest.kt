@@ -276,6 +276,7 @@ class TableMenuFamiliasTest {
         pendingCart = pendingCart,
         deviceInfoManager = deviceInfoManager,
         catalogoGuardado = io.mockk.mockk<com.jaac.avoqado_tpv.core.data.local.CatalogoGuardado>().also { io.mockk.coEvery { it.disponibles(any()) } returns emptyList() },
+        conexion = com.jaac.avoqado_tpv.core.util.ConnectionStateManager(),
     )
 
     private fun servidorResponde(vararg productos: MenuProduct) {

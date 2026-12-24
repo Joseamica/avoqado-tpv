@@ -245,6 +245,42 @@ class TableOrderScreenStateTest {
         assertThat(orden(sinMarcarDeAntes, vieja)).containsExactly("vieja", "antes").inOrder()
     }
 
+    /** PAX, 23-dic: sin pantalla de cocina el SERVIDOR no marca la hora de lo que manda la terminal, y todo salía junto en «Ronda 1», sin hora. */
+    @Test
+    fun D4_sin_pantalla_de_cocina_cada_ronda_sale_aparte_y_con_su_hora() {
+        val rondas = OrderDetail(
+            id = "o",
+            items = listOf(
+                OrderDetailItem(id = "torta", createdAt = "2026-12-23T09:00:25.343Z"),
+                OrderDetailItem(id = "agua", createdAt = "2026-12-23T09:00:25.351Z"),
+                OrderDetailItem(id = "café", createdAt = "2026-12-23T09:31:02.000Z"),
+            ),
+        ).roundsSentToKitchen()
+
+        assertThat(rondas.map { ronda -> ronda.items.map { it.id } }).containsExactly(listOf("café"), listOf("torta", "agua")).inOrder()
+        assertThat(roundLabel(rondas.last().sentAt, 1, java.time.ZoneId.of("America/Mexico_City"))).isEqualTo("Ronda 1 · 03:00")
+    }
+
+    /** Auditoría r10 #2: tres rondas mandadas sin red suben en el mismo minuto y salían como una sola. La llave con que salió cada producto dice cuál es la suya. */
+    @Test
+    fun D4_las_rondas_que_suben_juntas_salen_aparte_y_una_ronda_nunca_sale_partida() {
+        fun producto(id: String, hora: String, llave: String?) = OrderDetailItem(id = id, createdAt = "2026-12-23T$hora", externalId = llave)
+        val rondas = OrderDetail(
+            id = "o",
+            items = listOf(
+                producto("torta", "20:40:01.100Z", "sync:r1:0"),
+                producto("combo", "20:40:01.120Z", "sync:r1:1:0"),
+                producto("café", "20:40:02.000Z", "sync:r2:0"),
+                producto("agua", "20:40:59.990Z", "sync:r3:0"),
+                producto("pan", "20:41:00.010Z", "sync:r3:1"),
+                producto("sin llave", "20:40:02.500Z", null),
+            ),
+        ).roundsSentToKitchen()
+
+        assertThat(rondas.map { ronda -> ronda.items.map { it.id } })
+            .containsExactly(listOf("agua", "pan"), listOf("sin llave"), listOf("café"), listOf("torta", "combo")).inOrder()
+    }
+
     // endregion
 
     // region — splitBySeatEnabled: paridad Android 2026-08-06 (Hallazgo #1) —
@@ -409,6 +445,15 @@ class TableOrderScreenStateTest {
         assertThat(subtituloDeLaCuenta(null, isProvisional = true)).isEqualTo("Abierta sin internet")
     }
 
+    /** hz:d5513640:D2: sin internet «Nombre y personas» salía vacío y «Guardar» le borraba el nombre a la cuenta. */
+    @Test
+    fun D2_mientras_la_cuenta_no_carga_se_llama_como_se_escribio_al_abrirla() {
+        val sesion = com.jaac.avoqado_tpv.features.tables.data.TableSession.Active(tableId = "b7", orderId = "local-1", nombre = "Juan")
+        assertThat(nombreDeLaCuenta(null, sesion)).isEqualTo("Juan")
+        assertThat(nombreDeLaCuenta(orderWithItems().copy(customerName = "Ana"), sesion)).isEqualTo("Ana")
+        assertThat(nombreDeLaCuenta(orderWithItems().copy(customerName = null), sesion)).isNull() // se lo quitaron en la caja
+    }
+
     // endregion
 
     private fun orderWithItems(): OrderDetail = OrderDetail(
@@ -476,7 +521,7 @@ class TableOrderScreenStateTest {
         val i = pantalla.indexOf("LaunchedEffect(error, cortesias) {")
         assertThat(i).isAtLeast(0)
         val efecto = pantalla.substring(i, pantalla.indexOf("\n    }", i))
-        val avisar = efecto.indexOf("showSnackbar(")
+        val avisar = efecto.indexOf("snackbarHostState.avisar(it)")
         val vaciar = efecto.indexOf("viewModel.consumeError(it, cortesias)")
         assertThat(avisar).isAtLeast(0)
         assertThat(vaciar).isGreaterThan(avisar)

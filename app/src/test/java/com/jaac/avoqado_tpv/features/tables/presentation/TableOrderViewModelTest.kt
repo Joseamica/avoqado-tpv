@@ -2034,6 +2034,44 @@ class TableOrderViewModelTest {
         assertThat(viewModel.error.value).isNull()
     }
 
+    /** hz:d5513640:D2: sin internet la cuenta no carga: decía «Cambios guardados» con el nombre de antes arriba. Rechazado, se queda el suyo. */
+    @Test
+    fun D2_al_cambiarle_el_nombre_sin_internet_el_encabezado_ya_dice_el_nuevo() = runTest {
+        tableSession.open(tableId = "b7", localOrderId = "local-uuid-123", tableNumber = "Barra 7", nombre = "Juan")
+        coEvery { repository.updateOrderDetails(venueId, "local-uuid-123", true, "Ana", 4) } returns
+            Result.success(TablesRepository.UpdateDetailsOutcome(queued = true))
+        coEvery { repository.updateOrderDetails(venueId, "local-uuid-123", true, "Luis", 4) } returns
+            Result.failure(TablesRepository.UpdateDetailsRejectedException("La cuenta ya está cerrada", null))
+        val viewModel = createViewModel()
+        assertThat(tableSession.current()!!.label).isEqualTo("Barra 7 · Juan") // lo que dice el menú de productos
+
+        viewModel.updateOrderDetails("Ana", 4)
+        viewModel.updateOrderDetails("Luis", 4)
+
+        assertThat(tableSession.current()!!.label).isEqualTo("Barra 7 · Ana")
+    }
+
+    /** hz:d5513640:D2: con la cuenta ya cargada, el encabezado seguía con «Juan» y volver a abrir «Nombre y personas» lo mandaba detrás de «Pedro». */
+    @Test
+    fun D2_lo_cambiado_sin_internet_se_ve_en_la_cuenta_que_ya_estaba_cargada() = runTest {
+        tableSession.start(TableSession.Active(tableId = "b7", tableNumber = "Barra 7", orderId = "orden-1", nombre = "Ana"))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1", customerName = "Juan", covers = 4))
+        coEvery { repository.updateOrderDetails(venueId, "orden-1", false, any(), any()) } returns
+            Result.success(TablesRepository.UpdateDetailsOutcome(queued = true))
+        val viewModel = createViewModel()
+        assertThat(tableSession.current()!!.label).isEqualTo("Barra 7 · Juan") // otro aparato le había cambiado el nombre
+
+        viewModel.updateOrderDetails("Pedro", null)
+        assertThat(viewModel.check.value!!.run { customerName to covers }).isEqualTo("Pedro" to 4)
+
+        viewModel.updateOrderDetails(null, 2)
+        assertThat(viewModel.check.value!!.run { customerName to covers }).isEqualTo("Pedro" to 2)
+        assertThat(tableSession.current()!!.label).isEqualTo("Barra 7 · Pedro")
+
+        viewModel.updateOrderDetails("", null)
+        assertThat(viewModel.check.value!!.customerName).isNull()
+    }
+
     @Test
     fun updateOrderDetails_rechazado_marca_error() = runTest {
         tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
@@ -2455,6 +2493,30 @@ class TableOrderViewModelTest {
         assertThat(saldo).isInstanceOf(SaldoSinRed.Conocido::class.java)
         assertThat((saldo as SaldoSinRed.Conocido).porPagar).isEqualTo(BigDecimal("90.00"))
         assertThat(checkoutButtonVisible(readOnlyForPayment = false, isProvisional = true, checkTotal = null, saldoProvisional = saldo.porPagar)).isTrue()
+    }
+
+    /** N86 sin internet, 23-dic: con la app reabierta y una ronda en la cola, tras cambiar las personas decía «Todavía no hay nada en esta cuenta». */
+    @Test
+    fun D2_reabierta_sin_red_dice_que_hay_una_ronda_y_cuantas_personas_son() = runTest {
+        tableSession.open(tableId = "mesa-1", localOrderId = "local-1", personas = 3)
+        val cola = mutableListOf(
+            SyncIntentEntity(id = "abrir", venueId = venueId, seq = 1, type = SyncIntentTypes.OPEN_TABLE, payloadJson = """{"tableId":"mesa-1","localOrderId":"local-1","covers":3}"""),
+            SyncIntentEntity(id = "r1", venueId = venueId, seq = 2, type = SyncIntentTypes.ADD_ITEMS, payloadJson = """{"localOrderId":"local-1","items":[]}"""),
+        )
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "local-1") } answers { cola.toList() }
+        coEvery { repository.updateOrderDetails(venueId, "local-1", true, null, 4) } answers {
+            cola += SyncIntentEntity(id = "p", venueId = venueId, seq = 3, type = SyncIntentTypes.UPDATE_DETAILS, payloadJson = """{"localOrderId":"local-1","covers":4}""")
+            Result.success(TablesRepository.UpdateDetailsOutcome(queued = true))
+        }
+        val viewModel = createViewModel()
+        assertThat(viewModel.rondaSinSubir.value).isTrue()
+
+        viewModel.updateOrderDetails(null, 4)
+        viewModel.recalcularSaldoSinRed()
+
+        assertThat(viewModel.saldoSinRed.value).isInstanceOf(SaldoSinRed.EnGris::class.java)
+        assertThat(viewModel.rondaSinSubir.value).isTrue()
+        assertThat(tableSession.current()?.personas).isEqualTo(4)
     }
 
     @Test

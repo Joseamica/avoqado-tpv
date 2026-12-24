@@ -681,6 +681,7 @@ class SyncOutbox @Inject constructor(
             type = type,
             payload = payload,
             createdAtLocal = createdAt,
+            edadMs = if (type == SyncIntentTypes.OPEN_TABLE) System.currentTimeMillis() - createdAt else null,
             firmaDeAutor = firma?.takeIf { it.isJsonPrimitive }?.asString,
         )
     }

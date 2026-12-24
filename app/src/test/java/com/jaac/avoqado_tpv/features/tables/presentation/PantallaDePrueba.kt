@@ -1,11 +1,14 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
 import android.content.res.Resources
+import android.graphics.Rect
 import android.os.Looper
 import android.os.SystemClock
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
@@ -31,6 +34,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.shadows.ShadowDialog
+import org.robolectric.util.ReflectionHelpers
 import java.util.concurrent.TimeUnit
 
 /*
@@ -60,8 +64,11 @@ private val abiertas = mutableListOf<ActivityController<out ComponentActivity>>(
 
 /** Al terminar cada prueba: lo que se queda abierto le quita cuadros a la que sigue. */
 internal fun cerrarPantallas() {
-    abiertas.forEach { it.pause().stop().destroy() }
-    abiertas.clear()
+    val deEstaPrueba = abiertas.toList()
+    abiertas.clear() // antes: si una truena al cerrarse, no hace tronar a todas las que siguen
+    deEstaPrueba.forEach { it.pause().stop().destroy() }
+    // El reloj de Robolectric empieza de cero en cada prueba: los toques de la anterior no cuentan.
+    listOf("rachaHasta", "ultimoToqueMs").forEach { ReflectionHelpers.setStaticField(Class.forName("com.jaac.avoqado_tpv.features.tables.presentation.SinDobleToqueKt"), it, -SIN_PAUSA_MS) }
     esperar()
 }
 
@@ -90,10 +97,17 @@ internal fun textosCortados(): List<String> = textosPintados()
 /** Cómo quedó la última ventana abierta después de tocar algo o de que cambió lo que recibe. Sin [espera], como está en este instante. */
 internal fun laVentanaAhora(espera: Boolean = true): List<SemanticsNode> {
     if (espera) esperar()
+    acomodarLaVentana()
     return leer(ShadowDialog.getLatestDialog().window!!.decorView)
 }
 
+/** Aquí una ventana no se dibuja, y sin esto se queda donde salió: abajo, fuera de la pantalla, y con lo que cambió después sin medir. */
+@OptIn(ExperimentalComposeUiApi::class)
+private fun acomodarLaVentana() = (vistaDeCompose(ShadowDialog.getLatestDialog().window!!.decorView) as RootForTest).measureAndLayoutForTest()
+
 internal fun esperar(segundos: Long = 1) = shadowOf(Looper.getMainLooper()).idleFor(segundos, TimeUnit.SECONDS)
+
+internal fun esperarMs(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(ms, TimeUnit.MILLISECONDS)
 
 /**
  * Un toque con el dedo (no la acción que usa TalkBack) en la última pantalla, o en la última ventana, y 90 ms: lo que tarda el segundo de un doble
@@ -111,6 +125,27 @@ internal fun tocarConElDedo(donde: Offset, enVentana: Boolean = false, yaMismo: 
         MotionEvent.obtain(baja, SystemClock.uptimeMillis(), accion, donde.x, donde.y, 0).also(vista::dispatchTouchEvent).recycle()
         shadowOf(Looper.getMainLooper()).idleFor(30, TimeUnit.MILLISECONDS)
     }
+}
+
+/** Un dedo se queda apoyado en [pulgar] mientras [hace]; ahí `toca(donde)` es un toque con el otro. */
+internal fun conElPulgarApoyado(pulgar: Offset, hace: (toca: (Offset) -> Unit) -> Unit) {
+    val vista = vistaDeCompose(abiertas.last().get().window.decorView)!!
+    vista.dispatchWindowFocusChanged(true)
+    val baja = SystemClock.uptimeMillis()
+    fun manda(accion: Int, dedos: List<Offset>) {
+        val quienes = Array(dedos.size) { i -> MotionEvent.PointerProperties().apply { id = i; toolType = MotionEvent.TOOL_TYPE_FINGER } }
+        val donde = Array(dedos.size) { i -> MotionEvent.PointerCoords().apply { x = dedos[i].x; y = dedos[i].y; pressure = 1f; size = 1f } }
+        MotionEvent.obtain(baja, SystemClock.uptimeMillis(), accion, dedos.size, quienes, donde, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+            .also(vista::dispatchTouchEvent).recycle()
+        shadowOf(Looper.getMainLooper()).idleFor(30, TimeUnit.MILLISECONDS)
+    }
+    val elSegundo = 1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT
+    manda(MotionEvent.ACTION_DOWN, listOf(pulgar))
+    hace { donde ->
+        manda(MotionEvent.ACTION_POINTER_DOWN or elSegundo, listOf(pulgar, donde))
+        manda(MotionEvent.ACTION_POINTER_UP or elSegundo, listOf(pulgar, donde))
+    }
+    manda(MotionEvent.ACTION_UP, listOf(pulgar))
 }
 
 /** Corre lo pendiente de una tarea en una hasta que la última pantalla ya diga [texto]: se queda en ese mismo cuadro, sin lo que sigue después de pintar. */
@@ -132,6 +167,20 @@ internal fun elTecladoMide(alto: Int) {
 
 /** El botón físico de «atrás». */
 internal fun atrasDelAparato() = abiertas.last().get().onBackPressedDispatcher.onBackPressed()
+
+/** El teclado sale en la última ventana y tapa [altoPx] de abajo; con 0, se guarda. En Android 9 AndroidX lo mueve en 160 ms. */
+internal fun elTecladoTapa(altoPx: Int) {
+    // Desde arriba de Compose: cada vez que el sistema las vuelva a repartir, repartirá éstas. El constructor es el que usa Android: no es público.
+    val orillas = ReflectionHelpers.callConstructor(
+        WindowInsets::class.java, ReflectionHelpers.ClassParameter.from(Rect::class.java, Rect(0, 0, 0, altoPx)),
+    )
+    (vistaDeCompose(ShadowDialog.getLatestDialog().window!!.decorView)!!.parent as View).run {
+        setOnApplyWindowInsetsListener { _, _ -> orillas }
+        dispatchApplyWindowInsets(orillas)
+    }
+    shadowOf(Looper.getMainLooper()).idleFor(300, TimeUnit.MILLISECONDS)
+    acomodarLaVentana()
+}
 
 /** Algo tapó la última pantalla ([alFrente] = false) o se quitó. */
 internal fun laPantallaQueda(alFrente: Boolean) {

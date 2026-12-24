@@ -383,6 +383,7 @@ class TableOrderViewModel @Inject constructor(
                         localOrderId = null,
                         partes = null,
                         sinBorradorAlEntrar = false,
+                        nombre = leida.customerName,
                     ),
                 )
                 _cuentaAparte.value = null
@@ -539,6 +540,7 @@ class TableOrderViewModel @Inject constructor(
     /** Lo de [recalcularSaldoSinRed]. También para la original de una separación que no ha subido (hz:14c40593:D5). */
     private suspend fun pintarElSaldoDeLaCola(vId: String, session: TableSession.Active) {
         val miCalculo = ++calculosDeSaldo
+        var conRonda = true // si la cola no se deja leer, no se dice «Todavía no hay nada en esta cuenta»
         val saldo = try {
             if (session.isProvisional) {
                 // D86 (Codex r0 #2): si el ACK de la apertura llegó por otro camino (p. ej. el cobro en efectivo reprodujo la
@@ -556,7 +558,7 @@ class TableOrderViewModel @Inject constructor(
             }
             // Con la apertura rechazada, su ronda ya está en «Acciones rechazadas»: aquí deja de decir «Por sincronizar» (Codex r7 #7).
             rondasQueYaSubieron(vId, session)
-            saldoDeMesaSinRed.saldo(vId, session.orderId)
+            saldoDeMesaSinRed.saldo(vId, session.orderId).also { conRonda = saldoDeMesaSinRed.rondaDeProvisional(vId, session.orderId) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -571,6 +573,7 @@ class TableOrderViewModel @Inject constructor(
         _porActualizar.value = false
         _totalPorCambiar.value = false
         _saldoSinRed.value = saldo
+        _rondaSinSubir.value = conRonda
         revisarSiSeSepara(vId, session)
     }
 
@@ -784,6 +787,7 @@ class TableOrderViewModel @Inject constructor(
                     _totalPorCambiar.value = totalPorCambiar
                     _checkLoadFailed.value = false
                     tableSession.updateVersion(detail.version)
+                    tableSession.renombrar(session.orderId, detail.customerName)
                     revisarCuentaAparte(vId, session)
                     // D1 (Codex D88-D90 r7): algo propio que nació Y subió mientras esta lectura viajaba no está en ella y no lo ve
                     // ninguna de las dos revisiones. Si la cola recibió algo nuevo, la lectura pinta pero no da lo propio por
@@ -1727,6 +1731,14 @@ class TableOrderViewModel @Inject constructor(
             repository.updateOrderDetails(vId, session.orderId, session.isProvisional, name, covers).fold(
                 onSuccess = { outcome ->
                     _isUpdatingDetails.value = false
+                    // Lo que se ve ya dice lo nuevo, aunque no haya internet para volver a leer la cuenta.
+                    name?.let { tableSession.renombrar(session.orderId, it) }
+                    covers?.let { tableSession.cambiarPersonas(session.orderId, it) }
+                    _check.update { c ->
+                        c?.takeIf { it.id == session.orderId }?.let {
+                            it.copy(customerName = if (name == null) it.customerName else name.ifBlank { null }, covers = covers ?: it.covers)
+                        } ?: c
+                    }
                     _notice.value = if (outcome.queued) {
                         "Sin conexión — cambios guardados; se sincronizarán solos"
                     } else {
@@ -1757,19 +1769,22 @@ internal fun textoDeCuentaAparte(monto: java.math.BigDecimal?): String {
     return "Tu ronda no se perdió: quedó en otra cuenta$importe."
 }
 
-/** Una ronda ya enviada — todas las líneas que comparten el mismo `sentToKitchenAt`. */
+/** Una ronda ya enviada. */
 data class KitchenRound(val sentAt: String?, val items: List<OrderDetailItem>)
 
 /**
- * Agrupa `check.items` por ronda (`sentToKitchenAt`, compartido por todas las
+ * Agrupa `check.items` por ronda (`sentToKitchenAt`, compartido por casi todas las
  * filas de un mismo "Enviar" — ver KDoc de [OrderDetailItem.sentToKitchenAt]),
  * más reciente primero. Un `null` es lo recién guardado, que el SERVIDOR todavía no marca: va por la hora en que se pidió (PAX, 23-dic:
- * salía 1–3 s hasta abajo, como si fuera la más vieja). Nunca se pierde silenciosamente.
+ * salía 1–3 s hasta abajo, como si fuera la más vieja). Sin pantalla de cocina no lo marca nunca, y tres rondas mandadas desde aquí salían
+ * juntas y sin hora. Van por la llave con que salieron: tres rondas mandadas sin red suben en el mismo minuto. Lo que no la trae, por minuto.
  */
 fun OrderDetail.roundsSentToKitchen(): List<KitchenRound> = items
-    .groupBy { it.sentToKitchenAt }
-    .map { (sentAt, lines) -> KitchenRound(sentAt, lines) }
-    .sortedByDescending { ronda -> ronda.sentAt ?: ronda.items.maxOf { it.createdAt.orEmpty() } }
+    .groupBy { it.ronda ?: it.horaDeSuRonda()?.take("2026-12-23T09:20".length) }
+    .map { (_, lines) -> KitchenRound(lines.mapNotNull { it.horaDeSuRonda() }.maxOrNull(), lines) }
+    .sortedByDescending { it.sentAt.orEmpty() }
+
+private fun OrderDetailItem.horaDeSuRonda(): String? = sentToKitchenAt ?: createdAt
 
 /** ¿El fallo es de la red (sin conexión, servidor caído o saturado) y no un rechazo del SERVIDOR? Lo usan la cuenta y el cobro de Mesas. */
 internal fun esFallaDeRedEnMesas(e: Throwable): Boolean = when (e) {

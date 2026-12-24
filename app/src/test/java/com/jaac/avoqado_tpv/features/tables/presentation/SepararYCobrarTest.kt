@@ -5,7 +5,6 @@ import android.database.sqlite.SQLiteException
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.ExperimentalComposeUiApi
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import com.google.gson.JsonParser
@@ -489,12 +488,10 @@ class SepararYCobrarTest {
 
     @Test
     @Config(qualifiers = TAMANO_DE_LA_TERMINAL)
-    @OptIn(ExperimentalComposeUiApi::class)
     fun `P1 si otro aparato quita un producto el toque que ya iba no elige el que queda en su lugar`() {
         val lista = listaParaSeparar()
         val cuenta = mutableStateOf(lista.separable!!.cuenta)
-        val hoja = nodos(enVentana = true) { SplitOrderSheet(HojaDeSeparar(cuenta.value), lista.check!!.items, onDismiss = {}, onConfirm = {}) }
-        hoja.first().root!!.measureAndLayoutForTest() // Robolectric no vuelve a pintar la hoja al subir: la leía debajo de la pantalla
+        nodos(enVentana = true) { SplitOrderSheet(HojaDeSeparar(cuenta.value), lista.check!!.items, onDismiss = {}, onConfirm = {}) }
         val refresco = laVentanaAhora().queSeTocan().single { it.dice("1× Refresco") }.boundsInRoot.center
         tocarConElDedo(refresco, enVentana = true)
         assertThat(laVentanaAhora().textos()).contains("Separar y cobrar $39.60")

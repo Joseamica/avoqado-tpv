@@ -299,6 +299,7 @@ class ReportsMinuteroTest {
     @After
     fun cierra() {
         pantalla.pause().stop().destroy()
+        pasa(1) // Un cuadro sin pintar deja a Compose esperándolo, y la siguiente prueba ya no pinta.
     }
 
     private fun abre(vm: ReportsViewModel) {

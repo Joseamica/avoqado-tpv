@@ -4,7 +4,6 @@ import android.app.Application
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
-import androidx.activity.ComponentActivity
 import androidx.activity.ComponentDialog
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
@@ -28,6 +27,7 @@ import com.jaac.avoqado_tpv.features.reports.presentation.ReportsScreen
 import com.jaac.avoqado_tpv.features.reports.presentation.ReportsState
 import com.jaac.avoqado_tpv.features.reports.presentation.ReportsViewModel
 import com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository
+import com.jaac.avoqado_tpv.features.tables.presentation.ActividadSinRecursos
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -293,7 +294,12 @@ class ReportsRepositorioAlReleerTest {
 class ReportsMinuteroTest {
 
     private val negocio = NegocioDePrueba()
-    private val pantalla = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+    private val pantalla = Robolectric.buildActivity(ActividadSinRecursos::class.java).setup()
+
+    @After
+    fun cierra() {
+        pantalla.pause().stop().destroy()
+    }
 
     private fun abre(vm: ReportsViewModel) {
         pantalla.get().setContent { MaterialTheme { ResponsiveScaffold { ReportsScreen(viewModel = vm) } } }

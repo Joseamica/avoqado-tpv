@@ -276,6 +276,9 @@ fun PaymentScreen(
     }
     AplicarLaRevision(puerta, tarjetaDeEstaPantalla)
     ConfirmarEfectivo(puerta, tarjetaDeEstaPantalla)
+    // hz:77a30fe8:D2: si el motivo aparece con «¿Confirmas que el cliente pagará $X en efectivo?» o la revisión abierta, se quita. Un cobro que
+    // ya empezó no pasa por aquí: termina y se ve su resultado.
+    LaunchedEffect(motivoSinPermiso) { if (motivoSinPermiso != null) puerta.soltar() }
     val preparandoLaTarjeta = puerta.ocupada || (puerta.puedeSalirSola && state is PaymentState.SelectingMerchant)
     // Lo que el cliente va a pagar, para decirlo también en «Acerca o inserta la tarjeta» (desde Mesas ya no pasa por «Método de Pago»).
     var resumenDelCobro by remember { mutableStateOf<PaymentState.SelectingMerchant?>(null) }
@@ -1092,6 +1095,7 @@ fun PaymentScreen(
                 }
                 is PaymentState.Error -> {
                     val recoveryAttemptId = currentState.unresolvedAttemptId
+                    val ofrece = sinEmpezarOtroCobro(currentState, motivoSinPermiso)
                     if (recoveryAttemptId != null && !isRefundMode) {
                         val recovery: BlumonRecoveryViewModel = hiltViewModel()
                         val recoveryState by recovery.state.collectAsStateWithLifecycle()
@@ -1111,9 +1115,10 @@ fun PaymentScreen(
                         message = currentState.message,
                         title = tituloDelError(currentState.message),
                         icon = if (tituloDelError(currentState.message) != null) "⚠️" else "❌",
-                        canRetry = currentState.canRetry,
+                        aviso = motivoSinPermiso.takeIf { ofrece != currentState },
+                        canRetry = ofrece.canRetry,
                         showOpenShiftButton = currentState.showOpenShiftButton,  // 🆕 Show "Abrir caja" button
-                        showCashFallback = currentState.showCashFallback &&
+                        showCashFallback = ofrece.showCashFallback &&
                             CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource),
                         isRefund = isRefundMode,  // 💸 Show "Error en el Reembolso" for refunds
                         showRestartButton = ofreceReiniciar(currentState),

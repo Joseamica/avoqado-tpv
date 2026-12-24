@@ -40,7 +40,7 @@ class HeartbeatRepositoryTicketDelNegocioTest {
     private val api = mockk<ApiService>()
     private val auth = mockk<AuthRepository>(relaxed = true)
     private val lector = mockk<LectorDelProceso> { every { dueno } returns DuenoDelLector.SDK }
-    private val repo = HeartbeatRepository(api, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), { auth }, lector)
+    private val repo = HeartbeatRepository(api, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), { auth }, lector, { mockk(relaxed = true) })
     private val latido = Heartbeat(
         terminalId = "N860W000001", timestamp = "2026-12-09T06:00:00Z", status = TerminalStatus.values().first(),
         version = "2.24.0", versionCode = 22400,

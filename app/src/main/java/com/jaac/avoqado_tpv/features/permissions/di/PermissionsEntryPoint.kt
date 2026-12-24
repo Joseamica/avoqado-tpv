@@ -54,6 +54,9 @@ import dagger.hilt.components.SingletonComponent
 @EntryPoint
 @InstallIn(SingletonComponent::class)
 interface PermissionsEntryPoint {
+    /** hz:77a30fe8:D2: de aquí sale si la sucursal está suspendida (`rememberMotivoDeSucursalSuspendida`). */
+    fun secureStorage(): com.jaac.avoqado_tpv.core.data.local.SecureStorage
+
     /**
      * Get PermissionsRepository instance
      *

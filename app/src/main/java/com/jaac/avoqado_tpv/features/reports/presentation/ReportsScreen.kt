@@ -173,7 +173,8 @@ fun ReportsScreen(
     val avisoDeImpresion by viewModel.avisoDeImpresion.collectAsStateWithLifecycle()
     LaunchedEffect(avisoDeImpresion) {
         avisoDeImpresion?.let { mensaje ->
-            Toast.makeText(context, mensaje, Toast.LENGTH_LONG).show()
+            // En la PAX el aviso sólo tiene dos renglones: se deja lo que hay que hacer.
+            Toast.makeText(context, mensaje.removePrefix("No salió el ticket. "), Toast.LENGTH_LONG).show()
             viewModel.avisoDeImpresionMostrado()
         }
     }

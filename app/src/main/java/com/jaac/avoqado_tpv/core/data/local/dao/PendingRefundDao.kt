@@ -29,6 +29,10 @@ interface PendingRefundDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertRow(row: PendingRefundEntity): Long
 
+    /** Hito 3 (D-8): bloqueante a propósito: corre DENTRO de la transacción de la libreta del motor que da por hecha la devolución. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    fun insertarDelMotor(row: PendingRefundEntity): Long
+
     @Query("""UPDATE payment_attempts SET last_error = CASE
         WHEN instr(COALESCE(last_error,''), :reason) > 0 THEN last_error
         ELSE substr(:reason || COALESCE(' | ' || last_error, ''), 1, 2000) END
@@ -116,6 +120,10 @@ interface PendingRefundDao {
 
     @Query("SELECT * FROM pending_refunds WHERE claim_token = :token ORDER BY created_at ASC")
     suspend fun getClaimed(token: String): List<PendingRefundEntity>
+
+    /** Hito 3 (D-8): una fila por su llave, sólo si nadie la tiene. La que el motor dejó escrita la registra primero su propia pantalla. */
+    @Query("UPDATE pending_refunds SET sync_status = 'SYNCING', claim_token = :token, claimed_at = :now WHERE idempotency_key = :key AND sync_status = 'PENDING'")
+    suspend fun reclamar(key: String, token: String, now: Long): Int
 
     /**
      * El servidor confirmó el registro. CAS sobre [token] por lo mismo que en los cobros: un

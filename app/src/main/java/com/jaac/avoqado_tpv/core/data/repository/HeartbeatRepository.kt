@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.core.data.repository
 
+import com.jaac.avoqado_tpv.BuildConfig
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.network.dto.PendingCommandDto
 import com.jaac.avoqado_tpv.core.data.network.ApiService
@@ -10,6 +11,7 @@ import com.jaac.avoqado_tpv.core.data.network.dto.toDto
 import com.jaac.avoqado_tpv.core.domain.models.ApiException
 import com.jaac.avoqado_tpv.core.domain.models.Heartbeat
 import com.jaac.avoqado_tpv.core.domain.models.Result
+import com.jaac.avoqado_tpv.features.cobropropio.LectorDelProceso
 import com.jaac.avoqado_tpv.features.payment.data.local.AuthAttemptRecord
 import com.jaac.avoqado_tpv.features.payment.data.local.AuthAttemptTelemetryStore
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.PaymentStateProvider
@@ -71,6 +73,7 @@ class HeartbeatRepository @Inject constructor(
     private val paymentStateProvider: PaymentStateProvider,
     // hz:41d22374:D2 · B: Provider, para no atar la creación del latido a la de la sesión.
     private val authRepository: javax.inject.Provider<com.jaac.avoqado_tpv.features.authentication.data.repository.AuthRepository>,
+    private val lectorDelProceso: LectorDelProceso,
     // hz:77a30fe8:D2: Provider por lo mismo; sólo se pide al volver a operar.
     private val socketManager: javax.inject.Provider<com.jaac.avoqado_tpv.core.data.realtime.SocketManager>,
 ) {
@@ -191,7 +194,9 @@ class HeartbeatRepository @Inject constructor(
             val telemetryBatch = authAttemptTelemetryStore.batchForHeartbeat(
                 chargeInProgress = paymentStateProvider.isCharging()
             )
-            val request = heartbeat.toDto().copy(
+            val latido = heartbeat.toDto()
+            val request = latido.copy(
+                systemInfo = latido.systemInfo?.copy(lectorDeTarjetas = lectorDelProceso.dueno.name.takeIf { BuildConfig.ENABLE_PAX_SDK }),
                 authAttempts = telemetryBatch?.map { it.toDto() }
             )
             val response = apiService.sendHeartbeat(request)

@@ -129,13 +129,17 @@ class RecordPaymentUseCase @Inject constructor(
          *
          * Total: ~7.5s de intentos antes de ir a la cola offline
          */
-        private const val MAX_RETRIES = 5
+        internal const val MAX_RETRIES = 5
 
         /**
          * Delay inicial en milisegundos para el primer retry.
          * Se duplica exponencialmente en cada intento: 500ms → 1s → 2s → 4s
          */
-        private const val INITIAL_RETRY_DELAY_MS = 500L
+        internal const val INITIAL_RETRY_DELAY_MS = 500L
+
+        /** ¿Vale la pena repetirlo en vivo? La regla de [isRetryable]; la comparte el registro del motor (`LedgerApprovalRecovery`). */
+        internal fun seRepiteEnVivo(error: Throwable?): Boolean =
+            classifySyncFailure(error) is SyncOutcome.Retryable && error !is RespuestaAjenaException
     }
     /**
      * Graba el pago en el backend usando el recorder apropiado.
@@ -301,31 +305,8 @@ class RecordPaymentUseCase @Inject constructor(
                 )
             }
         }
-        result.getOrNull()?.let { rememberSimSale(recordingContext, it) }
+        result.getOrNull()?.let { actionableSales?.recordarVentaConSim(recordingContext, it) }
         return result
-    }
-
-    /**
-     * Una venta con SIM recién registrada (en vivo o al subirla desde la cola) queda en «Pendientes» de la terminal: si se
-     * reinicia sin señal antes de la primera foto, la venta sigue ahí. Los tres cobros (PAX y Nexgo) pasan por aquí.
-     * Nunca cambia el resultado del cobro.
-     */
-    private suspend fun rememberSimSale(context: PaymentContext, receipt: PaymentReceipt) {
-        val sales = actionableSales ?: return
-        val (portabilidad, seriales, orden) = when (context) {
-            is PaymentContext.FastPayment -> Triple(context.isPortabilidad, context.serialNumbers, context.orderReference)
-            is PaymentContext.OrderPayment -> Triple(context.isPortabilidad, context.serialNumbers, null)
-            is PaymentContext.AngelPayPayment -> Triple(context.isPortabilidad, context.serialNumbers, context.orderNumber)
-            is PaymentContext.RefundPayment -> return
-        }
-        if (seriales.isEmpty() || receipt.paymentId.isBlank()) return
-        try {
-            sales.addLocalSale(receipt.paymentId, context.amount, orden, portabilidad, seriales, context.venueId, context.staffId)
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Timber.w(e, "📋 No se pudo guardar la venta con SIM en Pendientes | paymentId=${receipt.paymentId}")
-        }
     }
 
     /**
@@ -461,6 +442,27 @@ class RecordPaymentUseCase @Inject constructor(
      * @return true si vale la pena reintentar
      */
     @VisibleForTesting
-    internal fun isRetryable(error: Throwable?): Boolean =
-        classifySyncFailure(error) is SyncOutcome.Retryable && error !is RespuestaAjenaException
+    internal fun isRetryable(error: Throwable?): Boolean = seRepiteEnVivo(error)
+}
+
+/**
+ * Una venta con SIM recién registrada (en vivo, al subirla desde la cola o por el registro del motor) queda en «Pendientes» de la terminal: si
+ * se reinicia sin señal antes de la primera foto, la venta sigue ahí. Todos los cobros (PAX y Nexgo) pasan por aquí.
+ * Nunca cambia el resultado del cobro.
+ */
+internal suspend fun ActionableSalesRepository.recordarVentaConSim(context: PaymentContext, receipt: PaymentReceipt) {
+    val (portabilidad, seriales, orden) = when (context) {
+        is PaymentContext.FastPayment -> Triple(context.isPortabilidad, context.serialNumbers, context.orderReference)
+        is PaymentContext.OrderPayment -> Triple(context.isPortabilidad, context.serialNumbers, null)
+        is PaymentContext.AngelPayPayment -> Triple(context.isPortabilidad, context.serialNumbers, context.orderNumber)
+        is PaymentContext.RefundPayment -> return
+    }
+    if (seriales.isEmpty() || receipt.paymentId.isBlank()) return
+    try {
+        addLocalSale(receipt.paymentId, context.amount, orden, portabilidad, seriales, context.venueId, context.staffId)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Timber.w(e, "📋 No se pudo guardar la venta con SIM en Pendientes | paymentId=${receipt.paymentId}")
+    }
 }

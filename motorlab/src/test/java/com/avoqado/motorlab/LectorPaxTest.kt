@@ -256,10 +256,31 @@ class LectorPaxTest {
         )
     }
 
+    /** Hito 3: devolver lee igual que vender, sólo por antena y con su tipo; la Visa del celular contesta -27 con todos sus datos (10-nov). */
+    @Test fun `devolver prepara el kernel para devolver, sin chip, y entrega la tarjeta`() {
+        for (kernel in listOf(DECLINADA, Kernel(KernType.KERNTYPE_VIS, 0, TransResultEnum.RESULT_OFFLINE_APPROVED, CvmResultEnum.CVM_NO_CVM))) {
+            val pax = PaxDeMentira().also { it.kernel = kernel; it.tags = VISA + (0x9C to byteArrayOf(0x20)) }
+            val lector = LectorPax(pax, conRed, ahoraMs = { 0 })
+            assertTrue(runBlocking { lector.reservar(folio, Operacion.CANCELACION, IMPORTE, chip = true, soloChip = false) })
+            assertEquals("la pantalla pide acercarla desde antes de leer", folio, lector.soloAntena.value)
+
+            val leida = lector.leerYa(Operacion.CANCELACION) as ResultadoDeLectura.Leida
+
+            assertNull("y se suelta al terminar", lector.soloAntena.value)
+
+            assertEquals(kernel.codigo, leida.lectura.codigoKernel)
+            assertEquals("con su tarjeta", "1111", leida.lectura.ultimos4())
+            assertEquals(Entrada.SIN_CONTACTO, leida.lectura.entrada)
+            assertEquals(listOf("preparar 2550 para devolver", "sondear 30000", "kernel", "pararSondeo", "cerrarPicc"), pax.pasos())
+            assertTrue("el chip ni se arma", pax.llamadas.none { it.startsWith("chip:prepararContacto") || it.startsWith("chip:sondear") })
+        }
+    }
+
     /** Ninguna de estas salidas entrega una tarjeta, y cada una dice por qué (con el código de la PAX cuando lo hay). */
     @Test fun `las salidas sin lectura no entregan tarjeta y dicen por que`() {
         val sondeoYCierre = listOf("preparar 2550", "sondear 30000", "pararSondeo", "cerrarPicc")
         val conKernel = listOf("preparar 2550", "sondear 30000", "kernel", "pararSondeo", "cerrarPicc")
+        val paraDevolver = listOf("preparar 2550 para devolver") + conKernel.drop(1)
 
         data class Caso(
             val nombre: String,
@@ -272,7 +293,6 @@ class LectorPaxTest {
             val pasos: List<String>,
         )
         val casos = listOf(
-            Caso("cancelacion con tarjeta", Operacion.CANCELACION, {}, ResultadoDeLectura.Cortada(SIN_CODIGO, Cierre.NO_SE_ABRIO), Causa.NO_ES_VENTA, null, Cierre.NO_SE_ABRIO, emptyList()),
             Caso("preparacion que falla", Operacion.VENTA, { it.codigoDePreparacion = -3 }, ResultadoDeLectura.Cortada(-3, Cierre.NO_SE_ABRIO), Causa.PREPARACION, -3, Cierre.NO_SE_ABRIO, listOf("preparar 2550")),
             Caso("sondeo vencido", Operacion.VENTA, { it.sondeo = { Sondeo.VENCIO } }, ResultadoDeLectura.Vencida(Cierre.ACREDITADO), Causa.VENCIDA, null, Cierre.ACREDITADO, sondeoYCierre),
             Caso("sondeo raro", Operacion.VENTA, { it.sondeo = { Sondeo.OTRO } }, ResultadoDeLectura.Cortada(SIN_CODIGO, Cierre.ACREDITADO), Causa.SONDEO, null, Cierre.ACREDITADO, sondeoYCierre),
@@ -281,6 +301,17 @@ class LectorPaxTest {
                 "kernel con codigo", Operacion.VENTA,
                 { it.kernel = Kernel(KernType.KERNTYPE_VIS, -8, TransResultEnum.RESULT_OFFLINE_DENIED, CvmResultEnum.CVM_NO_CVM) },
                 ResultadoDeLectura.Cortada(-8, Cierre.ACREDITADO), Causa.KERNEL, -8, Cierre.ACREDITADO, conKernel,
+            ),
+            Caso("el -27 en una venta", Operacion.VENTA, { it.kernel = DECLINADA }, ResultadoDeLectura.Cortada(-27, Cierre.ACREDITADO), Causa.KERNEL, -27, Cierre.ACREDITADO, conKernel),
+            Caso(
+                "al devolver, el -27 de otro kernel", Operacion.CANCELACION,
+                { it.kernel = Kernel(KernType.KERNTYPE_AE, -27, TransResultEnum.RESULT_OFFLINE_DENIED, CvmResultEnum.CVM_NO_CVM) },
+                ResultadoDeLectura.Cortada(-27, Cierre.ACREDITADO), Causa.KERNEL, -27, Cierre.ACREDITADO, paraDevolver,
+            ),
+            Caso(
+                "al devolver, otro codigo", Operacion.CANCELACION,
+                { it.kernel = Kernel(KernType.KERNTYPE_VIS, -8, TransResultEnum.RESULT_OFFLINE_DENIED, CvmResultEnum.CVM_NO_CVM) },
+                ResultadoDeLectura.Cortada(-8, Cierre.ACREDITADO), Causa.KERNEL, -8, Cierre.ACREDITADO, paraDevolver,
             ),
             Caso("sin banda", Operacion.VENTA, { it.tags = VISA - 0x57 }, ResultadoDeLectura.Cortada(0, Cierre.ACREDITADO), Causa.SIN_BANDA, 0, Cierre.ACREDITADO, conKernel),
         )
@@ -643,5 +674,8 @@ class LectorPaxTest {
     private companion object {
         const val IMPORTE = 2_550L
         const val ESPERA = 30_000L
+
+        /** Devolver a una Visa de celular (10-nov). */
+        val DECLINADA = Kernel(KernType.KERNTYPE_VIS, -27, TransResultEnum.RESULT_OFFLINE_DENIED, CvmResultEnum.CVM_CONSUMER_DEVICE)
     }
 }

@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.core.remotepayment
 
 import kotlinx.coroutines.flow.map
+import com.avoqado.cobropropio.motor.ResultadoDelCorte
 import com.jaac.avoqado_tpv.core.data.realtime.events.SocketEvent
 import org.json.JSONObject
 import timber.log.Timber
@@ -95,6 +96,9 @@ class RemotePaymentInbox(
         tieneElLectorEnUso = { requestId -> libreta.hayLectorEnUsoDeLaSolicitud(requestId) },
         cerrarSiCeso = { requestId -> libreta.cerrarSolicitudSiCeso(requestId) },
     )
+
+    /** Hito 3 (POS → TPV): el motor propio también tiene el lector. Por setter: los que arman la bandeja a mano (pruebas del SDK) no cambian. */
+    @set:Inject var motorDelProceso: dagger.Lazy<com.jaac.avoqado_tpv.features.cobropropio.MotorDelProceso>? = null
 
     suspend fun receive(event: SocketEvent.TerminalPaymentRequest): RemotePaymentReceiveDecision {
         if (event.requestId.isBlank() || event.venueId.isBlank() || event.amountCents <= 0L || event.tipCents < 0L) {
@@ -193,7 +197,7 @@ class RemotePaymentInbox(
     }
 
     /**
-     * No UI snapshot: this CAS and markProcessing are the only admission decision.
+     * No UI snapshot: this CAS and markProcessing are the only admission decision. Hito 3: antes, el corte del motor propio si la está cobrando.
      *
      * C.5 (11-sep): una solicitud YA reclamada (PROCESSING) también se puede cancelar, pero sólo por el CAS
      * de [RemotePaymentRequestDao.cancelarTrasReclamar] — en una transacción con la libreta y dejando la
@@ -218,6 +222,13 @@ class RemotePaymentInbox(
             return RemotePaymentCancelDecision(RemotePaymentCancelDisposition.ALREADY_RESOLVED, existing.finalResultJson)
         }
         if (existing?.status == RemotePaymentRequestEntity.STATUS_PROCESSING) {
+            // Hito 3: con el motor cobrándola, primero se le pide el corte. Si ya salió al banco o no se pudo saber, sigue viva y no se escribe
+            // nada; si cortó, su fila ya dice que nunca salió, y decide el CAS de siempre.
+            val corte = motorDelProceso?.get()?.cortarLaSolicitud(requestId)
+            if (corte == ResultadoDelCorte.YA_SALIO || corte == ResultadoDelCorte.SIN_CONFIRMAR) {
+                Timber.w("🛑 [RemotePaymentInbox] Cancel de $requestId con el motor: $corte, sigue activa")
+                return RemotePaymentCancelDecision(RemotePaymentCancelDisposition.ACTIVE)
+            }
             val trasReclamar = JSONObject().put("requestId", requestId).put("status", "cancelled")
                 .put("outcomeEvidence", "PRE_AUTHORIZATION")
                 .put("errorMessage", "Cancelado por el POS; la terminal no inició ni iniciará otro intento").toString()
@@ -323,8 +334,10 @@ class RemotePaymentInbox(
         return certificarCese(fila)
     }
 
-    /** D26: [tieneElLectorEnUso]; si no se puede saber (lanza), se supone que sí — el lado que no certifica. */
-    private fun lectorEnUso(requestId: String): Boolean = runCatching { tieneElLectorEnUso(requestId) }.getOrElse { error ->
+    /** D26: [tieneElLectorEnUso], o el motor propio cobrándola; si no se puede saber (lanza), se supone que sí — el lado que no certifica. */
+    private fun lectorEnUso(requestId: String): Boolean = runCatching {
+        tieneElLectorEnUso(requestId) || motorDelProceso?.get()?.trabajaEnLaSolicitud(requestId) == true
+    }.getOrElse { error ->
         Timber.e(error, "❌ [RemotePaymentInbox] No se pudo saber si el lector está en uso: no se certifica")
         true
     }
@@ -477,6 +490,25 @@ class RemotePaymentInbox(
             .put("outcomeEvidence", "PRE_AUTHORIZATION")
             .put("errorMessage", errorMessage).toString()
         return result.takeIf { dao.resolveReceived(requestId, it, System.currentTimeMillis()) == 1 }
+    }
+
+    /**
+     * Hito 3: el cobro del motor quedó registrado sin que lo cierre la pantalla (se fue, la app murió, o el SERVIDOR lo registró solo): su
+     * solicitud termina con un `success` igual al de la pantalla, con la tarjeta de [folio]. Va antes que el de la pantalla y es el que se queda
+     * ([persistResult]). Regresa el resultado que ganó; `null` si [folio] no es de esa solicitud o la bandeja no la tiene.
+     */
+    suspend fun cerrarConCobro(
+        requestId: String, folio: String, paymentId: String, receiptUrl: String? = null, receiptAccessKey: String? = null,
+    ): String? {
+        val tarjeta = dao.foliosDelMotor(requestId).find { it.attemptId == folio } ?: return null
+        val json = JSONObject().put("requestId", requestId).put("status", "success").put("paymentId", paymentId).put("transactionId", paymentId)
+            .put("errorMessage", JSONObject.NULL)
+            .put("cardDetails", JSONObject().put("lastFour", tarjeta.ultimos4.orEmpty()).put("brand", tarjeta.marca ?: "UNKNOWN"))
+            .put("completedAt", java.time.Instant.now().toString())
+        if (receiptUrl != null || receiptAccessKey != null) {
+            json.put("receipt", JSONObject().put("receiptUrl", receiptUrl ?: JSONObject.NULL).put("receiptAccessKey", receiptAccessKey ?: JSONObject.NULL))
+        }
+        return persistResult(requestId, json.toString())
     }
 
     /**

@@ -1,7 +1,10 @@
 package com.jaac.avoqado_tpv.core.data.repository
 
+import com.jaac.avoqado_tpv.BuildConfig
 import com.jaac.avoqado_tpv.core.data.network.ApiService
+import com.jaac.avoqado_tpv.core.data.network.dto.HeartbeatRequestDto
 import com.jaac.avoqado_tpv.core.data.network.dto.HeartbeatResponseDto
+import com.jaac.avoqado_tpv.core.data.network.dto.toDto
 import com.jaac.avoqado_tpv.core.domain.models.Heartbeat
 import com.jaac.avoqado_tpv.core.domain.models.TerminalStatus
 import com.jaac.avoqado_tpv.core.util.MemoryInfo
@@ -10,14 +13,18 @@ import com.jaac.avoqado_tpv.core.util.NetworkType
 import com.jaac.avoqado_tpv.core.util.SystemHealth
 import com.jaac.avoqado_tpv.core.domain.models.Result
 import com.jaac.avoqado_tpv.features.authentication.data.repository.AuthRepository
+import com.jaac.avoqado_tpv.features.cobropropio.DuenoDelLector
+import com.jaac.avoqado_tpv.features.cobropropio.LectorDelProceso
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -32,7 +39,8 @@ import retrofit2.Response
 class HeartbeatRepositoryTicketDelNegocioTest {
     private val api = mockk<ApiService>()
     private val auth = mockk<AuthRepository>(relaxed = true)
-    private val repo = HeartbeatRepository(api, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), { auth }, { mockk(relaxed = true) })
+    private val lector = mockk<LectorDelProceso> { every { dueno } returns DuenoDelLector.SDK }
+    private val repo = HeartbeatRepository(api, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), { auth }, lector, { mockk(relaxed = true) })
     private val latido = Heartbeat(
         terminalId = "N860W000001", timestamp = "2026-12-09T06:00:00Z", status = TerminalStatus.values().first(),
         version = "2.24.0", versionCode = 22400,
@@ -50,6 +58,19 @@ class HeartbeatRepositoryTicketDelNegocioTest {
         coEvery { api.sendHeartbeat(any()) } returns respuesta
         assertTrue(repo.sendHeartbeat(latido) is Result.Success)
         coVerify(timeout = 2_000) { auth.alLatido(any()) }
+    }
+
+    /** Hito 3, entrega 4: el SUPERADMIN enseña quién usa el lector de verdad, no lo que dice el interruptor. Los dos latidos pasan por aquí. */
+    @Test
+    fun `el latido dice quien usa el lector de tarjetas, solo en la PAX`() = runBlocking<Unit> {
+        val mandados = mutableListOf<HeartbeatRequestDto>()
+        coEvery { api.sendHeartbeat(capture(mandados)) } returns respuesta
+        for (dueno in DuenoDelLector.entries) {
+            every { lector.dueno } returns dueno
+            repo.sendHeartbeat(latido)
+            assertEquals(dueno.name.takeIf { BuildConfig.ENABLE_PAX_SDK }, mandados.last().systemInfo?.lectorDeTarjetas)
+        }
+        assertEquals("lo demás del latido sigue igual", latido.toDto().systemInfo, mandados.last().systemInfo?.copy(lectorDeTarjetas = null))
     }
 
     @Test

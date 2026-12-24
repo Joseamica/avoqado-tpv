@@ -16,6 +16,7 @@ import com.jaac.avoqado_tpv.core.util.MemoryInfo
 import com.jaac.avoqado_tpv.core.util.NetworkInfo
 import com.jaac.avoqado_tpv.core.util.NetworkType
 import com.jaac.avoqado_tpv.core.util.SystemHealth
+import com.jaac.avoqado_tpv.features.cobropropio.DuenoDelLector
 import com.jaac.avoqado_tpv.features.permissions.presentation.PermisoDeCobrar
 import io.mockk.coEvery
 import io.mockk.every
@@ -48,7 +49,8 @@ class HeartbeatRepositorySucursalSuspendidaTest {
     private val api = mockk<ApiService>()
     private val socket = mockk<SocketManager>(relaxed = true)
     private val repo = HeartbeatRepository(
-        api, storage, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), { mockk(relaxed = true) }, { socket },
+        api, storage, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), { mockk(relaxed = true) },
+        mockk { every { dueno } returns DuenoDelLector.SDK }, { socket },
     )
     private val latido = Heartbeat(
         terminalId = "N860W000001", timestamp = "2026-12-23T06:00:00Z", status = TerminalStatus.values().first(),

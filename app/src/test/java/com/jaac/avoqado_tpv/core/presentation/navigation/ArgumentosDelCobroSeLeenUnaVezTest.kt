@@ -135,6 +135,10 @@ class ArgumentosDelCobroSeLeenUnaVezTest {
         )
     }
 
+    /** Su ruta va con nombre (`route = …`): desde ahí hasta la siguiente pantalla. */
+    private fun confirmacionDelReembolso(): String =
+        navegacion.substringAfter("route = NavRoute.RefundConfirmation.route,").substringBefore("composable(")
+
     /** D671: el cuerpo de una función de nivel superior de AppNavigation.kt (hasta la llave que la cierra en la columna 0). */
     private fun cuerpoDeLaFuncion(firma: String): String {
         val inicio = navegacion.indexOf(firma)
@@ -235,6 +239,35 @@ class ArgumentosDelCobroSeLeenUnaVezTest {
             "En la ruta Blumon, volver «al pedido» de un folio debe regresar a la lista de folios antes que al Inicio (D34).",
             alPedido.indexOf("volverALosFolios(") in 0 until alPedido.indexOf("popAlInicio("),
         )
+    }
+
+    /**
+     * 🧾 Hito 3 (24-dic): con la referencia del cobro el motor propio encuentra su venta en la terminal, y con lo ya reembolsado sabe que no
+     * puede cancelarla completa. Sin una de las dos, reembolsaría a ciegas o no reembolsaría.
+     */
+    @Test
+    fun `el reembolso lleva la referencia del cobro y lo ya reembolsado hasta la pantalla de cobro`() {
+        val confirma = confirmacionDelReembolso()
+        val paga = cuerpoDe("NavRoute.Payment.route")
+        val limpieza = navegacion.substring(navegacion.indexOf("fun clearPaymentArgs(")).let { it.substring(0, it.indexOf("\n}")) }
+        for ((clave, origen) in mapOf(
+            "originalReferenceNumber" to "paymentHandle?.get<String>(\"referenceNumber\")",
+            "alreadyRefundedAmount" to "refundedAmount.toString()",
+        )) {
+            assertTrue("la confirmación escribe $clave", confirma.contains("set(\"$clave\", $origen)"))
+            assertTrue("la pantalla de cobro lee $clave", paga.contains("argumentosDelCobro.get<String>(\"$clave\")"))
+            assertTrue("$clave está en CLAVES_DE_COBRO", clave in CLAVES_DE_COBRO)
+            assertTrue("clearPaymentArgs quita $clave", limpieza.contains("handle.remove<String>(\"$clave\")"))
+        }
+    }
+
+    /** Blumon sólo cancela la venta completa por la vía del motor; con el lector del SDK la confirmación sigue ofreciendo una parte. */
+    @Test
+    fun `solo con el motor propio el reembolso es de la venta completa`() {
+        val confirma = confirmacionDelReembolso()
+        assertTrue(confirma.contains("val devuelveUnaParte = BuildConfig.ENABLE_PAX_SDK && !initializationManager.lectorDelMotor()"))
+        assertTrue(confirma.contains("allowPartialRefund = devuelveUnaParte,"))
+        assertTrue(confirma.contains("supportsSaleOnlyRefund = devuelveUnaParte,"))
     }
 
     @Test

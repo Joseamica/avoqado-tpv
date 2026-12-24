@@ -1,6 +1,7 @@
 package com.avoqado.motorlab
 
 import android.content.Context
+import com.avoqado.cobropropio.dominio.Operacion
 import com.blumonpay.pax.shared_tools.manager.CountryConstants
 import com.blumonpay.pax.utils.AppManager
 import com.blumonpay.pax.utils.device_neptune.DeviceImplNeptune
@@ -54,12 +55,12 @@ internal class PaxDeLaTerminal(private val contexto: Context) : Pax {
         }
     }
 
-    override fun preparar(importeCentavos: Long): Int {
+    override fun preparar(importeCentavos: Long, operacion: Operacion): Int {
         iniciar()
         val p = AppManager.emvParams
         val config = p.getConfigParam(CountryConstants.MEX)
         return ClssProcess.getInstance().preTransProcess(
-            EmvProcessParam.Builder(venta(importeCentavos, config), config, p.getCapkParams())
+            EmvProcessParam.Builder(transaccion(importeCentavos, config, operacion), config, p.getCapkParams())
                 .setPayPassParam(p.getPayPassParam(CountryConstants.MEX))
                 .setPayWaveParam(p.getPayWaveParam(CountryConstants.MEX))
                 .setExpressPayParam(p.getExpressPayParam(CountryConstants.MEX))
@@ -67,11 +68,11 @@ internal class PaxDeLaTerminal(private val contexto: Context) : Pax {
         )
     }
 
-    /** El `EmvTransParam` de VENTA con el importe REAL, igual para la antena y para el contacto. */
-    private fun venta(importeCentavos: Long, config: Config): EmvTransParam {
+    /** El `EmvTransParam` con el importe REAL, igual para la antena y para el contacto; el tipo es lo único que cambia al devolver. */
+    private fun transaccion(importeCentavos: Long, config: Config, operacion: Operacion): EmvTransParam {
         val ahora = ZonedDateTime.now(MEXICO)
         return EmvTransParam().apply {
-            transType = 0.toByte() // venta
+            transType = if (operacion == Operacion.CANCELACION) 0x20 else 0x00 // el 9C que pide `TablaDeAdmision`
             amount = importeCentavos.toString() // centavos: el kernel lo pone en el 9F02
             amountOther = "0"
             terminalID = "00000001"
@@ -131,7 +132,7 @@ internal class PaxDeLaTerminal(private val contexto: Context) : Pax {
         val p = AppManager.emvParams
         val config = p.getConfigParam(CountryConstants.MEX)
         return EmvProcess.getInstance().preTransProcess(
-            EmvProcessParam.Builder(venta(importeCentavos, config), config, p.getCapkParams())
+            EmvProcessParam.Builder(transaccion(importeCentavos, config, Operacion.VENTA), config, p.getCapkParams())
                 .setEmvAidList(sinNipEnLinea(p.getEmvAidList(CountryConstants.MEX)))
                 .create(),
         ).also { EMVCallback.EMVSetPCIModeParam(1, "4,5,6,7,8,9,10,11,12".toByteArray(), 60_000) }

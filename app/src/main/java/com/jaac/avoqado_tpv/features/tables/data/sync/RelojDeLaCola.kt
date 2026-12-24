@@ -18,6 +18,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * - [sello]/[alSalir]/[salidasDesde]: para el renglón «Efectivo por confirmar». Una lectura de la cuenta toma un sello justo antes de
  *   pedirla; un efectivo que salió de la cola (acuse) con marca `≥` ese sello pudo no estar en ella. Sólo enseña: la tarjeta pregunta al
  *   tocarla (dirección B, founder 13-dic).
+ * - [nacioCon]/[llaveDe]: con qué llave nació una cuenta separada, para encontrar aquí lo suyo mientras su acuse no llega.
  */
 @Singleton
 class RelojDeLaCola @Inject constructor() {
@@ -26,6 +27,8 @@ class RelojDeLaCola @Inject constructor() {
     // ponytail: vive en memoria (se vacía al reiniciar la app, y eso es correcto: el sello también) y crece con cada intención que sale
     // de la cola en el día; podar las menores que el sello de la cuenta más vieja en pantalla si algún día pesa.
     private val salidas = ConcurrentHashMap<String, Long>()
+
+    private val llaves = ConcurrentHashMap<String, String>()
 
     /** Cada escritura en curso con las cuentas que toca; `null` = no se sabe cuáles (espera quien sea). */
     private val enCurso = MutableStateFlow<Map<Any, Set<String>?>>(emptyMap())
@@ -40,6 +43,17 @@ class RelojDeLaCola @Inject constructor() {
 
     /** Las intenciones que salieron de la cola cuando ya había salido la lectura con el sello [desde]. */
     fun salidasDesde(desde: Long): Set<String> = salidas.filterValues { it >= desde }.keys
+
+    /**
+     * hz:14c40593:D5: el SERVIDOR dice, al leer la cuenta [orderId], que se separó con esa [llave]. Si la separó esta terminal y se perdió la
+     * respuesta, lo que ya se cobró en ella sigue en la cola a nombre de la llave. Sólo sirve para preguntarle a la cola: confirmarla es cosa
+     * del acuse. En memoria basta: nadie cobra una cuenta sin leerla antes.
+     */
+    fun nacioCon(orderId: String, llave: String) {
+        llaves[orderId] = llave
+    }
+
+    fun llaveDe(orderId: String): String? = llaves[orderId]
 
     /**
      * Corre [escritura] (el alta de un cobro o de un cambio en una cola, con su transacción completa) contada como escritura en curso de

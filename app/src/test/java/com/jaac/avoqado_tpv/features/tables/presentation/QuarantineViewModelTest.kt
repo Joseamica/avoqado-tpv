@@ -151,6 +151,16 @@ class QuarantineViewModelTest {
         assertThat(hint).doesNotContain("efectivo")
     }
 
+    /** hz:14c40593:D5: «Revísala y repítela a mano» invitaba a separar otra vez una cuenta ya cobrada. */
+    @Test
+    fun D5_separar_rechazado_dice_donde_quedo_lo_que_se_agrego_y_se_cobro() {
+        listOf(null, "ORDER_CANCEL_BLOCKED_BY_TERMINAL_CHARGE", "ITEMS_NOT_RESOLVED").forEach { codigo ->
+            assertThat(resolutionHintFor(codigo, SyncIntentTypes.SPLIT_ORDER)).isEqualTo("Lo que agregaste y cobraste se quedó en la cuenta original.")
+        }
+        assertThat(resolutionHintFor("OUTCOME_UNKNOWN", SyncIntentTypes.SPLIT_ORDER)).contains("no confirmó")
+        assertThat(resolutionHintFor("ITEMS_NOT_RESOLVED", SyncIntentTypes.SPLIT_BY_SEAT)).contains("Revisa las dos cuentas")
+    }
+
     @Test
     fun D6_una_ronda_rechazada_dice_que_hay_que_volver_a_capturarla() {
         listOf(null, "ORDER_NOT_FOUND", "BUSINESS_RULE").forEach { codigo ->
@@ -194,6 +204,15 @@ class QuarantineViewModelTest {
         assertThat(describirMotivo(SyncIntentTypes.ADD_ITEMS, "Cannot add items to a paid order")).isEqualTo("Esta cuenta ya está cobrada.")
         assertThat(describirMotivo(SyncIntentTypes.ADD_ITEMS, "Products not found or do not belong to this venue: cmx9xpv0b027iwa4gqkzt3e6a"))
             .isEqualTo("Un producto de esta ronda ya no está en el menú.")
+    }
+
+    /** hz:14c40593:D5: el texto del SERVIDOR manda a «Fusionar cuentas», que en la terminal se llama «Juntar cuentas». */
+    @Test
+    fun D5_deshacer_rechazado_porque_la_cuenta_cambio_manda_a_Juntar_cuentas() {
+        val delServidor = "La cuenta cambió después de separar. Para unirlas usa «Fusionar cuentas»: se quedan los importes de ahora."
+        assertThat(describirMotivo(SyncIntentTypes.MERGE_ORDERS, delServidor))
+            .isEqualTo("La cuenta cambió después de separar. Para unirlas usa «Juntar cuentas»: se quedan los importes de ahora.")
+        assertThat(describirMotivo(SyncIntentTypes.MERGE_ORDERS, "La cuenta origen ya está cerrada")).isEqualTo("La cuenta origen ya está cerrada")
     }
 
     @Test

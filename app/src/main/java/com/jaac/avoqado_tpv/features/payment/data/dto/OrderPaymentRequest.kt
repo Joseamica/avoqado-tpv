@@ -150,4 +150,9 @@ data class OrderPaymentRequest(
     /** A cuántos meses sin intereses se cobró; de contado no se manda. */
     @SerializedName("installments")
     val installments: Int? = null,
+
+    // hz:14c40593:D5: la versión de la cuenta que se releyó antes de pasar la tarjeta: con ella el servidor sabe si quien cobró ya había
+    // visto que la cuenta se separó o se juntó. Nulo se omite.
+    @SerializedName("versionVista")
+    val versionVista: Int? = null,
 )

@@ -165,6 +165,27 @@ class VolverALaCuentaDeLaMesaTest {
     }
 
     @Test
+    fun `D5 al separar se vuelve a entrar a Cobrar sin dejar debajo el de la cuenta anterior`() {
+        // hz:14c40593:D5: «atrás» caía en el cobro de la cuenta original, con lo que debía antes de separarla.
+        val nav = controladorEnElPlano()
+        nav.abrirCobroDeLaMesa()
+        val anterior = nav.currentBackStackEntry!!
+
+        nav.volverAEntrarACobrar(anterior)
+
+        assertEquals(NavRoute.TableCheckout.route, nav.currentDestination?.route)
+        assertFalse("Es la misma pantalla, con la propina de la otra cuenta", nav.currentBackStackEntry?.id == anterior.id)
+        assertTrue(nav.popBackStack())
+        assertEquals(NavRoute.TableOrder.route, nav.currentDestination?.route)
+        assertTrue(nav.popBackStack())
+        assertEquals(NavRoute.Tables.route, nav.currentDestination?.route)
+
+        // El MESERO ya se salió: el cobro que se iba no lo regresa.
+        nav.volverAEntrarACobrar(anterior)
+        assertEquals(NavRoute.Tables.route, nav.currentDestination?.route)
+    }
+
+    @Test
     fun `P1 continuar pagando en Mesas usa volverALaCuentaDeLaMesa`() {
         val navegacion = File(
             "src/main/java/com/jaac/avoqado_tpv/core/presentation/navigation/AppNavigation.kt",

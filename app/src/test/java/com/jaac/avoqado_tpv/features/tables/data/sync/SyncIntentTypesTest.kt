@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.tables.data.sync
 
 import com.google.common.truth.Truth.assertThat
+import com.jaac.avoqado_tpv.features.tables.data.NO_CAMBIAN_EL_IMPORTE
 import org.junit.Test
 
 /**
@@ -32,6 +33,22 @@ class SyncIntentTypesTest {
         // y el test de arriba podría seguir en verde por casualidad si además faltara
         // otro tipo distinto. Ancla el conteo exacto, no solo la igualdad de sets.
         assertThat(SyncIntentTypes.ALL).hasSize(14)
+    }
+
+    /**
+     * hz:14c40593:D5: un tipo nuevo obliga a decidir si mueve lo que debe la cuenta. Si lo mueve, también frena separarla y cobrarla sin red
+     * (`saldoSinRed` y `motivoParaNoSeparar`, que ya frenan con lo que no conocen).
+     */
+    @Test
+    fun cada_tipo_dice_si_mueve_lo_que_debe_la_cuenta() {
+        val lasPersonas = setOf(SyncIntentTypes.UPDATE_DETAILS) // el nombre no; las personas sí, si hay cargo por grupo
+        val loMueven = lasPersonas + setOf(
+            SyncIntentTypes.ADD_ITEMS, SyncIntentTypes.PAY_CASH, SyncIntentTypes.SPLIT_ORDER, SyncIntentTypes.SPLIT_BY_SEAT, SyncIntentTypes.MERGE_ORDERS,
+            SyncIntentTypes.APPLY_DISCOUNT, SyncIntentTypes.APPLY_SERVICE_CHARGE, SyncIntentTypes.COMP_ORDER, SyncIntentTypes.CANCEL_ORDER,
+        )
+
+        assertThat(NO_CAMBIAN_EL_IMPORTE - lasPersonas + loMueven).isEqualTo(SyncIntentTypes.ALL)
+        assertThat(NO_CAMBIAN_EL_IMPORTE intersect loMueven).isEqualTo(lasPersonas)
     }
 
     @Test

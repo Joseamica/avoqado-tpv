@@ -73,6 +73,17 @@ class DineroDeTarjetaDeLaCuentaTest {
     }
 
     @Test
+    fun hz14c40593_D5_solo_la_tarjeta_ya_registrada_cuenta_como_cobrada_en_esta_cuenta() = runTest {
+        suspend fun con(estado: String): Boolean {
+            coEvery { libreta.intentosDeLaVenta("orden-1") } returns listOf(IntentoDeLaVenta("a1", estado, cerca = false))
+            return dinero.yaSeRegistro("orden-1")
+        }
+        assertThat(con(PaymentAttemptEntity.STATE_REGISTRADO)).isTrue()
+        assertThat(con(PaymentAttemptEntity.STATE_DESCARTADA)).isFalse()
+        assertThat(con(PaymentAttemptEntity.STATE_INDETERMINADO)).isFalse()
+    }
+
+    @Test
     fun la_foto_de_la_libreta_si_cambia_si_un_intento_aparta_dinero() = runTest {
         coEvery { libreta.intentosDeLaVenta("orden-1") } returnsMany listOf(
             listOf(IntentoDeLaVenta("a1", PaymentAttemptEntity.STATE_INDETERMINADO, cerca = false)),

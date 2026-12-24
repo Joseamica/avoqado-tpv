@@ -3,10 +3,13 @@ package com.jaac.avoqado_tpv.features.tables.data.sync
 import com.google.common.truth.Truth.assertThat
 import com.google.gson.JsonObject
 import com.jaac.avoqado_tpv.MainDispatcherRule
+import com.jaac.avoqado_tpv.features.tables.data.EnvioDeRondas
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
+import com.jaac.avoqado_tpv.features.tables.data.TablesRepository
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.SyncIntentAck
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
+import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -237,6 +240,117 @@ class TableSyncCoordinatorTest {
         assertThat(active.version).isEqualTo(1)
         // El coordinador jamás debe descartar una cuarentena por su cuenta — eso es del mesero/gerente (Task 9).
         coVerify(exactly = 0) { outbox.dismissRejected(any(), any()) }
+    }
+
+    // endregion
+
+    // region — hz:14c40593:D5 (T2): una cuenta también nace de separar otra. O = la original; K = la llave de la nueva.
+
+    @Test
+    fun el_ack_de_separar_le_da_su_id_real_a_la_cuenta_nueva_abierta_y_a_su_carrito() = runTest {
+        capturaEnLaCuentaNueva()
+        llegaElAckDeSeparar()
+
+        coordinator.replay("venue-1")
+
+        val activa = session.current()!!
+        assertThat(listOf(activa.orderId, activa.orderNumber, activa.version, activa.isProvisional, activa.localOrderId))
+            .containsExactly("nueva", "A-102", 3, false, "K").inOrder()
+        cart.ensureOrder("nueva")
+        assertThat(cart.lines.value.map { it.productId }).containsExactly("prod-1")
+    }
+
+    @Test
+    fun con_la_original_abierta_el_ack_de_separar_no_la_cambia_de_cuenta_y_le_deja_su_version() = runTest {
+        val original = TableSession.Active(tableId = "mesa-4", orderId = "O", version = 7)
+        session.start(original)
+        llegaElAckDeSeparar()
+
+        coordinator.replay("venue-1")
+
+        assertThat(session.current()).isEqualTo(original.copy(version = 8))
+    }
+
+    @Test
+    fun rechazada_aunque_ya_este_resuelta_lo_capturado_y_la_sesion_regresan_a_la_original() = runTest {
+        for (estado in listOf(SyncIntentEntity.STATUS_REJECTED, SyncIntentEntity.STATUS_DISMISSED)) {
+            capturaEnLaCuentaNueva()
+            laSeparacionQuedo(estado)
+
+            repeat(2) { assertThat(coordinator.regresarSiNoSeSeparo("venue-1", "K")!!.original).isEqualTo("O") } // repetirla no hace nada
+
+            assertThat(session.current()!!.orderId).isEqualTo("O")
+            assertThat(session.current()!!.isProvisional).isFalse()
+            assertThat(cart.porEnviar.value.map { it.productId to it.quantity }).containsExactly("prod-1" to 1) // sin volver a entrar
+        }
+    }
+
+    @Test
+    fun rechazada_Enviar_ronda_manda_a_la_original_lo_capturado_en_la_nueva() = runTest {
+        capturaEnLaCuentaNueva()
+        laSeparacionQuedo(SyncIntentEntity.STATUS_REJECTED)
+        val repository = mockk<TablesRepository>()
+        coEvery { repository.addItems("venue-1", "O", any(), any(), any(), any()) } coAnswers { Result.success(OrderDetail(id = "O", version = 9)) }
+
+        coordinator.regresarSiNoSeSeparo("venue-1", "K")
+        val salio = EnvioDeRondas(cart, session, repository, outbox).enviar("venue-1", session.current()!!)
+
+        assertThat(salio).isTrue()
+        coVerify(exactly = 1) { repository.addItems("venue-1", "O", match { ronda -> ronda.single().productId == "prod-1" }, any(), any(), any()) }
+        assertThat(cart.porEnviar.value).isEmpty()
+    }
+
+    @Test
+    fun en_la_cola_o_ya_aceptada_la_cuenta_nueva_se_queda_como_esta() = runTest {
+        for (estado in listOf(SyncIntentEntity.STATUS_PENDING, SyncIntentEntity.STATUS_ACKED)) {
+            capturaEnLaCuentaNueva()
+            laSeparacionQuedo(estado)
+
+            assertThat(coordinator.regresarSiNoSeSeparo("venue-1", "K")).isNull()
+
+            assertThat(session.current()!!.orderId).isEqualTo("K")
+            assertThat(cart.porEnviar.value).hasSize(1)
+        }
+    }
+
+    @Test
+    fun rechazada_con_otra_mesa_a_la_vista_pasa_lo_capturado_y_la_sesion_no_se_mueve() = runTest {
+        capturaEnLaCuentaNueva()
+        laSeparacionQuedo(SyncIntentEntity.STATUS_REJECTED)
+        val otra = TableSession.Active(tableId = "mesa-7", orderId = "otra")
+        session.start(otra)
+        cart.ensureOrder("otra")
+
+        coordinator.regresarSiNoSeSeparo("venue-1", "K")
+
+        assertThat(session.current()).isEqualTo(otra)
+        assertThat(cart.porEnviar.value).isEmpty()
+        assertThat(cart.tieneSinEnviar("O")).isTrue()
+    }
+
+    /** El MESERO separó, entró a la cuenta nueva y capturó algo sin enviarlo. Cada vez, con todo nuevo. */
+    private fun capturaEnLaCuentaNueva() {
+        setUp()
+        session.open(tableId = "mesa-4", localOrderId = "K")
+        cart.ensureOrder("K")
+        cart.addSimple(productId = "prod-1", name = "Café", unitPrice = BigDecimal("45.00"))
+    }
+
+    private fun separacion(estado: String) =
+        intentEntity("separar", SyncIntentTypes.SPLIT_ORDER).copy(status = estado, payloadJson = """{"orderId":"O","itemRefs":["i1"],"newLocalOrderId":"K"}""")
+
+    private fun laSeparacionQuedo(estado: String) {
+        coEvery { outbox.separacionesQueMencionan("venue-1", "K") } returns listOf(separacion(estado))
+        coEvery { outbox.hayCobroQueMenciona("venue-1", "K") } returns false
+    }
+
+    private fun llegaElAckDeSeparar() {
+        coEvery { outbox.replayNow("venue-1", any()) } coAnswers {
+            secondArg<suspend (SyncIntentEntity, SyncIntentAck) -> Unit>()(
+                separacion(SyncIntentEntity.STATUS_PENDING),
+                ackAcked("separar", jsonOf("orderId" to "O", "sourceVersion" to 8, "createdOrderId" to "nueva", "createdOrderNumber" to "A-102", "createdVersion" to 3)),
+            )
+        }
     }
 
     // endregion

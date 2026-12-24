@@ -24,7 +24,6 @@ import com.jaac.avoqado_tpv.features.tables.data.api.dto.MergeOrdersRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.OpenTableRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.OrderDetailResponse
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.ProductCatalogDto
-import com.jaac.avoqado_tpv.features.tables.data.api.dto.SplitOrderRequest
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
@@ -519,6 +518,8 @@ class TablesRepository @Inject constructor(
      * esta función. Fusionarlo con el estado real del cheque es
      * responsabilidad de quien tiene esa vista completa (`TableSession` /
      * `TableOrderViewModel`, Tasks 5 y 7).
+     *
+     * [soloAqui]: lo que la fila guarda para esta terminal y no viaja (ver `SyncOutbox.toWire`).
      */
     suspend fun addItems(
         venueId: String,
@@ -526,13 +527,13 @@ class TablesRepository @Inject constructor(
         items: List<AddOrderItemRequest>,
         version: Int,
         intentId: String = UUID.randomUUID().toString(),
-        descripcion: String? = null,
+        soloAqui: JsonObject? = null,
     ): Result<OrderDetail> {
         val itemsWithKey = items.mapIndexed { index, item ->
             item.copy(externalId = item.externalId ?: "sync:$intentId:$index")
         }
         val payload = gson.toJsonTree(AddItemsIntentPayload(orderId = orderId, items = itemsWithKey)).asJsonObject
-        descripcion?.let { payload.addProperty(SyncOutbox.DESCRIPCION_LOCAL, it) }
+        soloAqui?.entrySet()?.forEach { (campo, valor) -> payload.add(campo, valor) }
 
         // Write-ahead: el intent existe ANTES de que exista ningún intento
         // online — ver KDoc arriba para el bug exacto que esto cierra.
@@ -543,6 +544,7 @@ class TablesRepository @Inject constructor(
         } catch (e: Exception) {
             return Result.failure(RondaNoGuardadaException(e)) // no salió de la terminal (hz:403fe421:D6, Codex r5 #1)
         }
+        if (esperaSuSeparacion(venueId, orderId)) return resolverRondaConLaCola(venueId, orderId, intentId, itemsWithKey)
 
         val onlineResult = callAddItems(venueId, orderId, itemsWithKey, version)
         if (onlineResult.isSuccess) {
@@ -658,6 +660,8 @@ class TablesRepository @Inject constructor(
     private fun Response<OrderDetailResponse>.toOrderDetailResult(): Result<OrderDetail> {
         val data = body()?.data
         return if (isSuccessful && data != null) {
+            // hz:14c40593:D5: por aquí pasa toda lectura con la que se cobra (ver [SaldoDeMesaSinRed.pendienteDeSubir]).
+            data.separadaDe?.newLocalOrderId?.let { syncOutbox.reloj.nacioCon(data.id, it) }
             // hz:9a3fa1e1:D4: el SERVIDOR los manda del más nuevo al más viejo y la ronda salía al revés de como se tecleó. Se acomodan en
             // su misma lista: la respuesta de «Enviar ronda» no trae todos los campos, y `copy` truena con lo que Gson dejó en null.
             (data.items as? MutableList)?.sortBy { it.createdAt.orEmpty() }
@@ -737,11 +741,11 @@ class TablesRepository @Inject constructor(
         amount: BigDecimal,
         tip: BigDecimal = BigDecimal.ZERO,
         /**
-         * D86: lo que la terminal creía que debía la cuenta ANTES de este cobro (pesos). Sólo para una cuenta del SERVIDOR
-         * (como ANDROID: la provisional no lo manda). El SERVIDOR lo usa sólo como rastro (`COBRO_SIN_RED_CON_DIFERENCIA`
-         * si su saldo es otro); nunca cambia ni rechaza el cobro, y uno viejo lo ignora.
+         * D86: lo que la terminal creía que debía la cuenta ANTES de este cobro (pesos). La mesa abierta sin red no lo manda (como
+         * ANDROID); una cuenta del SERVIDOR sí, y desde hz:14c40593:D5 también la nueva de una separación, aunque no haya subido. El SERVIDOR
+         * lo usa sólo como rastro (`COBRO_SIN_RED_CON_DIFERENCIA` si su saldo es otro); nunca cambia ni rechaza el cobro, y uno viejo lo ignora.
          */
-        saldoEsperado: BigDecimal? = null,
+        saldoEsperado: SaldoVisto? = null,
     ): Result<PayCashOutcome> {
         val intentId = UUID.randomUUID().toString()
         val payload = JsonObject().apply {
@@ -749,8 +753,9 @@ class TablesRepository @Inject constructor(
             addProperty("amountCents", amount.toCents())
             addProperty("tipCents", tip.toCents())
             addProperty("method", "CASH")
-            if (!isProvisional && saldoEsperado != null && saldoEsperado >= BigDecimal.ZERO) {
-                addProperty("expectedBalanceBeforeCents", saldoEsperado.toCents())
+            if (saldoEsperado != null && saldoEsperado.saldo >= BigDecimal.ZERO) {
+                addProperty("expectedBalanceBeforeCents", saldoEsperado.saldo.toCents())
+                saldoEsperado.version?.let { addProperty("versionVista", it) }
             }
         }
         // D19: si ni siquiera se pudo escribir (la caja cerrada, el permiso, el disco), nada se cobró: se dice con su texto en
@@ -768,7 +773,9 @@ class TablesRepository @Inject constructor(
         // D19 (`na78d478`): el desenlace de ESTE cobro lo decide la cola bajo su candado: el acuse de la pasada propia o, si otro
         // reproductor (el plano, la mesa, el trabajador) ya lo mandó, lo que dejó en su fila. Antes, sin acuse propio, salía
         // «guardado» aunque el SERVIDOR lo hubiera rechazado (PAX, 18-nov: «Cobro guardado · Cobrado $203», 0 pagos).
-        return when (val desenlace = syncOutbox.reproducirYResolver(venueId, intentId)) {
+        // H48 (PAX, 23-dic): con el SERVIDOR colgado eran ~30 s de «Guardando…»; ahora a lo más [SyncOutbox.ESPERA_DE_LA_COLA_MS]. El envío que
+        // se corta pudo cobrarse: el que lo repite lleva la misma llave y el SERVIDOR contesta con ese mismo pago.
+        return when (val desenlace = syncOutbox.resolverSinEsperarDeMas(venueId, intentId)) {
             is SyncOutbox.DesenlaceDelIntent.Aceptado -> {
                 val result = desenlace.result
                 Result.success(
@@ -822,6 +829,8 @@ class TablesRepository @Inject constructor(
      * payload contesta ACK sin tocar la mesa cuando la suya ya no debe y la mesa debe otra, en vez de rechazar y dejar
      * una «operación por revisar» que nadie puede resolver. Sin [orderId] (o con un SERVIDOR viejo) todo queda como antes.
      * La ruta en línea no cambia: no acepta cuenta y su rechazo no deja nada por revisar.
+     *
+     * H48: si el efectivo de [orderId] todavía no sube, va detrás de él: en línea le ganaría y el SERVIDOR diría que la cuenta debe.
      */
     suspend fun clearTable(
         venueId: String,
@@ -829,6 +838,10 @@ class TablesRepository @Inject constructor(
         orderId: String? = null,
         isProvisional: Boolean = false,
     ): Result<Unit> {
+        if (orderId != null && conEfectivoPorSubir(venueId, orderId)) {
+            syncOutbox.enqueue(venueId, SyncIntentTypes.CLEAR_TABLE, clearTablePayload(tableId, orderId, isProvisional))
+            return Result.success(Unit)
+        }
         val onlineResult = try {
             val response = api.clearTable(venueId, tableId)
             if (response.isSuccessful) {
@@ -865,6 +878,16 @@ class TablesRepository @Inject constructor(
         }
     }
 
+    /** Si no se puede leer, no: se intenta en línea, como siempre. */
+    private suspend fun conEfectivoPorSubir(venueId: String, orderId: String): Boolean = try {
+        syncOutbox.vivasQueMencionan(venueId, orderId).any { it.type == SyncIntentTypes.PAY_CASH && it.status == SyncIntentEntity.STATUS_PENDING }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Timber.w(e, "⚠️ [Tables] No se pudo revisar si hay un efectivo por subir de %s", orderId)
+        false
+    }
+
     /** D79: `tableId` y, si se conoce, la cuenta que se soltó (`localOrderId` mientras la sesión siga provisional). */
     internal fun clearTablePayload(tableId: String, orderId: String?, isProvisional: Boolean): JsonObject =
         JsonObject().apply {
@@ -881,82 +904,136 @@ class TablesRepository @Inject constructor(
     // ══════════════════════════════════════════════════════════════════
 
     /**
-     * "Separar cuenta" — `POST tpv/venues/{venueId}/orders/{orderId}/split`.
-     * Solo alcanzable desde [com.jaac.avoqado_tpv.features.tables.presentation.TableOrderScreen]
-     * con el cheque YA cargado (nunca en sesión provisional — no hay items
-     * que mostrar todavía, ver KDoc de `TableOrderViewModel.loadCheck`), así
-     * que a diferencia de [openTable]/[payCash] este método siempre recibe un
-     * `orderId` real.
+     * hz:14c40593:D5: «Separar cuenta», siempre por la cola como [payCash]: se guarda en la terminal ANTES de tocar la red, con la llave de
+     * la cuenta nueva puesta aquí, así que ni una respuesta perdida ni un segundo envío la separan dos veces. El MESERO espera a lo más
+     * [SyncOutbox.ESPERA_DE_LA_COLA_MS]; sin respuesta, la cuenta nueva nace provisional y ya se puede trabajar y cobrar.
      *
-     * 🔴 TODO-O-NADA es una garantía del SERVER (`resolveItemIds` en
-     * `sync.mobile.service.ts`: si falta una sola referencia, `REJECTED` con
-     * `ITEMS_NOT_RESOLVED` — nunca separa el subconjunto que sí resolvió). El
-     * cliente solo tiene que preservar esa garantía: manda [itemIds] completo
-     * en UNA sola llamada/intent, nunca en llamadas por artículo.
+     * [mesa] = «Mesa 4», para los textos. [cuenta] = TODA la cuenta como está antes de separarla: la foto se queda en la terminal, y de ella
+     * salen la hoja y los importes mientras no haya internet. [elegidos] = los ids que se van.
      *
-     * Sin write-ahead — igual razonamiento que [openTable]/[clearTable]: la
-     * ruta online de split no acepta ninguna llave de idempotencia (a
-     * diferencia de `PAY_CASH`), así que escribir el intent antes no cierra
-     * ningún hueco adicional. Si la respuesta se pierde (`DROP_RESPONSE`) y
-     * el reintento offline llega a reproducirse, el server ya no encuentra
-     * los items bajo el `orderId` original (se movieron) → `REJECTED`
-     * `ITEMS_NOT_RESOLVED`, cuarentena visible — confuso pero NUNCA duplica
-     * dinero (nunca separa dos veces).
+     * Falla con [CuentaNoSeparadaException] (no se separó: la hoja sigue abierta y enseña el texto) o con [SeparacionSinConfirmarException]
+     * (no se sabe: se cierra la hoja y no se abre ninguna cuenta).
      */
-    suspend fun splitOrder(venueId: String, orderId: String, itemIds: List<String>): Result<SplitOutcome> {
-        if (itemIds.isEmpty()) {
-            return Result.failure(IllegalArgumentException("splitOrder requiere al menos un producto"))
+    suspend fun separarCuenta(
+        venueId: String,
+        orderId: String,
+        tableId: String,
+        mesa: String,
+        cuenta: CuentaParaSeparar,
+        elegidos: Set<String>,
+    ): Result<TableOpenOutcome> {
+        val (seVan, seQuedan) = cuenta.renglones.partition { it.id in elegidos }
+        // Uno elegido que ya no está en la cuenta tampoco pasa: se separa todo lo elegido o nada.
+        if (seVan.isEmpty() || seQuedan.isEmpty() || seVan.size != elegidos.size) {
+            return Result.failure(CuentaNoSeparadaException("Elige al menos un producto y deja al menos uno en la cuenta original."))
         }
-        val onlineResult = try {
-            api.splitOrder(venueId, orderId, SplitOrderRequest(itemIds)).toSplitOrderResult()
+        val intentId = UUID.randomUUID().toString()
+        val nueva = UUID.randomUUID().toString()
+        val payload = JsonObject().apply {
+            addProperty("orderId", orderId)
+            add("itemRefs", gson.toJsonTree(seVan.map { it.id }))
+            addProperty("newLocalOrderId", nueva)
+            // Si la terminal está cobrando esta cuenta, el SERVIDOR la rechaza de una vez en lugar de pedir que espere: en espera se podría
+            // cobrar la nueva mientras la original se paga completa con tarjeta. Guarda ese «no» con la llave: lo que llegue tarde recibe el mismo.
+            addProperty("rechazarSiCobraLaTerminal", true)
+            addProperty("sinAjustes", cuenta.sinAjustes)
+            // Los dos o ninguno: sin ellos la cuenta se separa igual, pero las dos esperan a la conexión para cobrarse.
+            val van = seVan.mapNotNull { it.parteCents }
+            val quedan = seQuedan.mapNotNull { it.parteCents }
+            if (cuenta.cobrable && van.size + quedan.size == cuenta.renglones.size) {
+                addProperty("importeCents", van.sum())
+                addProperty("restoCents", quedan.sum())
+            }
+            add("renglones", gson.toJsonTree(cuenta.renglones))
+            cuenta.version?.let { addProperty("versionLeida", it) }
+            addProperty("tableId", tableId)
+            addProperty(SyncOutbox.DESCRIPCION_LOCAL, "$mesa · " + seVan.joinToString { "${it.cantidad}× ${it.nombre}" })
+        }
+        try {
+            // Una separación de esos mismos productos que sigue en la cola es la que no se pudo confirmar: otra fila los separaría dos veces.
+            if (yaSeEstanSeparando(venueId, orderId, elegidos)) return Result.failure(SeparacionSinConfirmarException(mesa))
+            syncOutbox.enqueue(venueId, SyncIntentTypes.SPLIT_ORDER, payload, id = intentId)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: IOException) {
-            Timber.w(e, "⚠️ [Tables] Sin red en splitOrder (venue=%s, order=%s) — se encolará", venueId, orderId)
-            Result.failure(e)
         } catch (e: Exception) {
-            Timber.e(e, "❌ [Tables] Fallo inesperado en splitOrder (venue=%s, order=%s)", venueId, orderId)
-            Result.failure(e)
+            Timber.e(e, "❌ [Tables] No se pudo guardar la separación (venue=%s, order=%s)", venueId, orderId)
+            return Result.failure(CuentaNoSeparadaException(SEPARACION_NO_GUARDADA))
         }
+        return resolverSeparacion(venueId, intentId, nueva, mesa)
+    }
 
-        onlineResult.onSuccess { result ->
-            return Result.success(
-                SplitOutcome(
-                    queued = false,
-                    createdOrderId = result.created.id,
-                    createdOrderNumber = result.created.orderNumber,
-                    sourceVersion = result.source.version,
-                ),
-            )
+    /** ¿Alguna separación de [orderId] que sigue en la cola, y que nadie ha deshecho, se lleva uno de [elegidos]? */
+    private suspend fun yaSeEstanSeparando(venueId: String, orderId: String, elegidos: Set<String>): Boolean {
+        val enLaCola = separacionesPorSubir(orderId, syncOutbox.vivasQueMencionan(venueId, orderId)).map { (_, datos) -> datos }
+        val deshechas = enLaCola.mapNotNull { it.texto("sourceLocalOrderId") }
+        return enLaCola.any { datos ->
+            datos.texto("newLocalOrderId")?.let { it !in deshechas } == true && datos.getAsJsonArray("itemRefs").any { it.asString in elegidos }
         }
+    }
 
-        return when (classifyTablesSyncFailure(onlineResult.exceptionOrNull())) {
-            is TablesSyncOutcome.Retryable -> {
-                val payload = JsonObject().apply {
-                    addProperty("orderId", orderId)
-                    add("itemRefs", gson.toJsonTree(itemIds))
-                    addProperty("newLocalOrderId", UUID.randomUUID().toString())
+    /**
+     * hz:14c40593:D5: qué pasó con la separación [intentId] que ya está en la cola ([nueva] = la llave de la cuenta nueva), con el MESERO
+     * esperando a lo más [SyncOutbox.ESPERA_DE_LA_COLA_MS]. La usa [separarCuenta] y sirve igual para releer una cuenta nueva que sigue
+     * provisional antes de cobrarla.
+     */
+    suspend fun resolverSeparacion(venueId: String, intentId: String, nueva: String, mesa: String): Result<TableOpenOutcome> =
+        when (val desenlace = syncOutbox.resolverSinEsperarDeMas(venueId, intentId)) {
+            is SyncOutbox.DesenlaceDelIntent.Aceptado -> {
+                val creada = desenlace.result?.stringOrNull("createdOrderId")
+                if (creada == null) {
+                    Timber.e("❌ [Tables] Separación %s aceptada sin decir qué cuenta nació", intentId)
+                    Result.failure(SeparacionSinConfirmarException(mesa))
+                } else {
+                    Result.success(
+                        TableOpenOutcome(
+                            orderId = creada,
+                            orderNumber = desenlace.result?.stringOrNull("createdOrderNumber"),
+                            version = desenlace.result?.intOrNull("createdVersion") ?: 1,
+                            isProvisional = false,
+                        ),
+                    )
                 }
-                syncOutbox.enqueue(venueId, SyncIntentTypes.SPLIT_ORDER, payload)
-                Timber.i("📤 [Tables] Sin conexión — SPLIT_ORDER encolado (venue=%s, order=%s)", venueId, orderId)
-                Result.success(SplitOutcome(queued = true, createdOrderId = null, createdOrderNumber = null, sourceVersion = null))
             }
+            SyncOutbox.DesenlaceDelIntent.EnEspera ->
+                Result.success(TableOpenOutcome(orderId = nueva, orderNumber = null, version = 1, isProvisional = true))
+            is SyncOutbox.DesenlaceDelIntent.Rechazado -> {
+                quitarDeRechazadas(venueId, intentId)
+                val motivo = desenlace.message?.takeIf { it.isNotBlank() }
+                    ?: ("El sistema no aceptó separar la cuenta" + desenlace.errorCode?.let { " ($it)" }.orEmpty() + ".")
+                Result.failure(CuentaNoSeparadaException(motivo))
+            }
+            is SyncOutbox.DesenlaceDelIntent.NoSeSabe -> {
+                Timber.e("❌ [Tables] Separación %s sin desenlace conocido: %s", intentId, desenlace.motivo)
+                Result.failure(SeparacionSinConfirmarException(mesa))
+            }
+        }
 
-            else -> Result.failure(onlineResult.exceptionOrNull() ?: IllegalStateException("splitOrder sin causa"))
+    /** El MESERO ya leyó por qué no: en «Acciones rechazadas» no hay nada que resolver. */
+    private suspend fun quitarDeRechazadas(venueId: String, intentId: String) {
+        try {
+            syncOutbox.dismissRejected(venueId, intentId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "⚠️ [Tables] El rechazo %s se queda en «Acciones rechazadas»", intentId)
         }
     }
 
-    private fun Response<com.jaac.avoqado_tpv.features.tables.data.api.dto.SplitOrderResponse>.toSplitOrderResult():
-        Result<com.jaac.avoqado_tpv.features.tables.data.api.dto.SplitOrderResult> {
-        val data = body()?.data
-        return if (isSuccessful && data != null) {
-            Result.success(data)
-        } else {
-            Result.failure(
-                BackendHttpException(statusCode = code(), message = parseBackendErrorMessage(errorBody()?.string(), message())),
-            )
-        }
+    /**
+     * hz:14c40593:D5: ¿la cola trae una separación de la cuenta [orderId], o un «Deshacer» suyo, que todavía no sube? Entonces nada de esa
+     * cuenta se le adelanta, aunque haya red: la separación se decidió con la cuenta de ese momento. Si la cola no se puede leer, sí.
+     */
+    suspend fun esperaSuSeparacion(venueId: String, orderId: String): Boolean = try {
+        separacionesPorSubir(orderId, syncOutbox.vivasQueMencionan(venueId, orderId)).isNotEmpty()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Timber.e(e, "❌ [Tables] No se pudo leer la cola: lo de esta cuenta va detrás de ella (venue=%s, order=%s)", venueId, orderId)
+        true
     }
+
+    /** Lo que se manda detrás de su separación cae en la misma rama que «sin red»: se encola y sube en orden (ver [esperaSuSeparacion]). */
+    private fun detrasDeSuSeparacion(): Result<Nothing> = Result.failure(IOException("detrás de la separación que esta terminal tiene sin subir"))
 
     /**
      * "Descuentos disponibles" — `GET tpv/venues/{venueId}/orders/{orderId}/discounts/available`.
@@ -1028,7 +1105,12 @@ class TablesRepository @Inject constructor(
         /** D2 (hz:2a215c44:D2): false = de producto, categoría, grupo de clientes o 2x1: sin red no se da por guardado. */
         deCuenta: Boolean = true,
     ): Result<DiscountOutcome> {
-        val onlineResult = try {
+        val detras = esperaSuSeparacion(venueId, orderId)
+        // Uno con ámbito no lo aplica la cola, y aquí no hay duda de si entró: no salió. Sin fila que frene el cobro.
+        if (detras && !deCuenta) {
+            return Result.failure(ScopedDiscountRequiresConnectionException(CAMBIO_POR_SINCRONIZAR))
+        }
+        val onlineResult = if (detras) detrasDeSuSeparacion() else try {
             api.applyDiscount(venueId, orderId, ApplyDiscountRequest(discountId = discountId)).toApplyDiscountResult(conTextoDePermiso = true)
         } catch (e: CancellationException) {
             throw e
@@ -1085,6 +1167,7 @@ class TablesRepository @Inject constructor(
      * patrón exacto.
      */
     suspend fun removeDiscount(venueId: String, orderId: String, discountId: String): Result<DiscountOutcome> {
+        if (esperaSuSeparacion(venueId, orderId)) return Result.failure(RemoveDiscountRequiresConnectionException(CAMBIO_POR_SINCRONIZAR))
         val onlineResult = try {
             api.removeDiscount(venueId, orderId, discountId).toApplyDiscountResult()
         } catch (e: CancellationException) {
@@ -1148,7 +1231,10 @@ class TablesRepository @Inject constructor(
         staffId: String,
         overrideToken: String? = null,
     ): Result<CompOutcome> {
-        val onlineResult = callCompOrder(venueId, orderId, itemIds, reason, staffId, overrideToken)
+        val detras = esperaSuSeparacion(venueId, orderId)
+        // La cola sólo sabe regalar la cuenta entera, y sin el permiso del gerente: lo demás pide conexión y el permiso no se gasta.
+        if (detras && (itemIds.isNotEmpty() || overrideToken != null)) return Result.failure(ItemCompRequiresConnectionException(CAMBIO_POR_SINCRONIZAR))
+        val onlineResult = if (detras) detrasDeSuSeparacion() else callCompOrder(venueId, orderId, itemIds, reason, staffId, overrideToken)
         onlineResult.onSuccess { result ->
             return Result.success(CompOutcome(queued = false, total = result.total, version = result.version))
         }
@@ -1296,7 +1382,7 @@ class TablesRepository @Inject constructor(
      * [com.jaac.avoqado_tpv.features.tables.presentation.MergeOrdersSheet] de
      * una mesa OCUPADA distinta) y el origen queda `CANCELLED`.
      *
-     * Mismo criterio que [splitOrder]: solo alcanzable con AMBAS cuentas
+     * Mismo criterio que [separarCuenta]: solo alcanzable con AMBAS cuentas
      * REALES — el target porque la sesión no puede ser provisional (mismo
      * gate que `hasSentItems`/`!session.isProvisional` en el overflow menu),
      * el source porque siempre viene de [com.jaac.avoqado_tpv.features.tables.presentation.TableOrderViewModel.loadMergeCandidateTables]
@@ -1321,6 +1407,13 @@ class TablesRepository @Inject constructor(
         detrasDeLaCola: Boolean = false,
         /** El PIN de un gerente vale UNA vez y no viaja en la cola: con él, o se juntan ahora o se dice que no. */
         overrideToken: String? = null,
+        /**
+         * hz:14c40593:D5: es «Deshacer separación» y ésta es la mesa («Mesa 4»). Con [detrasDeLaCola], el MESERO espera el desenlace como al
+         * separar ([resolverSeparacion]), y un «no» le sale a él: no queda en «Acciones rechazadas».
+         */
+        deshacerEn: String? = null,
+        /** hz:14c40593:D5: [sourceOrderId] es la llave que le puso esta terminal: el SERVIDOR todavía no la conoce por otro nombre. */
+        origenProvisional: Boolean = false,
     ): Result<MergeOutcome> {
         if (sourceOrderId.isBlank()) {
             return Result.failure(IllegalArgumentException("mergeOrders requiere sourceOrderId"))
@@ -1328,7 +1421,8 @@ class TablesRepository @Inject constructor(
         val toque = UUID.randomUUID().toString()
         val llave = syncOutbox.identidadUuid?.let { HttpOperationToken(id = toque, deviceId = it) }
         val onlineResult = if (detrasDeLaCola) Result.failure(IOException("detrás de lo que esta terminal tiene sin subir")) else try {
-            api.mergeOrders(venueId, targetOrderId, MergeOrdersRequest(sourceOrderId, llave), overrideToken).toMergeOrdersResult()
+            val pedido = MergeOrdersRequest(sourceOrderId, llave, deshacerSeparacion = if (deshacerEn != null) true else null)
+            api.mergeOrders(venueId, targetOrderId, pedido, overrideToken).toMergeOrdersResult()
         } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {
@@ -1355,12 +1449,37 @@ class TablesRepository @Inject constructor(
                 if (overrideToken != null) return Result.failure(NoConfirmadaException(if (detrasDeLaCola) JUNTAR_FALTA_SUBIR else JUNTAR_SIN_CONFIRMAR))
                 val payload = JsonObject().apply {
                     addProperty("orderId", targetOrderId)
-                    addProperty("sourceOrderId", sourceOrderId)
+                    addProperty(if (origenProvisional) "sourceLocalOrderId" else "sourceOrderId", sourceOrderId)
                     addProperty("porCuenta", true)
+                    if (deshacerEn != null) {
+                        addProperty("deshacerSeparacion", true)
+                        addProperty(SyncOutbox.DESCRIPCION_LOCAL, "Deshacer separación · $deshacerEn")
+                    }
                 }
-                syncOutbox.enqueue(venueId, SyncIntentTypes.MERGE_ORDERS, payload, id = toque)
-                Timber.i("📤 [Tables] Sin conexión — MERGE_ORDERS encolado (venue=%s, target=%s, source=%s)", venueId, targetOrderId, sourceOrderId)
-                Result.success(MergeOutcome(queued = true, targetTotal = null, mergedOrderNumber = null, tableFreed = null))
+                try {
+                    syncOutbox.enqueue(venueId, SyncIntentTypes.MERGE_ORDERS, payload, id = toque)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Timber.e(e, "❌ [Tables] No se pudo guardar MERGE_ORDERS (venue=%s, target=%s, source=%s)", venueId, targetOrderId, sourceOrderId)
+                    return Result.failure(e)
+                }
+                Timber.i("📤 [Tables] MERGE_ORDERS encolado (venue=%s, target=%s, source=%s)", venueId, targetOrderId, sourceOrderId)
+                val enEspera = MergeOutcome(queued = true, targetTotal = null, mergedOrderNumber = null, tableFreed = null)
+                if (deshacerEn == null || !detrasDeLaCola) return Result.success(enEspera)
+                when (val desenlace = syncOutbox.resolverSinEsperarDeMas(venueId, toque)) {
+                    is SyncOutbox.DesenlaceDelIntent.Aceptado -> Result.success(enEspera.copy(queued = false))
+                    SyncOutbox.DesenlaceDelIntent.EnEspera -> Result.success(enEspera)
+                    is SyncOutbox.DesenlaceDelIntent.Rechazado -> {
+                        quitarDeRechazadas(venueId, toque)
+                        val motivo = desenlace.message?.takeIf { it.isNotBlank() } ?: rechazoSinMotivo(desenlace.errorCode)
+                        Result.failure(BackendHttpException(statusCode = 409, message = motivo, errorCode = desenlace.errorCode))
+                    }
+                    is SyncOutbox.DesenlaceDelIntent.NoSeSabe -> {
+                        Timber.e("❌ [Tables] «Deshacer separación» %s sin desenlace conocido: %s", toque, desenlace.motivo)
+                        Result.failure(NoConfirmadaException(DESHACER_SIN_CONFIRMAR))
+                    }
+                }
             }
 
             else -> Result.failure(onlineResult.exceptionOrNull() ?: IllegalStateException("mergeOrders sin causa"))
@@ -1375,7 +1494,9 @@ class TablesRepository @Inject constructor(
         } else {
             val raw = errorBody()?.string()
             val texto = parseBackendErrorMessage(raw, message())
-            Result.failure(permisoRequeridoDe(code(), raw, texto) ?: BackendHttpException(statusCode = code(), message = texto))
+            Result.failure(
+                permisoRequeridoDe(code(), raw, texto) ?: BackendHttpException(code(), message = texto, errorCode = parseBackendErrorCode(raw)),
+            )
         }
     }
 
@@ -1656,7 +1777,7 @@ class TablesRepository @Inject constructor(
      * — vive en "Cobrar" ([com.jaac.avoqado_tpv.features.tables.presentation.TableCheckoutViewModel],
      * no [TableOrderViewModel]) por el MISMO motivo que [applyDiscount]: afecta el
      * TOTAL que se está por cobrar, y solo se alcanza con el cheque YA cargado
-     * (`orderId` siempre real, nunca un UUID local — mismo criterio que [applyDiscount]/[splitOrder]).
+     * (`orderId` siempre real, nunca un UUID local — mismo criterio que [applyDiscount]).
      *
      * Online-first, se encola (`APPLY_SERVICE_CHARGE`) si la falla es transitoria
      * — mismo patrón exacto que [applyDiscount]. Sin write-ahead: la ruta online
@@ -1672,7 +1793,7 @@ class TablesRepository @Inject constructor(
         // entró y se perdió la respuesta, el SERVIDOR ve su recibo y el reenvío no vuelve a poner el cargo (ni aunque ya lo quitaran).
         val toque = UUID.randomUUID().toString()
         val llave = syncOutbox.identidadUuid?.let { HttpOperationToken(id = toque, deviceId = it) }
-        val onlineResult = try {
+        val onlineResult = if (esperaSuSeparacion(venueId, orderId)) detrasDeSuSeparacion() else try {
             api.applyServiceCharge(venueId, orderId, ApplyServiceChargeRequest(serviceChargeId = serviceChargeId, httpOperation = llave))
                 .toApplyServiceChargeResult()
         } catch (e: CancellationException) {
@@ -1738,6 +1859,7 @@ class TablesRepository @Inject constructor(
      * explícito, mismo patrón que [RemoveDiscountRequiresConnectionException].
      */
     suspend fun removeServiceCharge(venueId: String, orderId: String, orderServiceChargeId: String): Result<ServiceChargeOutcome> {
+        if (esperaSuSeparacion(venueId, orderId)) return Result.failure(RemoveServiceChargeRequiresConnectionException(CAMBIO_POR_SINCRONIZAR))
         val onlineResult = try {
             api.removeServiceCharge(venueId, orderId, orderServiceChargeId).toApplyServiceChargeResult()
         } catch (e: CancellationException) {
@@ -1766,7 +1888,7 @@ class TablesRepository @Inject constructor(
      * más bajo se queda en la cuenta original, el resto se mueve a cuentas nuevas
      * (una por asiento), TODO dentro de una sola `prisma.$transaction` del lado
      * del server (`orderMobileService.splitOrderBySeat`) — o se dividen TODOS los
-     * asientos, o ninguno, mismo principio todo-o-nada que [splitOrder]/[mergeOrders]
+     * asientos, o ninguno, mismo principio todo-o-nada que [mergeOrders]
      * (contrato rules §2.5: "SPLIT_ORDER resuelve las referencias todo-o-nada").
      * Aquí no hay ninguna referencia (`itemIds`) que el cliente arme — la única
      * que existe es `orderId` mismo, resuelto una sola vez por
@@ -1786,14 +1908,14 @@ class TablesRepository @Inject constructor(
      * en que otro cliente (Android/iOS, que SÍ soportan `seat`) sembró los
      * asientos de esta cuenta antes de que la TPV la cobre.
      *
-     * Sin write-ahead — mismo razonamiento que [splitOrder]/[mergeOrders]: la
+     * Sin write-ahead — mismo razonamiento que [mergeOrders]: la
      * ruta online no acepta ninguna llave de idempotencia. Un DROP_RESPONSE
      * reproducido encuentra los items YA movidos → mismo rechazo de "menos de
      * dos asientos" en el segundo intento, cuarentena visible, nunca divide dos
      * veces.
      */
     suspend fun splitOrderBySeat(venueId: String, orderId: String): Result<SplitBySeatOutcome> {
-        val onlineResult = try {
+        val onlineResult = if (esperaSuSeparacion(venueId, orderId)) detrasDeSuSeparacion() else try {
             api.splitOrderBySeat(venueId, orderId).toSplitBySeatResult()
         } catch (e: CancellationException) {
             throw e
@@ -1890,8 +2012,9 @@ class TablesRepository @Inject constructor(
     data class AssignOutcome(val queued: Boolean, val version: Int?)
 
     /** Cortesía de un artículo puntual falló y NO es un rechazo de negocio del server — nunca se encola, ver KDoc de [compOrder]. */
-    class ItemCompRequiresConnectionException :
-        Exception("La cortesía de productos ya enviados necesita conexión — inténtalo cuando el equipo esté en línea.")
+    class ItemCompRequiresConnectionException(
+        mensaje: String = "La cortesía de productos ya enviados necesita conexión — inténtalo cuando el equipo esté en línea.",
+    ) : Exception(mensaje)
 
     /** Se mandó con el PIN del gerente y no supimos si pasó: no se encola, se revisa la cuenta. */
     class NoConfirmadaException(message: String = "No pudimos confirmar la cortesía. Revisa la cuenta") : Exception(message)
@@ -1902,23 +2025,26 @@ class TablesRepository @Inject constructor(
      * en los dos casos, como [NoConfirmadaException] (Codex r7 y r8: adivinarlo desde la cuenta fallaba). Pide revisar cuando la
      * cuenta se sincronice, no antes: la fila frena el cobro hasta entonces y una lectura de antes puede no traerlo todavía (Codex r11 #1). Ver KDoc de [applyDiscount].
      */
-    class ScopedDiscountRequiresConnectionException :
-        Exception("Sin conexión: no pudimos confirmar el descuento. Cuando la cuenta se sincronice, revisa el total: si el descuento falta y todavía corresponde, dalo otra vez.")
+    class ScopedDiscountRequiresConnectionException(
+        mensaje: String = "Sin conexión: no pudimos confirmar el descuento. Cuando la cuenta se sincronice, revisa el total: si el descuento falta y todavía corresponde, dalo otra vez.",
+    ) : Exception(mensaje)
 
     /** Quitar un descuento aplicado falló y NO es un rechazo de negocio del server — nunca se encola, ver KDoc de [removeDiscount]. */
-    class RemoveDiscountRequiresConnectionException :
-        Exception("Quitar un descuento aplicado necesita conexión — inténtalo cuando el equipo esté en línea.")
+    class RemoveDiscountRequiresConnectionException(
+        mensaje: String = "Quitar un descuento aplicado necesita conexión — inténtalo cuando el equipo esté en línea.",
+    ) : Exception(mensaje)
 
     /** Quitar un cargo por servicio aplicado falló y NO es un rechazo de negocio del server — nunca se encola, ver KDoc de [removeServiceCharge]. */
-    class RemoveServiceChargeRequiresConnectionException :
-        Exception("Quitar un cargo por servicio necesita conexión — inténtalo cuando el equipo esté en línea.")
+    class RemoveServiceChargeRequiresConnectionException(
+        mensaje: String = "Quitar un cargo por servicio necesita conexión — inténtalo cuando el equipo esté en línea.",
+    ) : Exception(mensaje)
 
-    data class SplitOutcome(
-        val queued: Boolean,
-        val createdOrderId: String?,
-        val createdOrderNumber: String?,
-        val sourceVersion: Int?,
-    )
+    /** hz:14c40593:D5: la cuenta NO se separó: el mensaje es lo que lee el MESERO. */
+    class CuentaNoSeparadaException(message: String) : Exception(message)
+
+    /** hz:14c40593:D5: la separación se guardó pero esta terminal no puede saber qué pasó con ella. Pudo entrar: no se abre la cuenta nueva. */
+    class SeparacionSinConfirmarException(mesa: String) :
+        Exception("No se pudo confirmar si la cuenta se separó. Revisa «$mesa» antes de intentarlo otra vez.")
 
     data class DiscountOutcome(val queued: Boolean, val amount: BigDecimal?, val newOrderTotal: BigDecimal?)
 
@@ -2039,6 +2165,7 @@ class TablesRepository @Inject constructor(
         const val PERMISSION_MANAGE_ALL = "tables:manage-all"
 
         internal const val JUNTAR_SIN_CONFIRMAR = "No pudimos confirmar si las cuentas se juntaron. Revisa la cuenta"
+        internal const val DESHACER_SIN_CONFIRMAR = "No pudimos confirmar si la separación se deshizo. Revisa la cuenta"
         internal const val JUNTAR_FALTA_SUBIR = "No se juntaron: falta subir lo de estas cuentas. Intenta otra vez en un momento"
 
         private const val OPTIMISTIC_ITEM_ID_PREFIX = "pending-"
@@ -2054,6 +2181,15 @@ class TablesRepository @Inject constructor(
         const val CIERRE_SIN_RESPUESTA = "El servidor no contestó. Toca «Cerrar cuenta (\$0.00)» otra vez: no se cierra dos veces."
         const val CUENTA_YA_CERRADA = "Esta cuenta ya está cerrada."
         const val COBRO_NO_GUARDADO = "No se pudo guardar el cobro en esta terminal: no se cobró. Intenta otra vez."
+
+        /**
+         * hz:14c40593:D5: lo que la cola no sabe hacer, con una separación (o su «Deshacer») de la cuenta todavía sin subir: no salió, y con
+         * internet «necesita conexión» sería mentira. Lo dicen igual el descuento de un producto, la cortesía y «Quitar».
+         */
+        const val CAMBIO_POR_SINCRONIZAR = "Esta cuenta tiene un cambio por sincronizar: espera a que se sincronice e intenta otra vez."
+
+        /** hz:14c40593:D5: ni siquiera se escribió en la cola: no se separó nada. */
+        const val SEPARACION_NO_GUARDADA = "No se pudo guardar en esta terminal: la cuenta no se separó. Intenta otra vez."
 
         /** D19: el SERVIDOR rechazó sin texto (su acuse repetido sólo trae el código). */
         fun rechazoSinMotivo(errorCode: String?): String =

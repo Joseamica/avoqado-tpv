@@ -164,9 +164,9 @@ class SyncOutbox @Inject constructor(
         return listOfNotNull(sesion.label, importe("amountCents"), importe("tipCents")?.let { "propina $it" }).joinToString(" · ")
     }
 
-    /** hz:80ad6cb1:D2 (Codex c-plan-b #6): las cuentas que nombra una intención (`orderId`/`localOrderId`); `null` si ninguna. */
+    /** hz:80ad6cb1:D2 (Codex c-plan-b #6): las cuentas que nombra una intención, también la que nace o se deshace; `null` si ninguna. */
     private fun cuentasDe(payload: JsonObject): Set<String>? =
-        listOf("orderId", "localOrderId")
+        listOf("orderId", "localOrderId", "newLocalOrderId", "sourceLocalOrderId")
             .mapNotNull { campo -> payload.get(campo)?.takeIf { it.isJsonPrimitive }?.asString?.takeIf(String::isNotBlank) }
             .toSet()
             .ifEmpty { null }
@@ -206,11 +206,15 @@ class SyncOutbox @Inject constructor(
 
     /**
      * [reproducirYResolver] para lo que tiene a alguien esperando enfrente: a lo más [ESPERA_DE_LA_COLA_MS] mientras sube lo de otras
-     * mesas (Codex r7 #8). Al vencer manda la fila: lo que esta pasada o la de otro ya guardó cuenta; si sigue en espera, sube sola.
+     * mesas (Codex r7 #8). Al vencer cuenta lo que el SERVIDOR ya contestó, aunque no se alcanzara a guardar (D19), y si no, la fila; si sigue
+     * en espera, sube sola: el envío que se corta aquí no avisa que se cortó, y la pasada que lo repite se pide aparte.
      */
-    suspend fun resolverSinEsperarDeMas(venueId: String, intentId: String): DesenlaceDelIntent =
-        withTimeoutOrNull(ESPERA_DE_LA_COLA_MS) { reproducirYResolver(venueId, intentId) }
-            ?: decidir(venueId, intentId, VigiaDelIntent(intentId), replayFallo = false)
+    suspend fun resolverSinEsperarDeMas(venueId: String, intentId: String): DesenlaceDelIntent {
+        val vigia = VigiaDelIntent(intentId)
+        withTimeoutOrNull(ESPERA_DE_LA_COLA_MS) { reproducirYResolver(venueId, intentId, vigia) }?.let { return it }
+        com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.anotarSubidaSinRespuesta()
+        return decidir(venueId, intentId, vigia, replayFallo = false)
+    }
 
     /**
      * Aplica el ack del server a un intent.
@@ -360,8 +364,10 @@ class SyncOutbox @Inject constructor(
      * Nunca lanza salvo cancelación. Residuo declarado (`docs/audit/2026-11-18-d19-efectivo-mesas-rechazado/promesa.md`):
      * OTRO reproductor recibió la respuesta y la base no lo dejó guardarla, y además esta pasada perdió la suya.
      */
-    suspend fun reproducirYResolver(venueId: String, intentId: String): DesenlaceDelIntent = replayMutex.withLock {
-        val vigia = VigiaDelIntent(intentId)
+    suspend fun reproducirYResolver(venueId: String, intentId: String): DesenlaceDelIntent =
+        reproducirYResolver(venueId, intentId, VigiaDelIntent(intentId))
+
+    private suspend fun reproducirYResolver(venueId: String, intentId: String, vigia: VigiaDelIntent): DesenlaceDelIntent = replayMutex.withLock {
         val replayFallo = try {
             replayBajoCandado(venueId, singleBatch = false, onAck = { _, _ -> }, canEmit = { true }, vigia = vigia)
             false
@@ -627,6 +633,14 @@ class SyncOutbox @Inject constructor(
     suspend fun vivasQueMencionan(venueId: String, cuenta: String): List<SyncIntentEntity> =
         withContext(Dispatchers.IO) { dao.vivasQueMencionan(venueId, cuenta) }
 
+    /** hz:14c40593:D5: ver [SyncIntentDao.separacionesQueMencionan]. */
+    suspend fun separacionesQueMencionan(venueId: String, cuenta: String): List<SyncIntentEntity> =
+        withContext(Dispatchers.IO) { dao.separacionesQueMencionan(venueId, cuenta) }
+
+    /** hz:14c40593:D5: ver [SyncIntentDao.hayCobroQueMenciona]. */
+    suspend fun hayCobroQueMenciona(venueId: String, cuenta: String): Boolean =
+        withContext(Dispatchers.IO) { dao.hayCobroQueMenciona(venueId, cuenta) }
+
     /** hz:403fe421:D5: todo lo que falta subir de [venueId], en orden. */
     suspend fun porSubir(venueId: String): List<SyncIntentEntity> = withContext(Dispatchers.IO) { dao.pendingForVenue(venueId) }
 
@@ -646,13 +660,13 @@ class SyncOutbox @Inject constructor(
     /** D1 (Codex D88-D90 r7): ver [SyncIntentDao.ultimaSecuencia]. `0` con la cola vacía. */
     suspend fun ultimaSecuencia(venueId: String): Long = dao.ultimaSecuencia(venueId) ?: 0L
 
-    /** D86 (Codex r1 #2): las aperturas confirmadas cuyo resultado menciona [orderId] (el id real). */
+    /** D86 (Codex r1 #2): las aperturas confirmadas cuyo resultado menciona [orderId] (el id real) y sus separaciones que no procedieron. */
     suspend fun aperturasConfirmadasConResultado(venueId: String, orderId: String): List<SyncIntentEntity> =
-        withContext(Dispatchers.IO) { dao.aperturasConfirmadasConResultado(venueId, orderId) }
+        withContext(Dispatchers.IO) { dao.aperturasConfirmadasConResultado(venueId, orderId) + dao.separacionesQueNoProcedieron(venueId, orderId) }
 
-    /** D16: las rondas confirmadas de [venueId] que el SERVIDOR puso en una cuenta aparte y mencionan [orderId] (filtro grueso). */
-    suspend fun confirmadasConCuentaAparte(venueId: String, orderId: String): List<SyncIntentEntity> =
-        withContext(Dispatchers.IO) { dao.confirmadasConCuentaAparte(venueId, orderId) }
+    /** D16: las rondas (o los cobros, con [tipo]) de [venueId] que el SERVIDOR puso en una cuenta aparte y mencionan [orderId] (filtro grueso). */
+    suspend fun confirmadasConCuentaAparte(venueId: String, orderId: String, tipo: String = SyncIntentTypes.ADD_ITEMS): List<SyncIntentEntity> =
+        withContext(Dispatchers.IO) { dao.confirmadasConCuentaAparte(venueId, orderId, tipo) }
 
     /** El mesero/gerente descartó un rechazo tras resolverlo a mano. */
     /** `false` si no había un rechazo [id] que quitar. */
@@ -662,6 +676,8 @@ class SyncOutbox @Inject constructor(
         val payload = gson.fromJson(payloadJson, JsonObject::class.java).apply {
             remove(DESCRIPCION_LOCAL)
             remove(VALOR_LOCAL)
+            // hz:14c40593:D5: con esto la terminal calcula y enseña las dos cuentas mientras no sube; al SERVIDOR no le toca.
+            if (type == SyncIntentTypes.SPLIT_ORDER) listOf("restoCents", "renglones", "tableId", "versionLeida").forEach { remove(it) }
         }
         val firma = payload.remove(FIRMA_LOCAL)
         return SyncIntentInput(
@@ -689,7 +705,7 @@ class SyncOutbox @Inject constructor(
         const val DESCRIPCION_LOCAL = "descripcionLocal"
 
         /**
-         * hz:d5513640:D9: cuánto vale una ronda al precio con que se mandó. Va en su fila para que una mesa abierta sin red se pueda cobrar
+         * hz:d5513640:D9: cuánto vale una ronda al precio con que se mandó. Va en su fila para que una mesa abierta o separada sin red se pueda cobrar
          * aunque la app se reinicie (ver `saldoDeCuentaProvisional`); tampoco viaja ([toWire]): el importe de la cuenta lo pone el SERVIDOR.
          */
         const val VALOR_LOCAL = "valorLocal"

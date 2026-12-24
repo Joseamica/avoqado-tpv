@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.tables.data
 
 import com.google.common.truth.Truth.assertThat
+import com.google.gson.Gson
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.domain.model.CuentaSaliendo
@@ -136,6 +137,86 @@ class CuentasSinSubirTest {
         val movida = plano + DiningTable(id = "m2", number = "2", openOrders = listOf(OpenCheckSummary(id = "orden-1")))
         assertThat(movida.conCuentasSinSubir(emptyList(), mapOf("local-1" to AperturaConfirmada("orden-1", "ORD-1", 3))).map { m -> m.openOrders.map { it.id } })
             .containsExactly(listOf("orden-9"), listOf("orden-1")).inOrder()
+    }
+
+    // ─── hz:14c40593:D5: separar sin red. orden-4 ya está en el plano con sus $247.50; K1 y K2 nacen de ella ───
+
+    private val tacos = RenglonDeCuenta("tacos", "Tacos", cantidad = 3, parteCents = 11_880)
+    private val refresco = RenglonDeCuenta("refresco", "Refresco", cantidad = 2, parteCents = 3_960)
+    private val pozole = RenglonDeCuenta("pozole", "Pozole", cantidad = 1, parteCents = 8_910)
+    private val total = BigDecimal("247.50")
+    private val cuatro = OpenCheckSummary(id = "orden-4", total = total, itemCount = 6, saldo = SaldoDeLaCuenta(total = total, restante = total))
+    private val salon = listOf(
+        DiningTable(id = "m4", number = "4", status = "OCCUPIED", currentOrder = TableOrder(id = "orden-4", orderNumber = "A-4"), openOrders = listOf(cuatro)),
+        DiningTable(id = "m7", number = "7"),
+    )
+
+    private fun separar(nueva: String, seVa: RenglonDeCuenta, deLaCuenta: List<RenglonDeCuenta>) = fila(
+        SyncIntentTypes.SPLIT_ORDER,
+        """{"orderId":"orden-4","newLocalOrderId":"$nueva","itemRefs":["${seVa.id}"],"tableId":"m4","sinAjustes":false,"importeCents":${seVa.parteCents},""" +
+            """"restoCents":${(deLaCuenta - seVa).sumOf { it.parteCents!! }},"renglones":${Gson().toJson(deLaCuenta)}}""",
+    )
+
+    private fun DiningTable.seVe() = openChecks.map { "${it.id} ${it.porCobrarDisplay} ${it.productosDisplay}".trim() }
+
+    @Test
+    fun separada_sin_red_la_nueva_sale_con_su_importe_y_la_original_con_lo_que_le_quedo() {
+        val cola = leer(listOf(separar("K1", pozole, listOf(tacos, refresco, pozole)), separar("K2", refresco, listOf(tacos, refresco))))
+
+        val pintado = salon.conCuentasSinSubir(cola)
+
+        assertThat(pintado.first().seVe()).containsExactly("orden-4 $118.80 3 productos", "K1 $89.10 1 producto", "K2 $39.60 2 productos").inOrder()
+        assertThat(pintado.first().openChecksTotalDisplay).isEqualTo("$247.50")
+        // La pantalla vuelve a pintar sobre lo pintado cada vez que cambia la cola: da lo mismo.
+        assertThat(pintado.conCuentasSinSubir(cola)).isEqualTo(pintado)
+    }
+
+    @Test
+    fun la_separada_cobrada_completa_cancelada_o_deshecha_ya_no_sale() {
+        val separacion = separar("K1", pozole, listOf(tacos, refresco, pozole))
+        fun con(vararg despues: Pair<String, String>) =
+            salon.conCuentasSinSubir(leer(listOf(separacion) + despues.map { (tipo, datos) -> fila(tipo, datos) })).first()
+        val pagoDeLaNueva = SyncIntentTypes.PAY_CASH to """{"localOrderId":"K1","amountCents":8910}"""
+        val pagoDeLaOriginal = SyncIntentTypes.PAY_CASH to """{"orderId":"orden-4","amountCents":15840}"""
+
+        assertThat(con(pagoDeLaNueva).seVe()).containsExactly("orden-4 $158.40 5 productos")
+        val abono = con(SyncIntentTypes.PAY_CASH to """{"localOrderId":"K1","amountCents":5000}""")
+        assertThat(abono.seVe()).containsExactly("orden-4 $158.40 5 productos", "K1 $39.10 1 producto").inOrder() // lo que falta
+        assertThat(abono.openChecksTotalDisplay).isEqualTo("$197.50")
+        assertThat(con(pagoDeLaOriginal).seVe()).containsExactly("K1 $89.10 1 producto")
+        assertThat(con(pagoDeLaNueva, pagoDeLaOriginal).isAvailable).isTrue()
+        assertThat(con(SyncIntentTypes.CANCEL_ORDER to """{"localOrderId":"K1"}""").seVe()).containsExactly("orden-4 $158.40 5 productos")
+        assertThat(con(SyncIntentTypes.CANCEL_ORDER to """{"orderId":"orden-4"}""").seVe()).containsExactly("K1 $89.10 1 producto")
+        val deshacer = SyncIntentTypes.MERGE_ORDERS to """{"orderId":"orden-4","sourceLocalOrderId":"K1","deshacerSeparacion":true}"""
+        assertThat(con(deshacer).seVe()).containsExactly("orden-4 $247.50 6 productos")
+    }
+
+    @Test
+    fun la_primera_ya_subio_y_el_plano_es_de_antes_la_original_dice_lo_que_dejo_la_ultima() {
+        val efectivoDeLaPrimera = fila(SyncIntentTypes.PAY_CASH, """{"localOrderId":"K1","amountCents":8910}""")
+        val segunda = separar("K2", refresco, listOf(tacos, refresco))
+        for (filas in listOf(listOf(efectivoDeLaPrimera, segunda), listOf(segunda))) {
+            assertThat(salon.conCuentasSinSubir(leer(filas)).first().seVe()).containsExactly("orden-4 $118.80 3 productos", "K2 $39.60 2 productos").inOrder()
+        }
+    }
+
+    @Test
+    fun si_no_se_sabe_lo_que_le_quedo_la_original_dice_actualizando_en_vez_de_su_total_viejo() {
+        val datos = """"orderId":"orden-4","newLocalOrderId":"K1","itemRefs":["pozole"]"""
+        val sinImporte = fila(SyncIntentTypes.SPLIT_ORDER, """{$datos,"tableId":"m4","renglones":${Gson().toJson(listOf(tacos, pozole))}}""")
+        assertThat(salon.conCuentasSinSubir(leer(listOf(sinImporte))).first().seVe()).containsExactly("orden-4 Actualizando…", "K1 Sin subir 1 producto").inOrder()
+        // La fila de la versión anterior no dice de qué mesa es: la nueva no se pinta, pero la original tampoco miente.
+        assertThat(salon.conCuentasSinSubir(leer(listOf(fila(SyncIntentTypes.SPLIT_ORDER, "{$datos}")))).first().seVe()).containsExactly("orden-4 Actualizando…")
+    }
+
+    @Test
+    fun la_original_se_corrige_en_la_mesa_donde_la_trae_el_plano() {
+        val movida = listOf(DiningTable(id = "m4", number = "4"), DiningTable(id = "m7", number = "7", openOrders = listOf(cuatro)))
+
+        val (m4, m7) = movida.conCuentasSinSubir(leer(listOf(separar("K1", pozole, listOf(tacos, refresco, pozole)))))
+
+        assertThat(m7.seVe()).containsExactly("orden-4 $158.40 5 productos")
+        assertThat(m4.seVe()).containsExactly("K1 $89.10 1 producto")
     }
 
     // ─── hz:ad478f92:D3: mover sin red una cuenta que YA tiene folio del SERVIDOR ───

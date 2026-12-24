@@ -11,6 +11,8 @@ import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.manager.LockScreenManager
 import com.jaac.avoqado_tpv.core.util.VenueTimeZone
 import com.jaac.avoqado_tpv.core.data.manager.MaintenanceManager
+import com.jaac.avoqado_tpv.features.cobropropio.DuenoDelLector
+import com.jaac.avoqado_tpv.features.cobropropio.LectorDelProceso
 import com.jaac.avoqado_tpv.features.cobropropio.MotorDelProceso
 import com.jaac.avoqado_tpv.features.cobropropio.SiguienteArranque
 import com.jaac.avoqado_tpv.features.remote_command.data.model.CommandResult
@@ -1183,6 +1185,8 @@ class CommandExecutor @Inject constructor(
             // Clear shared preferences
             context.getSharedPreferences("avoqado_prefs", Context.MODE_PRIVATE)
                 .edit().clear().apply()
+            // hz:4583764e:D4: en el negocio nuevo, quién usa el lector lo decide su configuración, no la marca que dejó el anterior.
+            LectorDelProceso(context).anotarParaElSiguiente(DuenoDelLector.SDK)
 
             Timber.w("✅ [$TAG] Factory reset completed - terminal will restart")
 

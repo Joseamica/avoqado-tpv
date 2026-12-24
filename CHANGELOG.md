@@ -61,6 +61,7 @@
   - **Apagarlo no deja a la terminal sin cobrar (hz:4583764e:D4)**: hasta que se reinicia sigue cobrando y reembolsando con el motor; antes, en ese rato decía «No se pudo preparar el cobro.». Y si el motor no se puede preparar o truena al hacerlo, el siguiente arranque cobra con el SDK de Blumon TPV.
   - **«No se pudo preparar el cobro.» trae el botón «Reiniciar» (hz:4583764e:D4)**: antes la cajera tenía que saber que con eso se arregla.
   - **Ningún comando cierra la app con el motor hablando con el banco (hz:4583764e:D4)**: reiniciar, apagar, instalar una versión o bloquear esperan a que termine.
+  - **El borrado de fábrica regresa la terminal al SDK de Blumon TPV (hz:4583764e:D4)**: al mudarla de negocio, su primer arranque ya no usa el motor porque lo tuviera prendido el anterior.
   - **La terminal reporta quién usa su lector (hz:4583764e:D4)**: el motor propio o el SDK de Blumon TPV, en cada latido, para que el SUPERADMIN enseñe lo que de verdad hace la terminal y no sólo el ajuste.
 
 ### **Changed**

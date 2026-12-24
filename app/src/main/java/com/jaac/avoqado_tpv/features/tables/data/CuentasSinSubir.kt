@@ -23,7 +23,6 @@ data class CuentaSinSubir(val tableId: String, val cuenta: OpenCheckSummary)
  */
 internal fun cuentasSinSubir(
     filas: List<SyncIntentEntity>,
-    rondasDe: (String) -> Map<String, BigDecimal>,
     haceMs: (Long) -> Long,
     horaMs: Long,
 ): List<CuentaSinSubir> {
@@ -37,7 +36,7 @@ internal fun cuentasSinSubir(
         if (cancelada || SyncIntentTypes.CLEAR_TABLE in tipos) return@mapNotNull null
         // En la mesa donde se abrió: si se movió, la pinta [conTraslados] (hz:ad478f92:D3), que también cuida la mesa de donde salió.
         val mesa = datos.texto("tableId") ?: return@mapNotNull null
-        val saldo = saldoDeCuentaProvisional(id, filas, rondasDe(id)) as? SaldoSinRed.Conocido
+        val saldo = saldoDeCuentaProvisional(id, filas) as? SaldoSinRed.Conocido
         if (saldo != null && saldo.cobrado.signum() > 0 && saldo.porPagar.signum() == 0) return@mapNotNull null
         CuentaSinSubir(
             tableId = mesa,

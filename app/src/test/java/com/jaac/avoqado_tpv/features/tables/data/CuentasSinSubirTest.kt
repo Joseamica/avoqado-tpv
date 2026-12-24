@@ -20,15 +20,17 @@ class CuentasSinSubirTest {
         SyncIntentEntity(id = "i${++seq}", venueId = "v", seq = seq, type = tipo, payloadJson = json, createdAt = 1_000L)
 
     private val abrir = fila(SyncIntentTypes.OPEN_TABLE, """{"tableId":"m1","covers":4,"localOrderId":"local-1"}""")
-    private fun ronda() = fila(SyncIntentTypes.ADD_ITEMS, """{"localOrderId":"local-1","items":[{"productId":"a","quantity":2},{"productId":"b","quantity":1}]}""")
+    private fun ronda(valor: String = "85.00") = fila(
+        SyncIntentTypes.ADD_ITEMS,
+        """{"localOrderId":"local-1","items":[{"productId":"a","quantity":2},{"productId":"b","quantity":1}],"valorLocal":$valor}""",
+    )
 
-    private fun leer(filas: List<SyncIntentEntity>, rondas: Map<String, BigDecimal> = emptyMap()) =
-        cuentasSinSubir(filas, rondasDe = { if (it == "local-1") rondas else emptyMap() }, haceMs = { 120_000L }, horaMs = 600_000L)
+    private fun leer(filas: List<SyncIntentEntity>) =
+        cuentasSinSubir(filas, haceMs = { 120_000L }, horaMs = 600_000L)
 
     @Test
     fun la_mesa_abierta_sin_red_lleva_sus_productos_su_importe_y_su_tiempo() {
-        val ronda = ronda()
-        val cuenta = leer(listOf(abrir, ronda), mapOf(ronda.id to BigDecimal("85.00"))).single()
+        val cuenta = leer(listOf(abrir, ronda())).single()
 
         assertThat(cuenta.tableId).isEqualTo("m1")
         assertThat(cuenta.cuenta.id).isEqualTo("local-1")
@@ -65,8 +67,8 @@ class CuentasSinSubirTest {
     }
 
     @Test
-    fun si_la_app_se_reinicio_no_inventa_un_importe() {
-        val cuenta = leer(listOf(abrir, ronda())).single().cuenta
+    fun una_ronda_sin_su_valor_no_inventa_un_importe() {
+        val cuenta = leer(listOf(abrir, ronda("null"))).single().cuenta
 
         assertThat(cuenta.porCobrarDisplay).isEqualTo("Sin subir")
         assertThat(DiningTable(id = "m1", number = "1", openOrders = listOf(cuenta)).openChecksTotalDisplay).isEqualTo("Sin subir")
@@ -90,14 +92,13 @@ class CuentasSinSubirTest {
         val ronda = ronda()
         val pago = fila(SyncIntentTypes.PAY_CASH, """{"localOrderId":"local-1","amountCents":8500}""")
         val parcial = fila(SyncIntentTypes.PAY_CASH, """{"localOrderId":"local-1","amountCents":5000}""")
-        val valor = mapOf(ronda.id to BigDecimal("85.00"))
 
         assertThat(leer(listOf(abrir, fila(SyncIntentTypes.CANCEL_ORDER, """{"localOrderId":"local-1"}""")))).isEmpty()
         val cancelar = fila(SyncIntentTypes.CANCEL_ORDER, """{"localOrderId":"local-1"}""")
-        assertThat(leer(listOf(abrir, ronda, parcial, cancelar), valor)).hasSize(1) // con un abono no se puede cancelar
+        assertThat(leer(listOf(abrir, ronda, parcial, cancelar))).hasSize(1) // con un abono no se puede cancelar
         assertThat(leer(listOf(abrir, fila(SyncIntentTypes.CLEAR_TABLE, """{"tableId":"m1","localOrderId":"local-1"}""")))).isEmpty()
-        assertThat(leer(listOf(abrir, ronda, pago), valor)).isEmpty()
-        assertThat(leer(listOf(abrir, ronda, parcial), valor).single().cuenta.porCobrarDisplay).isEqualTo("$35.00")
+        assertThat(leer(listOf(abrir, ronda, pago))).isEmpty()
+        assertThat(leer(listOf(abrir, ronda, parcial)).single().cuenta.porCobrarDisplay).isEqualTo("$35.00")
     }
 
     @Test

@@ -9546,8 +9546,6 @@ class PaymentViewModel @Inject constructor(
         saleData: Any?, // Blumon SDK SaleData object (null for offline refunds)
         entryMode: CardEntryMode,
     ) {
-        // El SDK ya terminó con el reembolso: suelta el lector, que hace esperar a las comandas (hz:a5bfc2b4:D1).
-        sessionSnapshot.refundAttemptId?.let(paymentAttemptLedger::sueltaElLector)
         // 🔒 R89: ATOMIC, igual que handlePaymentSuccess: quien publica Success reclamó recordingInFlight y sólo este `finally`
         // cierra la ventana del dinero, así que tiene que correr aunque la pantalla se vaya antes de que esto arranque.
         // R91: en esa ventana el registro de la devolución NO se intenta: la primera suspensión cancelable

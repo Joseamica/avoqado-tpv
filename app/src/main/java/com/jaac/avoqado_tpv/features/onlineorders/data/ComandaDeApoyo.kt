@@ -71,7 +71,7 @@ class ComandaDeApoyo internal constructor(
 ) {
     @Inject
     constructor(folios: FoliosRepository, impresora: PrinterManager, libreta: PaymentAttemptLedger) :
-        this(folios, impresora, lectorEnUso = { libreta.hayLectorEnUso() })
+        this(folios, impresora, lectorEnUso = { libreta.hayVentaConElLector() })
 
     /**
      * (negocio, pedido) cuyo papel ya salió aquí → si el SERVIDOR contestó su confirmación. En memoria y con tope: reiniciar la app lo

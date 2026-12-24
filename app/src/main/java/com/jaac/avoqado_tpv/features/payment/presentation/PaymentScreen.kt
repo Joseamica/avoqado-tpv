@@ -2032,19 +2032,10 @@ private fun PaymentSuccessContent(
                             }
                             // ⭐ Split payment: Show "Continuar pagando" button with remaining amount
                             vuelveALaCuenta -> {
-                                Button(
-                                    onClick = { yaSalioPorAtras = true; onContinuePayment() },
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.primary,  // Highlighted color
-                                        contentColor = MaterialTheme.colorScheme.onPrimary
-                                    ),
-                                    modifier = Modifier.height(48.dp)
-                                ) {
-                                    Text(
-                                        text = textoDelBotonDeLoQueFalta(remainingBalance, restoLoCobraElPos)
-                                    )
-                                }
+                                BotonDeLoQueFalta(
+                                    texto = textoDelBotonDeLoQueFalta(remainingBalance, restoLoCobraElPos),
+                                    onClick = { yaSalioPorAtras = true; onContinuePayment() }
+                                )
                             }
                             // Normal flow: "Pagar cuenta (X)", "Nueva Orden", or "Nuevo Pago"
                             else -> {
@@ -3773,4 +3764,27 @@ internal fun textoDelBotonDeLoQueFalta(restante: java.math.BigDecimal?, restoLoC
     if (restante == null && restoLoCobraElPos) return "Listo"
     val importe = String.format(java.util.Locale.US, "%.2f", restante ?: java.math.BigDecimal.ZERO)
     return if (restoLoCobraElPos) "Listo · faltan $$importe en el POS" else "Continuar pagando $$importe"
+}
+
+/** El texto puede ocupar dos renglones («Listo · faltan $231.00 en el POS» no cabe en uno en la PAX): el botón crece (hz:a71fa74a:D3). */
+@Composable
+internal fun BotonDeLoQueFalta(texto: String, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary
+        ),
+        // Con dos renglones ocupa todo el hueco: 8 dp para no pegarse a los iconos (el texto conserva sus 200 dp).
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        modifier = Modifier.padding(horizontal = 8.dp).heightIn(min = 48.dp)
+    ) {
+        Text(
+            text = texto,
+            textAlign = TextAlign.Center,
+            // Reparte los dos renglones parejo, para no dejar «POS» solo abajo.
+            style = LocalTextStyle.current.copy(lineBreak = androidx.compose.ui.text.style.LineBreak.Heading)
+        )
+    }
 }

@@ -140,6 +140,8 @@ class HomeViewModel @Inject constructor(
     // 📸 La tarjeta «Pendientes» de Inicio: la lista guardada en la terminal (también sin señal) y su refresco
     private val actionableSales: com.jaac.avoqado_tpv.features.verification.data.ActionableSalesRepository,
     private val modulesRepository: com.jaac.avoqado_tpv.features.modules.domain.repository.ModulesRepository,
+    // 🖨️ ¿Un cobro tiene ahora el lector? (el recibo que pide un POS espera a que lo suelte)
+    private val paymentAttemptLedger: com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptLedger,
 ) : ViewModel() {
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -1273,6 +1275,10 @@ class HomeViewModel @Inject constructor(
     // Default de producción por flavor; sólo permite ejercitar ambos receivers en pruebas JVM.
     @VisibleForTesting
     internal var usaPaxParaReciboRemoto: Boolean = BuildConfig.ENABLE_PAX_SDK
+
+    /** Reloj monótono que también cuenta con la terminal dormida: de él sale hasta cuándo puede arrancar un recibo pedido desde un POS. */
+    @VisibleForTesting
+    internal var relojDelReciboRemoto: () -> Long = android.os.SystemClock::elapsedRealtime
 
     /** Nexgo: los cobros cuyo recibo, pedido desde un POS, va en camino a la impresora. */
     private val recibosRemotosEnCamino: MutableSet<Any> = java.util.concurrent.ConcurrentHashMap.newKeySet()

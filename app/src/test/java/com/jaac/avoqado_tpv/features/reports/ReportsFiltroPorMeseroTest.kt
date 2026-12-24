@@ -294,6 +294,9 @@ class ReportsPantallaConFiltroTest {
             .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
     }
 
+    /** Los % de la comparación llevan signo; el reparto de «Formas de pago» no. */
+    private fun cambios(textos: List<String>) = textos.filter { it.matches(Regex("[+-].*%")) }
+
     private val deTodoElNegocio = listOf("Formas de pago", "CORTES DE CAJA", "Ventas: 1200.00", "$1,200.00", "+140.00%", "+20.00%")
 
     @Test
@@ -317,7 +320,7 @@ class ReportsPantallaConFiltroTest {
         val textos = textos(vm)
 
         assertTrue("$textos", textos.containsAll(deTodoElNegocio))
-        assertEquals("cada % va en su tarjeta", listOf("+140.00%", "+20.00%", "+0.00%"), textos.filter { it.endsWith("0%") && it.startsWith("+") })
+        assertEquals("cada % va en su tarjeta", listOf("+140.00%", "+20.00%", "+0.00%"), cambios(textos))
         assertFalse("$textos", textos.any { it.contains("Quita el filtro") || it.contains("compar") && it != "Comparar con período anterior" })
     }
 
@@ -336,7 +339,7 @@ class ReportsPantallaConFiltroTest {
             val textos = textos(vm)
 
             assertTrue("$textos", textos.containsAll(listOf(aviso, "$1,200.00")))
-            assertFalse("$textos", textos.any { it.contains("%") })
+            assertEquals(emptyList<String>(), cambios(textos))
         }
     }
 
@@ -349,7 +352,7 @@ class ReportsPantallaConFiltroTest {
 
         val textos = textos(vm)
 
-        assertTrue("$textos", textos.containsAll(listOf("+140.00%", "El período anterior no tuvo órdenes que comparar.")))
-        assertEquals("$textos", 1, textos.count { it.contains("%") })
+        assertTrue("$textos", "El período anterior no tuvo órdenes que comparar." in textos)
+        assertEquals(listOf("+140.00%"), cambios(textos))
     }
 }

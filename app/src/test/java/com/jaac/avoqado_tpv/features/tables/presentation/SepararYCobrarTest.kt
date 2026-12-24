@@ -653,9 +653,7 @@ class SepararYCobrarTest {
         ver.abrirSeparar()
         mesa.hasta("se abre la hoja") { ver.separar.value != null }
         ver.separar(setOf(POZOLE.id))
-        mesa.hasta("le llega al SERVIDOR") { servidor.peticiones == 1 }
-        ver.loadCheck()
-        mesa.pasan(2)
+        mesa.hasta("la cuenta se relee sola, ya sin el Pozole") { ver.separable.value?.cuenta?.renglones?.size == 2 }
 
         assertThat(ver.separar.value?.separando).isTrue()
         assertThat(ver.separar.value?.cuenta?.renglones?.map { it.nombre }).containsExactly("Tacos", "Refresco", "Pozole")

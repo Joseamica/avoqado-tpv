@@ -175,6 +175,9 @@ class HomeViewModel @Inject constructor(
 
         /** Lo más que un recibo pedido desde un POS espera para ARRANCAR. A los 30 s el SERVIDOR deja de esperar: quedan 8 s para el papel. */
         const val TOPE_PARA_ARRANCAR_EL_RECIBO_MS = 22_000L
+
+        /** Lo más que ese recibo espera a que un cobro suelte el lector: poco, para que la cajera lea la respuesta antes de pasar a otra venta. */
+        const val ESPERA_DEL_LECTOR_MS = 5_000L
         const val PAUSA_DEL_LECTOR_MS = 500L
     }
 
@@ -1298,15 +1301,18 @@ class HomeViewModel @Inject constructor(
 
     /**
      * 🔴 hz:16b4e757:D8: en la N86 el lector y la impresora usan el mismo chip: imprimir con un cobro esperando la tarjeta lo congela ~33 s.
-     * El recibo espera a que el cobro suelte el lector y sólo arranca antes de [limite]: después el POS ya leyó que no salió.
+     * El recibo espera [ESPERA_DEL_LECTOR_MS] a que el cobro suelte el lector y sólo arranca antes de [TOPE_PARA_ARRANCAR_EL_RECIBO_MS]
+     * (la fila de la impresora también cuenta): después el POS ya leyó que no salió.
      */
     private suspend fun imprimirSinEstorbarAlLector(
         ticket: com.angelpay.angelpaysdk.models.PrintTicketRequest,
-        limite: Long,
+        pedidoEn: Long,
     ): kotlin.Result<Unit> {
-        fun aTiempo() = relojDelReciboRemoto() < limite
+        fun lleva() = relojDelReciboRemoto() - pedidoEn
+        fun aTiempo() = lleva() < TOPE_PARA_ARRANCAR_EL_RECIBO_MS
         while (aTiempo()) {
             if (paymentAttemptLedger.hayVentaConElLector()) {
+                if (lleva() >= ESPERA_DEL_LECTOR_MS) break
                 delay(PAUSA_DEL_LECTOR_MS)
                 continue
             }
@@ -1327,7 +1333,7 @@ class HomeViewModel @Inject constructor(
     private fun printRemoteReceipt(event: SocketEvent.TerminalReceiptPrintRequest) {
         // El socket reentrega su último evento a cada Inicio nuevo: un recibo ya atendido no sale otra vez (como en la devolución).
         if (!remotePaymentCoordinator.esDevolucionNueva(event.requestId)) return
-        val limite = relojDelReciboRemoto() + TOPE_PARA_ARRANCAR_EL_RECIBO_MS
+        val pedidoEn = relojDelReciboRemoto()
         viewModelScope.launch {
             val result: kotlin.Result<Unit> = withContext(kotlinx.coroutines.Dispatchers.IO) {
                 try {
@@ -1474,7 +1480,7 @@ class HomeViewModel @Inject constructor(
                         }
                         // Gateway lazy sólo en Nexgo: el ACK espera el callback público final.
                         try {
-                            imprimirSinEstorbarAlLector(ticket, limite)
+                            imprimirSinEstorbarAlLector(ticket, pedidoEn)
                         } finally {
                             recibosRemotosEnCamino.remove(cobro)
                         }

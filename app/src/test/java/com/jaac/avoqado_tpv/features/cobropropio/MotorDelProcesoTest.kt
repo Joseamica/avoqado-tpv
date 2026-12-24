@@ -16,6 +16,7 @@ import com.avoqado.cobropropio.libreta.EstadoDelReverso
 import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.ResultadoParaReportar
+import com.avoqado.cobropropio.motor.Ocupacion
 import com.avoqado.cobropropio.motor.MotorDeCobro
 import com.avoqado.cobropropio.motor.ResultadoDelCorte
 import com.avoqado.motorlab.LectorPax
@@ -47,6 +48,7 @@ import io.mockk.spyk
 import io.mockk.unmockkAll
 import io.mockk.verify
 import io.mockk.verifySequence
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -778,6 +780,20 @@ class MotorDelProcesoTest {
         assertFalse("el motor ya la soltó", m.trabajaEnLaSolicitud("req-1"))
         m.solicitudViva = null
         assertFalse("sin solicitud viva", m.trabajaEnLaSolicitud("req-1"))
+    }
+
+    @Test fun `el papel que sale solo espera mientras el motor cobra, y solo entonces`() = runTest {
+        val m = motorDelProceso()
+        val ocupacion = MutableStateFlow(Ocupacion.COBRANDO)
+        every { motorDoble.ocupacion } returns ocupacion
+        assertFalse("sin motor armado", m.hayVentaConElLector())
+
+        m.motor(AF)
+        assertTrue(m.hayVentaConElLector())
+        for (otra in Ocupacion.entries - Ocupacion.COBRANDO) {
+            ocupacion.value = otra
+            assertFalse("$otra", m.hayVentaConElLector())
+        }
     }
 
     @Test fun `cortarLaSolicitud pide el corte de esa venta y a los 6 s sin respuesta contesta SIN_CONFIRMAR`() = runTest {

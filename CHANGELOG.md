@@ -48,6 +48,7 @@
   - **Cancelar desde la tablet pregunta primero si la terminal alcanzó a cortar (hz:4583764e:D4)**: si la tarjeta ya iba al banco, la tablet sigue esperando el resultado en vez de leer «cancelado». Una solicitud ya cerrada no vuelve a pedir tarjeta.
   - **La tablet nunca lee «no se cobró» sin que sea cierto (hz:4583764e:D4)**: si el banco no contestó, la terminal le avisa al momento que está en duda, decide el SERVIDOR y la terminal no ofrece «Reintentar». Si el cobro se registra después, aunque la app se haya cerrado, la solicitud queda cobrada con su tarjeta.
   - **Cerrar la caja con un cobro de la tablet a medias cuenta un pendiente, no dos (hz:4583764e:D4)**.
+  - **El papel que sale solo espera también a un cobro del motor (hz:4583764e:D4)**: la comanda de un pedido en línea ya esperaba a que el SDK soltara el lector; ahora también al motor propio.
 
 ### **Changed**
 - **Cobrar: la lista del carrito dice «En el local» en lugar de «En tienda» (hz:7192648a:D3)**: la misma palabra que el POS, y le queda a una estética, un consultorio o un restaurante. Sólo cambia el texto.

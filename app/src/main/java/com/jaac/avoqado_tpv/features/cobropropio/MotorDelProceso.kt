@@ -11,6 +11,7 @@ import com.avoqado.cobropropio.dominio.Red
 import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.motor.MotorDeCobro
+import com.avoqado.cobropropio.motor.Ocupacion
 import com.avoqado.cobropropio.motor.ResultadoDelCorte
 import com.avoqado.cobropropio.motor.crearMotorDeCobro
 import com.avoqado.cobropropio.motor.entregarReportesSinMotor
@@ -150,6 +151,9 @@ class MotorDelProceso @Inject constructor(
         val viva = solicitudViva?.takeIf { it.requestId == requestId } ?: return false
         return armado?.second?.trabajaEn(viva.folio) == true
     }
+
+    /** ¿El motor está cobrando ahora? El papel que sale solo lo espera, como a una venta del SDK (`PaymentAttemptLedger.hayVentaConElLector`). */
+    fun hayVentaConElLector(): Boolean = armado?.second?.ocupacion?.value == Ocupacion.COBRANDO
 
     /**
      * El corte de esa solicitud, si el motor la está cobrando; `null` = no. Corre en [alcance]: al vencer el tope sigue su camino, y mientras no se

@@ -354,7 +354,7 @@ class BandejaConElMotorRoomTest {
     }
 
     /** La terminal vuelve y pregunta por lo que dejó en duda. */
-    private suspend fun preguntarAlServidor(req: String, status: String, paymentId: String?): BandejaServerRecovery.Resultado {
+    private suspend fun preguntarAlServidor(req: String, status: String, paymentId: String?, seGuarda: Boolean = true): BandejaServerRecovery.Resultado {
         val api = mockk<TerminalAttemptApiService>()
         coEvery { api.getRequestStatus(VENUE, req) } returns retrofit2.Response.success(TerminalRequestStatusResponse(
             success = true, requestId = req, resuelta = true,
@@ -363,7 +363,7 @@ class BandejaConElMotorRoomTest {
         val libreta = Libreta.sobre(db, db.libretaDao())
         return BandejaServerRecovery(dao, api).apply {
             this.bandeja = dagger.Lazy { this@BandejaConElMotorRoomTest.bandeja }
-            evidenciaEnElFolio = dagger.Lazy { EvidenciaEnElFolio(mockk(relaxed = true), { libreta }, { db.libretaDao() }) }
+            evidenciaEnElFolio = dagger.Lazy { EvidenciaEnElFolio(mockk(relaxed = true), { libreta }, { if (seGuarda) db.libretaDao() else error("sin espacio") }) }
         }.conciliar(VENUE, 9L, soloLaSolicitud = req)
     }
 
@@ -378,6 +378,18 @@ class BandejaConElMotorRoomTest {
         assertThat(fila.registro).isEqualTo(EstadoDelRegistro.REGISTRADO)
         assertThat(fila.servidorPagoId).isEqualTo("cm1pago0001")
         assertWithMessage("nada estorba en Caja").that(obligaciones()).isEmpty()
+    }
+
+    /** Cerrarla sin haber guardado su pago dejaría el folio en duda y sin nadie que vuelva a preguntar por él. */
+    @Test fun `si el pago no se pudo guardar en el folio la solicitud no se cierra y se vuelve a preguntar`() = runTest {
+        llegaYSeReclama("req-1")
+        val folio = folio("req-1", NO_SE)
+
+        assertThat(preguntarAlServidor("req-1", "COMPLETED", "cm1pago0001", seGuarda = false).conciliadas).isEqualTo(0)
+        assertThat(dao.getById("req-1")!!.status).isEqualTo(RemotePaymentRequestEntity.STATUS_PROCESSING)
+
+        assertThat(preguntarAlServidor("req-1", "COMPLETED", "cm1pago0001").conciliadas).isEqualTo(1)
+        assertThat(db.libretaDao().buscar(folio)!!.servidorPagoId).isEqualTo("cm1pago0001")
     }
 
     @Test fun `la terminal vuelve y el SERVIDOR dijo que no se cobro, se cierra y la duda no estorba en Caja`() = runTest {

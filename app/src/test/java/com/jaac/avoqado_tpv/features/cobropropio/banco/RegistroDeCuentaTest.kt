@@ -13,6 +13,7 @@ import com.avoqado.cobropropio.simulador.ServidorSimuladoDispatcher.PostOrden
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.jaac.avoqado_tpv.core.remotepayment.RemotePaymentInbox
 import com.jaac.avoqado_tpv.features.cobropropio.RegistradorDelMotor
 import com.jaac.avoqado_tpv.features.payment.data.api.PaymentApiService
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
@@ -22,6 +23,10 @@ import com.jaac.avoqado_tpv.features.payment.data.repository.OrderPaymentRecorde
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentContext
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt
 import com.jaac.avoqado_tpv.features.payment.domain.model.SplitType
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -214,6 +219,27 @@ class RegistroDeCuentaTest {
         }
     }
 
+    /** El cableado de la app: al registrarse, la solicitud de la tablet se cierra con su cobro; una venta de la terminal no toca ninguna. */
+    @Test(timeout = T) fun `el registro cierra la solicitud de la tablet, y sin solicitud no cierra nada`() {
+        for (solicitud in listOf("req-1", null)) banco { b ->
+            val folio = ventaAprobada(b) { contextoDeCuenta(it, solicitud = solicitud) }
+            val bandeja = mockk<RemotePaymentInbox>()
+            coEvery { bandeja.cerrarConCobro(any(), any(), any(), any(), any()) } returns "{}"
+            val api = apiDe(b)
+            val real = LedgerApprovalRecovery(
+                b.db.paymentAttemptDao(), FastPaymentRecorder(api), OrderPaymentRecorder(api),
+                mockk { every { isAuthenticated() } returns true }, mockk { every { isConnected() } returns true }, mockk(relaxed = true), b.db,
+                { mockk { every { libreta() } returns b.libreta } }, mockk(relaxed = true), { bandeja },
+            )
+
+            runBlocking { RegistradorDelMotor(b.libreta, real).registrarYa(folio) }
+
+            val pago = checkNotNull(b.fila(folio)!!.servidorPagoId)
+            coVerify(exactly = if (solicitud != null) 1 else 0) { bandeja.cerrarConCobro("req-1", folio.valor, pago, any(), any()) }
+            coVerify(exactly = if (solicitud != null) 1 else 0) { bandeja.cerrarConCobro(any(), any(), any(), any(), any()) }
+        }
+    }
+
     /** El SERVIDOR exige un cuid en la ruta (`recordPaymentParamsSchema`): con otra cosa el cobro no se registraría nunca. */
     @Test fun `un orderId que no es cuid no se podria registrar`() {
         for (malo in listOf("local_4f1c", "3f2b8c1e-0000-4000-8000-000000000000", "")) {
@@ -236,14 +262,16 @@ class RegistroDeCuentaTest {
         b: BancoSobreLaBase,
         alRegistrar: suspend (PaymentContext, PaymentReceipt) -> Unit = { _, _ -> },
     ): LedgerApprovalRecovery {
-        val api = Retrofit.Builder().baseUrl(b.urlDelServidor + "api/v1/").addConverterFactory(GsonConverterFactory.create()).build()
-            .create(PaymentApiService::class.java)
+        val api = apiDe(b)
         return LedgerApprovalRecovery(
             b.db.paymentAttemptDao(), FastPaymentRecorder(api), OrderPaymentRecorder(api),
             libretaDelMotor = { b.libreta }, daoDelMotor = { b.db.libretaDao() }, relojDePared = { pared(b) },
             alRegistrar = alRegistrar,
         )
     }
+
+    private fun apiDe(b: BancoSobreLaBase) = Retrofit.Builder().baseUrl(b.urlDelServidor + "api/v1/")
+        .addConverterFactory(GsonConverterFactory.create()).build().create(PaymentApiService::class.java)
 
     private fun pasada(b: BancoSobreLaBase): Int = runBlocking { recuperacion(b).recoverDelMotor(VENUE, pared(b)) }
 

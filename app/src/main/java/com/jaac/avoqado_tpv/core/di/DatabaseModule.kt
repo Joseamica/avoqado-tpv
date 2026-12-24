@@ -151,6 +151,12 @@ object DatabaseModule {
                 override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                     LegacyTablesImport.rejectLegacyOnCreate(context)
                 }
+
+                // Cada commit confirmado va al disco: en WAL, Android 9+ usa NORMAL y «Cobro guardado» se podía perder si la terminal
+                // se apagaba a la fuerza (hz:f04f51bf:D1). Toda escritura va por esta conexión, así que basta pedirlo al abrir.
+                override fun onOpen(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                    db.execSQL("PRAGMA synchronous=FULL")
+                }
             })
 
             // 🛡️ NO blanket destructive fallback (removed 2026-06-12).

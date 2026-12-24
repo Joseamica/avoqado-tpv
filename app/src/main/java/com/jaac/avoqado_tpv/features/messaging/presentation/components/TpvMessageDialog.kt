@@ -140,7 +140,7 @@ fun TpvMessageDialog(
                                 text = when (message.type) {
                                     "ANNOUNCEMENT" -> "Anuncio"
                                     "SURVEY" -> "Encuesta"
-                                    "ACTION" -> "Accion"
+                                    "ACTION" -> "Acción"
                                     else -> message.type
                                 },
                                 style = MaterialTheme.typography.labelMedium,

@@ -443,6 +443,23 @@ class MotorDeCobroCancelacionTest {
         }
     }
 
+    /** Hito 3: el banco aprobó sin que la terminal lo oyera; el SERVIDOR registró la venta y aquí mismo se devuelve, una vez. */
+    @Test fun `cancela la venta que registro el SERVIDOR con el numero de operacion de Avoqado`() = prueba {
+        val v = ventaEnviadaDirecta()
+        libreta.transicionar(v.id, EstadoDelIntento.ENVIADO) { it.copy(estado = EstadoDelIntento.NO_SE) }
+        assertTrue(libreta.guardarEvidenciaDelServidor(v.id, "pago-1"))
+        assertEquals(noSalio(MotivoNoSalio.SIN_VENTA_APROBADA), terminal(cancelacionDe(v)))
+        assertTrue(blumon.preflights.isEmpty())
+
+        val c = cancelacionDe(v).copy(operacionEnAvoqado = 4_321)
+        assertEquals(Cancelada(22222), terminal(c))
+        assertEquals(listOf(4_321L), blumon.preflights)
+        assertEquals(listOf(4_321L), blumon.cancelaciones.map { it.first })
+        assertEquals(EstadoDelIntento.CANCELADA, fila(c.id).estado)
+        assertEquals(noSalio(MotivoNoSalio.CANCELACION_YA_EXISTE), terminal(cancelacionDe(v).copy(operacionEnAvoqado = 4_321)))
+        assertEquals("una sola al banco", 1, blumon.cancelaciones.size)
+    }
+
     @Test fun `original que es cancelacion no se cancela`() = prueba {
         val v = ventaAprobada()
         val c1 = cancelacionDe(v)

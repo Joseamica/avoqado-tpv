@@ -192,7 +192,9 @@ public class Libreta private constructor(
     }
 
     /**
-     * La original: `VENTA` + `APROBADO` + `operationNumber`, mismo ámbito y mismo venue; una sola cancelación viva a la vez.
+     * La original: `VENTA` + `APROBADO` + `operationNumber`, mismo ámbito y mismo venue; una sola cancelación viva a la vez. Hito 3: también la
+     * que la terminal dejó en `NO_SE` y el SERVIDOR ya registró con su pago; su `operationNumber` es [operacionEnAvoqado], y se le escribe a la
+     * original en ESTA transacción sólo si la cancelación se admite.
      * El importe, el origen y `vinculado` de la fila salen de la original (quien llama no los sabe).
      *
      * T9, regla N: el folio es de un solo uso. Si ya tiene fila, `FolioUsado` sin tocarla. Si no se admite, su fila queda
@@ -200,10 +202,13 @@ public class Libreta private constructor(
      * el importe de la original si la original existe y es del mismo venue y ámbito (aunque no sea una venta aprobada); si no,
      * queda en 0 (R14-5).
      */
-    internal fun anotarCancelacion(i: IntentoEntity, ambito: String): ResultadoDeAnotarCancelacion = escribir("anotarCancelacion") {
+    internal fun anotarCancelacion(
+        i: IntentoEntity, ambito: String, operacionEnAvoqado: Long? = null,
+    ): ResultadoDeAnotarCancelacion = escribir("anotarCancelacion") {
         require(i.operacion == Operacion.CANCELACION && i.operacionOriginal != null) { "no es una cancelación" }
         if (fila(i.attemptId) != null) return@escribir ResultadoDeAnotarCancelacion.FolioUsado
-        val o = fila(i.operacionOriginal)
+        val leida = fila(i.operacionOriginal)
+        val o = leida?.let { if (it.operationNumber == null && registradaPorElServidor(it)) it.copy(operationNumber = operacionEnAvoqado) else it }
         val r = when {
             o == null || !esVentaAprobada(o) -> ResultadoDeAnotarCancelacion.SinVentaAprobada
             o.ambito() != ambito || i.ambito() != ambito || o.venueId != i.venueId -> ResultadoDeAnotarCancelacion.OtroAmbito
@@ -214,7 +219,10 @@ public class Libreta private constructor(
         val mismaCasa = o != null && o.ambito() == ambito && i.ambito() == ambito && o.venueId == i.venueId
         val n = if (mismaCasa) i.copy(importeCentavos = o!!.importeCentavos, vinculado = o.vinculado, origen = o.origen) else i
         val motivo = when (r) {
-            ResultadoDeAnotarCancelacion.Anotada -> return@escribir r.also { check(anotarDentro(n)) }
+            ResultadoDeAnotarCancelacion.Anotada -> return@escribir r.also {
+                if (o != leida) guardar(leida!!, o!!)
+                check(anotarDentro(n))
+            }
             ResultadoDeAnotarCancelacion.SinVentaAprobada -> MotivoNoSalio.SIN_VENTA_APROBADA
             ResultadoDeAnotarCancelacion.OtroAmbito -> MotivoNoSalio.OTRO_AMBITO
             else -> MotivoNoSalio.CANCELACION_YA_EXISTE
@@ -816,8 +824,13 @@ public class Libreta private constructor(
             reporte = EstadoDelReporte.PENDIENTE, resultadoParaReportar = ResultadoParaReportar.PUDO_ENTRAR, horaObservadaIso = relojDePared().toString(),
         )
 
-    private fun esVentaAprobada(o: IntentoEntity) =
-        o.operacion == Operacion.VENTA && o.estado == EstadoDelIntento.APROBADO && o.operationNumber != null
+    /** La aprobó el banco (o, si la terminal no lo oyó, la registró el SERVIDOR) y se sabe su número de operación, que es lo que se cancela. */
+    private fun esVentaAprobada(o: IntentoEntity) = o.operationNumber != null &&
+        ((o.operacion == Operacion.VENTA && o.estado == EstadoDelIntento.APROBADO) || registradaPorElServidor(o))
+
+    /** Hito 3: la terminal no oyó al banco y el SERVIDOR registró la venta por el aviso de Blumon. Con un reverso confirmado ya no es `NO_SE`. */
+    private fun registradaPorElServidor(o: IntentoEntity) = o.operacion == Operacion.VENTA && o.estado == EstadoDelIntento.NO_SE &&
+        o.servidorEvidencia == EvidenciaDelServidor.APROBADO && o.servidorPagoId != null
 
     /** La última barrera de privacidad: sólo campos con su forma verificada. El mensaje nunca lleva el valor. */
     private fun validar(i: IntentoEntity) {

@@ -266,8 +266,10 @@ public data class CajaDelFolio(
 
 /**
  * La cancelación con la tarjeta de una venta aprobada: `id` es un folio NUEVO; `original`, el de la venta. [caja] es la de la DEVOLUCIÓN, no la
- * de la venta: con ella la app escribe su registro al quedar `CANCELADA` (`Libreta.sobre`, `alCancelar`).
+ * de la venta: con ella la app escribe su registro al quedar `CANCELADA` (`Libreta.sobre`, `alCancelar`). [operacionEnAvoqado] es el número de
+ * operación de la venta según Avoqado: sólo cuenta si la terminal no lo oyó del banco y el SERVIDOR registró la venta por el aviso de Blumon.
  */
 public data class SolicitudDeCancelacion(
     override val id: AttemptId, override val venueId: String, val original: AttemptId, val caja: CajaDelFolio? = null,
+    val operacionEnAvoqado: Long? = null,
 ) : Solicitud

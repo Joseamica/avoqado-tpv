@@ -43,6 +43,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -129,6 +130,15 @@ class CheckoutLecturasTest {
         return modelo
     }
 
+    /**
+     * Lo que Cobrar ofrece sale del catálogo en otra corrutina, y `isLoading` puede apagarse un instante antes de que llegue: leer
+     * `products.value` enseguida fallaba a ratos con la máquina cargada. Si no llega, compara lo que haya.
+     */
+    private suspend fun CheckoutViewModel.debeOfrecer(vararg ids: String) {
+        withContext(Dispatchers.Default) { withTimeoutOrNull(10000) { products.first { lista -> lista.map { it.id } == ids.toList() } } }
+        assertEquals(ids.toList(), products.value.map { it.id })
+    }
+
     private suspend fun primeraLecturaFalla(tipo: String, cero: Boolean) {
         val modelo = vm()
         if (tipo != "manual") modelo.addProduct(producto())
@@ -203,8 +213,7 @@ class CheckoutLecturasTest {
         coEvery { productos.getAllProducts("venue-c8") } throws IOException("Lectura fallida")
         coEvery { red.getProducts("venue-c8", any()) } returns Result.success(listOf(producto("p-red")))
         conexion.setInternetConnected(true)
-        val modelo = vm()
-        assertEquals(listOf("p-red"), modelo.products.value.map { it.id })
+        vm().debeOfrecer("p-red")
         assertEquals(listOf("p-red"), db.productDao().getAllProducts("venue-c8").map { it.productId })
     }
 
@@ -212,7 +221,7 @@ class CheckoutLecturasTest {
         db.productDao().upsertProducts(listOf(producto()).toEntities("venue-c8", 0).map { it.copy(price = "ilegible") })
         coEvery { red.getProducts("venue-c8", any()) } returns Result.success(listOf(producto("p-red")))
         conexion.setInternetConnected(true)
-        assertEquals(listOf("p-red"), vm().products.value.map { it.id })
+        vm().debeOfrecer("p-red")
     }
 
     @Test fun `Room falla sin red avisa lectura y reintenta de verdad`() = runTest {
@@ -224,7 +233,7 @@ class CheckoutLecturasTest {
         db.productDao().upsertProducts(listOf(producto()).toEntities("venue-c8", 0))
         modelo.refreshProducts()
         withContext(Dispatchers.Default) { withTimeout(10000) { modelo.isLoading.first { !it } } }
-        assertEquals(listOf("p-c8"), modelo.products.value.map { it.id })
+        modelo.debeOfrecer("p-c8")
     }
 
     @Test fun `cache ilegible y red mala avisa y no borra las filas`() = runTest {
@@ -245,7 +254,7 @@ class CheckoutLecturasTest {
         db.productDao().upsertProducts(listOf(producto()).toEntities("venue-c8", 0))
         conexion.setInternetConnected(true)
         val modelo = vm()
-        assertEquals(listOf("p-c8"), modelo.products.value.map { it.id })
+        modelo.debeOfrecer("p-c8")
         assertNull(modelo.aviso.value)
         coEvery { productos.getAllProducts("venue-c8") } throws IOException("Lectura siguiente")
         modelo.refreshProducts()

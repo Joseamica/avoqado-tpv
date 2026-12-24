@@ -44,7 +44,9 @@ data class PaymentMethodBreakdown(
     val debitCardPercentage: BigDecimal,
     val unspecifiedCardPercentage: BigDecimal,
     val voucherPercentage: BigDecimal,
-    val otherPercentage: BigDecimal
+    val otherPercentage: BigDecimal,
+    /** `shifts-summary` falló y esto se armó con los cortes de caja: es otra cuenta. */
+    val deCortes: Boolean = false
 ) {
     /**
      * Toda la tarjeta junta (crédito + débito + sin especificar).

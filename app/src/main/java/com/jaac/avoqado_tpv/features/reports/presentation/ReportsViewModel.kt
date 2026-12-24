@@ -71,7 +71,7 @@ class ReportsViewModel @Inject constructor(
 
     private companion object {
         /** Lo leído hace menos que esto no se vuelve a pedir: al abrir o cambiar de periodo la cifra acaba de llegar. */
-        const val RECIEN_LEIDO_SEGUNDOS = 30L
+        const val RECIEN_LEIDO_SEGUNDOS = 10L
     }
 
     // ══════════════════════════════════════════════════════════════════════
@@ -240,7 +240,8 @@ class ReportsViewModel @Inject constructor(
         val summaryResult = reportsRepository.getSalesSummary(venueId, period)
         when (summaryResult) {
             is Result.Error -> {
-                Timber.e("❌ Failed to load sales summary: ${summaryResult.exception}")
+                // El repositorio ya anotó el error. Aquí sin «error»: sin red, «Hoy» llenaría Crashlytics cada minuto.
+                Timber.w("❌ Failed to load sales summary: ${summaryResult.exception}")
                 return ReportsState.Error(summaryResult.exception.userMessage)
             }
             is Result.Success -> {
@@ -274,9 +275,12 @@ class ReportsViewModel @Inject constructor(
 
         val summary = (summaryResult as Result.Success<SalesSummary>).data
 
+        // El anterior, hasta la misma hora en que se leyeron estas cifras: el %, la pantalla y el papel usan ésta (hz:3f3a16d1:D6).
+        val comparado = period.comparadoHasta(summary.leidoA ?: Instant.now(), venueZoneId)
+
         // Fetch comparison metrics (if comparison mode enabled)
         val comparison = if (period.previousPeriodStart != null) {
-            val comparisonResult = reportsRepository.getComparisonMetrics(venueId, period, summary)
+            val comparisonResult = reportsRepository.getComparisonMetrics(venueId, comparado, summary)
             when (comparisonResult) {
                 is Result.Success -> comparisonResult.data
                 is Result.Error -> {
@@ -297,7 +301,7 @@ class ReportsViewModel @Inject constructor(
             paymentBreakdown = breakdown,
             shifts = shifts,
             comparison = comparison,
-            period = period,
+            period = comparado,
             lastUpdated = Instant.now()
         )
     }
@@ -332,8 +336,11 @@ class ReportsViewModel @Inject constructor(
             Timber.w(e, "⚠️ No se pudo poner al día el reporte")
             null
         } as? ReportsState.Success ?: return
-        // Si falló el resumen, el repositorio contesta con los cortes de caja, que es otra cuenta: no sustituye a una cifra buena.
+        // Una lectura a medias no sustituye a una buena: si algo falla, el repositorio contesta con los cortes de caja, que es otra cuenta, o sin
+        // los porcentajes.
         if (leido.summary.deCortes && !visto.summary.deCortes) return
+        if (leido.paymentBreakdown.deCortes && !visto.paymentBreakdown.deCortes) return
+        if (leido.comparison == null && visto.comparison != null) return
         if (!_state.compareAndSet(visto, leido)) return
 
         currentPeriod = period
@@ -759,8 +766,11 @@ class ReportsViewModel @Inject constructor(
                     fun renglon(etiqueta: String, cambio: BigDecimal?): String? = cambio?.setScale(1, java.math.RoundingMode.HALF_UP)
                         ?.let { if (it >= BigDecimal.ZERO) "$etiqueta+$it% ↑" else "$etiqueta$it% ↓" }
 
+                    // En un rango no cabe en un renglón: la hora va abajo.
+                    val contraQue = currentState.period.contraQue(venueZoneId).orEmpty()
+                        .let { if (it.length > 32) it.replace(" hasta ", "\nhasta ") else it }
                     val comparacion = currentState.comparison
-                    if (comparacion == null) {
+                    contraQue + "\n\n" + if (comparacion == null) {
                         "No se pudo comparar.\n"
                     } else {
                         (renglon("Ventas:   ", comparacion.salesChange) ?: "Ventas: antes $0 o menos") + "\n" +
@@ -789,8 +799,10 @@ class ReportsViewModel @Inject constructor(
                     ReportPaymentBlock.linesFiltradas(filtrado.totalSales, filtrado.totalTips)
                 } else {
                     val venueId = secureStorage.getVenueId() ?: ""
+                    // Con comparación, hasta la hora en que se leyó la pantalla: un cobro de después saldría en la venta y no en su % (hz:3f3a16d1:D6).
+                    val leidoA = resumen.leidoA?.takeIf { comparisonText != null && it < currentState.period.endDate }
                     val tenderBreakdown = if (venueId.isNotEmpty()) {
-                        reportsRepository.getTenderBreakdown(venueId, currentState.period)
+                        reportsRepository.getTenderBreakdown(venueId, currentState.period.copy(endDate = leidoA ?: currentState.period.endDate))
                     } else {
                         Timber.w("⚠️ Sin venueId: el desglose con propina no se puede pedir")
                         com.jaac.avoqado_tpv.features.reports.domain.models.TenderBreakdownResult.Unavailable

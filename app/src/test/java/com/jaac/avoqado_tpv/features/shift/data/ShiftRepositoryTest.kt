@@ -235,6 +235,19 @@ class ShiftRepositoryTest {
     }
 
     @Test
+    fun `de 5 en 5 trae todos los de hoy y se detiene en el primero de ayer`() = runTest {
+        coEvery { apiService.getShiftHistory("venue-1", pageSize = 5, pageNumber = 1) } returns
+            pagina(turnos(5, "p1", "2026-08-20T15:00:00Z"), hasNext = true, currentPage = 1)
+        coEvery { apiService.getShiftHistory("venue-1", pageSize = 5, pageNumber = 2) } returns
+            pagina(turnos(2, "p2", "2026-08-20T14:00:00Z") + turnos(3, "ayer", "2026-08-19T14:00:00Z"), hasNext = true, currentPage = 2)
+
+        val result = repository.getShiftHistory("venue-1", limit = 200, desde = java.time.Instant.parse("2026-08-20T06:00:00Z"), porPagina = 5)
+
+        assertThat((result as Result.Success).data).hasSize(10)
+        coVerify(exactly = 2) { apiService.getShiftHistory(any(), any(), any()) }
+    }
+
+    @Test
     fun `P1 con desde que cae en la 2a pagina NO se pide la 3a`() = runTest {
         // Seguir paginando por turnos que el filtro de periodo va a descartar es gastar red en una
         // terminal de 1 GB. En cuanto llega uno anterior al corte, ya no hacen falta más páginas.

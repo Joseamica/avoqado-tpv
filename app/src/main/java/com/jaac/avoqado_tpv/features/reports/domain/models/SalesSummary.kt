@@ -2,6 +2,7 @@ package com.jaac.avoqado_tpv.features.reports.domain.models
 
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.time.Instant
 
 /**
  * Sales Summary Model
@@ -53,7 +54,9 @@ data class SalesSummary(
     val waiterTips: List<WaiterTip> = emptyList(),
     val staffSales: List<StaffSales> = emptyList(),
     /** `shifts-summary` falló y esto se armó con los cortes de caja: es otra cuenta, no se compara contra cobros (hz:3f3a16d1:D6). */
-    val deCortes: Boolean = false
+    val deCortes: Boolean = false,
+    /** A qué hora contestó el SERVIDOR con estas cifras: hasta ahí llega el período anterior si éste va a la mitad (hz:3f3a16d1:D6). */
+    val leidoA: Instant? = null
 ) {
     companion object {
         /**

@@ -458,12 +458,14 @@ class ShiftRepository(
      * @param desde Instante mínimo de interés. Los turnos se piden del más nuevo al más viejo, así
      *   que en cuanto llega uno anterior a esta marca, ya no hacen falta más páginas. `null` =
      *   sin corte por fecha.
+     * @param porPagina Cuántos pedir de una vez; se siguen pidiendo páginas hasta [desde] o [limit].
      * @return Result with list of closed shifts or error
      */
     suspend fun getShiftHistory(
         venueId: String,
         limit: Int = 10,
-        desde: java.time.Instant? = null
+        desde: java.time.Instant? = null,
+        porPagina: Int = PAGE_SIZE_TURNOS
     ): Result<List<Shift>> {
         return try {
             Timber.d("📋 Fetching shift history for venue: $venueId (limit: $limit, desde: $desde)")
@@ -476,7 +478,7 @@ class ShiftRepository(
             // 🔴 Nunca MÁS de lo que el servidor va a dar (50) ni MÁS de lo que se pidió. Ese
             // segundo tope importa: la pantalla de Turnos pide 10, y subirla a 50 por página le
             // quintuplicaría el payload a una terminal de 1 GB para enseñar los mismos 10 renglones.
-            val tamanoDePagina = minOf(PAGE_SIZE_TURNOS, limit.coerceAtLeast(1))
+            val tamanoDePagina = minOf(PAGE_SIZE_TURNOS, porPagina, limit.coerceAtLeast(1))
 
             while (true) {
                 // Backend returns paginated response: {success, data: [...], meta: {...}}

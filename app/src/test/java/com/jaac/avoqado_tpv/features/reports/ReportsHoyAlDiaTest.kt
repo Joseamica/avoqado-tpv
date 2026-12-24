@@ -120,6 +120,31 @@ class ReportsHoyAlDiaTest {
     }
 
     @Test
+    fun `una lectura a medias no quita los porcentajes ni las formas de pago`() {
+        vm.toggleComparison(true)
+        val bueno = vm.state.value
+
+        contesta(Result.Success(conDevolucion))
+        negocio.compara(null)
+        vm.leidoHace(60)
+        val conPorcentajes = vm.state.value
+        runBlocking { vm.ponerAlDia() }
+        assertSame("falló sólo la comparación", conPorcentajes, vm.state.value)
+
+        negocio.compara(negocio.deTodos)
+        val formas = (bueno as ReportsState.Success).paymentBreakdown
+        coEvery { negocio.repo.getPaymentMethodBreakdown(any(), any()) } returns Result.Success(formas.copy(deCortes = true))
+        runBlocking { vm.ponerAlDia() }
+        assertSame("fallaron sólo las formas de pago", conPorcentajes, vm.state.value)
+    }
+
+    @Test
+    fun `al regresar pronto a Hoy no se espera otro minuto entero`() {
+        relee(segundos = 15)
+        coVerify(exactly = 2) { negocio.repo.getSalesSummary(any(), any()) }
+    }
+
+    @Test
     fun `si la persona cambia de periodo a media relectura no le cambia lo que ve`() = runBlocking {
         vm.changePeriod(PeriodType.LAST_7_DAYS)
         vm.changePeriod(PeriodType.TODAY)

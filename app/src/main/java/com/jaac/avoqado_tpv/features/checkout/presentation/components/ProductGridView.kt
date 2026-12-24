@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.checkout.presentation.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
@@ -114,6 +115,9 @@ fun ProductGridView(
             selectedCategory = null
         }
     }
+
+    // «Atrás» sube a las categorías; si no, en «Cobrar» preguntaría por descartar la venta (hz:2218efb2:D2).
+    BackHandler(enabled = selectedCategory != null) { selectedCategory = null }
 
     Column(modifier = modifier.fillMaxSize()) {
         AvisoDeCatalogo(errorCatalogo = errorCatalogo, isLoading = isLoading, onRetry = onRetry)

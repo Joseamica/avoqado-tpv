@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.res.Resources
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -25,9 +26,12 @@ import androidx.test.core.app.ApplicationProvider
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.features.checkout.VentaSinRedEnMemoria
 import com.jaac.avoqado_tpv.features.checkout.data.ActiveCartState
+import com.jaac.avoqado_tpv.features.checkout.presentation.components.ProductGridView
+import com.jaac.avoqado_tpv.features.ordering.domain.Customer
 import com.jaac.avoqado_tpv.features.ordering.domain.Order
 import com.jaac.avoqado_tpv.features.ordering.domain.OrderRepository
 import com.jaac.avoqado_tpv.features.ordering.domain.Product
+import com.jaac.avoqado_tpv.features.ordering.domain.ProductCategory
 import com.jaac.avoqado_tpv.features.permissions.di.PermissionsEntryPoint
 import com.jaac.avoqado_tpv.soltarMain
 import dagger.hilt.internal.GeneratedComponent
@@ -212,6 +216,56 @@ class AtrasEnCobrarTest {
     @Test fun `atras en Quitar del carrito regresa a Atajos`() = atrasEnLaAccion("Quitar del carrito")
 
     @Test fun `atras en Pagar despues regresa a Atajos`() = atrasEnLaAccion("Pagar después")
+
+    /** Auditoría r1 #1: cerrar la acción cancela el envío, y la cajera no sabría si la cuenta quedó en el servidor. */
+    @Test
+    fun `atras mientras se guarda Pagar despues no corta el envio y al terminar vuelve a funcionar`() {
+        conexion.setInternetConnected(true)
+        val respuesta = CompletableDeferred<Result<Order>>()
+        coEvery { ordenes.createOrderWithItems(any(), any()) } coAnswers { respuesta.await() }
+        abrirCobrar(productos = 2)
+        vm.selectCustomer(Customer("c-1", "Ana", null, null, null, 0, 0, BigDecimal.ZERO, null))
+        compose.onNodeWithText("Atajos").performClick()
+        irALaAccion("Pagar después").performClick()
+        compose.onNodeWithText("Confirmar Pagar después").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Guardando…").assertExists()
+
+        atras()
+
+        compose.onNodeWithText("Guardando…").assertExists()
+        assertEquals(0, preguntas())
+        respuesta.complete(Result.failure(IllegalStateException("El cliente ya no existe")))
+        compose.waitForIdle()
+        compose.onNodeWithText("Confirmar Pagar después").assertExists()
+
+        atras()
+        compose.onNodeWithContentDescription("Regresar").assertDoesNotExist()
+        assertEquals(2, vm.cartState.value.itemCount)
+    }
+
+    /** Auditoría r1 #2: dentro de una categoría, «atrás» sube a las categorías; no ofrece descartar la venta. */
+    @Test
+    fun `atras dentro de una categoria regresa a las categorias`() {
+        var salidas = 0
+        compose.setContent {
+            MaterialTheme {
+                BackHandler { salidas++ }
+                ProductGridView(
+                    products = listOf(cafe), categories = listOf(ProductCategory("cat-1", "Bebidas", 1, 1)), isLoading = false, onProductTap = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Bebidas").performClick()
+        compose.onNodeWithContentDescription("Regresar a categorías").assertIsDisplayed()
+
+        atras()
+        compose.onNodeWithContentDescription("Regresar a categorías").assertDoesNotExist()
+        assertEquals(0, salidas)
+
+        atras()
+        assertEquals("Ya en las categorías, «atrás» es de la pantalla", 1, salidas)
+    }
 
     @Test
     fun `atras en la busqueda la cierra y no sale de Cobrar`() {

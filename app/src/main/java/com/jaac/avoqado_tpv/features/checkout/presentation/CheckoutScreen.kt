@@ -215,7 +215,8 @@ fun CheckoutScreen(
     val referralPlanLocked = !planInfo.allowsFeature(PlanFeatureCatalog.REFERRAL_PROGRAM)
 
     // hz:2218efb2:D2: salir (flecha o «atrás» del aparato) con productos pregunta antes, como Mesas. Con «Preparando…» no: esa venta ya
-    // quedó guardada en el aparato y no se puede descartar. Va ANTES del contenido: lo que se abra encima atiende «atrás» primero.
+    // se está mandando (casi siempre con su copia en el aparato) y no se puede descartar. Va ANTES del contenido: lo que se abra
+    // encima atiende «atrás» primero.
     var preguntaAlSalir by remember { mutableStateOf(false) }
     val intentarSalir: () -> Unit = {
         if (viewModel.cartState.value.isEmpty || viewModel.ventaEnPreparacion.value) onNavigateBack() else preguntaAlSalir = true

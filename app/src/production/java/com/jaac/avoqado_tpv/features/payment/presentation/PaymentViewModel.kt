@@ -3,6 +3,7 @@ package com.jaac.avoqado_tpv.features.payment.presentation
 import androidx.annotation.VisibleForTesting
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
+import com.jaac.avoqado_tpv.features.tables.data.TARJETA_REGISTRANDOSE
 import com.jaac.avoqado_tpv.features.checkout.domain.model.VentaLocal
 import com.jaac.avoqado_tpv.features.checkout.domain.model.RenglonDeTicket
 import com.jaac.avoqado_tpv.features.checkout.domain.renglonesParaImprimir
@@ -3840,10 +3841,10 @@ class PaymentViewModel @Inject constructor(
         currentVenueId = venueId
         currentStaffId = staffId
 
-        // 🧾 SDK propio (Task 7, punto 6): con el lector del motor, lo que no es Pago rápido elegible dice su texto y ofrece efectivo,
+        // 🧾 SDK propio (Task 7, punto 6): con el lector del motor, lo que el motor todavía no cobra dice su texto y ofrece efectivo,
         // sin fila y sin SDK, como la salida sin red de arriba (el folio es el UUID de hoy).
         val sinElMotor = when (eleccion) {
-            EleccionDelMotor.SoloPagoRapido -> TextosDelMotor.SOLO_PAGO_RAPIDO
+            is EleccionDelMotor.TodaviaNo -> eleccion.texto
             EleccionDelMotor.NoSePudoPreparar -> TextosDelMotor.NO_SE_PUDO_PREPARAR
             else -> null
         }
@@ -4013,6 +4014,30 @@ class PaymentViewModel @Inject constructor(
                     _isPaymentInProgress.value = false
                     _state.value = PaymentState.Error(
                         TextosDelMotor.NO_SE_PUDO_PREPARAR, context = createPaymentContext(), canRetry = false, showCashFallback = true,
+                    )
+                    return@launch
+                }
+            }
+            // Hito 3 (D-2): una cuenta con dinero de tarjeta que Avoqado todavía no tiene no pide otra tarjeta. Con el SDK se mira sólo el
+            // motor (la reserva de abajo mira lo suyo y sabe nombrarlo). Si no se puede leer, tampoco se pide.
+            getOrderIdForFlow()?.let { cuenta ->
+                val apartada = try {
+                    if (folioDelMotor != null) paymentAttemptLedger.hayDineroEnJuegoDeLaVenta(cuenta)
+                    else paymentAttemptLedger.elMotorApartaLaVenta(cuenta)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Timber.w("🧾 [Motor] no se pudo leer si la cuenta tiene un cobro con tarjeta: %s", e.javaClass.simpleName)
+                    null
+                }
+                if (!_isPaymentInProgress.value || sessionSnapshot.paymentAttemptId != intento) return@launch
+                if (apartada != false) {
+                    negativeOutcomeEvidence = "PRE_AUTHORIZATION"
+                    _isPaymentInProgress.value = false
+                    _state.value = PaymentState.Error(
+                        if (apartada == null) TextosDelMotor.NO_SE_PUDO_PREPARAR else TARJETA_REGISTRANDOSE,
+                        // Apartada no ofrece «Reintentar»: no relee la cuenta y, ya registrado el primero, cobraría otra vez el importe de antes.
+                        context = createPaymentContext(), canRetry = apartada == null,
                     )
                     return@launch
                 }
@@ -4961,7 +4986,7 @@ class PaymentViewModel @Inject constructor(
     }
 
     // ═══════════════════════════════════════════════════════════════════════════
-    // 🧾 SDK PROPIO (Task 7): la rama del motor en Pago rápido. Con el lector del motor (dirección B) el SDK de Blumon no corre.
+    // 🧾 SDK PROPIO (Task 7): la rama del motor. Con el lector del motor (dirección B) el SDK de Blumon no corre.
     // ═══════════════════════════════════════════════════════════════════════════
 
     /** La elección pura (punto 6) con lo que trae ESTA venta. Sólo se llama con red (E0). */
@@ -4969,12 +4994,8 @@ class PaymentViewModel @Inject constructor(
         val cuenta = _currentMerchant.value
         return eleccionDelMotor(
             config = terminalConfigRepository?.getCachedConfig(),
-            orderId = getOrderIdForFlow(),
             conSolicitudDelPos = CobroRemotoDelPos.esCobroDelPos(_paymentSource),
             msi = msi,
-            propinaCentavos = convertToCents(getTipForFlow()).toLong(),
-            origen = _flowOrigin.value,
-            isSkipReviewFlow = isSkipReviewFlow,
             cuentaElegida = cuenta?.merchantAccountId,
             serieElegida = cuenta?.serialNumber,
             posIdElegido = cuenta?.posId,
@@ -5023,12 +5044,14 @@ class PaymentViewModel @Inject constructor(
     }
 
     /**
-     * Task 16 (DP3): la caja de la venta del motor (`guardarNuevaObligacionDeCaja`, como la fila de hoy) y su contexto `/fast`
-     * congelado con esa caja y el folio como llave, el mismo que exige `LedgerApprovalRecovery.contextoDelMotor`. Falla sin caja.
+     * Task 16 (DP3): la caja de la venta del motor (`guardarNuevaObligacionDeCaja`, como la fila de hoy) y su contexto (`/fast` o el
+     * de su cuenta) congelado con esa caja y el folio como llave, el mismo que exige `LedgerApprovalRecovery.contextoDelMotor`. Falla sin caja.
      */
     private suspend fun cajaDelFolioDelMotor(): Result<CajaDelFolio> = runCatching {
         val merchant = _currentMerchant.value
-        val context = buildFastPaymentContext(resolveAttributionStaffId(), merchant?.merchantAccountId, merchant?.serialNumber.orEmpty())
+        val context: PaymentContext = if (getOrderIdForFlow() != null)
+            buildOrderPaymentContext(resolveAttributionStaffId(), merchant?.merchantAccountId, merchant?.serialNumber.orEmpty())
+        else buildFastPaymentContext(resolveAttributionStaffId(), merchant?.merchantAccountId, merchant?.serialNumber.orEmpty())
         shiftRepository.guardarNuevaObligacionDeCaja(currentVenueId) { caja ->
             val json = com.google.gson.Gson().toJsonTree(context).asJsonObject.apply {
                 addProperty("processorAffiliation", merchant?.posId)
@@ -5042,7 +5065,7 @@ class PaymentViewModel @Inject constructor(
     }
 
     /**
-     * Pago rápido con el motor (punto 3). La cajera pudo cancelar mientras se preparaba: esa venta ya no pide tarjeta (Task 16: no
+     * La venta con el motor (punto 3). La cajera pudo cancelar mientras se preparaba: esa venta ya no pide tarjeta (Task 16: no
      * tiene fila que descartar). El reloj del folio (K1) se guarda justo antes de `cobrar`; `Autorizando` prende las banderas de cobro
      * en curso. C14: con el motor ocupado, «Terminando el cobro anterior…» hasta que quede libre.
      */
@@ -5142,8 +5165,10 @@ class PaymentViewModel @Inject constructor(
             is FinalDelMotor.Cobrado -> {
                 val datos = final.datos
                 authorizationApproved = true
-                // Ronda 1 (A): la salida de hoy, con el importe que de verdad cobró el motor (el de su solicitud, sin propina).
-                val importe = venta?.solicitud?.importeCentavos?.let { java.math.BigDecimal.valueOf(it, 2).toPlainString() }
+                // Ronda 1 (A): la salida de hoy, con el importe que de verdad cobró el motor. Hito 3: su solicitud lleva la propina adentro y
+                // `pintarCobroAprobado` la vuelve a sumar, así que aquí se le quita.
+                val importe = venta?.solicitud?.importeCentavos
+                    ?.let { java.math.BigDecimal.valueOf(it - convertToCents(getTipForFlow()).toLong(), 2).toPlainString() }
                 pintarCobroAprobado(
                     importe = importe ?: getAmountForFlow(),
                     autorizacion = datos.autorizacion,
@@ -8386,6 +8411,9 @@ class PaymentViewModel @Inject constructor(
         // 🔴 D3 (encargo 9308a7): la llave del intento se toma AQUÍ, al mismo tiempo que el éxito. Un cierre de sesión a media
         // espera vacía la sesión, y sin esta llave el cobro aprobado no se podría señalar en la libreta.
         val attemptIdDelCobro = sessionSnapshot.paymentAttemptId
+        // Hito 3: y con ella la cuenta y el comercio de ESTE cobro, por la misma razón (los usa la rama del motor).
+        val cuentaDelCobro = getOrderIdForFlow()
+        val comercioDelCobro = _currentMerchant.value
         // 🔒 R89: ATOMIC = arranca aunque la pantalla se vaya antes de que la corrutina empiece (se lanza de IO a Main). Sin esto
         // el cuerpo no corría, su `finally` tampoco, y la ventana del dinero —que onCleared ya no cierra con un registro
         // pendiente (R86)— se quedaba abierta; además el dinero aprobado ni siquiera intentaba registrarse.
@@ -8466,7 +8494,14 @@ class PaymentViewModel @Inject constructor(
                     }
                     when {
                         registro != null -> {
+                            authorizationUnresolved = false // como `markRecorded` en el camino del SDK: sin esto, salir del éxito vuelve a pintarlo
                             folioDelCobro?.let { despuesDeCobrarFolio?.alConfirmarse(it) }
+                            // Hito 3: como el camino del SDK de abajo, la cuenta recuerda con qué comercio se pagó.
+                            if (cuentaDelCobro != null && comercioDelCobro != null) {
+                                orderSyncCoordinator.updateOrderMerchant(
+                                    cuentaDelCobro, comercioDelCobro.merchantAccountId, comercioDelCobro.displayName,
+                                )
+                            }
                             applyRecordedReceiptToSuccessState(
                                 receipt = registro.recibo ?: com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt(
                                     paymentId = registro.paymentId, receiptUrl = "", accessKey = "",
@@ -8474,7 +8509,7 @@ class PaymentViewModel @Inject constructor(
                                 ),
                                 cardDetails = cardDetails,
                                 referenceNumber = referenceNumber,
-                                orderIdForFlow = null,
+                                orderIdForFlow = cuentaDelCobro,
                                 llave = attemptIdDelCobro,
                             )
                         }

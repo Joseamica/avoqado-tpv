@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.payment.data.ledger
 
+import com.avoqado.cobropropio.libreta.SQL_MOTOR_CERCA_LA_CUENTA
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
@@ -339,34 +340,51 @@ interface PaymentAttemptDao {
      * 'SIN_REGISTRAR' · 'SUBIENDO' · 'LIBRETA' · null (nada).
      * hz:80ad6cb1:D2 (Codex c-plan-b #2): un fallo pasajero ya revisado («Revisado») también es 'SUBIENDO': el trabajador lo vuelve a
      * subir solo al volver la red (`resetAllFailed`), así que su dinero todavía puede llegar al SERVIDOR.
+     * Hito 3: un aprobado del motor que ya agotó sus intentos también es 'SIN_REGISTRAR' (avisa al gerente), con la misma cuenta que la Caja.
      */
     @Query("""SELECT CASE
         WHEN EXISTS(SELECT 1 FROM pending_payments WHERE venue_id = :venueId AND order_id = :orderId
-            AND (sync_status = 'FAILED' OR requiere_revision = 1) AND acknowledged = 0) THEN 'SIN_REGISTRAR'
+            AND (sync_status = 'FAILED' OR requiere_revision = 1) AND acknowledged = 0)
+          OR EXISTS(SELECT 1 FROM intentos WHERE """ + SQL_MOTOR_CERCA_LA_CUENTA + """
+            AND registroIntentos >= """ + LedgerApprovalRecovery.INTENTOS_DEFINITIVOS + """ AND instr(contextoJson, :orderJsonFragment) > 0) THEN 'SIN_REGISTRAR'
         WHEN EXISTS(SELECT 1 FROM pending_payments WHERE venue_id = :venueId AND order_id = :orderId
             AND (sync_status IN ('PENDING', 'SYNCING') OR (sync_status = 'FAILED' AND permanent = 0))) THEN 'SUBIENDO'
         WHEN EXISTS(SELECT 1 FROM payment_attempts WHERE """ + PaymentAttemptEntity.SQL_CERCA_LA_VENTA + """
-            AND instr(payment_context_json, :orderJsonFragment) > 0) THEN 'LIBRETA'
+            AND instr(payment_context_json, :orderJsonFragment) > 0)
+          OR EXISTS(SELECT 1 FROM intentos WHERE """ + SQL_MOTOR_CERCA_LA_CUENTA + """ AND instr(contextoJson, :orderJsonFragment) > 0) THEN 'LIBRETA'
         END""")
     suspend fun dineroDeTarjetaDeLaCuenta(venueId: String, orderId: String, orderJsonFragment: String, processToken: String): String?
 
     /**
      * hz:80ad6cb1:D2 (paso C, Codex c-r5 #1): cada intento de ESTA venta con su estado y si aparta dinero (la misma cerca de
      * [dineroDeTarjetaDeLaCuenta]). «Tarjeta» de Mesas lo fotografía antes y después de releer la cuenta. Sin filtro de venue, como ella.
+     * Hito 3: también los del motor (`intentos`); uno registrado sale con el mismo nombre que el de la libreta de la app.
      */
     @Query("SELECT attempt_id AS id, state AS estado, " + PaymentAttemptEntity.SQL_CERCA_LA_VENTA + " AS cerca FROM payment_attempts " +
-        "WHERE instr(payment_context_json, :orderJsonFragment) > 0")
+        "WHERE instr(payment_context_json, :orderJsonFragment) > 0 " +
+        "UNION ALL SELECT attemptId AS id, CASE WHEN registro = 'REGISTRADO' THEN '" + PaymentAttemptEntity.STATE_REGISTRADO + "' ELSE estado END AS estado, " +
+        SQL_MOTOR_CERCA_LA_CUENTA + " AS cerca FROM intentos WHERE operacion = 'VENTA' AND instr(contextoJson, :orderJsonFragment) > 0")
     suspend fun intentosDeLaVenta(orderJsonFragment: String, processToken: String): List<IntentoDeLaVenta>
+
+    /** Hito 3 (D-1): ¿una venta del motor aparta esta cuenta? ([SQL_MOTOR_CERCA_LA_CUENTA]). La pareja de [retencionDeLaVenta] en `intentos`. */
+    @Query("SELECT EXISTS(SELECT 1 FROM intentos WHERE " + SQL_MOTOR_CERCA_LA_CUENTA + " AND instr(contextoJson, :orderJsonFragment) > 0)")
+    suspend fun motorCercaLaVenta(orderJsonFragment: String): Boolean
+
+    /** La misma pregunta sin contar [folio], para la transacción de `anotar` (síncrona: `laCuentaSigueLibre`). */
+    @Query("SELECT EXISTS(SELECT 1 FROM intentos WHERE attemptId != :folio AND " + SQL_MOTOR_CERCA_LA_CUENTA +
+        " AND instr(contextoJson, :orderJsonFragment) > 0)")
+    fun otraVentaDelMotorCercaLaCuenta(orderJsonFragment: String, folio: String): Boolean
 
     /**
      * D36 (encargo da7275): ¿esta terminal tiene CUALQUIER rastro de un intento de cobro de esta venta? Un intento de la libreta en
-     * cualquier estado (también PREPARANDO y DESCARTADA), un cobro en la cola (cualquier estado) o una operación de cripto. Sin filtro
+     * cualquier estado (también PREPARANDO y DESCARTADA), un cobro en la cola (cualquier estado), una operación de cripto o una venta del motor (`intentos`). Sin filtro
      * de venue a propósito: lo que se pregunta es «¿se tocó esta venta?», y ante la duda se contesta que sí. Una sola sentencia, una
      * sola foto de la base (el traspaso libreta → cola no cae entre dos lecturas).
      */
     @Query("""SELECT EXISTS(SELECT 1 FROM payment_attempts WHERE instr(payment_context_json, :orderJsonFragment) > 0)
         OR EXISTS(SELECT 1 FROM pending_payments WHERE order_id = :orderId)
-        OR EXISTS(SELECT 1 FROM local_crypto_operations WHERE instr(request_json, :orderJsonFragment) > 0)""")
+        OR EXISTS(SELECT 1 FROM local_crypto_operations WHERE instr(request_json, :orderJsonFragment) > 0)
+        OR EXISTS(SELECT 1 FROM intentos WHERE instr(contextoJson, :orderJsonFragment) > 0)""")
     suspend fun hayRastroDeCobroDeLaVenta(orderId: String, orderJsonFragment: String): Boolean
 
     @Query("""UPDATE payment_attempts SET lease_until = :leaseUntil, verify_attempts = verify_attempts + 1

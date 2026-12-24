@@ -174,6 +174,9 @@ class BancoSobreLaBase private constructor(
     val postsFast: List<RecordedRequest>
         get() = c.alServidor.filter { it.method == "POST" && it.path.orEmpty().substringBefore('?').endsWith("/fast") }
 
+    /** Hito 3: los `POST …/orders/{orderId}` que llegaron al SERVIDOR simulado. */
+    val postsOrden: List<RecordedRequest> get() = c.alServidor.filter { it.method == "POST" && "/orders/" in it.path.orEmpty() }
+
     /** Task 7: la base del SERVIDOR simulado (con barra final), para armar el `FastPaymentRecorder` real de la prueba. */
     val urlDelServidor: String get() = c.servidorHttp.baseLiteral()
 
@@ -323,7 +326,7 @@ class BancoSobreLaBase private constructor(
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     alServidor += request
                     val ruta = request.path.orEmpty().substringBefore('?')
-                    return if ("/reverso/" in ruta || ruta.endsWith("/fast")) servidor.dispatch(request) else MockResponse().setResponseCode(404)
+                    return if ("/reverso/" in ruta || "/orders/" in ruta || ruta.endsWith("/fast")) servidor.dispatch(request) else MockResponse().setResponseCode(404)
                 }
             }
             arrancarEnIpv4()

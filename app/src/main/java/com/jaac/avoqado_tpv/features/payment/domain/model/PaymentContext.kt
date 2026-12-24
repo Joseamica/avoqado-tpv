@@ -406,3 +406,16 @@ fun PaymentContext.withQueueClaimToken(token: String?): PaymentContext = if (que
     is PaymentContext.AngelPayPayment -> copy(queueClaimToken = token)
     is PaymentContext.RefundPayment -> copy(queueClaimToken = token)
 }
+
+/**
+ * El mismo cobro como venta suelta: sólo para la cuenta que ya no existe en ninguna sucursal (`ORDER_NOT_FOUND`). Conserva la llave, el importe,
+ * la propina y la caja; lo único que se pierde es el vínculo con la cuenta. La misma caída que hace la cola (`PaymentSyncWorker`).
+ */
+internal fun PaymentContext.OrderPayment.comoVentaSuelta() = PaymentContext.FastPayment(
+    venueId = venueId, staffId = staffId, shiftId = shiftId, amount = amount, tip = tip, rating = rating,
+    merchantAccountId = merchantAccountId, blumonSerialNumber = blumonSerialNumber, deviceSerialNumber = deviceSerialNumber,
+    idempotencyKey = idempotencyKey, terminalPaymentRequestId = terminalPaymentRequestId, blumonOperationNumber = blumonOperationNumber,
+    isPortabilidad = isPortabilidad, serialNumbers = serialNumbers, isOfflineReplay = isOfflineReplay, createdAtLocal = createdAtLocal,
+    capturadoEnAparato = capturadoEnAparato, queueClaimToken = queueClaimToken, shiftMembership = shiftMembership,
+    localShiftSessionId = localShiftSessionId, cashDrawerSessionId = cashDrawerSessionId,
+)

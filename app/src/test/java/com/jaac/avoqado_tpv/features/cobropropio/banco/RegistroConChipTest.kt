@@ -7,6 +7,7 @@ import com.avoqado.cobropropio.libreta.EstadoDelRegistro
 import com.avoqado.cobropropio.simulador.ServidorSimuladoDispatcher.PostFast
 import com.google.gson.JsonParser
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
+import com.jaac.avoqado_tpv.features.payment.domain.usecase.RecordPaymentUseCase
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -39,8 +40,9 @@ class RegistroConChipTest {
             assertEquals(1, registrarAprobados(b))
 
             val modos = b.postsFast.map { JsonParser.parseString(it.body.clone().readUtf8()).asJsonObject["entryMode"].asString }
-            assertEquals(listOf("CHIP", "CHIP"), modos)
-            assertEquals("con el folio original", List(2) { PostFast(s.venueId, s.id.valor, s.id.valor) }, b.servidor.postsFast.toList())
+            val envios = RecordPaymentUseCase.MAX_RETRIES + 1 // los de la primera toma y el de la vuelta de la red
+            assertEquals(List(envios) { "CHIP" }, modos)
+            assertEquals("con el folio original", List(envios) { PostFast(s.venueId, s.id.valor, s.id.valor) }, b.servidor.postsFast.toList())
             assertEquals(EstadoDelRegistro.REGISTRADO, b.fila(s.id)!!.registro)
         }
 }

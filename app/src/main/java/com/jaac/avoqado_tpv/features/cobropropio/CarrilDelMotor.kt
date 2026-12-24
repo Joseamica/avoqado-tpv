@@ -14,7 +14,8 @@ internal object TextosDelMotor {
     const val NO_SE_PUDO_PREPARAR = "No se pudo preparar el cobro."
     const val SE_ESTA_TERMINANDO = "No se pudo preparar el cobro. Se está terminando el cobro anterior; intenta en un minuto."
     const val NO_SE_PUDO_TERMINAR = "No se pudo terminar el cobro."
-    const val SOLO_PAGO_RAPIDO = "Con tarjeta, esta terminal sólo cobra Pago rápido, sin propina ni meses sin intereses."
+    const val SIN_MESES = "Esta terminal todavía no cobra a meses sin intereses. Cobra sin meses o en efectivo."
+    const val SIN_COBROS_DE_LA_TABLET = "Esta terminal todavía no cobra con tarjeta lo que manda la tablet."
     const val SIN_DEVOLUCIONES = "Esta terminal no hace reembolsos con tarjeta."
     /** C14: el motor todavía termina la venta anterior y la siguiente espera a que quede libre. Texto exacto del founder. */
     const val TERMINANDO_EL_ANTERIOR = "Terminando el cobro anterior…"

@@ -20,6 +20,8 @@ import com.avoqado.motorlab.RedDelLaboratorio
 import com.avoqado.motorlab.RelojesDelLector
 import com.avoqado.motorlab.llaveDeHuellas
 import com.example.clean_lib_services.shared_tools.constants.ApiConstants
+import com.google.gson.Gson
+import com.google.gson.JsonParser
 import com.jaac.avoqado_tpv.BuildConfig
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.core.domain.repository.TerminalConfigRepository
@@ -112,9 +114,9 @@ class MotorDelProceso @Inject constructor(
     /**
      * Task 16 (DP3, C16): dentro de la transacción de `anotar` de cada venta. Una venta de Caja (`MANAGED`) sólo se anota con SU
      * sesión todavía `OPEN`: si la cerraron entre «Cobrar» y anotar, ninguna fila y el motor contesta `NoSalioAlBanco`. Las demás
-     * (`NO_SHIFT_SYSTEM`) no dependen de una sesión.
+     * (`NO_SHIFT_SYSTEM`) no dependen de una sesión. Hito 3: y sólo si ninguna otra venta del motor aparta su cuenta ([laCuentaSigueLibre]).
      */
-    internal fun sesionSigueAbierta(fila: IntentoEntity): Boolean = sesionDeCajaAbierta(db, fila)
+    internal fun sesionSigueAbierta(fila: IntentoEntity): Boolean = sesionDeCajaAbierta(db, fila) && laCuentaSigueLibre(db, fila)
 
     /** Pone en fila armar el motor y `recuperarSinMotor` (`exigirSinMotor` no es atómico con el armado). */
     private val candado = Mutex()
@@ -322,4 +324,13 @@ internal fun sesionDeCajaAbierta(db: AvoqadoDatabase, fila: IntentoEntity): Bool
     if (fila.shiftMembership != "MANAGED") return true
     val sesion = fila.localShiftSessionId ?: return false
     return db.localShiftSessionDao().sesionAbierta(fila.venueId, sesion) > 0
+}
+
+/**
+ * Hito 3 (D-2): ¿ninguna OTRA venta del motor aparta la cuenta de [fila]? Corre dentro de la transacción de `anotar`: la pantalla ya lo preguntó
+ * al tocar «Tarjeta», pero la venta pudo esperar a que el motor terminara la anterior, y la anterior pudo ser de esta misma cuenta.
+ */
+internal fun laCuentaSigueLibre(db: AvoqadoDatabase, fila: IntentoEntity): Boolean {
+    val orden = JsonParser.parseString(fila.contextoJson ?: return true).asJsonObject["orderId"]?.takeIf { it.isJsonPrimitive } ?: return true
+    return !db.paymentAttemptDao().otraVentaDelMotorCercaLaCuenta("\"orderId\":" + Gson().toJson(orden.asString), fila.attemptId)
 }

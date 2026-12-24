@@ -1396,10 +1396,17 @@ class PaymentAttemptLedger(
      * cerca 2 de `reserveTerminal` ([PaymentAttemptEntity.SQL_CERCA_LA_VENTA]) con el mismo fragmento que [retencionDeLaVenta]:
      * un cobro con tarjeta corriendo, aprobado y sin registrar (AUTORIZADO, REGISTRO_FALLIDO…) o con evidencia del servidor.
      * La PAX y la Nexgo escriben en la misma libreta. Lo que ya está en la cola (ENTREGADA_A_COLA) o registrado no cuenta.
+     * Hito 3: la venta del motor vive en `intentos` ([PaymentAttemptDao.motorCercaLaVenta]) y cuenta igual.
      * A diferencia de [retencionDeLaVenta], un fallo de lectura SE LANZA: quien pregunta para no cobrar dos veces falla cerrado.
      */
-    suspend fun hayDineroEnJuegoDeLaVenta(orderId: String): Boolean =
-        dao.retencionDeLaVenta("\"orderId\":" + com.google.gson.Gson().toJson(orderId), processToken) != null
+    suspend fun hayDineroEnJuegoDeLaVenta(orderId: String): Boolean {
+        val fragmento = "\"orderId\":" + com.google.gson.Gson().toJson(orderId)
+        return dao.retencionDeLaVenta(fragmento, processToken) != null || dao.motorCercaLaVenta(fragmento)
+    }
+
+    /** Hito 3: sólo la mitad del motor de [hayDineroEnJuegoDeLaVenta], para el cobro del SDK (sus propias filas ya las retiene su reserva). */
+    suspend fun elMotorApartaLaVenta(orderId: String): Boolean =
+        dao.motorCercaLaVenta("\"orderId\":" + com.google.gson.Gson().toJson(orderId))
 
     /**
      * D9 (Mesas, Codex r3): [PaymentAttemptDao.dineroDeTarjetaDeLaCuenta] —cola y libreta de ESTA cuenta en una sola

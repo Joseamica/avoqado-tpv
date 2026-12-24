@@ -61,8 +61,9 @@ fun origenDelServidor(urlBase: String): String {
 // avoqado-server/src/schemas/tpv.schema.ts, recordPaymentBodySchema.blumonSerialNumber: /^[A-Za-z0-9]{10,11}$/
 private val SERIE_BLUMON_FAST = Regex("^[A-Za-z0-9]{10,11}$")
 
-// avoqado-server/src/schemas/tpv.schema.ts, recordPaymentBodySchema.merchantAccountId: z.string().cuid() (empieza con «c», sin espacios ni guiones, 9+)
-private val CUID_FAST = Regex("^c[^\\s-]{8,}$", RegexOption.IGNORE_CASE)
+// avoqado-server/src/schemas/tpv.schema.ts: recordPaymentBodySchema.merchantAccountId y recordPaymentParamsSchema.orderId son z.string().cuid()
+// (empieza con «c», sin espacios ni guiones, 9+)
+internal val CUID_FAST = Regex("^c[^\\s-]{8,}$", RegexOption.IGNORE_CASE)
 
 /** La MISMA regla con la que `POST /fast` valida esos dos campos: si no pasa, el motor no se arma (un 400 permanente). */
 fun seRegistraEnFast(af: AfiliacionDelMotor): Boolean =

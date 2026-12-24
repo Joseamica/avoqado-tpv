@@ -790,6 +790,20 @@ class MotorDelProcesoTest {
         assertTrue(p.sesionSigueAbierta(ventaDeCaja("NO_SHIFT_SYSTEM", null)))
     }
 
+    /** Hito 3 (D-2): por el mismo `alAnotar` de producción. Dos ventas de una cuenta no se anotan a la vez; una parte tras otra registrada, sí. */
+    @Test fun `una cuenta con una venta del motor sin registrar no anota otra`() = runTest {
+        val p = motorDelProceso()
+        val cuenta = """{"venueId":"venue-1","orderId":"cm1orden0001"}"""
+        val otra = ventaDeCaja("NO_SHIFT_SYSTEM", null).copy(contextoJson = cuenta)
+        val primera = aprobadoSinRegistrar(folio()).copy(contextoJson = cuenta)
+        runBlocking { db.libretaDao().insertar(primera) }
+
+        assertFalse(p.sesionSigueAbierta(otra))
+        assertTrue("otra cuenta no espera", p.sesionSigueAbierta(otra.copy(contextoJson = cuenta.replace("0001", "0002"))))
+        db.openHelper.writableDatabase.execSQL("UPDATE intentos SET registro = 'REGISTRADO' WHERE attemptId = ?", arrayOf(primera.attemptId))
+        assertTrue(p.sesionSigueAbierta(otra))
+    }
+
     private companion object {
         val AF = AfiliacionDelMotor("cm1caja0001", "SERIE00099", "4321")
         const val CON_MARCA = """{"cobradoPor":"MOTOR"}"""

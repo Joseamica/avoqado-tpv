@@ -39,6 +39,8 @@ import com.jaac.avoqado_tpv.core.domain.repository.TerminalConfigRepository
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.CriticalNetworkOperationManager
 import com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler
+import com.jaac.avoqado_tpv.features.ordering.domain.OrderRepository
+import com.jaac.avoqado_tpv.features.ordering.domain.OrderSyncCoordinator
 import com.jaac.avoqado_tpv.features.payment.data.InitializationManager
 import com.jaac.avoqado_tpv.features.payment.data.MultiMerchantSDKManager
 import com.jaac.avoqado_tpv.features.payment.data.SdkTokenRefreshScheduler
@@ -258,17 +260,15 @@ class SinSdkConMotorTest {
 
     @Test fun `f cada entrada del SDK da su texto`() {
         assumeElMotorSeOfrece()
+        val textos = mapOf("msi" to TextosDelMotor.SIN_MESES, "pos" to TextosDelMotor.SIN_COBROS_DE_LA_TABLET)
         val entradas: List<Pair<String, ArmadoDelMotor.() -> Unit>> = listOf(
-            "propina" to { metodoDePago { submitAmountConPropinaYaElegida("100.00", 1_000) }; vm.startPayment("100.00") },
             "msi" to { metodoDePago(); vm.startPayment("100.00", 3) },
-            "orden" to { metodoDePago { submitAmount("100.00", orderId = "orden-1") }; vm.startPayment("100.00") },
             "pos" to { vm.setSocketPaymentSource("SOCKET", "req-1"); metodoDePago(); vm.startPayment("100.00") },
-            "prueba" to { metodoDePago { submitAmountDirectToMerchant("100.00") }; vm.startPayment("100.00") },
         )
         for ((nombre, entrada) in entradas) conArmado {
             entrada()
             val error = esperarError()
-            assertEquals(nombre, TextosDelMotor.SOLO_PAGO_RAPIDO, error.message)
+            assertEquals(nombre, textos.getValue(nombre), error.message)
             assertFalse(nombre, error.canRetry)
             assertTrue(nombre, error.showCashFallback)
             assertEquals(nombre, "100.00", error.context?.amount)
@@ -434,6 +434,7 @@ class SinSdkConMotorTest {
             val entradas: List<PaymentViewModel.() -> Unit> = listOf(
                 { submitAmountConPropinaYaElegida("100.00", 1_000) },
                 { submitAmount("100.00") },
+                { submitAmount("100.00", orderId = "cm1orden0001") },
             )
             for (entrada in entradas) conArmado {
                 metodoDePago(entrada)
@@ -450,7 +451,7 @@ class SinSdkConMotorTest {
                 sinFila()
                 verify { delSdk wasNot Called }
             }
-            verify(exactly = 0) { eleccionDelMotor(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+            verify(exactly = 0) { eleccionDelMotor(any(), any(), any(), any(), any(), any(), any()) }
         } finally {
             unmockkStatic("com.jaac.avoqado_tpv.features.cobropropio.EleccionDelMotorKt")
         }
@@ -1104,6 +1105,8 @@ internal class ArmadoDelMotor(
         coEvery { l.iniciarEjecucionNoTarjeta(any()) } returns CercaDeSolicitud.LIBRE
         coEvery { l.retencionDelAparato() } returns null
         coEvery { l.retencionDeLaVenta(any()) } returns null
+        coEvery { l.hayDineroEnJuegoDeLaVenta(any()) } returns false
+        coEvery { l.elMotorApartaLaVenta(any()) } returns false
         bridgeLegacyLedgerFixture(l)
     }
 
@@ -1123,6 +1126,10 @@ internal class ArmadoDelMotor(
     }
     val socket: SocketManager = mockk(relaxed = true) { every { events } returns MutableSharedFlow() }
     val refundQueue: RefundQueueRepository = mockk(relaxed = true)
+
+    /** Hito 3: la cuenta que se cobra, como la da el SERVIDOR, y su copia en la terminal. */
+    val cuentasDelServidor: OrderRepository = mockk(relaxed = true)
+    val copiaDeCuentas: OrderSyncCoordinator = mockk(relaxed = true)
 
     // El motor del proceso: el alcance de la app y un motor que no hace nada por sí solo.
     val alcance = CoroutineScope(SupervisorJob() + despachoDelAlcance)
@@ -1206,8 +1213,8 @@ internal class ArmadoDelMotor(
             printerManager = mockk(relaxed = true),
             socketManager = socket,
             shiftRepository = turnos,
-            orderRepository = mockk(relaxed = true),
-            orderSyncCoordinator = mockk(relaxed = true),
+            orderRepository = cuentasDelServidor,
+            orderSyncCoordinator = copiaDeCuentas,
             tpvSettingsRepository = mockk(relaxed = true) {
                 every { getCurrentSettings() } returns TpvSettings.DEFAULT.copy(showReviewScreen = false, showTipScreen = false)
             },

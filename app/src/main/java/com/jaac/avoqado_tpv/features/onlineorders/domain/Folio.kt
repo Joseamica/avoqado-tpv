@@ -227,7 +227,8 @@ sealed interface ResultadoYaLlego {
     data object Desconocido : ResultadoYaLlego
     data object YaNoEsta : ResultadoYaLlego
     data object SinRespuesta : ResultadoYaLlego
-    data object SinPermiso : ResultadoYaLlego
+    /** 403 de permiso. [conPin]: el negocio tiene prendido el PIN de gerente (el SERVIDOR lo dice en ese mismo 403); sin él no se promete. */
+    data class SinPermiso(val conPin: Boolean) : ResultadoYaLlego
     data class Rechazo(val mensaje: String) : ResultadoYaLlego
     /** Permisos 4d-2: el PIN del gerente ya no sirve (vencido, usado, de otro gerente que ya no puede); [texto] es el del SERVIDOR. */
     data class NoSirveElPin(val texto: String) : ResultadoYaLlego
@@ -241,7 +242,8 @@ sealed interface ResultadoCancelarGuardado {
     data object VENCIDO : ResultadoCancelarGuardado
     data object YA_NO_ESTA : ResultadoCancelarGuardado
     data object SIN_RESPUESTA : ResultadoCancelarGuardado
-    data object SIN_PERMISO : ResultadoCancelarGuardado
+    /** Como [ResultadoYaLlego.SinPermiso]. */
+    data class SIN_PERMISO(val conPin: Boolean) : ResultadoCancelarGuardado
     data object RECHAZO : ResultadoCancelarGuardado
     data class NoSirveElPin(val texto: String) : ResultadoCancelarGuardado
 }

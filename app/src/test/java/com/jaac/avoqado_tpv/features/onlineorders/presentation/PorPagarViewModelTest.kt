@@ -1674,7 +1674,7 @@ class PorPagarViewModelTest {
     fun sinPermisoDelServidorPideElPinEnElSiguienteToque() = runTest {
         val g = guardado()
         conGuardados(g)
-        coEvery { folios.yaLlego("v1", "g1", null, null) } returns ResultadoYaLlego.SinPermiso
+        coEvery { folios.yaLlego("v1", "g1", null, null) } returns ResultadoYaLlego.SinPermiso(conPin = true)
         val vm = vm()
 
         assertThat(vm.yaLlego(g)).isNull()
@@ -1923,7 +1923,7 @@ class PorPagarViewModelTest {
             ResultadoCancelarGuardado.YA_NO_ESTA to "Este pedido ya no está en la lista",
             ResultadoCancelarGuardado.SIN_RESPUESTA to "No se pudo confirmar si se canceló",
             ResultadoCancelarGuardado.RECHAZO to "No se pudo cancelar el pedido",
-            ResultadoCancelarGuardado.SIN_PERMISO to "Tu puesto ya no puede cancelar pedidos: toca «Cancelar pedido» otra vez y un gerente pone su PIN",
+            ResultadoCancelarGuardado.SIN_PERMISO(conPin = true) to "Tu puesto ya no puede cancelar pedidos: toca «Cancelar pedido» otra vez y un gerente pone su PIN",
         )
         for ((r, texto) in casos) {
             coEvery { folios.cancelarGuardado("v1", "g1") } returns r
@@ -2283,7 +2283,7 @@ class PorPagarViewModelTest {
             ResultadoYaLlego.YaEntregado to "Este pedido ya se entregó",
             ResultadoYaLlego.SeCancelo to "Este pedido se canceló",
             ResultadoYaLlego.VencidoPagado to "Venció: el dueño lo devuelve o lo marca entregado desde el panel. No lo cobres.",
-            ResultadoYaLlego.ConfirmandoPago to "Confirmando el pago",
+            ResultadoYaLlego.ConfirmandoPago to "Confirmando el pago: espera unos segundos y vuelve a tocar «Ya llegó». No lo cobres.",
             ResultadoYaLlego.FaltaUnPago(falta) to falta,
             ResultadoYaLlego.YaNoEsta to "Este pedido ya no está en la lista",
             ResultadoYaLlego.SinRespuesta to "No se pudo confirmar si ya llegó: vuelve a tocar «Ya llegó» o búscalo en «Por entregar»",
@@ -2331,7 +2331,7 @@ class PorPagarViewModelTest {
         val vm = vm()
 
         val pantalla = launch(dispatcher) { vm.yaLlego(pagado()) }
-        assertThat(textoDeYaLlego(pagado(), vm.ui.value)).isEqualTo("Abriendo…")
+        assertThat(textoDeYaLlego(pagado(), vm.ui.value)).isEqualTo("Avisando…")
         assertThat(guardadoOcupado(pagado(), vm.ui.value)).isTrue()
         vm.yaLlego(pagado())
         coVerify(exactly = 1) { folios.yaLlegoPagado(any(), any(), any()) }
@@ -2347,6 +2347,88 @@ class PorPagarViewModelTest {
         assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Ya está pagado: entrégalo")
         assertThat(vm.ui.value.ocupados).isEmpty()
         assertThat(textoDeYaLlego(pagado(), vm.ui.value)).isEqualTo("Ya llegó")
+    }
+
+    @Test
+    fun `dos pagados distintos a la vez llevan cada uno su peticion, su renglon y su aviso`() = runTest {
+        val leo = pagado("o2", folio = "W5M2")
+        conGuardados(pagado(), leo)
+        val respuestas = listOf("o1", "o2").associateWith { CompletableDeferred<ResultadoYaLlego>() }
+        for ((orderId, r) in respuestas) coEvery { folios.yaLlegoPagado("v1", orderId, null) } coAnswers { r.await() }
+        val vm = vm()
+
+        vm.yaLlego(pagado())
+        vm.yaLlego(leo)
+        for (orderId in respuestas.keys) coVerify(exactly = 1) { folios.yaLlegoPagado("v1", orderId, null) }
+        assertThat(vm.ui.value.ocupados).containsExactly("o1", "o2")
+
+        // Contesta primero el segundo: sólo se suelta su renglón.
+        respuestas.getValue("o2").complete(ResultadoYaLlego.SinRespuesta)
+        assertThat(vm.ui.value.ocupados).containsExactly("o1")
+        assertThat(textoDeYaLlego(leo, vm.ui.value)).isEqualTo("Ya llegó")
+        assertThat(textoDeYaLlego(pagado(), vm.ui.value)).isEqualTo("Avisando…")
+        respuestas.getValue("o1").complete(yaPagado)
+        assertThat(vm.ui.value.ocupados).isEmpty()
+
+        // Uno por uno: el que llega después no borra el que se está leyendo.
+        assertThat(vm.ui.value.aviso!!.titulo).isEqualTo("Folio W5M2")
+        vm.cerrarAviso()
+        assertThat(vm.ui.value.aviso!!.titulo).isEqualTo("Folio W4K7")
+        vm.cerrarAviso()
+        assertThat(vm.ui.value.aviso).isNull()
+    }
+
+    @Test
+    fun `el aviso de un pagado no sale encima del folio de otra persona ni se lo cierra`() = runTest {
+        val ana = folio("o2", folio = "X9P2", nombre = null, total = "50.00")
+        conGuardados(pagado(), porPagar = listOf(ana))
+        val respuesta = CompletableDeferred<ResultadoYaLlego>()
+        coEvery { folios.yaLlegoPagado("v1", "o1", null) } coAnswers { respuesta.await() }
+        coEvery { folios.listar("v1", false) } returns Result.failure(java.io.IOException("sin respuesta"))
+        val vm = vm()
+
+        vm.yaLlego(pagado())
+        vm.abrir(ana)
+        respuesta.complete(yaPagado)
+        assertThat(vm.ui.value.aviso).isNull()
+
+        // Lo que se avise del folio abierto va primero, y cerrarlo no se lleva el que espera.
+        vm.cobrar(ana)
+        assertThat(vm.ui.value.aviso!!.titulo).isEqualTo("No se pudo revisar el folio")
+        assertThat(vm.ui.value.avisoDePagado).isFalse()
+        vm.cerrarAviso()
+        assertThat(vm.ui.value.seleccionado!!.orderId).isEqualTo("o2")
+        assertThat(vm.ui.value.aviso).isNull()
+
+        vm.cerrarFolio()
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Ya está pagado: entrégalo")
+        assertThat(vm.ui.value.avisoDePagado).isTrue()
+    }
+
+    @Test
+    fun `Ver en Por entregar deja la lista en ese folio y Entendido la deja como estaba`() = runTest {
+        conGuardados(pagado())
+        coEvery { folios.yaLlegoPagado("v1", "o1", null) } returns yaPagado
+        val vm = vm()
+        vm.buscar("W4")
+
+        // La lectura nueva todavía no lo trae: la lista completa, nunca «No encontramos «W4K7»».
+        vm.yaLlego(pagado())
+        vm.cerrarAviso()
+        assertThat(vm.ui.value.busqueda).isEmpty()
+
+        fun porEntregar(orderId: String, numero: String) = folio(orderId, folio = numero, falta = "0.00", estado = "ACCEPTED")
+        estado.value = estado.value.copy(porEntregar = listOf(porEntregar("o8", "W8M2"), porEntregar("o1", "W4K7")))
+        vm.yaLlego(pagado())
+        vm.cerrarAviso()
+        assertThat(vm.ui.value.busqueda).isEqualTo("W4K7")
+        assertThat(vm.ui.value.porEntregar.map { it.orderId }).containsExactly("o1")
+
+        vm.buscar("W4")
+        vm.yaLlego(pagado())
+        vm.cerrarAviso(ver = false)
+        assertThat(vm.ui.value.aviso).isNull()
+        assertThat(vm.ui.value.busqueda).isEqualTo("W4")
     }
 
     @Test

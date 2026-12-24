@@ -171,7 +171,8 @@ internal fun PorPagarContenido(
     onEntregado: (Folio) -> Unit,
     onCargarMas: (SeccionDeFolios) -> Unit,
     onReintentar: () -> Unit,
-    onCerrarAviso: () -> Unit,
+    /** `true` = el botón principal del aviso; `false` = sólo cerrarlo. */
+    onCerrarAviso: (Boolean) -> Unit,
     onToastMostrado: () -> Unit,
     /** D661: «Abrir y cobrar» un pagado en línea (lo cobra el SERVIDOR). Sin default: una acción de dinero no se pierde en silencio. */
     onAbrirYCobrar: (TarjetaPorAbrir) -> Unit,
@@ -222,12 +223,17 @@ internal fun PorPagarContenido(
 
     ui.aviso?.let { aviso ->
         AlertDialog(
-            onDismissRequest = onCerrarAviso,
+            // El de un pagado llega cuando el SERVIDOR contesta: con toques seguidos, uno fuera lo cerraba sin que se leyera.
+            onDismissRequest = { if (!ui.avisoDePagado) onCerrarAviso(true) },
             title = { Text(aviso.titulo) },
             text = { Text(aviso.cuerpo) },
+            // «Ver en «Por entregar»» deja la lista en ese folio: con más gente llegando, «Entendido» la deja donde iba.
+            dismissButton = if (!ui.avisoDePagado || !aviso.irAPorEntregar) null else {
+                { TextButton(onClick = { onCerrarAviso(false) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(TextosPorPagar.ENTENDIDO) } }
+            },
             confirmButton = {
-                // Un solo botón para todos, también «No se pudo confirmar si ya llegó…» (Rumbo A: sin «Revisar»).
-                TextButton(onClick = onCerrarAviso, modifier = Modifier.heightIn(min = 48.dp)) { Text(aviso.boton) }
+                // Un solo botón para los demás, también «No se pudo confirmar si ya llegó…» (Rumbo A: sin «Revisar»).
+                TextButton(onClick = { onCerrarAviso(true) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(aviso.boton) }
             },
         )
     }
@@ -443,7 +449,8 @@ private fun FilaAlLlegar(
 ) {
     val apagado = MaterialTheme.colorScheme.onSurfaceVariant
     val sinRed = ui.folios.sinConexion
-    // Un «Ya llegó» en vuelo apaga los botones de TODAS las tarjetas (sólo la suya dice «Abriendo…»); un cancelar, sólo los de la suya.
+    // El «Ya llegó» de un guardado en vuelo apaga los botones de TODAS las tarjetas (sólo la suya dice «Abriendo…»); el de uno pagado y un
+    // cancelar, sólo los de la suya.
     val ocupado = guardadoOcupado(g, ui)
     var confirmar by remember(g.clave) { mutableStateOf(false) }
     Tarjeta(onClick = null) {

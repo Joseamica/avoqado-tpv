@@ -17,10 +17,13 @@ package com.jaac.avoqado_tpv.core.data.network
  * VIVA que otra terminal podia volver a cobrar (auditoria 2 de Codex, 2026-09-07). Es nulo
  * cuando el cuerpo no es JSON, no trae `code`, o el servidor es viejo: ante la duda, el
  * llamador NO puede afirmar la causa.
+ *
+ * [overridable] sólo es cierto en un 403 de permiso de un negocio con el PIN de gerente prendido (ver [PermisoRequeridoException]).
  */
 class BackendHttpException(
     val statusCode: Int,
     override val message: String,
     override val cause: Throwable? = null,
     val errorCode: String? = null,
+    val overridable: Boolean = false,
 ) : Exception(message, cause)

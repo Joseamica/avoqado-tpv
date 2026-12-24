@@ -1,10 +1,12 @@
 package com.jaac.avoqado_tpv.features.onlineorders.presentation
 
 import android.app.Application
+import android.app.Dialog
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.res.Resources
 import android.os.Looper
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
@@ -83,6 +85,9 @@ class PorPagarDeSalidaPantallaTest {
     /** Los folios que la cajera mandó a preparar, ya confirmados. */
     private val adelantados = mutableListOf<String>()
 
+    /** Cada cierre de un aviso: con su botón principal, o sólo cerrarlo. */
+    private val cierres = mutableListOf<Boolean>()
+
     private fun textos(ui: PorPagarUi, relojDelAparato: Instant = ahora): List<String> = nodos(pantalla(ui, relojDelAparato).window).textos()
 
     private fun pantalla(
@@ -94,7 +99,7 @@ class PorPagarDeSalidaPantallaTest {
             CompositionLocalProvider(LocalContext provides sinRecursos(activity)) {
                 MaterialTheme {
                     PorPagarContenido(
-                        ui, relojDelAparato.toEpochMilli(), ZoneOffset.ofHours(-6), {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
+                        ui, relojDelAparato.toEpochMilli(), ZoneOffset.ofHours(-6), {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, { cierres += it }, {},
                         onAbrirYCobrar = {}, onYaLlego = {}, onCancelarGuardado = {}, onCargarMasAlLlegar = {},
                         onCobrarConElTotalNuevo = { _ -> }, onNoCobrarElTotalNuevo = {}, onPrepararYa = { adelantados += it.folio },
                     )
@@ -247,6 +252,37 @@ class PorPagarDeSalidaPantallaTest {
         val textos = seccionAlLlegar(lista(alLlegar = listOf(guardado("W3G4D"), pagadoAlLlegar("W3G4D"))))
         assertThat(listOf("W3G4D", "Ya llegó", "Pagado", "Cancelar pedido").map { t -> textos.count { it == t } }).containsExactly(2, 2, 1, 1).inOrder()
         assertThat(textos.filter { "los cobres" in it }).isEmpty()
+    }
+
+    @Test
+    fun `el aviso de un pagado no se cierra con un toque fuera y Entendido no manda a Por entregar`() {
+        fun dialogo(aviso: AvisoDeFolio, dePagado: Boolean): Dialog {
+            val activity = Robolectric.buildActivity(SinTextosDeLibrerias::class.java).setup().get()
+            pantalla(lista(alLlegar = listOf(pagadoAlLlegar("W3G4D"))).copy(aviso = aviso, avisoDePagado = dePagado), activity = activity)
+            return ShadowDialog.getLatestDialog()
+        }
+        fun Dialog.tocarFuera() = listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP).forEach { onTouchEvent(MotionEvent.obtain(0, 0, it, -50f, -50f, 0)) }
+        val entregalo = AvisoDeFolio("Folio W3G4D", "Ya está pagado: entrégalo", boton = "Ver en «Por entregar»", irAPorEntregar = true)
+
+        // Los demás, como siempre: un botón, y un toque fuera es ese botón.
+        val deSiempre = dialogo(entregalo, dePagado = false)
+        assertThat(nodos(deSiempre.window!!).textos()).containsExactly("Folio W3G4D", "Ya está pagado: entrégalo", "Ver en «Por entregar»")
+        deSiempre.tocarFuera()
+        assertThat(cierres).containsExactly(true)
+        cierres.clear()
+
+        val dePagado = dialogo(entregalo, dePagado = true)
+        assertThat(nodos(dePagado.window!!).textos())
+            .containsExactly("Folio W3G4D", "Ya está pagado: entrégalo", "Entendido", "Ver en «Por entregar»")
+        dePagado.tocarFuera()
+        assertThat(cierres).isEmpty()
+        tocar(dePagado.window!!, "Entendido")
+        tocar(dePagado.window!!, "Ver en «Por entregar»")
+        assertThat(cierres).containsExactly(false, true).inOrder()
+
+        // Los que no mandan a ningún lado siguen con su único botón.
+        val vencio = dialogo(AvisoDeFolio("Folio W3G4D", TextosPorPagar.VENCIO_PAGADO), dePagado = true)
+        assertThat(nodos(vencio.window!!).textos()).containsExactly("Folio W3G4D", TextosPorPagar.VENCIO_PAGADO, "Entendido")
     }
 
     @Test

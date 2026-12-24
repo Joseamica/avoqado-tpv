@@ -696,10 +696,11 @@ class FoliosRepositoryTest {
         server.enqueue(MockResponse().setResponseCode(403))
         server.enqueue(MockResponse().setResponseCode(400).setHeader("Content-Type", "application/json").setBody("""{"success":false,"message":"Cuerpo inválido","error":"Bad Request"}"""))
 
-        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.SinPermiso)
-        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.SinPermiso)
-        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.SinPermiso)
-        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.SinPermiso)
+        // Sólo `overridable: true` dice que el negocio tiene prendido el PIN de gerente.
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.SinPermiso(conPin = false))
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.SinPermiso(conPin = false))
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.SinPermiso(conPin = true))
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.SinPermiso(conPin = false))
         assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.Rechazo("Cuerpo inválido"))
     }
 
@@ -710,6 +711,10 @@ class FoliosRepositoryTest {
         server.enqueue(
             MockResponse().setResponseCode(403).setHeader("Content-Type", "application/json")
                 .setBody("""{"error":"Forbidden","message":"Permission 'orders:cancel-unpaid' required","required":"orders:cancel-unpaid"}"""),
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(403).setHeader("Content-Type", "application/json")
+                .setBody("""{"error":"Forbidden","required":"orders:cancel-unpaid","overridable":true}"""),
         )
         server.enqueue(MockResponse().setResponseCode(400).setHeader("Content-Type", "application/json").setBody("""{"message":"no"}"""))
 
@@ -724,7 +729,8 @@ class FoliosRepositoryTest {
         // Un desenlace que esta versión no conoce no se da por cancelado: se pide revisar.
         assertThat(repo.cancelarGuardado("v1", "g1")).isEqualTo(ResultadoCancelarGuardado.SIN_RESPUESTA)
         assertThat(repo.cancelarGuardado("v1", "g1")).isEqualTo(ResultadoCancelarGuardado.SIN_RESPUESTA)
-        assertThat(repo.cancelarGuardado("v1", "g1")).isEqualTo(ResultadoCancelarGuardado.SIN_PERMISO)
+        assertThat(repo.cancelarGuardado("v1", "g1")).isEqualTo(ResultadoCancelarGuardado.SIN_PERMISO(conPin = false))
+        assertThat(repo.cancelarGuardado("v1", "g1")).isEqualTo(ResultadoCancelarGuardado.SIN_PERMISO(conPin = true))
         assertThat(repo.cancelarGuardado("v1", "g1")).isEqualTo(ResultadoCancelarGuardado.RECHAZO)
     }
 
@@ -830,7 +836,8 @@ class FoliosRepositoryTest {
         val tabla = listOf(
             error(409, """{"success":false,"message":"$cambio","code":"PAYMENT_REQUIRED"}""") to ResultadoYaLlego.FaltaUnPago(cambio),
             error(404, """{"success":false,"message":"No encontramos ese pedido.","code":"ORDER_NOT_FOUND"}""") to ResultadoYaLlego.YaNoEsta,
-            error(403, """{"error":"Forbidden","message":"Permission 'orders:update' required"}""") to ResultadoYaLlego.SinPermiso,
+            error(403, """{"error":"Forbidden","message":"Permission 'orders:update' required"}""") to ResultadoYaLlego.SinPermiso(conPin = false),
+            error(403, """{"error":"Forbidden","required":"orders:update","overridable":true}""") to ResultadoYaLlego.SinPermiso(conPin = true),
             noSirve("La autorización ya no sirve para este pedido. Pide el PIN otra vez.") to
                 ResultadoYaLlego.NoSirveElPin("La autorización ya no sirve para este pedido. Pide el PIN otra vez."),
             error(400, """{"success":false,"message":"Cuerpo inválido"}""") to ResultadoYaLlego.Rechazo("Cuerpo inválido"),

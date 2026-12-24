@@ -5,6 +5,7 @@ import com.google.gson.JsonParser
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.core.data.network.parseBackendErrorCode
 import com.jaac.avoqado_tpv.core.data.network.parseBackendErrorMessage
+import com.jaac.avoqado_tpv.core.data.network.permisoRequeridoDe
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.features.onlineorders.domain.BeneficioDeFolio
 import com.jaac.avoqado_tpv.features.onlineorders.domain.ComandaPorImprimir
@@ -84,7 +85,7 @@ class FoliosRepository @Inject constructor(
             when {
                 http == null -> ResultadoYaLlego.SinRespuesta
                 http.errorCode == AUTORIZACION_NO_SIRVE -> ResultadoYaLlego.NoSirveElPin(http.message)
-                http.statusCode == 403 -> ResultadoYaLlego.SinPermiso
+                http.statusCode == 403 -> ResultadoYaLlego.SinPermiso(conPin = http.overridable)
                 http.statusCode == 404 && http.errorCode in setOf("GUARDADO_NOT_FOUND", "ORDER_NOT_FOUND") -> ResultadoYaLlego.YaNoEsta
                 http.errorCode == "PAYMENT_REQUIRED" -> ResultadoYaLlego.FaltaUnPago(http.message)
                 http.statusCode >= 500 -> ResultadoYaLlego.SinRespuesta
@@ -110,7 +111,7 @@ class FoliosRepository @Inject constructor(
                 when {
                     http == null -> ResultadoCancelarGuardado.SIN_RESPUESTA
                     http.errorCode == AUTORIZACION_NO_SIRVE -> ResultadoCancelarGuardado.NoSirveElPin(http.message)
-                    http.statusCode == 403 -> ResultadoCancelarGuardado.SIN_PERMISO
+                    http.statusCode == 403 -> ResultadoCancelarGuardado.SIN_PERMISO(conPin = http.overridable)
                     http.statusCode == 404 && http.errorCode == "GUARDADO_NOT_FOUND" -> ResultadoCancelarGuardado.YA_NO_ESTA
                     http.statusCode >= 500 -> ResultadoCancelarGuardado.SIN_RESPUESTA
                     else -> ResultadoCancelarGuardado.RECHAZO
@@ -201,7 +202,10 @@ class FoliosRepository @Inject constructor(
                 if (codigo == "ORDER_CLOSED_NOT_DELIVERED" || (respuesta.code() == 409 && codigo == "ORDER_STATE_CHANGED")) {
                     pedidoYaCambio(cuerpo, mensaje, cerradoSinEntregar = codigo == "ORDER_CLOSED_NOT_DELIVERED")
                 } else {
-                    BackendHttpException(statusCode = respuesta.code(), message = mensaje, errorCode = codigo)
+                    BackendHttpException(
+                        statusCode = respuesta.code(), message = mensaje, errorCode = codigo,
+                        overridable = permisoRequeridoDe(respuesta.code(), cuerpo, mensaje)?.overridable == true,
+                    )
                 },
             )
         }

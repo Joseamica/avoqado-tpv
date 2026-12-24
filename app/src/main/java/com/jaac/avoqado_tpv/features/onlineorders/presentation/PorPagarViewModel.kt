@@ -281,6 +281,9 @@ object TextosPorPagar {
     const val NOTA_AL_LLEGAR_CON_PAGADOS = "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue."
     const val PAGADO = "Pagado"
     const val CONFIRMANDO_PAGO_EN_LINEA = "Confirmando el pago"
+    /** El aviso al tocar «Ya llegó» (la marca del renglón se queda corta). */
+    const val CONFIRMANDO_PAGO_ESPERA = "Confirmando el pago: espera unos segundos y vuelve a tocar «Ya llegó». No lo cobres."
+    const val AVISANDO = "Avisando…"
     const val YA_ESTA_PAGADO = "Ya está pagado: entrégalo"
     const val VENCIO_PAGADO = "Venció: el dueño lo devuelve o lo marca entregado desde el panel. No lo cobres."
     const val YA_LLEGO_SIN_CONEXION = "Sin conexión: «Ya llegó» necesita internet"
@@ -342,12 +345,16 @@ object TextosPorPagar {
     const val YA_NO_ESTA_EN_LA_LISTA = "Este pedido ya no está en la lista"
     /** Rumbo A (founder, 5-dic): igual en ANDROID. La pestaña de folios de la terminal se llama «Por pagar» ([POR_PAGAR]). */
     const val NO_SE_PUDO_CONFIRMAR_LLEGADA = "No se pudo confirmar si ya llegó: vuelve a tocar «Ya llegó» o búscalo en «Por pagar»"
-    const val SIN_PERMISO_YA_LLEGO = "Tu puesto ya no puede recibir pedidos en línea: toca «Ya llegó» otra vez y un gerente pone su PIN"
-    const val SIN_PERMISO_CANCELAR_GUARDADO = "Tu puesto ya no puede cancelar pedidos: toca «Cancelar pedido» otra vez y un gerente pone su PIN"
+    /**
+     * Un 403 de permiso del SERVIDOR: el siguiente toque ([toca]) pide el PIN de un gerente aunque el aparato crea que sí puede. Con el PIN
+     * apagado en el negocio ([conPin] falso) no se promete.
+     */
+    private fun sinPermiso(que: String, toca: String, conPin: Boolean) = if (conPin) "$que: $toca otra vez y un gerente pone su PIN" else que
+    fun sinPermisoYaLlego(conPin: Boolean) = sinPermiso("Tu puesto ya no puede recibir pedidos en línea", "toca «Ya llegó»", conPin)
+    fun sinPermisoCancelarGuardado(conPin: Boolean) = sinPermiso("Tu puesto ya no puede cancelar pedidos", "toca «Cancelar pedido»", conPin)
+    fun sinPermisoAccion(conPin: Boolean) = sinPermiso("Tu puesto ya no tiene este permiso", "tócalo", conPin)
     // Permisos 4d-2 (hz:a3cf9914:D28): el PIN de un gerente en «Listo», «Entregado», «Cancelar folio», «Cancelar pedido» y «Ya llegó».
     const val PIN_SIN_RED = "Necesitas conexión para pedir autorización"
-    /** Un 403 de permiso del SERVIDOR: el siguiente toque pide el PIN de un gerente aunque el aparato crea que sí puede. */
-    const val SIN_PERMISO_ACCION = "Tu puesto ya no tiene este permiso: tócalo otra vez y un gerente pone su PIN"
     const val PIN_YA_NO_SIRVE = "La autorización ya no sirve. Pide el PIN otra vez."
     /** «Ya llegó» con el PIN de un gerente, sin `payments:create` propio: la cuenta nace y no se abre el cobro. */
     const val LO_COBRA_QUIEN_PUEDE = "Ya está en Por pagar: lo cobra quien tenga permiso de cobrar"
@@ -379,7 +386,10 @@ object TextosPorPagar {
     fun noSePudoConfirmarLlegada(folio: String) = AvisoDeFolio(tituloFolio(folio), NO_SE_PUDO_CONFIRMAR_LLEGADA)
 }
 
-/** Un diálogo con un solo botón. [irAPorEntregar]: al cerrarlo se vuelve a la lista, sin búsqueda, para ver «Por entregar». */
+/**
+ * Un diálogo con un solo botón. [irAPorEntregar]: al cerrarlo se vuelve a la lista, sin búsqueda, para ver «Por entregar». El de uno ya pagado
+ * en línea trae además «Entendido» y deja la búsqueda en su folio (ver [PorPagarViewModel.cerrarAviso]).
+ */
 data class AvisoDeFolio(
     val titulo: String,
     val cuerpo: String,
@@ -427,6 +437,8 @@ data class PorPagarUi(
     /** Folios con una acción en curso (releer, cancelar, Listo, Entregado): un segundo toque no hace nada. */
     val ocupados: Set<String> = emptySet(),
     val aviso: AvisoDeFolio? = null,
+    /** hz:be9ff982:D1: [aviso] es de uno ya pagado en línea: llega cuando el SERVIDOR contesta y sólo se cierra con sus botones. */
+    val avisoDePagado: Boolean = false,
     val toast: String? = null,
     /** Parte 2: `giftCards:redeem`, «Saldo o tarjeta de regalo». */
     val puedeUsarSaldo: Boolean = false,
@@ -502,6 +514,11 @@ class PorPagarViewModel @Inject constructor(
          */
         val adelantados: Set<String> = emptySet(),
         val aviso: AvisoDeFolio? = null,
+        /**
+         * hz:be9ff982:D1: lo que contestó el «Ya llegó» de cada uno ya pagado en línea (orderId →), hasta que se cierra. Llega cuando llega:
+         * sale uno por uno y sólo con la lista a la vista ([avisoDePagado]), nunca encima del folio de otra persona.
+         */
+        val avisosDePagados: Map<String, AvisoDeFolio> = emptyMap(),
         val toast: String? = null,
         val puedeUsarSaldo: Boolean = false,
         val comprobandoSaldo: Set<String> = emptySet(),
@@ -524,7 +541,9 @@ class PorPagarViewModel @Inject constructor(
         val yaLlegoDe: String? = null,
         /** Lo que halló el SERVIDOR con la búsqueda, junto con SU `q` (nunca se enseña el de otra `q`). */
         val coincidencias: BusquedaAlLlegar? = null,
-    )
+    ) {
+        val avisoDePagado get() = avisosDePagados.entries.firstOrNull()?.takeIf { aviso == null && seleccionado == null }
+    }
 
     private data class BusquedaAlLlegar(val q: String, val guardados: List<Guardado>, val siguiente: String?, val coincidencias: Int?)
 
@@ -570,7 +589,9 @@ class PorPagarViewModel @Inject constructor(
      * `forzar`), se pide el PIN atado a la llave; uno sirve para los dos permisos de «Ya llegó». null = no se manda nada: canceló, se
      * negó o no hay red (estos dos se avisan).
      */
-    private suspend fun autorizar(venueId: String, llave: String, requeridos: List<String>, motivo: String, folio: String): Envio? {
+    private suspend fun autorizar(
+        venueId: String, llave: String, requeridos: List<String>, motivo: String, folio: String, di: (AvisoDeFolio) -> Unit = { avisar(it) },
+    ): Envio? {
         val persona = storage.getStaffId()
         // Cambió quien usa la caja: los PIN de la anterior no le sirven.
         if (pines.values.any { it.persona != persona }) pines.clear()
@@ -580,7 +601,7 @@ class PorPagarViewModel @Inject constructor(
         val falta = requeridos.firstOrNull { it in negados } ?: requeridos.firstOrNull { !permisos.hasPermission(it) } ?: return Envio(null)
         val titulo = TextosPorPagar.tituloFolio(folio)
         if (vigia.estado.value.sinConexion) {
-            avisar(AvisoDeFolio(titulo, TextosPorPagar.PIN_SIN_RED))
+            di(AvisoDeFolio(titulo, TextosPorPagar.PIN_SIN_RED))
             return null
         }
         return when (val a = autorizacionDeGerente.paraPermiso(venueId, falta, falta, motivo, operationKey = llave, forzar = falta in negados)) {
@@ -588,7 +609,7 @@ class PorPagarViewModel @Inject constructor(
             is Autorizacion.ConPin -> Envio(a.token).also { pines[llave] = Pin(persona, a.token) }
             Autorizacion.Cancelada -> null
             is Autorizacion.Negada -> {
-                avisar(AvisoDeFolio(titulo, a.texto))
+                di(AvisoDeFolio(titulo, a.texto))
                 null
             }
         }
@@ -712,8 +733,19 @@ class PorPagarViewModel @Inject constructor(
         vigia.sondearYa()
     }
 
-    fun cerrarAviso() = local.update {
-        if (it.aviso?.irAPorEntregar == true) it.copy(aviso = null, seleccionado = null, busqueda = "") else it.copy(aviso = null)
+    /** [ver]: su botón principal; falso = el «Entendido» que el de un pagado trae junto a «Ver en «Por entregar»»: la lista se queda como está. */
+    fun cerrarAviso(ver: Boolean = true) = local.update {
+        val pagado = it.avisoDePagado
+        when {
+            // La lista queda en ese folio (puede ir varias pantallas abajo); si la última lectura todavía no lo trae, completa.
+            pagado != null -> it.copy(
+                avisosDePagados = it.avisosDePagados - pagado.key,
+                busqueda = if (!ver || !pagado.value.irAPorEntregar) it.busqueda
+                else vigia.estado.value.porEntregar.firstOrNull { f -> f.orderId == pagado.key }?.folio.orEmpty(),
+            )
+            it.aviso?.irAPorEntregar == true -> it.copy(aviso = null, seleccionado = null, busqueda = "")
+            else -> it.copy(aviso = null)
+        }
     }
 
     fun cargarMas(seccion: SeccionDeFolios) {
@@ -787,9 +819,10 @@ class PorPagarViewModel @Inject constructor(
     private fun puedeMandarYaLlego() = !vigia.estado.value.sinConexion && LLAVE_YA_LLEGO !in local.value.ocupados
 
     /**
-     * Un solo «Ya llegó» en vuelo por pantalla ([LLAVE_YA_LLEGO], del toque hasta que el cobro se abre o sale un aviso): mientras, los
-     * demás «Ya llegó», «Cancelar pedido», el «Cobrar $X» del cambio de total y el «Cobrar» manual de TODO folio van en gris (el sondeo
-     * puede traer la cuenta nueva antes que la respuesta). Sin cuerpo, salvo el «Cobrar $X» del diálogo ([totalAceptado] y [quitar]).
+     * Un solo «Ya llegó» de un GUARDADO en vuelo por pantalla ([LLAVE_YA_LLEGO], del toque hasta que el cobro se abre o sale un aviso):
+     * mientras, los demás «Ya llegó», «Cancelar pedido», el «Cobrar $X» del cambio de total y el «Cobrar» manual de TODO folio van en gris
+     * (el sondeo puede traer la cuenta nueva antes que la respuesta). El de uno ya pagado en línea ([yaLlegoPagado]) no apaga a nadie más.
+     * Sin cuerpo, salvo el «Cobrar $X» del diálogo ([totalAceptado] y [quitar]).
      * [llaveTomada]: «Cancelar pedido» ya la tiene y se la pasa.
      */
     private suspend fun mandarYaLlego(
@@ -832,7 +865,7 @@ class PorPagarViewModel @Inject constructor(
                     null
                 }
                 else -> {
-                    if (r == ResultadoYaLlego.SinPermiso) local.update { it.copy(negados = it.negados + PERMISOS_YA_LLEGO) }
+                    if (r is ResultadoYaLlego.SinPermiso) local.update { it.copy(negados = it.negados + PERMISOS_YA_LLEGO) }
                     avisar(avisoDeYaLlego(r, g.folio, ahoraDelServidor(), zona))
                 }
             }
@@ -850,8 +883,9 @@ class PorPagarViewModel @Inject constructor(
      * otro folio quita la pantalla, y desde ella esta petición se cortaría sin aviso.
      */
     private fun yaLlegoPagado(g: Guardado, orderId: String) {
+        val di: (AvisoDeFolio) -> Unit = { a -> local.update { it.copy(avisosDePagados = it.avisosDePagados + (orderId to a)) } }
         if (vigia.estado.value.sinConexion) {
-            avisar(AvisoDeFolio(TextosPorPagar.tituloFolio(g.folio), TextosPorPagar.YA_LLEGO_SIN_CONEXION))
+            di(AvisoDeFolio(TextosPorPagar.tituloFolio(g.folio), TextosPorPagar.YA_LLEGO_SIN_CONEXION))
             return
         }
         val venueId = storage.getVenueId()?.takeIf { it.isNotBlank() } ?: return
@@ -861,15 +895,15 @@ class PorPagarViewModel @Inject constructor(
             try {
                 val llave = LlavesDeAutorizacion.deFolio(AccionDeFolio.YA_LLEGO, orderId)
                 val motivo = TextosPorPagar.motivoYaLlegoPagado(g.folio)
-                val envio = autorizar(venueId, llave, listOf(PERMISO_ENTREGAR), motivo, g.folio) ?: return@launch
+                val envio = autorizar(venueId, llave, listOf(PERMISO_ENTREGAR), motivo, g.folio, di) ?: return@launch
                 // Ruling 69, como «Preparar ya»: ANTES de mandarlo (la respuesta se puede perder). Si su papel no sale aquí, se avisa.
                 vigia.abiertoAqui(orderId, g.folio)
                 val r = folios.yaLlegoPagado(venueId, orderId, envio.token)
                 // Sin respuesta o con el banco sin contestar (el SERVIDOR no lo gastó), el PIN se queda para el siguiente toque; cualquier otra
                 // respuesta es definitiva y lo olvida.
                 if (r != ResultadoYaLlego.SinRespuesta && r != ResultadoYaLlego.ConfirmandoPago) pines.remove(llave)
-                if (r == ResultadoYaLlego.SinPermiso) local.update { it.copy(negados = it.negados + PERMISO_ENTREGAR) }
-                avisar(avisoDeYaLlegoPagado(r, g.folio))
+                if (r is ResultadoYaLlego.SinPermiso) local.update { it.copy(negados = it.negados + PERMISO_ENTREGAR) }
+                di(avisoDeYaLlegoPagado(r, g.folio))
             } finally {
                 local.update { it.copy(ocupados = it.ocupados - orderId) }
                 vigia.sondearYa()
@@ -952,14 +986,14 @@ class PorPagarViewModel @Inject constructor(
                 ResultadoCancelarGuardado.VENCIDO -> TextosPorPagar.GUARDADO_YA_VENCIO
                 ResultadoCancelarGuardado.YA_NO_ESTA -> TextosPorPagar.YA_NO_ESTA_EN_LA_LISTA
                 ResultadoCancelarGuardado.SIN_RESPUESTA -> TextosPorPagar.NO_SE_PUDO_CONFIRMAR_CANCELACION
-                ResultadoCancelarGuardado.SIN_PERMISO -> TextosPorPagar.SIN_PERMISO_CANCELAR_GUARDADO
+                is ResultadoCancelarGuardado.SIN_PERMISO -> TextosPorPagar.sinPermisoCancelarGuardado(r.conPin)
                 ResultadoCancelarGuardado.RECHAZO -> TextosPorPagar.NO_SE_PUDO_CANCELAR
                 is ResultadoCancelarGuardado.NoSirveElPin -> r.texto.takeIf { it.isNotBlank() } ?: TextosPorPagar.PIN_YA_NO_SIRVE
             }
             local.update {
                 when {
                     texto == null -> it.copy(toast = TextosPorPagar.cancelado(g.folio))
-                    r == ResultadoCancelarGuardado.SIN_PERMISO ->
+                    r is ResultadoCancelarGuardado.SIN_PERMISO ->
                         it.copy(negados = it.negados + PERMISO_CANCELAR, aviso = AvisoDeFolio(TextosPorPagar.tituloFolio(g.folio), texto))
                     else -> it.copy(aviso = AvisoDeFolio(TextosPorPagar.tituloFolio(g.folio), texto))
                 }
@@ -1494,7 +1528,7 @@ class PorPagarViewModel @Inject constructor(
         e is PedidoYaCambio -> TextosPorPagar.YA_CAMBIO
         // Permisos 4d-2: el PIN ya no sirve (vencido, usado o de un gerente que ya no puede): el texto del SERVIDOR.
         e is BackendHttpException && e.errorCode == AUTORIZACION_NO_SIRVE -> AvisoDeFolio(accion.fallo, e.message)
-        e is BackendHttpException && e.statusCode == 403 -> AvisoDeFolio(accion.fallo, TextosPorPagar.SIN_PERMISO_ACCION)
+        e is BackendHttpException && e.statusCode == 403 -> AvisoDeFolio(accion.fallo, TextosPorPagar.sinPermisoAccion(e.overridable))
         else -> when ((e as? BackendHttpException)?.errorCode) {
             "ORDER_HAS_PAYMENTS" -> TextosPorPagar.CON_COBRO
             "ORDER_STATE_CHANGED" -> TextosPorPagar.YA_CAMBIO
@@ -1567,7 +1601,8 @@ class PorPagarViewModel @Inject constructor(
             puedeEntregar = l.puedeEntregar,
             seleccionado = l.seleccionado?.let { s -> enLista ?: releido?.folio ?: s },
             ocupados = l.ocupados,
-            aviso = l.aviso,
+            aviso = l.aviso ?: l.avisoDePagado?.value,
+            avisoDePagado = l.avisoDePagado != null,
             toast = l.toast,
             puedeUsarSaldo = l.puedeUsarSaldo,
             comprobandoSaldo = l.comprobandoSaldo,
@@ -1819,7 +1854,10 @@ const val TOPE_RELECTURA_MS = 30_000L
 /** «Cobrar» de este folio está en gris: ya hay algo en curso con él. */
 fun folioOcupado(folio: Folio, ui: PorPagarUi): Boolean = folio.orderId in ui.ocupados || yaLlegoEnVuelo(ui)
 
-/** La llave de la pantalla mientras sale un «Ya llegó» (o un «Cancelar pedido»): uno a la vez, y ningún «Cobrar» manual mientras. */
+/**
+ * La llave de la pantalla mientras sale el «Ya llegó» de un GUARDADO (también el que manda un «Cancelar pedido» de uno que ya había llegado):
+ * uno a la vez, y ningún «Cobrar» manual mientras. El de uno ya pagado en línea no la toma: ocupa sólo su renglón.
+ */
 const val LLAVE_YA_LLEGO = "ya-llego"
 
 fun yaLlegoEnVuelo(ui: PorPagarUi): Boolean = LLAVE_YA_LLEGO in ui.ocupados
@@ -1855,10 +1893,11 @@ fun textoDeCambioDeTotal(c: ResultadoYaLlego.CambioDeTotal): String {
 
 /**
  * El botón de un guardado: «Abriendo…» mientras SU «Ya llegó» sale, «Necesita conexión» sin red, si no «Ya llegó». El de uno ya pagado en
- * línea dice sin red por qué en su propio renglón ([TextosPorPagar.YA_LLEGO_SIN_CONEXION]).
+ * línea dice «Avisando…» (no abre ninguna cuenta) y, sin red, por qué en su propio renglón ([TextosPorPagar.YA_LLEGO_SIN_CONEXION]).
  */
 fun textoDeYaLlego(g: Guardado, ui: PorPagarUi): String = when {
-    (if (g.orderId != null) g.orderId in ui.ocupados else ui.yaLlegoDe == g.clave) -> TextosPorPagar.ABRIENDO
+    g.orderId != null && g.orderId in ui.ocupados -> TextosPorPagar.AVISANDO
+    g.orderId == null && ui.yaLlegoDe == g.clave -> TextosPorPagar.ABRIENDO
     ui.folios.sinConexion && g.orderId == null -> TextosPorPagar.NECESITA_CONEXION
     else -> TextosPorPagar.YA_LLEGO
 }
@@ -1888,7 +1927,7 @@ private fun avisoDeYaLlego(r: ResultadoYaLlego, folio: String, ahora: Instant, z
                     if (r.productos.isEmpty()) TextosPorPagar.UNO_YA_NO_DISPONIBLE else TextosPorPagar.yaNoHay(r.productos)
                 ResultadoYaLlego.NoSePuede -> TextosPorPagar.NO_SE_PUEDE_CONVERTIR
                 ResultadoYaLlego.YaNoEsta -> TextosPorPagar.YA_NO_ESTA_EN_LA_LISTA
-                ResultadoYaLlego.SinPermiso -> TextosPorPagar.SIN_PERMISO_YA_LLEGO
+                is ResultadoYaLlego.SinPermiso -> TextosPorPagar.sinPermisoYaLlego(r.conPin)
                 is ResultadoYaLlego.NoSirveElPin -> r.texto
                 // Desconocido, un rechazo y lo que no debería llegar aquí: la cuenta pudo nacer, nunca se invita a otra venta.
                 ResultadoYaLlego.Desconocido -> TextosPorPagar.noSeComoQuedo(folio)
@@ -1913,11 +1952,11 @@ private fun avisoDeYaLlegoPagado(r: ResultadoYaLlego, folio: String): AvisoDeFol
             ResultadoYaLlego.YaEntregado -> TextosPorPagar.YA_SE_ENTREGO
             ResultadoYaLlego.SeCancelo -> TextosPorPagar.SE_CANCELO
             ResultadoYaLlego.VencidoPagado -> TextosPorPagar.VENCIO_PAGADO
-            ResultadoYaLlego.ConfirmandoPago -> TextosPorPagar.CONFIRMANDO_PAGO_EN_LINEA
+            ResultadoYaLlego.ConfirmandoPago -> TextosPorPagar.CONFIRMANDO_PAGO_ESPERA
             is ResultadoYaLlego.FaltaUnPago -> r.mensaje
             ResultadoYaLlego.YaNoEsta -> TextosPorPagar.YA_NO_ESTA_EN_LA_LISTA
             ResultadoYaLlego.SinRespuesta -> TextosPorPagar.LLEGADA_DE_PAGADO_SIN_CONFIRMAR
-            ResultadoYaLlego.SinPermiso -> TextosPorPagar.SIN_PERMISO_YA_LLEGO
+            is ResultadoYaLlego.SinPermiso -> TextosPorPagar.sinPermisoYaLlego(r.conPin)
             is ResultadoYaLlego.NoSirveElPin -> r.texto
             is ResultadoYaLlego.Rechazo -> TextosPorPagar.noSePudoAbrir(folio)
             else -> TextosPorPagar.noSeComoQuedoPagado(folio)

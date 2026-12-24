@@ -490,7 +490,7 @@ class PorPagarConPinTest {
         fun pidio(veces: Int) = pidioPin("Ya llegó el pedido W4K7", "pedido-en-linea:ya-llego:o1", "orders:update", veces = veces)
 
         vm.yaLlego(pagado)
-        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Confirmando el pago")
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Confirmando el pago: espera unos segundos y vuelve a tocar «Ya llegó». No lo cobres.")
         // El SERVIDOR no gastó el PIN: el siguiente toque manda el mismo.
         vm.yaLlego(pagado)
         pidio(veces = 1)
@@ -506,7 +506,7 @@ class PorPagarConPinTest {
     @Test
     fun `Ya llego de un pagado que el SERVIDOR niega pide el PIN en el siguiente toque, tambien si puede cobrar`() = runTest {
         cargado()
-        coEvery { folios.yaLlegoPagado("v1", "o1", null) } returns ResultadoYaLlego.SinPermiso
+        coEvery { folios.yaLlegoPagado("v1", "o1", null) } returns ResultadoYaLlego.SinPermiso(conPin = true)
         coEvery { folios.yaLlegoPagado("v1", "o1", "tok") } returns yaPagado
         val vm = vm()
 
@@ -517,6 +517,31 @@ class PorPagarConPinTest {
 
         pidioPin("Ya llegó el pedido W4K7", "pedido-en-linea:ya-llego:o1", "orders:update", forzar = true)
         assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Ya está pagado: entrégalo")
+    }
+
+    /** hz:be9ff982:D1 (recorrido en la N86): con el PIN de gerente apagado, prometerlo manda a tocar otra vez para nada. */
+    @Test
+    fun `sin permiso solo promete el PIN de un gerente si el negocio lo tiene prendido`() = runTest {
+        cargado()
+        suspend fun aviso(tocar: suspend (PorPagarViewModel) -> Unit): String {
+            val vm = vm()
+            tocar(vm)
+            return vm.ui.value.aviso!!.cuerpo
+        }
+        for (conPin in listOf(true, false)) {
+            fun texto(corto: String, tocar: String) = if (conPin) "$corto: $tocar otra vez y un gerente pone su PIN" else corto
+            coEvery { folios.yaLlegoPagado("v1", "o1", null) } returns ResultadoYaLlego.SinPermiso(conPin)
+            coEvery { folios.yaLlego("v1", "g1", null, null, null) } returns ResultadoYaLlego.SinPermiso(conPin)
+            coEvery { folios.cancelarGuardado("v1", "g1", null) } returns ResultadoCancelarGuardado.SIN_PERMISO(conPin)
+            coEvery { folios.listo("v1", "k9p", null) } returns
+                Result.failure(BackendHttpException(statusCode = 403, message = "x", overridable = conPin))
+
+            val yaLlego = texto("Tu puesto ya no puede recibir pedidos en línea", "toca «Ya llegó»")
+            assertThat(aviso { it.yaLlego(pagado) }).isEqualTo(yaLlego)
+            assertThat(aviso { it.yaLlego(g) }).isEqualTo(yaLlego)
+            assertThat(aviso { it.cancelarGuardado(g) }).isEqualTo(texto("Tu puesto ya no puede cancelar pedidos", "toca «Cancelar pedido»"))
+            assertThat(aviso { it.listo(sofi) }).isEqualTo(texto("Tu puesto ya no tiene este permiso", "tócalo"))
+        }
     }
 
     /** Codex plan r3 nuevo #2: «Cancelar pedido» con PIN que llega tarde (otra caja ya lo convirtió) nunca abre un cobro. */
@@ -591,7 +616,7 @@ class PorPagarConPinTest {
     @Test
     fun `Ya llego con PIN abre el cobro si el servidor dice que si puede cobrar aunque el rechazo negara los dos`() = runTest {
         cargado()
-        coEvery { folios.yaLlego("v1", "g1", null, null, null) } returns ResultadoYaLlego.SinPermiso
+        coEvery { folios.yaLlego("v1", "g1", null, null, null) } returns ResultadoYaLlego.SinPermiso(conPin = true)
         coEvery { folios.yaLlego("v1", "g1", null, null, "tok") } returns ResultadoYaLlego.Cobrar("o1", "W4K7", puedeCobrar = true)
         var lista = emptySet<String>()
         every { permisos.ultimaListaGuardada() } answers { lista }

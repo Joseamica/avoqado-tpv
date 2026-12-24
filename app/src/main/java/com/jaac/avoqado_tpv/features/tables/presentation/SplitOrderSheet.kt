@@ -63,6 +63,7 @@ fun SplitOrderSheet(
     // Otro aparato pudo quitar uno ya elegido: sólo va lo que dice el botón.
     val seVan = renglones.filter { it.id in elegidos }
     val partes = seVan.mapNotNull { it.parteCents }
+    val sePuede = seVan.isNotEmpty() && seVan.size < renglones.size
     HojaDeMesas(
         titulo = "Separar cuenta",
         explicacion = if (hoja.separando) "Separando la cuenta…" else "Elige qué productos se van a una cuenta nueva, en esta misma mesa.",
@@ -79,7 +80,8 @@ fun SplitOrderSheet(
                     else -> "Separar y cobrar ${pesos(BigDecimal.valueOf(partes.sum(), 2))}"
                 },
                 onClick = { onConfirm(seVan.mapTo(mutableSetOf()) { it.id }) },
-                enabled = seVan.isNotEmpty() && seVan.size < renglones.size,
+                modifier = Modifier.sinToquesDeAntes(sePuede && !hoja.separando),
+                enabled = sePuede,
                 loading = hoja.separando,
                 fullWidth = true,
             )

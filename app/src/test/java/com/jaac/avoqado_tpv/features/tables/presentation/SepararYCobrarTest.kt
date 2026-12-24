@@ -542,6 +542,35 @@ class SepararYCobrarTest {
         cerrarPantallas()
     }
 
+    /** Picando sin parar mientras separa: contestó que no, el botón se prendió debajo del dedo y separaba otra vez sin que nadie leyera por qué no. */
+    @Test
+    @Config(qualifiers = TAMANO_DE_LA_TERMINAL)
+    fun `P1 picar sin parar en «Separar y cobrar» no la vuelve a pedir cuando contesta que no`() {
+        var pedidas = 0
+        val lista = listaParaSeparar()
+        val hoja = mutableStateOf(HojaDeSeparar(lista.separable!!.cuenta))
+        nodos(enVentana = true) { SplitOrderSheet(hoja.value, lista.check!!.items, onDismiss = {}, onConfirm = { pedidas++ }) }
+        tocarConElDedo(laVentanaAhora().queSeTocan().single { it.dice("1× Refresco") }.boundsInRoot.center, enVentana = true)
+        fun boton() = laVentanaAhora(espera = false).queSeTocan().single { it.dice("Separar y cobrar $39.60") }.boundsInRoot.center
+        esperar()
+        tocarConElDedo(boton(), enVentana = true)
+        assertThat(pedidas).isEqualTo(1)
+
+        val donde = boton()
+        hoja.value = hoja.value.copy(separando = true)
+        repeat(10) { i ->
+            if (i == 4) hoja.value = hoja.value.copy(separando = false, fallo = "No se pudo separar la cuenta. Intenta de nuevo.")
+            tocarConElDedo(donde, enVentana = true)
+            esperarMs(400)
+        }
+        assertThat(pedidas).isEqualTo(1)
+
+        esperar()
+        tocarConElDedo(boton(), enVentana = true)
+        assertThat(pedidas).isEqualTo(2)
+        cerrarPantallas()
+    }
+
     @Test
     @Config(qualifiers = TAMANO_DE_LA_TERMINAL)
     fun `P1 si otro aparato quita un producto el toque que ya iba no elige el que queda en su lugar`() {

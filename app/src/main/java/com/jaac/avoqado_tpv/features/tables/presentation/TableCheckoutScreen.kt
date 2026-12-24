@@ -743,11 +743,13 @@ internal fun TableCheckoutScreenContent(
 /** hz:14c40593:D5: en gris dice por qué, como «Por producto». */
 @Composable
 private fun DeshacerSeparacion(motivo: String?, deshaciendo: Boolean, onDeshacer: () -> Unit) {
+    val sePuede = motivo == null && !deshaciendo
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.Space1)) {
         AvoqadoSecondaryButton(
             text = if (deshaciendo) "Deshaciendo…" else "Deshacer separación",
             onClick = onDeshacer,
-            enabled = motivo == null && !deshaciendo,
+            modifier = Modifier.sinToquesDeAntes(sePuede),
+            enabled = sePuede,
             fullWidth = true,
         )
         if (motivo != null && !deshaciendo) {
@@ -769,7 +771,7 @@ internal fun NoSePuedeDeshacer(texto: String, sePuedeJuntar: Boolean, onCerrar: 
         },
         text = { Text(texto) },
         confirmButton = {
-            if (sePuedeJuntar) TextButton(onClick = onJuntar) { Text("Juntar cuentas") } else TextButton(onClick = onCerrar) { Text("Cerrar") }
+            if (sePuedeJuntar) TextButton(onClick = onJuntar, modifier = Modifier.sinToquesDeAntes(true)) { Text("Juntar cuentas") } else TextButton(onClick = onCerrar) { Text("Cerrar") }
         },
         dismissButton = if (sePuedeJuntar) ({ TextButton(onClick = onCerrar) { Text("Cerrar") } }) else null,
     )

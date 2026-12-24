@@ -2,7 +2,13 @@ package com.jaac.avoqado_tpv.features.tables.presentation
 
 import android.app.Application
 import android.database.sqlite.SQLiteException
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import com.google.gson.JsonObject
@@ -461,7 +467,57 @@ class DeshacerSeparacionTest {
         cerrarPantallas()
     }
 
+    /** Sale hasta que se sabe de dónde vino la cuenta, y mueve dinero con un solo toque: el que ya venía picando no la deshace. */
+    @Test
+    @Config(qualifiers = TAMANO_DE_LA_TERMINAL)
+    fun `P1 picar sin parar donde sale «Deshacer separación» no la toca, y con una pausa sí`() {
+        val nueva = separada()
+        val estado = nueva.state.value
+        var deshacer = 0
+        val boton = pantalla(estado).queSeTocan().single { it.dice("Deshacer separación") }.boundsInRoot.center
+        val state = mutableStateOf(estado.copy(deshacer = null))
+        nodos { Cobro(state.value, onDeshacer = { deshacer++ }) }
+        picar(boton, enVentana = false) { state.value = estado }
+        assertThat(deshacer).isEqualTo(0)
+        esperar()
+        tocarConElDedo(boton)
+        assertThat(deshacer).isEqualTo(1)
+        cerrarPantallas()
+    }
+
+    /** La ventana sale cuando el SERVIDOR contesta, a media espera del MESERO. */
+    @Test
+    @Config(qualifiers = TAMANO_DE_LA_TERMINAL)
+    fun `P1 picar sin parar donde sale «Juntar cuentas» no las junta, y con una pausa sí`() {
+        var juntar = 0
+        val sale = mutableStateOf(true)
+        nodos(enVentana = true) {
+            Box(Modifier.sinDobleToque().fillMaxSize())
+            if (sale.value) NoSePuedeDeshacer(CAMBIO.second, sePuedeJuntar = true, onCerrar = {}, onJuntar = { juntar++ })
+        }
+        val enLaVentana = laVentanaAhora().queSeTocan().single { it.dice("Juntar cuentas") }.boundsInRoot.center
+        sale.value = false
+        esperar()
+        picar(enLaVentana, enVentana = true) {
+            sale.value = true
+            esperarMs(30)
+            laVentanaAhora(espera = false)
+        }
+        assertThat(juntar).isEqualTo(0)
+        esperar()
+        tocarConElDedo(enLaVentana, enVentana = true)
+        assertThat(juntar).isEqualTo(1)
+        cerrarPantallas()
+    }
+
     // ── Dobles ──────────────────────────────────────────────────────────────
+
+    /** Un toque cada medio segundo en [donde]; a los cuatro, [sale] lo que se va a tocar (en su ventana, con [enVentana]). */
+    private fun picar(donde: Offset, enVentana: Boolean, sale: () -> Unit) = repeat(12) { i ->
+        if (i == 4) sale()
+        tocarConElDedo(donde, enVentana = enVentana && i >= 4)
+        esperarMs(400)
+    }
 
     private val CAMBIO = "SEPARACION_CAMBIO" to
         "La cuenta cambió después de separar. Para unirlas usa «Juntar cuentas»: se quedan los importes de ahora."
@@ -531,14 +587,15 @@ class DeshacerSeparacionTest {
     private fun MesaDePrueba.filaDeshacer(): JsonObject =
         JsonParser.parseString(cola().single { it.type == MERGE_ORDERS }.payloadJson).asJsonObject
 
-    private fun pantalla(state: TableCheckoutState, onDeshacer: () -> Unit = {}) = nodos {
-        TableCheckoutScreenContent(
-            session = mesa.session.current()!!, state = state, chargeableAmount = state.remaining,
-            snackbarHostState = SnackbarHostState(), onNavigateBack = {}, onRetryLoad = {}, onSelectSplitType = {}, onDeshacer = onDeshacer,
-            onCustomAmountChanged = {}, onEqualPartsChanged = {}, onEqualPartsPayingForChanged = {}, onToggleItem = {}, onTipChanged = {},
-            onPayCash = {}, onPayCard = {},
-        )
-    }
+    private fun pantalla(state: TableCheckoutState, onDeshacer: () -> Unit = {}) = nodos { Cobro(state, onDeshacer) }
+
+    @Composable
+    private fun Cobro(state: TableCheckoutState, onDeshacer: () -> Unit) = TableCheckoutScreenContent(
+        session = mesa.session.current()!!, state = state, chargeableAmount = state.remaining,
+        snackbarHostState = SnackbarHostState(), onNavigateBack = {}, onRetryLoad = {}, onSelectSplitType = {}, onDeshacer = onDeshacer,
+        onCustomAmountChanged = {}, onEqualPartsChanged = {}, onEqualPartsPayingForChanged = {}, onToggleItem = {}, onTipChanged = {},
+        onPayCash = {}, onPayCard = {},
+    )
 
     private fun TableCheckoutViewModel.debe(): String = state.value.remaining.toPlainString()
 }

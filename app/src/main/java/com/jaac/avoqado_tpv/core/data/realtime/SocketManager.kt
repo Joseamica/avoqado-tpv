@@ -1734,7 +1734,7 @@ class SocketManager @Inject constructor(
                         is com.jaac.avoqado_tpv.features.cobropropio.EvidenciaEnElFolio.Destino.Motor -> {
                             if (d.marca.isSuccess) {
                                 val recibo = data.optJSONObject("receipt")
-                                // Con la base caída no se cierra aquí (la cierra [BandejaServerRecovery] después) y la pantalla se entera igual.
+                                // Con la base caída no se cierra aquí: la cierra [BandejaServerRecovery] después.
                                 try {
                                     remotePaymentInbox.cerrarConCobro(
                                         requestId, attemptId, paymentId,

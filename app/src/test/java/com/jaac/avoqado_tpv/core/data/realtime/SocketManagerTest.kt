@@ -329,7 +329,7 @@ class SocketManagerTest {
 
     /** El cobro ya consta (el SERVIDOR avisó y el folio lo guardó): que no se pueda cerrar la solicitud no tumba la app; la cierra la siguiente pasada. */
     @Test
-    fun `S5 de un folio del motor con la base caida al cerrar la solicitud no tumba la app y avisa a la pantalla`() = runTest(testDispatcher) {
+    fun `S5 de un folio del motor con la base caida al cerrar la solicitud no tumba la app y el aviso se emite igual`() = runTest(testDispatcher) {
         val folio = "0123456789abcdef0123456789abcdef"
         every { mockSecureStorage.getVenueId() } returns "venue-1"
         daoDelMotor = mockk { every { buscar(folio) } returns mockk { every { venueId } returns "venue-1" } }

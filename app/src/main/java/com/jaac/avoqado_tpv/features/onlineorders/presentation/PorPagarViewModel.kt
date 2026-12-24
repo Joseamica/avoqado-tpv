@@ -907,6 +907,7 @@ class PorPagarViewModel @Inject constructor(
                 // Ruling 69, como «Preparar ya»: ANTES de mandarlo (la respuesta se puede perder). Si su papel no sale aquí, se avisa.
                 vigia.abiertoAqui(orderId, g.folio)
                 val r = folios.yaLlegoPagado(venueId, orderId, envio.token)
+                if (r is ResultadoYaLlego.Entregar) vigia.quedoRegistrada(orderId)
                 // Sin respuesta o con el banco sin contestar (el SERVIDOR no lo gastó), el PIN se queda para el siguiente toque; cualquier otra
                 // respuesta es definitiva y lo olvida.
                 if (r != ResultadoYaLlego.SinRespuesta && r != ResultadoYaLlego.ConfirmandoPago) pines.remove(llave)

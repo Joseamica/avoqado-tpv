@@ -2272,6 +2272,7 @@ class PorPagarViewModelTest {
         coVerifyOrder {
             vigia.abiertoAqui("o1", "W4K7")
             folios.yaLlegoPagado("v1", "o1", null)
+            vigia.quedoRegistrada("o1")
             vigia.sondearYa()
         }
     }
@@ -2306,6 +2307,8 @@ class PorPagarViewModelTest {
         // Uno que no se pudo (confirmando el pago, sin respuesta) se puede volver a tocar: nada quedó tomado.
         assertThat(vm.ui.value.ocupados).isEmpty()
         coVerify(exactly = textos.size) { folios.yaLlegoPagado("v1", "o1", null) }
+        // Ninguno consta como llegado: no se avisa de una comanda que tal vez nadie pidió.
+        verify(exactly = 0) { vigia.quedoRegistrada(any()) }
         coVerify(exactly = 0) { folios.listar(any(), any()) }
     }
 

@@ -216,12 +216,21 @@ class VigiaDeFolios internal constructor(
         synchronized(candadoDeAvisos) { abiertosAqui[orderId] = folio }
     }
 
+    /**
+     * hz:be9ff982:D1: el SERVIDOR contestó que [orderId], ya pagado y [abiertoAqui], llegó: su comanda debe salir desde ahora, y se avisa también si
+     * la red se corta antes de leer la lista que la pide. Sin respuesta no se marca: no se sabe si entró, y la pantalla ya pidió tocarlo otra vez.
+     */
+    fun quedoRegistrada(orderId: String) {
+        synchronized(candadoDeAvisos) { faltanAqui[orderId] = reloj() }
+    }
+
     /** D661 (Ruling 69): la cajera ya avisó a cocina («Entendido»): se quitan las que vio y ya no se vuelven a avisar aquí. */
     fun descartarComandasSinSalir(orderIds: Collection<String>) {
         val vistas = orderIds.toSet()
         synchronized(candadoDeAvisos) {
             comandasQueNoSalieron.keys.removeAll(vistas)
             abiertosAqui.keys.removeAll(vistas)
+            faltanAqui.keys.removeAll(vistas)
             vistas.forEach { debioSalir[it] = NUNCA }
         }
         _estado.update { e -> e.copy(comandasSinSalir = e.comandasSinSalir.filterNot { it.orderId in vistas }) }
@@ -232,6 +241,11 @@ class VigiaDeFolios internal constructor(
     private val abiertosAqui = object : LinkedHashMap<String, String>() {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > MAX_ABIERTOS_AQUI
     }
+    /**
+     * hz:be9ff982:D1: de ésos, los que llegaron ([quedoRegistrada]) y cuyo papel no consta que saliera → desde cuándo (reloj). Los quita el papel de
+     * esta terminal, una lista pedida después que ya no lo pida o «Entendido»: sin eso, un corte horas después avisaría de pedidos viejos.
+     */
+    private val faltanAqui = LinkedHashMap<String, Long>()
     /** Ruling 69: de ésos, los que no salieron aquí (orderId → folio). */
     private val comandasQueNoSalieron = LinkedHashMap<String, String>()
     /** Ruling 108: de ésos, cuándo (reloj) falló aquí el papel con el reclamo de ESTA terminal (sin impresora o permiso no hay reclamo). */
@@ -301,6 +315,7 @@ class VigiaDeFolios internal constructor(
             }
         }
         sinListaDesde = null
+        faltanAqui.entries.removeIf { (id, desde) -> id !in vivas && pedidaEn >= desde }
         for (c in lista) if (c.orderId in debioSalir) {
             debioSalir.computeIfPresent(c.orderId) { _, hora -> if (hora == NUNCA) hora else minOf(hora, enElServidor) }
             faltaDesde.putIfAbsent(c.orderId, enElServidor)
@@ -318,14 +333,18 @@ class VigiaDeFolios internal constructor(
     /**
      * hz:a5bfc2b4:D1: esta vuelta no pudo leer la lista (red, 5xx o 4xx). Lo que se avisaba se queda, y se agrega lo de salida que ya debió
      * salir según lo último que se leyó (o que se cobró aquí, [cobradosAqui]): sin red tampoco salió aquí.
+     * hz:be9ff982:D1: y lo que llegó aquí ([faltanAqui]), con la misma espera desde que llegó y desde que no hay lista.
      */
     private suspend fun avisarSinLista(venueId: String) {
         val enElServidor = reloj() + _estado.value.desfaseDelServidorMs
         val cobrados = cobradosAqui(venueId, enElServidor)
         val tarde = synchronized(candadoDeAvisos) {
-            if (sinListaDesde == null) sinListaDesde = enElServidor
+            val sinLista = enElServidor - (sinListaDesde ?: enElServidor.also { sinListaDesde = it })
             for ((c, hora) in cobrados) if (debioSalir[c.orderId] != NUNCA) debioSalir[c.orderId] = hora
-            (porSalir + cobrados.keys).filter { yaDebioSalir(it.orderId, enElServidor) && comandasQueNoSalieron.putIfAbsent(it.orderId, it.folio) == null }
+            val llegaron = faltanAqui.filterValues { minOf(sinLista, reloj() - it) >= ESPERA_AL_DESPERTAR_MS }
+                .keys.mapNotNull { id -> abiertosAqui[id]?.let { ComandaPorImprimir(id, it) } }
+            ((porSalir + cobrados.keys).filter { yaDebioSalir(it.orderId, enElServidor) } + llegaron)
+                .filter { comandasQueNoSalieron.putIfAbsent(it.orderId, it.folio) == null }
         }
         if (tarde.isNotEmpty()) _estado.update { it.copy(comandasSinSalir = it.comandasSinSalir + tarde) }
     }
@@ -676,7 +695,10 @@ class VigiaDeFolios internal constructor(
                 // Nadie la apartó: en cuanto entre quien sí puede imprimir, sale en la siguiente lectura.
                 if (resultado == ResultadoDeComanda.SIN_PERMISO) noSalioAqui(c)
                 // hz:a5bfc2b4:D1: ya salió. Si la red se cae antes de la siguiente lectura, la última todavía la trae por imprimir.
-                if (resultado == ResultadoDeComanda.IMPRESA && pedido.esDeSalida) descartarComandasSinSalir(listOf(c.orderId))
+                if (resultado == ResultadoDeComanda.IMPRESA) {
+                    synchronized(candadoDeAvisos) { faltanAqui.remove(c.orderId) }
+                    if (pedido.esDeSalida) descartarComandasSinSalir(listOf(c.orderId))
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

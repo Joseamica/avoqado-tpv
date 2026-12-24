@@ -25,4 +25,13 @@ class EtiquetaDeMesaTest {
         assertEquals("Mesa 2", etiquetaDeMesa("Table 2"))
         assertEquals("Mesa", etiquetaDeMesa("Mesa"))
     }
+
+    /** hz:9a3fa1e1:D4: en la lista salían M1, M13, M3… */
+    @Test
+    fun `las mesas van en el orden en que se cuentan (D4)`() {
+        assertEquals(
+            listOf("1", "2", "10", "Bar 2", "Bar 10", "M1", "m2", "M3", "M13"),
+            listOf("M13", "Bar 10", "10", "M3", "2", "M1", "Bar 2", "m2", "1").sortedWith(ordenDeMesas),
+        )
+    }
 }

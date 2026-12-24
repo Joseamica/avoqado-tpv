@@ -47,6 +47,17 @@ class PermisoRequeridoTest {
         assertNull(permisoRequeridoDe(500, cuerpo("orders:comp"), "antes"))
     }
 
+    /** hz:9a3fa1e1:D4: al mesero le salía «Permission 'orders:merge' required». Un 403 que no es de permiso conserva su texto. */
+    @Test
+    fun `el_403_de_permiso_nunca_ensena_el_nombre_tecnico`() {
+        fun texto(cuerpo: String) = parseBackendErrorMessage(cuerpo, "antes")
+        assertEquals(SIN_ESTE_PERMISO, texto("""{"error":"Forbidden","message":"Permission 'orders:merge' required","required":"orders:merge"}"""))
+        assertEquals(SIN_ESTE_PERMISO, texto("""{"error":"Forbidden","message":"One of these permissions required: a, b","required":["a","b"]}"""))
+        assertEquals("Esta cortesía la da un gerente con su sesión", texto(cuerpo("orders:comp")))
+        assertEquals("No tienes acceso a esta sucursal", texto("""{"error":"Forbidden","message":"No tienes acceso a esta sucursal"}"""))
+        assertEquals("Falta un dato", texto("""{"error":"Bad Request","message":"Falta un dato","required":["nombre"]}"""))
+    }
+
     @Test
     fun `cuerpo_no_json_no_truena`() {
         assertEquals("antes", permisoRequeridoDe(403, "<html>no</html>", "antes")!!.message)

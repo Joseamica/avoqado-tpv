@@ -64,11 +64,14 @@ data class OrderMoneySummary(
 )
 
 /**
- * `POST /tpv/venues/{venueId}/orders/{orderId}/merge`. Body: `{ sourceOrderId, httpOperation? }`.
+ * `POST /tpv/venues/{venueId}/orders/{orderId}/merge`. Body: `{ sourceOrderId, httpOperation?, porCuenta }`.
  * hz:b7db38c8:D1: [httpOperation] es la llave del toque, la misma con que la cola lo reenvía. Sin ella no viaja (Gson omite los
  * nulos) y el SERVIDOR contesta como antes.
+ *
+ * hz:9a3fa1e1:D4: [porCuenta] = se eligió UNA cuenta («Juan»), no la mesa entera. Sin él, el SERVIDOR rechaza la de un lugar de barra con
+ * dos cuentas vivas (`TAB_SLOT_MERGE_NEEDS_UPDATE`). La cola manda lo mismo: es parte de la huella de la llave.
  */
-data class MergeOrdersRequest(val sourceOrderId: String, val httpOperation: HttpOperationToken? = null)
+data class MergeOrdersRequest(val sourceOrderId: String, val httpOperation: HttpOperationToken? = null, val porCuenta: Boolean = true)
 
 /**
  * `{ success, data: { target, merged, tableFreed } }` — `orderMobileService.mergeOrders`.

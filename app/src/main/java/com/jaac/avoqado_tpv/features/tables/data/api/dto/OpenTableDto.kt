@@ -4,10 +4,10 @@ import java.math.BigDecimal
 
 /**
  * `POST /tpv/venues/{venueId}/tables/{tableId}/open` (`tableController.openTable`,
- * re-export de `table.mobile.controller.ts::openTable`). Body: `{ covers?: number }`
- * — el server usa `covers > 0 ? covers : 1` si se omite.
+ * re-export de `table.mobile.controller.ts::openTable`). Body: `{ covers?: number, customerName?: string }`
+ * — el server usa `covers > 0 ? covers : 1` si se omite, y el nombre (1 a 30 letras) lo lleva la cuenta que nace.
  */
-data class OpenTableRequest(val covers: Int = 1)
+data class OpenTableRequest(val covers: Int = 1, val customerName: String? = null)
 
 /**
  * `{ success: true, data: { order, isNewOrder } }` — `result.order` es el

@@ -58,7 +58,7 @@ fun AvoqadoRatingInput(
 
                 Icon(
                     imageVector = if (isFilled) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                    contentDescription = "Star $star",
+                    contentDescription = if (star == 1) "1 estrella" else "$star estrellas",
                     tint = if (isFilled) {
                         MaterialTheme.colorScheme.primary
                     } else {

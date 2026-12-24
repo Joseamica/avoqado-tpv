@@ -85,6 +85,11 @@ class QuarantineViewModelTest {
         assertThat(labelFor("ADD_ITEMS")).isEqualTo("Enviar ronda")
         assertThat(labelFor("PAY_CASH")).isEqualTo("Cobro en efectivo")
         assertThat(labelFor("CLEAR_TABLE")).isEqualTo("Liberar mesa")
+        // hz:9a3fa1e1:D4: se llaman igual que el botón que el mesero tocó en la cuenta.
+        assertThat(labelFor("SPLIT_ORDER")).isEqualTo("Separar cuenta")
+        assertThat(labelFor("MERGE_ORDERS")).isEqualTo("Juntar cuentas")
+        assertThat(labelFor("MOVE_ORDER")).isEqualTo("Mover a otra mesa")
+        assertThat(labelFor("ASSIGN_ORDER")).isEqualTo("Cambiar mesero")
     }
 
     @Test
@@ -182,6 +187,13 @@ class QuarantineViewModelTest {
             .isEqualTo("Cannot clear table with unpaid order ORD-1")
         assertThat(describirMotivo(SyncIntentTypes.CLEAR_TABLE, "Otro motivo")).isEqualTo("Otro motivo")
         assertThat(describirMotivo(SyncIntentTypes.CLEAR_TABLE, null)).isNull()
+    }
+
+    @Test
+    fun D4_la_ronda_rechazada_no_sale_en_ingles_ni_con_ids() {
+        assertThat(describirMotivo(SyncIntentTypes.ADD_ITEMS, "Cannot add items to a paid order")).isEqualTo("Esta cuenta ya está cobrada.")
+        assertThat(describirMotivo(SyncIntentTypes.ADD_ITEMS, "Products not found or do not belong to this venue: cmx9xpv0b027iwa4gqkzt3e6a"))
+            .isEqualTo("Un producto de esta ronda ya no está en el menú.")
     }
 
     @Test

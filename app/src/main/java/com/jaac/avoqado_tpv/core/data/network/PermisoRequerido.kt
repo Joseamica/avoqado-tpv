@@ -9,6 +9,8 @@ class PermisoRequeridoException(
     texto: String,
 ) : Exception(texto)
 
+internal const val SIN_ESTE_PERMISO = "Tu puesto no puede hacer esto. Pídeselo a un gerente."
+
 fun textoDePermiso(required: String?, textoDeAntes: String): String = when (required) {
     "orders:comp" -> "Esta cortesía la da un gerente con su sesión"
     "discounts:apply" -> "Este descuento lo da alguien con permiso de descuentos"

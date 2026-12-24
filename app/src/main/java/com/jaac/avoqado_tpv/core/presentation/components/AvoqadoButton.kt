@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,11 +24,15 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
+import com.jaac.avoqado_tpv.core.presentation.theme.FranjaRoja
 import com.jaac.avoqado_tpv.core.presentation.theme.Size
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
 
@@ -43,6 +48,7 @@ import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
  * @param loading Whether to show loading indicator
  * @param icon Optional leading icon
  * @param fullWidth Whether button should fill max width
+ * @param destructive What it does cannot be undone: red instead of the primary color
  */
 @Composable
 fun AvoqadoButton(
@@ -52,21 +58,22 @@ fun AvoqadoButton(
     enabled: Boolean = true,
     loading: Boolean = false,
     icon: ImageVector? = null,
-    fullWidth: Boolean = false
+    fullWidth: Boolean = false,
+    destructive: Boolean = false
 ) {
     Button(
         onClick = onClick,
         modifier = modifier
-            .height(Size.ButtonHeight)
+            .heightIn(min = Size.ButtonHeight)
             .then(if (fullWidth) Modifier.fillMaxWidth() else Modifier),
         enabled = enabled && !loading,
         contentPadding = PaddingValues(
             horizontal = Spacing.Space4,
-            vertical = Spacing.Space3
+            vertical = Spacing.Space1
         ),
         colors = ButtonDefaults.buttonColors(
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
+            containerColor = if (destructive) FranjaRoja else MaterialTheme.colorScheme.primary,
+            contentColor = if (destructive) Color.White else MaterialTheme.colorScheme.onPrimary,
             disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
             disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -79,7 +86,8 @@ fun AvoqadoButton(
             )
         } else {
             Row(
-                horizontalArrangement = Arrangement.Center
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 if (icon != null) {
                     Icon(
@@ -91,7 +99,8 @@ fun AvoqadoButton(
                 }
                 Text(
                     text = text,
-                    style = MaterialTheme.typography.labelLarge
+                    style = MaterialTheme.typography.labelLarge,
+                    textAlign = TextAlign.Center
                 )
             }
         }
@@ -124,12 +133,12 @@ fun AvoqadoSecondaryButton(
     OutlinedButton(
         onClick = onClick,
         modifier = modifier
-            .height(Size.ButtonHeight)
+            .heightIn(min = Size.ButtonHeight)
             .then(if (fullWidth) Modifier.fillMaxWidth() else Modifier),
         enabled = enabled && !loading,
         contentPadding = PaddingValues(
             horizontal = Spacing.Space4,
-            vertical = Spacing.Space3
+            vertical = Spacing.Space1
         ),
         colors = ButtonDefaults.outlinedButtonColors(
             contentColor = MaterialTheme.colorScheme.primary,
@@ -144,7 +153,8 @@ fun AvoqadoSecondaryButton(
             )
         } else {
             Row(
-                horizontalArrangement = Arrangement.Center
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 if (icon != null) {
                     Icon(
@@ -156,7 +166,8 @@ fun AvoqadoSecondaryButton(
                 }
                 Text(
                     text = text,
-                    style = MaterialTheme.typography.labelLarge
+                    style = MaterialTheme.typography.labelLarge,
+                    textAlign = TextAlign.Center
                 )
             }
         }

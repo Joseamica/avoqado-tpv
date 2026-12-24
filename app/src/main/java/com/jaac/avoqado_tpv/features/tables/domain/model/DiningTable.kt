@@ -1,5 +1,8 @@
 package com.jaac.avoqado_tpv.features.tables.domain.model
 
+import com.jaac.avoqado_tpv.core.util.CurrencyFormatter
+import com.jaac.avoqado_tpv.features.payment.domain.model.OrderNumberFormatter
+import com.jaac.avoqado_tpv.features.tables.domain.ordenDeMesas
 import java.math.BigDecimal
 import java.math.RoundingMode
 
@@ -29,6 +32,13 @@ data class DiningTable(
     val status: String = "AVAILABLE",
     val areaId: String? = null,
     val areaName: String? = null,
+    /** El orden que el DUEÑO le dio al área en el plano. `null` = no se lo ha dado, o un SERVIDOR viejo. */
+    val areaSortOrder: Int? = null,
+    /** La forma del área en el editor: WIDE | SQUARE | TALL (ver `cuadricula`). `null` = WIDE. */
+    val areaFloorShape: String? = null,
+    /** El tamaño que le dio el DUEÑO, 0–1 de cada eje de su área. `null` = el automático. Aquí sólo dice si la larga va parada o acostada. */
+    val width: Float? = null,
+    val height: Float? = null,
     /** Cuenta "principal" denormalizada de la mesa — la que apunta `Table.currentOrderId`. */
     val currentOrder: TableOrder? = null,
     /**
@@ -118,10 +128,11 @@ data class DiningTable(
     val openChecksTotal: BigDecimal
         get() = openChecks.fold(BigDecimal.ZERO) { acc, c -> acc + c.porCobrar }
 
-    val openChecksTotalDisplay: String get() = openChecks.firstOrNull { it.importeDesconocido }?.porCobrarDisplay ?: pesos(openChecksTotal)
+    val openChecksTotalDisplay: String
+        get() = openChecks.firstOrNull { it.importeDesconocido || it.faltaSubir }?.porCobrarDisplay ?: pesos(openChecksTotal)
 
     /** hz:d9cc7052:D2: alguna cuenta de la mesa tiene un abono: el importe que se pinta es lo que falta, no el total. */
-    val diceRestante: Boolean get() = openChecks.any { it.diceRestante }
+    val diceRestante: Boolean get() = openChecks.none { it.faltaSubir } && openChecks.any { it.diceRestante }
 
     /**
      * La CUENTA manda, no `status` — `status` solo sigue mandando para
@@ -133,7 +144,18 @@ data class DiningTable(
     val isOccupied: Boolean get() = hasOpenCheck
     val isReserved: Boolean get() = status == "RESERVED"
     val hasPosition: Boolean get() = positionX != null && positionY != null
+
+    /** En qué pestaña de Mesas va: su área, [SIN_AREA] o, si es un lugar de barra, [SIN_MESA]. */
+    val llaveDeArea: String get() = if (isTabSlot) SIN_MESA else areaId ?: SIN_AREA
 }
+
+/** Las pestañas que no son un área del DUEÑO, con llave propia: un `areaId` vacío se confundía con «Todas». */
+internal const val SIN_AREA = "sin_area"
+internal const val SIN_MESA = "sin_mesa"
+
+/** El lugar de barra que toma «Abrir cuenta»: el primero libre. */
+internal fun List<DiningTable>.lugarLibre(): DiningTable? =
+    filter { it.isTabSlot && it.isAvailable }.minWithOrNull(compareBy(ordenDeMesas) { it.number })
 
 /**
  * Resumen ligero de una cuenta abierta en la mesa (picker multi-cheque) — espejo
@@ -167,15 +189,21 @@ data class OpenCheckSummary(
      * propósito: Gson no usa los valores por default, y lo que viene del SERVIDOR sin este campo queda en `false`.
      */
     val importeDesconocido: Boolean = false,
+    /** hz:9a3fa1e1:D4: esta terminal le mandó algo que todavía no sube: el importe del SERVIDOR no lo cuenta. Nunca viene del SERVIDOR. */
+    val faltaSubir: Boolean = false,
 ) {
     val totalDisplay: String get() = pesos(total)
+
+    /** Cómo se llama la cuenta cuando hay que distinguirla: su nombre o, si nadie le puso, su folio corto (el del ticket). */
+    val etiqueta: String
+        get() = name?.trim()?.ifBlank { null } ?: "Cuenta ${OrderNumberFormatter.display(orderNumber).orEmpty()}".trim()
 
     /** Recién subida (ver [importeDesconocido]) tampoco se sabe cuántos productos trae: el renglón queda vacío. */
     val productosDisplay: String
         get() = if (importeDesconocido && !sinSubir) "" else "$itemCount producto${if (itemCount == 1) "" else "s"}"
 
     /** ¿Falta algo distinto del Total? Misma regla que «Restante» en «Cobrar mesa» (`muestraRestante`). */
-    val diceRestante: Boolean get() = saldo != null && saldo.restante.compareTo(saldo.total) != 0
+    val diceRestante: Boolean get() = !faltaSubir && saldo != null && saldo.restante.compareTo(saldo.total) != 0
 
     /**
      * Lo que falta por cobrar, que es lo que pintan el plano, la lista y la ventana. Sale del saldo del SERVIDOR (el de «Ver cuenta») y
@@ -184,10 +212,15 @@ data class OpenCheckSummary(
      */
     val porCobrar: BigDecimal get() = saldo?.restante ?: total
     val porCobrarDisplay: String
-        get() = if (!importeDesconocido) pesos(porCobrar) else if (sinSubir) SIN_SUBIR else "Actualizando…"
+        get() = when {
+            importeDesconocido && !sinSubir -> "Actualizando…"
+            importeDesconocido || faltaSubir -> SIN_SUBIR
+            else -> pesos(porCobrar)
+        }
 
     /** «Cobrar $39.00», o «Cobrar» a secas si no se puede prometer el importe (SERVIDOR viejo, sin red, algo propio por subir). */
-    fun textoDeCobrar(importeAlDia: Boolean): String = if (importeAlDia && saldo != null) "Cobrar $porCobrarDisplay" else "Cobrar"
+    fun textoDeCobrar(importeAlDia: Boolean): String =
+        if (importeAlDia && saldo != null && !faltaSubir) "Cobrar $porCobrarDisplay" else "Cobrar"
 }
 
 /**
@@ -210,4 +243,8 @@ data class SaldoDeLaCuenta(
 
 internal const val SIN_SUBIR = "Sin subir"
 
-internal fun pesos(monto: BigDecimal): String = "$${monto.setScale(2, RoundingMode.HALF_UP).toPlainString()}"
+/** Cómo dice Mesas cuánta gente hay, en todas sus pantallas. */
+internal fun personas(cuantas: Int): String = if (cuantas == 1) "1 persona" else "$cuantas personas"
+
+/** Cómo escribe Mesas un importe, en todas sus pantallas: `$12,540.00`. */
+internal fun pesos(monto: BigDecimal): String = CurrencyFormatter.format(monto.setScale(2, RoundingMode.HALF_UP))

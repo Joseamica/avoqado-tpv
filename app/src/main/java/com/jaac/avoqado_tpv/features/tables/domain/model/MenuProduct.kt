@@ -2,7 +2,6 @@ package com.jaac.avoqado_tpv.features.tables.domain.model
 
 import com.jaac.avoqado_tpv.core.domain.variantes.DatosDeFamilia
 import java.math.BigDecimal
-import java.math.RoundingMode
 
 /**
  * Producto del catálogo para `TableMenuScreen` (Plan C, Task 7) — mapeado de
@@ -23,11 +22,8 @@ data class MenuProduct(
     val familia: DatosDeFamilia? = null,
 ) {
     val hasModifiers: Boolean get() = modifierGroups.isNotEmpty()
-    val priceDisplay: String get() = precioDeMesas(price)
+    val priceDisplay: String get() = pesos(price)
 }
-
-/** Cómo Mesas escribe un precio: `$45.00`, sin separador de miles. Lo usan el botón de cada producto, el de cada familia y la hoja de tallas. */
-fun precioDeMesas(precio: BigDecimal): String = "$${precio.setScale(2, RoundingMode.HALF_UP).toPlainString()}"
 
 data class MenuModifierGroup(
     val id: String,

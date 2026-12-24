@@ -236,7 +236,7 @@ class RemotePaymentCoordinator @Inject constructor(
     /**
      * D669 (Codex r2 #2): `SocketManager.events` reentrega el ÚLTIMO evento a cada suscriptor nuevo (`replay = 1`), así que un
      * `HomeViewModel` nuevo vuelve a recibir la última devolución. Una ya contestada (`opened`, o `rejected` con la terminal bloqueada)
-     * no se vuelve a abrir ni a contestar. En memoria, como el replay: los dos viven lo que vive el proceso. Sin id, se atiende siempre.
+     * no se vuelve a abrir ni a contestar; tampoco un recibo pedido desde un POS (hz:16b4e757:D8). En memoria, como el replay: los dos viven lo que vive el proceso. Sin id, se atiende siempre.
      * ponytail: el conjunto crece con cada devolución del proceso (pocas al día); un tope si algún día son miles.
      */
     private val devolucionesContestadas = mutableSetOf<String>()

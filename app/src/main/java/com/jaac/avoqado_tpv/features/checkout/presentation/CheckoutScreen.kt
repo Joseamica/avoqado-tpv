@@ -775,8 +775,8 @@ fun CheckoutScreen(
             errorDeImpresion = errorAlImprimirVentaEnCero,
             onImprimir = {
                 if (!imprimiendoVentaEnCero) {
+                    imprimiendoVentaEnCero = true // antes del launch: dos toques seguidos son un papel
                     scope.launch {
-                        imprimiendoVentaEnCero = true
                         errorAlImprimirVentaEnCero = viewModel.imprimirVentaGuardada(venta).exceptionOrNull()
                             ?.let { textoDelErrorParaElCajero(it, "No se pudo imprimir el ticket") }
                         imprimiendoVentaEnCero = false

@@ -8,7 +8,11 @@ import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.LibretaDao
 import androidx.annotation.VisibleForTesting
 import com.google.gson.Gson
+import com.google.gson.JsonParser
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
+import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
+import com.jaac.avoqado_tpv.core.data.network.CODIGO_ORDEN_INEXISTENTE
+import com.jaac.avoqado_tpv.features.cobropropio.CUID_FAST
 import com.jaac.avoqado_tpv.features.cobropropio.MotorDelProceso
 import com.jaac.avoqado_tpv.features.cobropropio.RegistroDelFolio
 import com.jaac.avoqado_tpv.features.cobropropio.tarjetaDelAprobado
@@ -17,6 +21,9 @@ import com.jaac.avoqado_tpv.features.payment.data.repository.OrderPaymentRecorde
 import com.jaac.avoqado_tpv.features.payment.domain.model.*
 import com.jaac.avoqado_tpv.features.payment.domain.sync.SyncOutcome
 import com.jaac.avoqado_tpv.features.payment.domain.sync.classifySyncFailure
+import com.jaac.avoqado_tpv.features.payment.domain.usecase.RecordPaymentUseCase
+import com.jaac.avoqado_tpv.features.payment.domain.usecase.recordarVentaConSim
+import com.jaac.avoqado_tpv.features.verification.data.ActionableSalesRepository
 import com.jaac.avoqado_tpv.features.shift.data.repository.ShiftMappingPendingException
 import com.jaac.avoqado_tpv.features.shift.domain.ShiftBelonging
 import kotlinx.coroutines.CancellationException
@@ -26,6 +33,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import timber.log.Timber
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
@@ -66,9 +74,14 @@ class LedgerApprovalRecovery(
     private val alcance: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     /** Arreglo r5 (R5.8): sólo pruebas. Se llama con el folio justo antes de esperar un registro que ya iba en vuelo (unirse). */
     @VisibleForTesting private val alUnirse: (folio: String) -> Unit = {},
+    /** Hito 3: lo que sigue a un registro del motor recién hecho (la venta con SIM en «Pendientes», la solicitud de la tablet). Nunca cambia el registro. */
+    private val alRegistrar: suspend (PaymentContext, PaymentReceipt) -> Unit = { _, _ -> },
 ) {
     /** Arreglo r2 (B.1): el registro en vuelo de cada folio; sale del mapa al terminar (bien, mal o con excepción). */
     private val enVuelo = ConcurrentHashMap<String, Deferred<Desenlace>>()
+
+    /** Folios que la CAJERA ya vio «Cobrado» en este proceso ([laCajeraLoVio]). Sólo en memoria: si la app muere, se registran como hoy. */
+    private val vistos: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /** Arreglo r5: cómo terminó UN registro. [sinRespuesta] = Avoqado no contestó (o no se pudo preguntar); un rechazo no lo es. */
     private class Desenlace(val registro: RegistroDelFolio?, val sinRespuesta: Boolean = false)
@@ -86,10 +99,31 @@ class LedgerApprovalRecovery(
         ledger: PaymentAttemptLedger,
         db: AvoqadoDatabase,
         motor: dagger.Lazy<MotorDelProceso>,
+        ventas: ActionableSalesRepository,
+        bandeja: dagger.Lazy<com.jaac.avoqado_tpv.core.remotepayment.RemotePaymentInbox>,
     ) : this(
         dao, fast, order, { secureStorage.isAuthenticated() && networkMonitor.isConnected() },
         { ledger.tokenDelProceso() }, { motor.get().libreta() }, { db.libretaDao() },
+        alRegistrar = { context, recibo ->
+            try {
+                ventas.recordarVentaConSim(context, recibo)
+            } finally {
+                // POS → TPV: la solicitud de la tablet queda cobrada aunque la pantalla ya no esté.
+                val requestId = context.terminalPaymentRequestId
+                val folio = context.idempotencyKey
+                if (requestId != null && folio != null) {
+                    bandeja.get().cerrarConCobro(requestId, folio, recibo.paymentId, recibo.receiptUrl, recibo.accessKey)
+                }
+            }
+        },
     )
+
+    /**
+     * hz:4583764e:D3 (condición 13 del motor propio): la pantalla ya dijo «Cobrado» de [folio]. Su Pago rápido se registra SIN la edad del
+     * intento, que el SERVIDOR sólo usa para abrir el caso «Tarjeta aprobada tarde»: nadie la cobró de otra forma, aunque el registro
+     * llegue minutos después (SERVIDOR o internet caídos). Una cuenta la manda siempre: de ahí sale la hora de su comanda.
+     */
+    fun laCajeraLoVio(folio: AttemptId) { vistos += folio.valor }
 
     suspend fun recover(venueId: String, now: Long): Int {
         if (!puedeRegistrar()) {
@@ -234,7 +268,7 @@ class LedgerApprovalRecovery(
     /**
      * Task 7: UN folio del motor (también lo pide `RegistradorDelMotor.registrarYa`). Toma el arriendo hasta
      * `now + pausaBlumon(intentos)` ([Libreta.tomarRegistro]), arma el contexto de `contextoJson` y la tarjeta de la fila
-     * ([tarjetaDelAprobado]), y hace UN POST `/fast` con el folio como llave y referencia. 2xx ⇒ `REGISTRADO` con su pago y su
+     * ([tarjetaDelAprobado]), y lo manda ([mandar]) con el folio como llave y referencia. 2xx ⇒ `REGISTRADO` con su pago y su
      * recibo; cualquier otra cosa ⇒ [Libreta.soltarRegistro], y el arriendo vence solo. El log lleva sólo los
      * últimos 4 del FOLIO y la clase de la excepción, nunca su mensaje.
      *
@@ -284,8 +318,12 @@ class LedgerApprovalRecovery(
                 libreta.soltarRegistro(folio)
                 return Desenlace(null)
             }
-            val tarjeta = tarjetaDelAprobado(f.marca, f.bin, f.ultimos4, f.entrada)
-            val resultado = fast.recordPayment(context, tarjeta, f.autorizacion.orEmpty(), folio.valor)
+            val tarjeta = tarjetaDelAprobado(f.marca, f.bin, f.ultimos4, f.entrada, f.tipoDeTarjeta, f.paisEmisor)
+            // Hito 3: la PRIMERA toma repite un tropiezo de la red con las esperas del SDK (~7.5 s). Con un solo envío la cuenta quedaba apartada los
+            // 5 min de la pausa y la segunda parte de una cuenta dividida no se podía cobrar. Va por la toma y no por quién la pide: la pasada que
+            // agenda el «Cobrado» puede ganarle a la pantalla.
+            val envios = if (f.registroIntentos == 0) RecordPaymentUseCase.MAX_RETRIES else 1
+            val resultado = mandar(context, tarjeta, f.autorizacion.orEmpty(), folio.valor, envios)
             val recibo = resultado.getOrNull()
             if (recibo == null) {
                 // Revisión final A2: un 4xx definitivo tampoco lo atora: sigue con su pausa (tope 32 min), como el camino viejo.
@@ -301,6 +339,13 @@ class LedgerApprovalRecovery(
                 return Desenlace(null, sinRespuesta = !rechazo && resultado.exceptionOrNull() !is ShiftMappingPendingException)
             }
             libreta.marcarRegistrado(folio, recibo.paymentId, Gson().toJson(recibo))
+            try {
+                alRegistrar(context, recibo)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Timber.w("📒 [RegistroDelMotor] folio=%s registrado; falló lo que sigue (%s)", corto, error.javaClass.simpleName)
+            }
             Desenlace(RegistroDelFolio(recibo.paymentId, recibo))
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -308,6 +353,33 @@ class LedgerApprovalRecovery(
             Timber.e("🚨 [RegistroDelMotor] folio=%s sigue por registrar (%s)", corto, error.javaClass.simpleName)
             // Arreglo r6 (R6.3): una fila que Room no puede leer tampoco es «sin respuesta».
             Desenlace(null, sinRespuesta = error !is FilaIlegible)
+        }
+    }
+
+    /**
+     * Hito 3 (D-6): el cobro va a SU cuenta, o a la venta suelta si no tiene; siempre con el folio como llave, así que repetirlo o cambiar de
+     * ruta nunca crea otro pago. Sólo si la cuenta ya no existe en ninguna sucursal (404 [CODIGO_ORDEN_INEXISTENTE]) se registra como venta
+     * suelta, una vez. Un 409 NO dice que quedó registrado (otro aparato cambió la cuenta en ese instante): se reintenta.
+     */
+    private suspend fun mandar(
+        context: PaymentContext, tarjeta: CardDetails, autorizacion: String, folio: String, envios: Int,
+    ): Result<PaymentReceipt> {
+        var c = context
+        var van = 0
+        while (true) {
+            // [laCajeraLoVio] se mira en cada envío: la pasada que pide el motor puede ganarle a la marca, y una cuenta que ya no existe acaba suelta.
+            val enviado = if (c is PaymentContext.FastPayment && folio in vistos) c.copy(capturadoEnAparato = null) else c
+            val resultado = (if (enviado is PaymentContext.OrderPayment) order else fast).recordPayment(enviado, tarjeta, autorizacion, folio)
+            val error = resultado.exceptionOrNull() ?: return resultado
+            if (c is PaymentContext.OrderPayment && error is BackendHttpException && error.statusCode == 404 &&
+                error.errorCode == CODIGO_ORDEN_INEXISTENTE
+            ) {
+                Timber.w("📒 [RegistroDelMotor] folio=…%s: su cuenta ya no existe, se registra como venta suelta", folio.takeLast(4))
+                c = c.comoVentaSuelta()
+                continue
+            }
+            if (++van >= envios || error is ShiftMappingPendingException || !RecordPaymentUseCase.seRepiteEnVivo(error)) return resultado
+            delay(RecordPaymentUseCase.INITIAL_RETRY_DELAY_MS shl (van - 1))
         }
     }
 
@@ -403,8 +475,8 @@ class LedgerApprovalRecovery(
                 it.serverRecordedVia != null
         }
 
-        /** Task 16 (rutas A4): con estos intentos, el cierre de Caja deja de decir «Se registra solo» y manda a soporte. */
-        private const val INTENTOS_DEFINITIVOS = 5
+        /** Task 16 (rutas A4): con estos intentos, el cierre de Caja deja de decir «Se registra solo» y manda a soporte; Mesas, al gerente (hito 3). */
+        internal const val INTENTOS_DEFINITIVOS = 5
 
         /**
          * Task 7 (§8.2): el contexto de un folio del motor, del `contextoJson` que la Caja congeló al anotar, con las MISMAS
@@ -415,19 +487,29 @@ class LedgerApprovalRecovery(
             json, f.venueId, f.attemptId, f.importeCentavos, f.shiftMembership, f.localShiftSessionId,
             f.cashDrawerSessionId,
         ) {
-            it.copy(blumonOperationNumber = f.operationNumber?.takeIf { n -> n <= Int.MAX_VALUE }?.toInt(), capturadoEnAparato = f.creadoEnParedMs)
+            val operacion = f.operationNumber?.takeIf { n -> n <= Int.MAX_VALUE }?.toInt()
+            when (it) {
+                is PaymentContext.OrderPayment -> it.copy(blumonOperationNumber = operacion, capturadoEnAparato = f.creadoEnParedMs)
+                is PaymentContext.FastPayment -> it.copy(blumonOperationNumber = operacion, capturadoEnAparato = f.creadoEnParedMs)
+                else -> it
+            }
         } }
 
         private fun contextoDelMotor(
             contextoJson: String, venueId: String, folio: String, importeCentavos: Long,
             membership: String?, localSession: String?, drawer: String?,
-            ajustar: (PaymentContext.FastPayment) -> PaymentContext.FastPayment = { it },
+            ajustar: (PaymentContext) -> PaymentContext = { it },
         ): PaymentContext? = runCatching {
-            val c = ajustar(Gson().fromJson(contextoJson, PaymentContext.FastPayment::class.java))
+            // Hito 3 (D-6): con `orderId` es de una cuenta, y sin un cuid ahí el SERVIDOR nunca lo registraría (400): no es venta suelta.
+            val json = JsonParser.parseString(contextoJson).asJsonObject
+            val c = ajustar(
+                if (!json.has("orderId")) Gson().fromJson(json, PaymentContext.FastPayment::class.java)
+                else Gson().fromJson(json, PaymentContext.OrderPayment::class.java).also { if (!CUID_FAST.matches(it.orderId)) return null },
+            )
             if (c.venueId != venueId || c.staffId.isNullOrBlank() || c.idempotencyKey != folio ||
                 c.merchantAccountId.isNullOrBlank() || c.deviceSerialNumber.isNullOrBlank() ||
                 (c.amount + c.tip).movePointRight(2).longValueExact() != importeCentavos) return null
-            // Arreglo r2 (B.5): `FastPaymentRecorder` manda monto y propina en centavos como `Int`; lo que no cabe exacto nunca se registraría.
+            // Arreglo r2 (B.5): los dos registradores mandan monto y propina en centavos como `Int`; lo que no cabe exacto nunca se registraría.
             c.amount.movePointRight(2).intValueExact()
             c.tip.movePointRight(2).intValueExact()
             conCaja(c, membership, localSession, drawer)

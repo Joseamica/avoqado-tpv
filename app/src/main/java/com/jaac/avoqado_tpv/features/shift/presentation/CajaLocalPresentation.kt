@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.shift.presentation
 
+import com.jaac.avoqado_tpv.core.util.CurrencyFormatter
 import com.google.gson.JsonParser
 import com.jaac.avoqado_tpv.core.data.local.entity.LocalShiftSessionEntity
 import com.jaac.avoqado_tpv.features.shift.domain.LocalShiftSummary
@@ -96,7 +97,7 @@ data class CajaLocalPresentation(val session: LocalShiftSessionEntity, val summa
         append("Apertura UTC:\n").append(session.originalOpenedAt).append("\n\n")
         session.closedAtLocal?.let { append("Captura cierre UTC:\n").append(it).append('\n') }
     }
-    private fun money(value: BigDecimal) = "$${value.setScale(2, RoundingMode.UNNECESSARY).toPlainString()}"
+    private fun money(value: BigDecimal) = CurrencyFormatter.format(value.setScale(2, RoundingMode.UNNECESSARY))
 }
 
 /**
@@ -111,7 +112,7 @@ fun Shift.hasKnownFinancialTotals(): Boolean = financialTotalsKnown != false
 /** Texto de las métricas del DTO acreditado; null nunca se transforma en cuatro ceros de cache. */
 fun Shift.financialDisplayLines(): List<Pair<String, String>>? {
     if (!hasKnownFinancialTotals()) return null
-    fun money(value: BigDecimal) = "$${value.setScale(2, RoundingMode.HALF_UP).toPlainString()}"
+    fun money(value: BigDecimal) = CurrencyFormatter.format(value)
     return listOf("Ventas" to money(totalSales), "Productos" to totalProductsSold.toString(),
         "Órdenes" to totalOrders.toString(), "Propinas" to money(totalTips))
 }

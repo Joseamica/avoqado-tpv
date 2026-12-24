@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.onlineorders.data
 
 import android.os.SystemClock
+import com.jaac.avoqado_tpv.features.cobropropio.MotorDelProceso
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.core.printer.ComandaNoEmpezada
 import com.jaac.avoqado_tpv.core.printer.PrinterManager
@@ -70,8 +71,8 @@ class ComandaDeApoyo internal constructor(
     private val monotonico: () -> Long = SystemClock::elapsedRealtime,
 ) {
     @Inject
-    constructor(folios: FoliosRepository, impresora: PrinterManager, libreta: PaymentAttemptLedger) :
-        this(folios, impresora, lectorEnUso = { libreta.hayVentaConElLector() })
+    constructor(folios: FoliosRepository, impresora: PrinterManager, libreta: PaymentAttemptLedger, motor: dagger.Lazy<MotorDelProceso>) :
+        this(folios, impresora, lectorEnUso = { libreta.hayVentaConElLector() || motor.get().hayVentaConElLector() })
 
     /**
      * (negocio, pedido) cuyo papel ya salió aquí → si el SERVIDOR contestó su confirmación. En memoria y con tope: reiniciar la app lo

@@ -15,7 +15,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Task 7 (DP7, §8.2): el registro EN VIVO de un aprobado del motor, el mismo camino que la recuperación
- * ([LedgerApprovalRecovery.recoverDelMotor]): UN POST `/fast` con el folio como llave y referencia, y la fila queda `REGISTRADO`.
+ * ([LedgerApprovalRecovery.recoverDelMotor]): `/fast` o su cuenta, con el folio como llave y referencia, y la fila queda `REGISTRADO`.
  * Lo llama el PVM tras un «Cobrado» del motor (Task 16).
  */
 class RegistradorDelMotor(
@@ -66,7 +66,8 @@ class RegistradorDelMotor(
     companion object {
         /**
          * El `callTimeout` del cliente que manda `/fast` (`@PaymentClient`, 12 s, `NetworkModule.providePaymentOkHttpClient`) más el
-         * margen de las escrituras: así contesta antes el propio registro. Sin medir en la PAX.
+         * margen de las escrituras. Hito 3: la primera toma repite un tropiezo de la red y puede pasar de aquí; la pantalla sigue y el
+         * registro termina solo. Sin medir en la PAX.
          */
         const val TOPE_MS = 30_000L
 

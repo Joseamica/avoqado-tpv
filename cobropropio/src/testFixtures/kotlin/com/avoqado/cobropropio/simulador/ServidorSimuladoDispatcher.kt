@@ -22,6 +22,9 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  * Task 7 (§8.2): también `POST …/venues/{venue}/fast`, idempotente por `idempotencyKey` como el SERVIDOR: la misma llave
  * devuelve el MISMO pago. De cada `/fast` guarda sólo el venue, la llave y `referenceNumber` ([postsFast]), nunca la tarjeta.
+ *
+ * Hito 3, entrega 1: también `POST …/venues/{venue}/orders/{orderId}` ([postsOrden]). Las dos rutas comparten las llaves, como el
+ * `@@unique([venueId, idempotencyKey])` del SERVIDOR: la misma llave en la otra ruta devuelve el MISMO pago.
  */
 public class ServidorSimuladoDispatcher(private val alRecibirCuerpo: (String) -> Unit = {}) : Dispatcher() {
 
@@ -39,6 +42,14 @@ public class ServidorSimuladoDispatcher(private val alRecibirCuerpo: (String) ->
     /** Task 7: cada `/fast` que llegó, sólo con su venue, su llave y su referencia. */
     val postsFast = CopyOnWriteArrayList<PostFast>()
 
+    data class PostOrden(val venueId: String, val orderId: String, val llave: String?, val referencia: String?)
+
+    /** Hito 3: cada `POST …/orders/{orderId}` que llegó, con su cuenta. */
+    val postsOrden = CopyOnWriteArrayList<PostOrden>()
+
+    /** Hito 3: con el número de `POST` de cuenta que va (1, 2, …), el HTTP y el `code` con que se rechaza SIN crear pago; null = se registra. */
+    @Volatile var rechazoDeLaOrden: (Int) -> Pair<Int, String?>? = { null }
+
     /**
      * Task 7: la base del `receiptUrl` del recibo que contesta `/fast` (arreglo r4, R4.7: cada pago trae el suyo, con su propia llave de
      * acceso; arreglo r5, R5.1: la URL lleva la llave, como la del SERVIDOR: `<base>/<pago>?k=llave-<pago>`); null = `digitalReceipt:
@@ -55,11 +66,12 @@ public class ServidorSimuladoDispatcher(private val alRecibirCuerpo: (String) ->
     private val pagosPorLlave = ConcurrentHashMap<String, String>()
     private val pagosCreados = AtomicInteger()
 
-    /** Task 7: los pagos distintos que creó `/fast` (una llave repetida no crea otro). */
+    /** Los pagos distintos que se crearon, por `/fast` o por una cuenta (una llave repetida no crea otro). */
     val pagosFast: Int get() = pagosCreados.get()
 
     override fun dispatch(request: RecordedRequest): MockResponse {
         if (request.method == "POST" && request.path.orEmpty().substringBefore('?').endsWith("/fast")) return fast(request)
+        if (request.method == "POST" && "/orders/" in request.path.orEmpty()) return orden(request)
         // api/v1/tpv/venues/{venue}/terminal-payment/attempts/{id}/reverso/resultado
         val partes = request.path.orEmpty().trim('/').split('/')
         val id = AttemptId(partes[7])
@@ -96,6 +108,25 @@ public class ServidorSimuladoDispatcher(private val alRecibirCuerpo: (String) ->
         postsFast += PostFast(venue, llave, o.texto("referenceNumber"))
         alRecibirFast(llave)
         codigoDelFast?.let { return json(it, JsonObject().apply { addProperty("message", "rechazado") }) }
+        return registrado(o, llave)
+    }
+
+    /** `api/v1/tpv/venues/{venue}/orders/{orderId}`: igual que [fast], con su cuenta en la ruta. */
+    private fun orden(request: RecordedRequest): MockResponse {
+        val cuerpo = request.body.clone().readUtf8()
+        alRecibirCuerpo(cuerpo)
+        val partes = request.path.orEmpty().substringBefore('?').trim('/').split('/')
+        val o = JsonParser.parseString(cuerpo).asJsonObject
+        val llave = o.texto("idempotencyKey")
+        postsOrden += PostOrden(partes[4], partes[6], llave, o.texto("referenceNumber"))
+        rechazoDeLaOrden(postsOrden.size)?.let { (http, codigo) ->
+            return json(http, JsonObject().apply { addProperty("message", "rechazado"); codigo?.let { addProperty("code", it) } })
+        }
+        return registrado(o, llave)
+    }
+
+    /** El 2xx de las dos rutas: el pago de esa llave (nuevo o el que ya había) con su recibo. */
+    private fun registrado(o: JsonObject, llave: String?): MockResponse {
         val nuevo = { "pago-sim-${pagosCreados.incrementAndGet()}" }
         val pago = if (llave != null) pagosPorLlave.computeIfAbsent(llave) { nuevo() } else nuevo()
         val data = JsonObject().apply {

@@ -35,6 +35,10 @@ public interface LibretaDao {
     @Query("SELECT * FROM intentos WHERE operacion = 'CANCELACION' AND operacionOriginal = :original")
     public fun cancelacionesDe(original: String): List<IntentoEntity>
 
+    /** Hito 3 (D-8): el folio de la venta con la que se registró [pago] en el SERVIDOR. Sólo el folio, como [candidatosAlRegistro]. */
+    @Query("SELECT attemptId FROM intentos WHERE operacion = 'VENTA' AND servidorPagoId = :pago LIMIT 1")
+    public fun ventaDelPago(pago: String): String?
+
     /** Ronda 2 · S: ¿alguna OTRA fila (venta o cancelación, de cualquier venta) ya trae esa lectura? */
     @Query("SELECT EXISTS(SELECT 1 FROM intentos WHERE huellaLectura = :huella AND attemptId != :salvo)")
     public fun existeLectura(huella: String, salvo: String): Boolean

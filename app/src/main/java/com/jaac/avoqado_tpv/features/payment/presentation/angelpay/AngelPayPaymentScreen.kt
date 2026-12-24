@@ -206,6 +206,9 @@ fun AngelPayPaymentScreen(
         ?.let { tarjetaEncendida(motivoSinPermiso ?: it.motivoSinTarjeta, bloqueo.tarjeta, cuentaDelBoton) }
     AplicarLaRevision(puerta, tarjetaDeEstaPantalla)
     ConfirmarEfectivo(puerta, tarjetaDeEstaPantalla)
+    // hz:77a30fe8:D2: si el motivo aparece con «¿Confirmas que el cliente pagará $X en efectivo?» o la revisión abierta, se quita. Un cobro que
+    // ya empezó no pasa por aquí: termina y se ve su resultado.
+    LaunchedEffect(motivoSinPermiso) { if (motivoSinPermiso != null) puerta.soltar() }
     val preparandoLaTarjeta = puerta.ocupada || (puerta.puedeSalirSola && state is AngelPayPaymentState.SelectingMerchant)
 
     // Toast for receipt send result

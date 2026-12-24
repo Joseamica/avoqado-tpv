@@ -97,13 +97,7 @@ fun HistoricalPeriodCard(
                     fontWeight = FontWeight.Bold
                 )
 
-                // Comparison badge
-                if (period.salesChange != null) {
-                    ComparisonBadge(
-                        text = period.formatSalesChange(),
-                        trend = if (period.isSalesIncreasing()) ComparisonTrend.UP else ComparisonTrend.DOWN
-                    )
-                }
+                CambioDelPeriodo(period)
 
                 // Order/product count badges
                 Row(
@@ -120,6 +114,23 @@ fun HistoricalPeriodCard(
                 }
             }
         }
+    }
+}
+
+/** El % contra el período anterior o, si va a la mitad, «En curso»: un día a medias no se compara con uno completo (hz:3f3a16d1:D6). */
+@Composable
+internal fun CambioDelPeriodo(period: HistoricalPeriod) {
+    if (period.enCurso) {
+        Text(
+            text = "En curso",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+        )
+    } else if (period.salesChange != null) {
+        ComparisonBadge(
+            text = period.formatSalesChange(),
+            trend = if (period.isSalesIncreasing()) ComparisonTrend.UP else ComparisonTrend.DOWN
+        )
     }
 }
 

@@ -26,6 +26,7 @@ import com.jaac.avoqado_tpv.features.onlineorders.domain.SeccionDeFolios
 import com.jaac.avoqado_tpv.features.onlineorders.domain.TarjetaPorAbrir
 import com.jaac.avoqado_tpv.features.payment.domain.model.SplitType
 import com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository
+import com.jaac.avoqado_tpv.features.permissions.presentation.PermisoDeCobrar
 import com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizacion
 import com.jaac.avoqado_tpv.features.permissions.presentation.override.AutorizacionDeGerente
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -849,6 +850,7 @@ class PorPagarViewModel @Inject constructor(
         local.update { it.copy(yaLlegoDe = g.clave) }
         try {
             if (venueId == null) return null
+            if (storage.sucursalSuspendida()) return avisar(sucursalSuspendida(g.folio))
             // Permisos 4d-2: sin `orders:update` o `payments:create`, el PIN de un gerente atado a ESTE guardado, total y beneficios.
             val llave = LlavesDeAutorizacion.deYaLlego(id, totalAceptado, quitar)
             val envio = autorizar(venueId, llave, PERMISOS_YA_LLEGO, motivoDeYaLlego(g, totalAceptado, quitar), g.folio) ?: return null
@@ -1107,6 +1109,7 @@ class PorPagarViewModel @Inject constructor(
             comprobarSaldo(folio)?.let { return di(it) }
             // R78/R83/R89: el SERVIDOR sólo sabe del cobro cuando sube; hasta entonces la relectura lo daría «por pagar» otra vez.
             dineroSinConfirmar(venueId, folio.orderId)?.let { return di(it) }
+            if (storage.sucursalSuspendida()) return avisar(sucursalSuspendida(folio.folio))
             val apertura = if (siFalla == null) {
                 releer(venueId, folio, pagadoConSaldo[folio.orderId], di)
             } else {
@@ -1141,6 +1144,9 @@ class PorPagarViewModel @Inject constructor(
             local.update { it.copy(ocupados = it.ocupados - folio.orderId) }
         }
     }
+
+    /** hz:77a30fe8:D2: con la sucursal suspendida no se EMPIEZA ningún cobro de un folio; comprobar uno que ya salió, sí. */
+    private fun sucursalSuspendida(folio: String) = AvisoDeFolio(TextosPorPagar.tituloFolio(folio), PermisoDeCobrar.MOTIVO_SUSPENDIDA)
 
     private fun revisarSaldo(folio: Folio) {
         if (saldo.saldoDe(folio.orderId) == com.jaac.avoqado_tpv.features.giftcards.data.SaldoGuardado.Ninguno) return
@@ -1267,6 +1273,7 @@ class PorPagarViewModel @Inject constructor(
         val pantalla = ui.value
         // La versión de la lista de AHORA (el «cobrando» pudo cambiar desde que se pintó el botón).
         val vigente = pantalla.tarjetasPorAbrir.firstOrNull { it.orderId == tarjeta.orderId } ?: return
+        if (storage.sucursalSuspendida()) return local.update { it.copy(aviso = sucursalSuspendida(vigente.folio)) }
         if (botonDeAbrir(vigente, pantalla)?.activo != true || !ocupar(vigente.orderId)) return
         viewModelScope.launch {
             // Ruling 69 (enmendado): ANTES de mandarlo. Una respuesta perdida, un 5xx o «confirmando» pueden ser una apertura real de ESTA

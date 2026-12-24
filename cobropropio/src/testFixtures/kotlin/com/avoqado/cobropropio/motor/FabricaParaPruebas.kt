@@ -134,9 +134,11 @@ public fun Libreta.Companion.sobreParaPruebas(
     antesDelCommit: (operacion: String) -> Unit,
     /** Task 16 (DP3): el gancho de `anotar` (la caja sigue abierta); sin él, siempre anota. */
     alAnotar: (IntentoEntity) -> Boolean = { true },
+    /** Hito 3 (D-8): el gancho de una cancelación hecha (en la app, su registro). */
+    alCancelar: (IntentoEntity) -> Unit = {},
 ): Libreta = Libreta(
     db = db, dao = dao, ahora = ahora, antesDelCommit = antesDelCommit, procesoId = procesoId,
-    relojDePared = relojDePared, compuerta = compuerta, alAnotar = alAnotar,
+    relojDePared = relojDePared, compuerta = compuerta, alAnotar = alAnotar, alCancelar = alCancelar,
 )
 
 /** El Blumon simulado por HTTPS (certificado de prueba) en 127.0.0.1, para ESTA identidad: el que entiende [crearMotorDeCobroParaPruebas]. */

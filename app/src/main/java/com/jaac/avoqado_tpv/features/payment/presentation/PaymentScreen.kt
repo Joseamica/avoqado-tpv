@@ -72,6 +72,7 @@ import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTextField
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTopBar
 import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
 import com.jaac.avoqado_tpv.features.cobropropio.BotonReiniciar
+import com.jaac.avoqado_tpv.features.cobropropio.ofreceReiniciar
 import com.jaac.avoqado_tpv.features.cobropropio.reiniciarLaApp
 import com.jaac.avoqado_tpv.features.cobropropio.sigueConElChip
 import com.jaac.avoqado_tpv.features.cobropropio.textoDeEspera
@@ -158,6 +159,8 @@ fun PaymentScreen(
     originalOperationNumber: Int? = null,  // 🎫 CRITICAL: Blumon operation number for CancelIcc (from webhook)
     refundVenueId: String? = null,  // 🏢 CRITICAL: Payment's venueId for refund API call (NOT auth context's venue!)
     refundTipCents: Int? = null,  // 💸 Optional explicit tip portion override (null = backend default proportional, 0 = sale-only)
+    originalReferenceNumber: String? = null,  // 🧾 Hito 3: la referencia del cobro original (en uno del motor propio, su folio)
+    alreadyRefunded: String? = null,  // 🧾 Hito 3: lo que ese cobro ya tiene reembolsado
     // 💳 PAY-LATER CONTEXT PARAMS
     wasPayLaterOrder: Boolean = false,  // 💳 True = order had customers (for contextual button)
     payLaterOrdersCount: Int = 0,  // 💳 Remaining pay-later orders count
@@ -273,6 +276,9 @@ fun PaymentScreen(
     }
     AplicarLaRevision(puerta, tarjetaDeEstaPantalla)
     ConfirmarEfectivo(puerta, tarjetaDeEstaPantalla)
+    // hz:77a30fe8:D2: si el motivo aparece con «¿Confirmas que el cliente pagará $X en efectivo?» o la revisión abierta, se quita. Un cobro que
+    // ya empezó no pasa por aquí: termina y se ve su resultado.
+    LaunchedEffect(motivoSinPermiso) { if (motivoSinPermiso != null) puerta.soltar() }
     val preparandoLaTarjeta = puerta.ocupada || (puerta.puedeSalirSola && state is PaymentState.SelectingMerchant)
     // Lo que el cliente va a pagar, para decirlo también en «Acerca o inserta la tarjeta» (desde Mesas ya no pasa por «Método de Pago»).
     var resumenDelCobro by remember { mutableStateOf<PaymentState.SelectingMerchant?>(null) }
@@ -709,6 +715,8 @@ fun PaymentScreen(
                                 originalOperationNumber = originalOperationNumber ?: 0,
                                 // Optional tip-split override propagated from RefundConfirmationScreen.
                                 tipRefundCents = refundTipCents,
+                                originalReferenceNumber = originalReferenceNumber,
+                                alreadyRefunded = alreadyRefunded?.toBigDecimalOrNull() ?: java.math.BigDecimal.ZERO,
                             )
 
                             // Start refund flow
@@ -1087,6 +1095,7 @@ fun PaymentScreen(
                 }
                 is PaymentState.Error -> {
                     val recoveryAttemptId = currentState.unresolvedAttemptId
+                    val ofrece = sinEmpezarOtroCobro(currentState, motivoSinPermiso)
                     if (recoveryAttemptId != null && !isRefundMode) {
                         val recovery: BlumonRecoveryViewModel = hiltViewModel()
                         val recoveryState by recovery.state.collectAsStateWithLifecycle()
@@ -1106,12 +1115,13 @@ fun PaymentScreen(
                         message = currentState.message,
                         title = tituloDelError(currentState.message),
                         icon = if (tituloDelError(currentState.message) != null) "⚠️" else "❌",
-                        canRetry = currentState.canRetry,
+                        aviso = motivoSinPermiso.takeIf { ofrece != currentState },
+                        canRetry = ofrece.canRetry,
                         showOpenShiftButton = currentState.showOpenShiftButton,  // 🆕 Show "Abrir caja" button
-                        showCashFallback = currentState.showCashFallback &&
+                        showCashFallback = ofrece.showCashFallback &&
                             CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource),
                         isRefund = isRefundMode,  // 💸 Show "Error en el Reembolso" for refunds
-                        showRestartButton = currentState.showRestartButton,
+                        showRestartButton = ofreceReiniciar(currentState),
                         onRestart = { reiniciarLaApp(context) },
                         onRetry = {
                             // 🔄 Smart Retry: Restore context if available, otherwise reset
@@ -2772,7 +2782,7 @@ private fun PaymentSuccessContent(
                             }
 
                             Text(
-                                text = String.format(java.util.Locale.US, "$%.2f", item.importeSinExtras),
+                                text = String.format(java.util.Locale.US, "$%,.2f", item.importeSinExtras),
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 fontWeight = FontWeight.Medium
@@ -2802,7 +2812,7 @@ private fun PaymentSuccessContent(
 
                                         if (!item.isCortesia) {
                                             Text(
-                                                text = String.format(java.util.Locale.US, "+$%.2f", modifierTotalPrice),
+                                                text = String.format(java.util.Locale.US, "+$%,.2f", modifierTotalPrice),
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )

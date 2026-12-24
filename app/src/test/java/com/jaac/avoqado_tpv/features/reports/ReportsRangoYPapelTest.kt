@@ -287,8 +287,8 @@ class ReportsRangoYPapelTest {
         historialElegido(periodo(1)).printHistoricalReports(printMode = HistoricalPrintMode.INDIVIDUAL)
         val papel = negocio.papel()
         assertFalse(papel, papel.contains("$$"))
-        assertTrue(papel, papel.contains(" $1234\n") && papel.contains(" $103\n"))
-        assertEquals("-$30", periodo(1).copy(totalSales = BigDecimal("-30.00")).formatTotalSales())
+        assertTrue(papel, papel.contains(" $1,234.00\n") && papel.contains(" $102.83\n"))
+        assertEquals("-$30.00", periodo(1).copy(totalSales = BigDecimal("-30.00")).formatTotalSales())
     }
 
     @Test
@@ -307,7 +307,7 @@ class ReportsRangoYPapelTest {
         val renglones = negocio.renglones.joinToString("").lines()
         assertEquals(emptyList<String>(), renglones.filter { it.length > 32 })
         casos.forEach { (venta, ordenes) ->
-            assertTrue("$venta\n$renglones", renglones.any { it.contains("Ventas: $$venta") })
+            assertTrue("$venta\n$renglones", renglones.any { it.contains("Ventas: ${com.jaac.avoqado_tpv.core.util.CurrencyFormatter.format(venta)}") })
             assertTrue("$ordenes\n$renglones", renglones.any { it.endsWith("Ordenes: $ordenes") })
         }
     }
@@ -394,7 +394,7 @@ class ReportsRangoYPapelTest {
         vm.printHistoricalReports()
 
         val papel = negocio.papel()
-        assertTrue(papel, papel.contains("2 períodos") && papel.contains("$9999\n"))
+        assertTrue(papel, papel.contains("2 períodos") && papel.contains("$9,999.00\n"))
     }
 
     @Test

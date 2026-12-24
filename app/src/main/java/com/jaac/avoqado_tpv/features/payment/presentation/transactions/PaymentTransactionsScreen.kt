@@ -222,7 +222,7 @@ private fun TransactionCard(
     onSendEmail: () -> Unit,
     onGetTicketUrl: () -> Unit,
 ) {
-    val amount = "$" + String.format(Locale.US, "%.2f", transaction.amount)
+    val amount = "$" + String.format(Locale.US, "%,.2f", transaction.amount)
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier

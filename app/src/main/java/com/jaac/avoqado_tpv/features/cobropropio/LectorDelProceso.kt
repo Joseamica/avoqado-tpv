@@ -11,8 +11,8 @@ enum class DuenoDelLector { SDK, MOTOR }
 
 /**
  * Dirección B (v4, Task 7 punto 6): el dueño del lector se decide UNA vez por proceso, con la marca que dejó el proceso
- * anterior, porque la caché del `/config` nace vacía. La marca la escribe sólo la vuelta de [MotorDelProceso] (paso 0), para
- * el SIGUIENTE arranque.
+ * anterior, porque la caché del `/config` nace vacía. La marca la escribe [MotorDelProceso] (`armarYAnotar`), para el SIGUIENTE
+ * arranque: `MOTOR` sólo si el motor ya se armó en este. El borrado de fábrica la regresa a `SDK`.
  */
 @Singleton
 class LectorDelProceso @Inject constructor(@ApplicationContext private val context: Context) {

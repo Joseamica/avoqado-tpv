@@ -437,6 +437,16 @@ class MotorDeCobroVentaTest {
         assertTrue(blumon.reversos.isEmpty())
     }
 
+    /** Hito 3: lo que dijo Blumon queda en la fila junto con la autorización, y el resultado lo lleva; quien repite el folio lee lo mismo. */
+    @Test fun `el tipo de tarjeta queda en la fila y en el resultado`() = prueba {
+        blumon.venta = { delay(1_000); http(200, APROBADA.replace(""""simulation":false""", """"binInformation":{"type":"DEBITO"},"simulation":false""")) }
+        val s = solicitud()
+        assertEquals(APROBADO_VISA.copy(tipoDeTarjeta = "DEBITO"), cobrar(s).last().first)
+        esperarTodo()
+        assertEquals("DEBITO", fila(s).tipoDeTarjeta)
+        assertEquals(APROBADO_VISA.copy(tipoDeTarjeta = "DEBITO"), cobrar(s).last().first)
+    }
+
     @Test fun `tabla A Rechazada`() = prueba {
         blumon.venta = { delay(1_000); http(200, SIN_FONDOS) }
         val s = solicitud()
@@ -2775,6 +2785,25 @@ class MotorDeCobroVentaTest {
         filaDirecta(ajena) { it.copy(estado = EstadoDelIntento.ENVIADO, enviadoEnMs = 0, procesoId = "otro-proceso") }
         assertEquals(ResultadoDelCorte.SIN_INTENTO_VIVO, motor.cortar(ajena))
         assertEquals(EstadoDelIntento.ENVIADO, fila(ajena).estado)
+    }
+
+    /** Hito 3 (POS → TPV): la app dice que no con la tarjeta ya leída, o tarda más que el plazo: nada sale al banco. */
+    @Test fun `antesDeEnviar en false o mas tarde que el plazo no sale al banco`() = prueba {
+        for ((motivo, antes) in listOf<Pair<MotivoNoSalio, suspend () -> Boolean>>(
+            MotivoNoSalio.INTERRUMPIDO to { false },
+            MotivoNoSalio.INTERRUMPIDO to { throw IllegalStateException("prueba") },
+            MotivoNoSalio.PLAZO to { delay(Relojes().plazoToque); true },
+        )) {
+            val s = solicitud()
+            motor.cobrar(s, Toque(s.id, s.tocadoEn), antes).collect {}
+            esperarTodo()
+            assertEquals(EstadoDelIntento.NO_SALIO to motivo, fila(s).let { it.estado to it.motivoNoSalio })
+            libre()
+        }
+        assertEquals(0, blumon.ventas.size)
+        val s = solicitud()
+        motor.cobrar(s, Toque(s.id, s.tocadoEn)) { delay(1_000); true }.collect {}
+        assertEquals(EstadoDelIntento.APROBADO, fila(s).estado)
     }
 
     /**

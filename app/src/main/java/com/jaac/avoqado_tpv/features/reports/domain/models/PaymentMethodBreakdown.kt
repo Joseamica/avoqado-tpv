@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.reports.domain.models
 
+import com.jaac.avoqado_tpv.core.util.CurrencyFormatter
 import java.math.BigDecimal
 import java.math.RoundingMode
 
@@ -44,7 +45,9 @@ data class PaymentMethodBreakdown(
     val debitCardPercentage: BigDecimal,
     val unspecifiedCardPercentage: BigDecimal,
     val voucherPercentage: BigDecimal,
-    val otherPercentage: BigDecimal
+    val otherPercentage: BigDecimal,
+    /** `shifts-summary` falló y esto se armó con los cortes de caja: es otra cuenta. */
+    val deCortes: Boolean = false
 ) {
     /**
      * Toda la tarjeta junta (crédito + débito + sin especificar).
@@ -69,7 +72,7 @@ data class PaymentMethodBreakdown(
         val label: String
     ) {
         fun formatAmount(): String {
-            return "$${amount.setScale(2, RoundingMode.HALF_UP)}"
+            return CurrencyFormatter.format(amount)
         }
 
         fun formatPercentage(): String {

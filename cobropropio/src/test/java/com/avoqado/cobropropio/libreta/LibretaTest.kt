@@ -931,6 +931,37 @@ class LibretaTest {
         assertFalse("ni se toma", l.tomarRegistro(v.id(), 99_000, 100_000))
     }
 
+    /**
+     * hz:6e9bf65f:D8: el SERVIDOR registró el aprobado por su cuenta (el aviso de Blumon). Ya no obliga a nadie, pero falta el registro de la
+     * terminal: sólo ella sabe la tarjeta, y sólo él trae el recibo. Va sin la pausa de los envíos que fallaron y se acaba con el recibo. Lo que
+     * la terminal no oyó aprobar no se manda: no sabe si fue débito o crédito.
+     */
+    @Test fun `lo que registro el SERVIDOR todavia espera el registro de la terminal hasta tener su recibo`() {
+        val l = libreta()
+        val v = aprobada(l)
+        fun porMandar(ahora: Long) = l.dao.candidatosAlRegistro(v.venueId, ahora)
+        assertTrue(l.tomarRegistro(v.id(), 1_000, 900_000))
+        assertTrue(l.guardarEvidenciaDelServidor(v.id(), "pago-1"))
+        assertEquals("ya no obliga", 0, l.dao.contarSinTerminar())
+        assertEquals("sin la pausa de antes", listOf(v.attemptId), porMandar(2_000))
+        assertEquals("desde el primer envío", 0, l.buscar(v.id())!!.registroIntentos)
+
+        assertTrue(l.tomarRegistro(v.id(), 2_000, 3_000))
+        assertTrue(l.guardarEvidenciaDelServidor(v.id(), "pago-1"))
+        assertFalse("el mismo aviso otra vez no le quita su pausa", l.tomarRegistro(v.id(), 2_500, 9_000))
+        assertEquals(emptyList<String>(), porMandar(2_500))
+        assertTrue("vencida la pausa, otra vez", l.tomarRegistro(v.id(), 3_001, 9_000))
+        l.marcarRegistrado(v.id(), "pago-1", "recibo-1")
+        assertEquals("recibo-1", l.buscar(v.id())!!.registroRecibo)
+        assertFalse("con su recibo ya terminó", l.tomarRegistro(v.id(), 99_000, 100_000))
+
+        val sinOir = enviada(l)
+        l.transicionar(sinOir.id(), EstadoDelIntento.ENVIADO) { it.copy(estado = EstadoDelIntento.NO_SE) }
+        assertTrue(l.guardarEvidenciaDelServidor(sinOir.id(), "pago-2"))
+        assertFalse(l.tomarRegistro(sinOir.id(), 99_000, 100_000))
+        assertEquals(emptyList<String>(), porMandar(99_000))
+    }
+
     // ---- el arranque después de un apagón ----
 
     @Test fun `recuperar no reusa contador y deja por confirmar`() {

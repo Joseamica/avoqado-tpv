@@ -521,12 +521,12 @@ public class Libreta private constructor(
      * Task 7 (§8.2): el registrador `/fast` toma el folio: CAS sobre un aprobado del motor (`VENTA` + `APROBADO` + registro
      * `PENDIENTE`) cuyo arriendo ya venció en el reloj de PARED ([ahoraParedMs]); lo arrienda hasta [hastaMs] y suma
      * `registroIntentos`. `false` = no es candidato o alguien más lo tiene: no se manda nada. Escribe la base: fuera del hilo
-     * principal. Lanza [FilaIlegible] si la fila no se puede leer.
+     * principal. Lanza [FilaIlegible] si la fila no se puede leer. hz:6e9bf65f:D8: también toma el que [faltaSuRegistro].
      */
     public fun tomarRegistro(id: AttemptId, ahoraParedMs: Long, hastaMs: Long): Boolean = escribir("tomarRegistro") {
         val f = fila(id)
         val vigente = f?.registroArriendoHastaMs != null && f.registroArriendoHastaMs >= ahoraParedMs
-        if (f == null || !porRegistrar(f) || vigente) false
+        if (f == null || !(porRegistrar(f) || faltaSuRegistro(f)) || vigente) false
         else {
             guardar(f, f.copy(registroArriendoHastaMs = hastaMs, registroIntentos = f.registroIntentos + 1))
             true
@@ -573,7 +573,8 @@ public class Libreta private constructor(
      * cambia el estado: `servidorEvidencia = APROBADO` siempre (nunca regresa a `null`); con [pagoId], en la MISMA escritura,
      * `servidorPagoId` y `registro = REGISTRADO` (un [pagoId] sin la forma de un id no se guarda, como en [marcarRegistrado]); sin
      * él, `registro` queda `PENDIENTE` si estaba vacío. `false` = el folio no está en `intentos`. Escribe la base: fuera del hilo
-     * principal. Lanza [FilaIlegible] si la fila no se puede leer.
+     * principal. Lanza [FilaIlegible] si la fila no se puede leer. hz:6e9bf65f:D8: al pasar a `REGISTRADO`, la pausa y los intentos vuelven a
+     * cero: el SERVIDOR ya contesta, y el registro de la terminal sale enseguida ([faltaSuRegistro]).
      */
     public fun guardarEvidenciaDelServidor(id: AttemptId, pagoId: String?): Boolean = escribir("guardarEvidenciaDelServidor") {
         val f = fila(id) ?: return@escribir false
@@ -585,6 +586,8 @@ public class Libreta private constructor(
                 servidorEvidencia = EvidenciaDelServidor.APROBADO,
                 registro = if (pago != null) EstadoDelRegistro.REGISTRADO else f.registro ?: EstadoDelRegistro.PENDIENTE,
                 servidorPagoId = pago ?: f.servidorPagoId,
+                registroArriendoHastaMs = f.registroArriendoHastaMs.takeIf { pago == null },
+                registroIntentos = if (pago == null) f.registroIntentos else 0,
             ),
         )
         true
@@ -597,6 +600,15 @@ public class Libreta private constructor(
      */
     private fun porRegistrar(f: IntentoEntity) = f.operacion == Operacion.VENTA && f.registro == EstadoDelRegistro.PENDIENTE &&
         (f.estado == EstadoDelIntento.APROBADO || f.servidorEvidencia == EvidenciaDelServidor.APROBADO)
+
+    /**
+     * hz:6e9bf65f:D8: el aprobado que el SERVIDOR registró por su cuenta (el aviso de Blumon). Ya no obliga a la Caja, pero el registro de la
+     * terminal se manda igual, con el mismo folio (no crea otro pago): sólo ella sabe la tarjeta, de donde salen la comisión y la fecha de
+     * depósito, y sólo él trae el recibo. Con el recibo guardado se acaba. Una venta que la terminal no oyó aprobar no entra: no sabe si fue
+     * débito o crédito. La misma regla está en [LibretaDao.candidatosAlRegistro].
+     */
+    private fun faltaSuRegistro(f: IntentoEntity) = f.operacion == Operacion.VENTA && f.registro == EstadoDelRegistro.REGISTRADO &&
+        f.estado == EstadoDelIntento.APROBADO && f.servidorEvidencia == EvidenciaDelServidor.APROBADO && f.registroRecibo == null
 
     /**
      * Los avisos `PENDIENTE` al SERVIDOR, en orden; cada fila se lee aparte, con [legible]. Una fila ilegible (Room no la lee,

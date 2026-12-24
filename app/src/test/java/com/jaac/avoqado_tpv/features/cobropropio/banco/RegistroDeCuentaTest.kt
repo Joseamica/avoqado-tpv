@@ -260,6 +260,18 @@ class RegistroDeCuentaTest {
         }
     }
 
+    /** hz:6e9bf65f:D8: el SERVIDOR lo registró por su cuenta (el aviso de Blumon). La terminal manda igual su registro, a SU cuenta, y guarda el recibo. */
+    @Test(timeout = T) fun `el cobro de una cuenta que registro el SERVIDOR tambien se manda a su cuenta`() = banco { b ->
+        val folio = ventaAprobada(b)
+        assertTrue(b.libreta.guardarEvidenciaDelServidor(folio, "pago-sim-1"))
+
+        assertEquals(1, pasada(b))
+
+        assertEquals(listOf(PostOrden(VENUE, ORDEN, folio.valor, folio.valor)), b.servidor.postsOrden.toList())
+        assertNotNull("con su recibo", b.fila(folio)!!.registroRecibo)
+        assertEquals("y ya no se vuelve a mandar", 0, pasada(b))
+    }
+
     /** El SERVIDOR exige un cuid en la ruta (`recordPaymentParamsSchema`): con otra cosa el cobro no se registraría nunca. */
     @Test fun `un orderId que no es cuid no se podria registrar`() {
         for (malo in listOf("local_4f1c", "3f2b8c1e-0000-4000-8000-000000000000", "")) {

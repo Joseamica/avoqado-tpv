@@ -821,8 +821,30 @@ class RegistroPorFolioTest {
         val otro = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 2)
         val (r2, antes) = conEvidenciaEnVuelo(otro) { "pago-de-otra-fuente" }
         assertEquals("con otro pago, la fila no se toca", antes, b.fila(otro))
-        assertEquals("pago-de-otra-fuente", r2?.paymentId)
-        assertNull(r2?.recibo)
+        assertNull("y sin su recibo no hay nada que pintar", r2)
+    }
+
+    /**
+     * hz:6e9bf65f:D8: el SERVIDOR registró el folio por su cuenta (el aviso de Blumon). Ya no obliga al cierre, pero la pasada manda igual el
+     * registro de la terminal, con la misma llave: es el que lleva la tarjeta, y trae el recibo. Con él se acaba.
+     */
+    @Test(timeout = T) fun `lo que registro el SERVIDOR se manda igual con su folio hasta traer su recibo`() = banco { b ->
+        val folio = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1)
+        assertTrue(b.libreta.guardarEvidenciaDelServidor(folio, "pago-sim-1"))
+        assertFalse("ya no obliga al cierre", obligaAlCierre(b.fila(folio)!!))
+
+        b.servidor.codigoDelFast = 422
+        repeat(2) { assertEquals(0, registrar(b)) }
+        assertEquals("sin recibo espera su pausa, como todos", 1, b.postsFast.size)
+        b.servidor.codigoDelFast = null
+        assertEquals(1, registrar(b, ahora = pared(b) + HORA))
+
+        val f = b.fila(folio)!!
+        assertEquals("el mismo pago", "pago-sim-1", f.servidorPagoId)
+        assertEquals(urlDel(b, folio), LedgerApprovalRecovery.reciboDeLaFila(f)?.receiptUrl)
+        assertFalse(obligaAlCierre(f))
+        assertEquals("con su recibo ya no se manda", 0, registrar(b, ahora = pared(b) + 2 * HORA))
+        assertEquals("con el folio como llave y referencia", List(2) { PostFast(VENUE, folio.valor, folio.valor) }, b.servidor.postsFast.toList())
     }
 
     /** Las obligaciones del motor de un cierre, por folio. */

@@ -206,7 +206,8 @@ class LedgerApprovalRecovery(
 
     /**
      * Task 7 (§8.2): registra en `/fast` los aprobados del motor de [venueId] que la libreta tiene con registro `PENDIENTE` y sin
-     * arriendo vigente (`LibretaDao.candidatosAlRegistro`, de 25 en 25, los más viejos primero). Cada folio va con SU folio como
+     * arriendo vigente (`LibretaDao.candidatosAlRegistro`, de 25 en 25, los más viejos primero). hz:6e9bf65f:D8: también los que el
+     * SERVIDOR registró por su cuenta y no traen recibo: les falta lo que sólo sabe la terminal (la tarjeta). Cada folio va con SU folio como
      * llave de idempotencia y como `referenceNumber`: repetirlo (el proceso murió entre el 2xx y `REGISTRADO`) no crea otro pago.
      * [now] es la hora de PARED y decide qué arriendo venció. Sin sesión o sin red no toma ningún folio (no gasta intentos), y se
      * pregunta antes de cada uno, como [recover]. Ninguno se abandona: entre intentos va [pausaBlumon]. Regresa cuántos registró

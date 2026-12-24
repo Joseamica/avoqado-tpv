@@ -25,7 +25,8 @@ object PermisoDeCobrar {
 
     /** hz:77a30fe8:D2: la sucursal está suspendida. Corto a propósito: el pie de «Cobrar» de Mesas no se desliza. */
     const val MOTIVO_SUSPENDIDA = "Sucursal suspendida: no se puede cobrar. Avísale al dueño."
-    const val INSIGNIA_SUSPENDIDA = "Sucursal suspendida"
+    /** Una palabra: con la letra del aparato en 1.3, «Sucursal suspendida» se corta en el botón de Inicio. */
+    const val INSIGNIA_SUSPENDIDA = "Suspendida"
 
     /** `null` = puede cobrar o no se sabe; el [MOTIVO] si la lista dice que no. */
     fun motivo(permisos: Set<String>?): String? = if (permisos != null && PERMISO !in permisos) MOTIVO else null

@@ -157,6 +157,6 @@ class HeartbeatRepositorySucursalSuspendidaTest {
     fun `el texto que ven el MESERO y la CAJERA`() {
         assertThat(PermisoDeCobrar.motivoDeSucursal(suspendida = false)).isNull()
         assertThat(PermisoDeCobrar.motivoDeSucursal(suspendida = true)).isEqualTo("Sucursal suspendida: no se puede cobrar. Avísale al dueño.")
-        assertThat(PermisoDeCobrar.INSIGNIA_SUSPENDIDA).isEqualTo("Sucursal suspendida")
+        assertThat(PermisoDeCobrar.INSIGNIA_SUSPENDIDA).isEqualTo("Suspendida")
     }
 }

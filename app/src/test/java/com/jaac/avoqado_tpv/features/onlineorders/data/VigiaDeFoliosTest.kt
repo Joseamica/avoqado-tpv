@@ -2454,7 +2454,7 @@ class VigiaDeFoliosTest {
     )
 
     /** «Pedidos por pagar» de verdad, con impresora y a las 8:45. En [prueba], `yaLlego(id, lista)` lo toca, y [lista] es la que se lee enseguida. */
-    private fun conYaLlego(prueba: (VigiaDeFolios, yaLlego: (String, Result<PaginaDeFolios>) -> Unit) -> Unit) = runTest {
+    private fun conYaLlego(prueba: suspend (VigiaDeFolios, yaLlego: suspend (String, Result<PaginaDeFolios>) -> Unit) -> Unit) = runTest {
         conPapel(Result.success(Unit))
         conVigia { vigia ->
             vigia.pregunta(0, llegaron(0, emptyList()))

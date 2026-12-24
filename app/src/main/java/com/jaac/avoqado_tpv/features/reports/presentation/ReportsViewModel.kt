@@ -649,8 +649,9 @@ class ReportsViewModel @Inject constructor(
      */
     fun changeHistoricalGrouping(grouping: HistoricalGrouping) {
         Timber.d("📊 Changing historical grouping to: $grouping")
+        // Lo elegido eran tarjetas de la otra agrupación: ya no están en la lista.
+        if (grouping != _historicalGrouping.value) clearPeriodSelection()
         _historicalGrouping.value = grouping
-        clearPeriodSelection()   // lo elegido eran tarjetas de la otra agrupación: ya no están en la lista
 
         // Reload data with new grouping (reset pagination)
         loadHistoricalSummaries(resetPagination = true)
@@ -901,7 +902,7 @@ class ReportsViewModel @Inject constructor(
      * Toggle period selection for printing
      *
      * Add or remove period from print selection.
-     * Uses period.getUniqueKey() for consistent key generation.
+     * Uses period.claveParaImprimir, which survives a total change.
      *
      * **Performance optimization (1GB RAM)**:
      * - Max 20 periods per print batch
@@ -910,7 +911,7 @@ class ReportsViewModel @Inject constructor(
      * @param period Historical period to select/deselect
      */
     fun togglePeriodSelection(period: HistoricalPeriod) {
-        val periodKey = period.getUniqueKey()
+        val periodKey = period.claveParaImprimir
         val currentSelection = _selectedPeriodsForPrint.value.toMutableSet()
 
         if (periodKey in currentSelection) {
@@ -938,7 +939,7 @@ class ReportsViewModel @Inject constructor(
      * @return true if selected, false otherwise
      */
     fun isPeriodSelected(period: HistoricalPeriod): Boolean {
-        val periodKey = period.getUniqueKey()
+        val periodKey = period.claveParaImprimir
         return periodKey in _selectedPeriodsForPrint.value
     }
 
@@ -1020,18 +1021,18 @@ class ReportsViewModel @Inject constructor(
                 // Get selected periods from state
                 val selectedKeys = _selectedPeriodsForPrint.value
                 val selectedPeriods = currentState.periods.filter { period ->
-                    period.getUniqueKey() in selectedKeys
+                    period.claveParaImprimir in selectedKeys
                 }
 
                 Timber.d("🖨️ Printing ${selectedPeriods.size} historical periods (mode=$printMode, comparisons=$includeComparisons)")
 
                 // La lista cambió con periodos ya elegidos (un cobro de otra terminal la recarga): se dice antes de imprimir.
                 if (selectedPeriods.size < selectedKeys.size) {
-                    _selectedPeriodsForPrint.value = selectedPeriods.map { it.getUniqueKey() }.toSet()
+                    _selectedPeriodsForPrint.value = selectedPeriods.map { it.claveParaImprimir }.toSet()
                     _avisoDeImpresion.value = if (selectedPeriods.isEmpty()) {
                         "Los períodos que elegiste ya no están en la lista. Elígelos otra vez."
                     } else {
-                        "La lista cambió y algunos períodos que elegiste ya no están. Revisa tu selección e imprime otra vez."
+                        "La lista cambió y algunos períodos ya no están. Revisa tu selección e imprime otra vez."
                     }
                     return@launch
                 }
@@ -1062,7 +1063,7 @@ class ReportsViewModel @Inject constructor(
                                 return@launch
                             }
                             Timber.i("✅ Printed period: ${period.label}")
-                            _selectedPeriodsForPrint.value -= period.getUniqueKey()
+                            _selectedPeriodsForPrint.value -= period.claveParaImprimir
                         }
                     }
 

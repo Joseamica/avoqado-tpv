@@ -878,6 +878,8 @@ private fun HistoricalReportsContent(
     onPrintHistoricalReports: (Boolean, HistoricalPrintMode) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    // Se recuerda aquí y no en la ventana: al reintentar lo que faltó, seguía en «Resumen» aunque se eligió «Individual».
+    val printMode = remember { mutableStateOf(HistoricalPrintMode.BATCH) }
     val sizes = LocalResponsiveSizes.current
 
     // Load initial data on first composition
@@ -960,10 +962,9 @@ private fun HistoricalReportsContent(
         if (showPrintDialog) {
             HistoricalPrintDialog(
                 selectedCount = selectedPeriodsForPrint.size,
+                printModeState = printMode,
                 onDismiss = onDismissPrintDialog,
-                onConfirm = { includeComparisons, printMode ->
-                    onPrintHistoricalReports(includeComparisons, printMode)
-                }
+                onConfirm = onPrintHistoricalReports
             )
         }
     }
@@ -1036,7 +1037,7 @@ private fun HistoricalPeriodsListContent(
                 if (isPrintMode) {
                     // Show card with checkbox for selection
                     // Calculate isSelected directly from the Set for reactivity
-                    val isSelected = period.getUniqueKey() in selectedPeriodsForPrint
+                    val isSelected = period.claveParaImprimir in selectedPeriodsForPrint
 
                     HistoricalPeriodCardWithCheckbox(
                         period = period,
@@ -1312,18 +1313,20 @@ private fun HistoricalPeriodCardWithCheckbox(
  * - Print mode: INDIVIDUAL (one receipt per period) or BATCH (all in one)
  *
  * @param selectedCount Number of periods selected for printing
+ * @param printModeState Print mode, remembered by the caller between openings
  * @param onDismiss Callback when dialog is dismissed
  * @param onConfirm Callback when print is confirmed (includeComparisons, printMode)
  */
 @Composable
 private fun HistoricalPrintDialog(
     selectedCount: Int,
+    printModeState: androidx.compose.runtime.MutableState<HistoricalPrintMode>,
     onDismiss: () -> Unit,
     onConfirm: (Boolean, HistoricalPrintMode) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var includeComparisons by remember { mutableStateOf(true) }
-    var printMode by remember { mutableStateOf(HistoricalPrintMode.BATCH) }
+    var printMode by printModeState
 
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,

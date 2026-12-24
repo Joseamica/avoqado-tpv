@@ -69,6 +69,23 @@ class ReportsRangoYPapelTest {
         coVerify(exactly = 2) { negocio.repo.getSalesSummary(any(), any()) }
     }
 
+    @Test
+    fun `Hoy guardado ayer no se ensena como el de hoy`() {
+        val vm = negocio.viewModel()
+        // Lo guardado al abrir Reportes, como si hubiera sido ayer.
+        @Suppress("UNCHECKED_CAST")
+        val guardado = ReportsViewModel::class.java.getDeclaredField("reportsCache").apply { isAccessible = true }
+            .get(vm) as MutableMap<PeriodType, ReportsState.Success>
+        val hoy = guardado.getValue(PeriodType.TODAY)
+        guardado[PeriodType.TODAY] = hoy.copy(period = hoy.period.copy(startDate = hoy.period.startDate.minusSeconds(86_400)))
+        coEvery { negocio.repo.getSalesSummary(any(), any()) } returns
+            Result.Success(negocio.deTodos.copy(totalSales = BigDecimal("5.00")))
+
+        vm.changePeriod(PeriodType.TODAY)
+
+        assertEquals(BigDecimal("5.00"), ventasEnPantalla(vm))
+    }
+
     // ── D5 ──
 
     private fun periodo(n: Int) = HistoricalPeriod(
@@ -172,7 +189,7 @@ class ReportsRangoYPapelTest {
 
         val papel = negocio.renglones.joinToString("")
         assertTrue(papel, papel.contains("2 Diciembre") && !papel.contains("3 Diciembre"))
-        assertEquals(setOf(periodo(2), periodo(3)).map { it.getUniqueKey() }.toSet(), vm.selectedPeriodsForPrint.value)
+        assertEquals(setOf(periodo(2), periodo(3)).map { it.claveParaImprimir }.toSet(), vm.selectedPeriodsForPrint.value)
     }
 
     @Test
@@ -194,24 +211,38 @@ class ReportsRangoYPapelTest {
     }
 
     @Test
-    fun `si un cobro cambia un periodo elegido, avisa antes de imprimir y deja los que siguen`() {
+    fun `si un cobro cambia el total de un periodo elegido, sigue elegido y sale con lo nuevo`() {
         val vm = historialElegido(periodo(1), periodo(2))
         historialContesta(periodo(1), periodo(2).copy(totalSales = BigDecimal("9999.00")))
         vm.loadHistoricalSummaries()
 
         vm.printHistoricalReports()
 
-        assertEquals(
-            "La lista cambió y algunos períodos que elegiste ya no están. Revisa tu selección e imprime otra vez.",
-            vm.avisoDeImpresion.value,
-        )
-        assertTrue(negocio.renglones.isEmpty())
-        assertEquals(setOf(periodo(1).getUniqueKey()), vm.selectedPeriodsForPrint.value)
+        val papel = negocio.papel()
+        assertTrue(papel, papel.contains("2 períodos") && papel.contains("$9999\n"))
     }
 
     @Test
-    fun `cambiar de dia a semana quita lo elegido`() {
+    fun `si un periodo elegido ya no esta en la lista, avisa antes de imprimir y deja los que siguen`() {
+        val vm = historialElegido(periodo(1), periodo(2))
+        historialContesta(periodo(1))
+        vm.loadHistoricalSummaries()
+
+        vm.printHistoricalReports()
+
+        assertEquals(
+            "La lista cambió y algunos períodos ya no están. Revisa tu selección e imprime otra vez.",
+            vm.avisoDeImpresion.value,
+        )
+        assertTrue(negocio.renglones.isEmpty())
+        assertEquals(setOf(periodo(1).claveParaImprimir), vm.selectedPeriodsForPrint.value)
+    }
+
+    @Test
+    fun `cambiar de dia a semana quita lo elegido y recargar el mismo no`() {
         val vm = historialElegido(periodo(1))
+        vm.changeHistoricalGrouping(HistoricalGrouping.DAILY)
+        assertEquals(1, vm.selectedPeriodsForPrint.value.size)
         vm.changeHistoricalGrouping(HistoricalGrouping.WEEKLY)
         assertTrue(vm.selectedPeriodsForPrint.value.isEmpty())
     }

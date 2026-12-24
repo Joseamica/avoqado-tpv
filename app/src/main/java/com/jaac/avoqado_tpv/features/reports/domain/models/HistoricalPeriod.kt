@@ -98,6 +98,9 @@ data class HistoricalPeriod(
         return "$${averageOrderValue.setScale(0, RoundingMode.HALF_UP).toPlainString()}"
     }
 
+    /** El mismo periodo aunque un cobro le cambie el total: con [getUniqueKey] «hoy» se despalomeaba solo (hz:3f3a16d1:D5). */
+    val claveParaImprimir: String get() = "${periodStart.toEpochMilli()}-${grouping.name}"
+
     /**
      * Generate unique key for this period
      *

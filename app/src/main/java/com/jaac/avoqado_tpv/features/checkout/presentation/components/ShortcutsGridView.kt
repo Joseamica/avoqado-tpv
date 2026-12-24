@@ -109,7 +109,8 @@ fun ShortcutsGridView(
     var screen by remember { mutableStateOf(ShortcutsScreen.MAIN) }
 
     LaunchedEffect(sinRed, canCompItems, canApplyDiscount) {
-        if ((sinRed && screen in listOf(ShortcutsScreen.COUPON, ShortcutsScreen.PAY_LATER)) ||
+        // «Pagar después» NO se cierra solo: su envío vive en esa vista y cerrarla lo cortaría a medias. Sin red, «Confirmar» lo dice.
+        if ((sinRed && screen == ShortcutsScreen.COUPON) ||
             (sinRed && !canApplyDiscount && screen == ShortcutsScreen.DISCOUNT)) screen = ShortcutsScreen.MAIN
     }
 

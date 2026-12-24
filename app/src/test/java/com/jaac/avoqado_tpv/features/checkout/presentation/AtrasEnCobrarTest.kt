@@ -235,6 +235,13 @@ class AtrasEnCobrarTest {
 
         compose.onNodeWithText("Guardando…").assertExists()
         assertEquals(0, preguntas())
+
+        // r2 #1: irse el WiFi a medio envío tampoco lo corta.
+        conexion.setInternetConnected(false)
+        compose.waitForIdle()
+        compose.onNodeWithText("Guardando…").assertExists()
+        conexion.setInternetConnected(true)
+
         respuesta.complete(Result.failure(IllegalStateException("El cliente ya no existe")))
         compose.waitForIdle()
         compose.onNodeWithText("Confirmar Pagar después").assertExists()

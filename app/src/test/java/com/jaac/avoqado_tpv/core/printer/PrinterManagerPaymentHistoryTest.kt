@@ -64,10 +64,10 @@ class PrinterManagerPaymentHistoryTest {
     /** hz:d5513640:D4: con la coma, un pago grande no debe pasar de las 32 columnas de la PAX. */
     @Test
     fun `resumen de pagos con importes grandes lleva coma y cabe en el papel`() {
-        val (result, text) = render("125000.00", "0.00", "125000.00") { printPaymentsSummary(listOf(it), "Hoy") }
+        val (result, text) = render("1250000.00", "0.00", "1250000.00") { printPaymentsSummary(listOf(it), "Hoy") }
         assertTrue(result.toString(), result.isSuccess)
-        val importes = text.lines().filter { "125,000.00" in it }
-        assertTrue(text, importes.size >= 3 && "125000" !in text)
+        val importes = text.lines().filter { "1,250,000.00" in it }
+        assertTrue(text, importes.size >= 3 && "1250000" !in text)
         assertTrue(text, importes.all { it.length <= 32 })
     }
 

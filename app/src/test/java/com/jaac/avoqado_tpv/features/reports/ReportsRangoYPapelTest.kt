@@ -288,6 +288,7 @@ class ReportsRangoYPapelTest {
         val papel = negocio.papel()
         assertFalse(papel, papel.contains("$$"))
         assertTrue(papel, papel.contains(" $1234\n") && papel.contains(" $103\n"))
+        assertEquals("-$30", periodo(1).copy(totalSales = BigDecimal("-30.00")).formatTotalSales())
     }
 
     @Test

@@ -987,7 +987,8 @@ class PrinterManager @Inject constructor(
         filtradoPor: List<String> = emptyList()
     ): Result<Unit> {
         return synchronized(candado) { try {
-            val printerInstance = printer ?: return Result.failure(
+            var falloNexgo: Throwable? = null
+            val printerInstance = impresoraDePagos { falloNexgo = it } ?: return Result.failure(
                 Exception(motivoSinImpresora)
             )
 
@@ -1097,7 +1098,7 @@ class PrinterManager @Inject constructor(
                 for (ss in staffSales) {
                     val name = if (ss.name.length > 20) ss.name.take(19) + "." else ss.name
                     printerInstance.printStr("$name\n", null)
-                    printerInstance.printStr(String.format("  Ventas: %-9s Ordenes: %d\n", "$${ss.totalSales}", ss.totalOrders), null)
+                    printerInstance.printStr(ReportPaymentBlock.dosColumnas("  Ventas: $${ss.totalSales}", "Ordenes: ${ss.totalOrders}") + "\n", null)
                     if (ss.totalTips != "0.00") {
                         printerInstance.printStr(String.format("  Propinas: %s\n", "$${ss.totalTips}"), null)
                     }
@@ -1120,11 +1121,11 @@ class PrinterManager @Inject constructor(
                 Result.success(Unit)
             } else {
                 Timber.e("❌ [Printer] Print failed with code: $result")
-                Result.failure(Exception("Error al imprimir reporte (código: $result)"))
+                Result.failure(Exception(avisoDePagos(result, falloNexgo), falloNexgo))
             }
         } catch (e: Exception) {
             Timber.e(e, "❌ [Printer] Failed to print report")
-            Result.failure(e)
+            Result.failure(Exception("No se pudo imprimir. Intenta de nuevo.", e))
         } }
     }
 
@@ -1186,7 +1187,8 @@ class PrinterManager @Inject constructor(
         venueName: String? = null
     ): Result<Unit> {
         return synchronized(candado) { try {
-            val printerInstance = printer ?: return Result.failure(
+            var falloNexgo: Throwable? = null
+            val printerInstance = impresoraDePagos { falloNexgo = it } ?: return Result.failure(
                 Exception(motivoSinImpresora)
             )
 
@@ -1223,7 +1225,7 @@ class PrinterManager @Inject constructor(
 
             // Total sales
             printerInstance.printStr("Ventas Totales:\n", null)
-            printerInstance.printStr("  $${period.formatTotalSales()}\n", null)
+            printerInstance.printStr("  ${period.formatTotalSales()}\n", null)
 
             // Comparison for sales
             if (includeComparison && period.salesChange != null) {
@@ -1246,7 +1248,7 @@ class PrinterManager @Inject constructor(
 
             // Average order value
             printerInstance.printStr("Ticket Promedio:\n", null)
-            printerInstance.printStr("  $${period.formatAverageOrderValue()}\n\n", null)
+            printerInstance.printStr("  ${period.formatAverageOrderValue()}\n\n", null)
 
             printerInstance.printStr("--------------------------------\n\n\n", null)
 
@@ -1258,11 +1260,11 @@ class PrinterManager @Inject constructor(
                 Result.success(Unit)
             } else {
                 Timber.e("❌ [Printer] Print failed with code: $result")
-                Result.failure(Exception("Error al imprimir período (código: $result)"))
+                Result.failure(Exception(avisoDePagos(result, falloNexgo), falloNexgo))
             }
         } catch (e: Exception) {
             Timber.e(e, "❌ [Printer] Failed to print historical period")
-            Result.failure(e)
+            Result.failure(Exception("No se pudo imprimir. Intenta de nuevo.", e))
         } }
     }
 
@@ -1295,7 +1297,8 @@ class PrinterManager @Inject constructor(
         venueName: String? = null
     ): Result<Unit> {
         return synchronized(candado) { try {
-            val printerInstance = printer ?: return Result.failure(
+            var falloNexgo: Throwable? = null
+            val printerInstance = impresoraDePagos { falloNexgo = it } ?: return Result.failure(
                 Exception(motivoSinImpresora)
             )
 
@@ -1322,7 +1325,7 @@ class PrinterManager @Inject constructor(
             // Date range (first to last period)
             val firstPeriod = periods.first()
             val lastPeriod = periods.last()
-            printerInstance.printStr("\n${firstPeriod.label} - ${lastPeriod.label}\n", null)
+            printerInstance.printStr("\n${firstPeriod.label} -\n${lastPeriod.label}\n", null)
             printerInstance.printStr("${periods.size} períodos\n\n", null)
 
             // Print timestamp
@@ -1394,16 +1397,16 @@ class PrinterManager @Inject constructor(
                 Result.success(Unit)
             } else {
                 Timber.e("❌ [Printer] Print failed with code: $result")
-                Result.failure(Exception("Error al imprimir reporte histórico (código: $result)"))
+                Result.failure(Exception(avisoDePagos(result, falloNexgo), falloNexgo))
             }
         } catch (e: Exception) {
             Timber.e(e, "❌ [Printer] Failed to print historical report")
-            Result.failure(e)
+            Result.failure(Exception("No se pudo imprimir. Intenta de nuevo.", e))
         } }
     }
 
     /**
-     * hz:7a1c7b0b:D1: la impresora del ticket y del resumen de «Pagos». En la Nexgo espera y revisa el papel
+     * hz:7a1c7b0b:D1: la impresora del ticket y del resumen de «Pagos», y la de Reportes (hz:3f3a16d1:D5). En la Nexgo espera y revisa el papel
      * ([AngelPaySdkGateway.imprimirCopia]); [alFallar] guarda la causa, que `start()` reduce a -1.
      */
     private fun impresoraDePagos(alFallar: (Throwable) -> Unit): ImpresoraTermica? =
@@ -1411,7 +1414,7 @@ class PrinterManager @Inject constructor(
             kotlinx.coroutines.runBlocking { angelPaySdkGateway.get().imprimirCopia(ticket) }.onFailure(alFallar)
         }
 
-    /** hz:7a1c7b0b:D1: por qué no salió el ticket de «Pagos», como lo lee la CAJERA. */
+    /** hz:7a1c7b0b:D1: por qué no salió el papel de «Pagos» o de Reportes, como lo lee la CAJERA. */
     private fun avisoDePagos(codigo: Int, falloNexgo: Throwable?): String =
         falloNexgo?.let(::avisoDeLaCopia)
             ?: textoDeLaImpresora(codigo)?.let { "No salió el ticket. $it" }

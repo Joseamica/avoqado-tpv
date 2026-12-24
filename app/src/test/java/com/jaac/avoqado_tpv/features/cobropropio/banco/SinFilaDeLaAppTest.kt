@@ -31,6 +31,7 @@ import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptLedger
 import com.jaac.avoqado_tpv.features.payment.data.repository.FastPaymentRecorder
 import com.jaac.avoqado_tpv.features.payment.domain.PaymentState
 import com.jaac.avoqado_tpv.features.payment.domain.repository.RefundQueueRepository
+import com.jaac.avoqado_tpv.features.payment.domain.usecase.RecordPaymentUseCase
 import com.jaac.avoqado_tpv.features.payment.presentation.angelpay.TextosNoSeCobro
 import com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture
 import com.jaac.avoqado_tpv.features.shift.data.task5RoomShiftRepository
@@ -69,6 +70,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit.MILLISECONDS
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Task 16 (DP7, DP3, C14): el cobro con el motor entra por `PaymentViewModel.startPayment` (el VM de sandbox armado como en
@@ -321,6 +323,86 @@ class SinFilaDeLaAppTest {
             }
             val conEdad = b.postsFast.map { "edadDelIntentoMs" in it.body.clone().readUtf8() }
             assertEquals("con la pantalla ${if (viva) "viva" else "cerrada"}", List(conEdad.size) { !viva }, conEdad)
+        }
+    }
+
+    // ── hz:6e9bf65f:D8: «Ticket pendiente» se completa solo ─────────────────────────────────────────────────────────────
+
+    /**
+     * El SERVIDOR no contesta al aprobar y la CAJERA se queda con el aviso (el ámbar o, con la sesión cerrada, el del PIN). Minutos después la
+     * pasada registra el cobro: la pantalla lo nota sola, pone el recibo de ESE pago y salir ya no vuelve a pintar el cobro.
+     */
+    @Test(timeout = T) fun `el ticket pendiente se completa solo cuando la pasada registra el cobro`() {
+        assumeElMotorSeOfrece()
+        for (conSesion in listOf(true, false)) escena {
+            armado.autenticado = conSesion
+            val espera = Espera(this)
+            val folio = ticketPendiente()
+            assertEquals("el aviso del PIN sólo sin sesión", !conSesion, exito()!!.sesionCerradaSinRegistrar)
+
+            b.servidor.codigoDelFast = null
+            hasta("la pasada lo registró") {
+                runBlocking { recuperacion.recoverDelMotor(VENUE, System.currentTimeMillis() + LedgerApprovalRecovery.pausaBlumon(9)) }
+                b.fila(folio)?.registro == EstadoDelRegistro.REGISTRADO
+            }
+            espera.unaVuelta()
+            hasta("la pantalla trae el recibo") { exito()?.receipt != null }
+            val pago = b.fila(folio)!!.servidorPagoId
+            assertEquals("el recibo es de ESTE pago", pago, exito()!!.receipt!!.paymentId)
+            assertEquals("https://recibos.ejemplo/r/sim/$pago?k=llave-$pago", exito()!!.receipt!!.receiptUrl)
+            assertNull("sin el aviso", exito()!!.pendingSyncMessage)
+            assertFalse(exito()!!.sesionCerradaSinRegistrar)
+
+            val preguntas = espera.empezadas.get()
+            vm.resetPayment()
+            assertEquals("salir ya no vuelve a pintar el cobro", PaymentState.Idle, vm.state.value)
+            repeat(3) { armado.principal.scheduler.advanceTimeBy(5_001); b.bombearDurante(50) }
+            assertEquals(PaymentState.Idle, vm.state.value)
+            assertEquals("la espera terminó", preguntas, espera.empezadas.get())
+            sinFilaDeLaApp(folio.valor, posts = RecordPaymentUseCase.MAX_RETRIES + 1)
+        }
+    }
+
+    @Test(timeout = T) fun `mientras el SERVIDOR sigue caido la espera del recibo no manda nada de mas`() = escena {
+        assumeElMotorSeOfrece()
+        val espera = Espera(this)
+        val folio = ticketPendiente()
+        repeat(3) {
+            espera.unaVuelta()
+            assertNotNull("el aviso sigue", exito()!!.pendingSyncMessage)
+            assertNull(exito()!!.receipt)
+        }
+        sinFilaDeLaApp(folio.valor, posts = RecordPaymentUseCase.MAX_RETRIES) // sólo los de la primera toma: manda la pausa
+    }
+
+    /** Aprobado con el SERVIDOR caído: la primera toma gasta sus envíos (~7.5 s de pared), queda el aviso y la terminal, libre. */
+    private fun Escena.ticketPendiente(): AttemptId {
+        b.servidor.codigoDelFast = 503
+        val folio = AttemptId(cobrar("100.00"))
+        for (n in 1..RecordPaymentUseCase.MAX_RETRIES) hasta("el envío $n") { b.postsFast.size >= n }
+        hasta("el aviso") { exito()?.pendingSyncMessage != null }
+        assertNull(exito()!!.receipt)
+        hasta("la terminal no se queda cobrando") { !armado.estadoDelCobro.isCharging() }
+        return folio
+    }
+
+    /** Las preguntas de la pantalla por su registro. Sus 5 s son del `Main` (virtuales) y la pregunta corre en hilos de verdad. */
+    private class Espera(private val e: Escena) {
+        val empezadas = AtomicInteger()
+        private val terminadas = AtomicInteger()
+
+        init {
+            val deAntes = e.vm.registroDelMotor
+            e.vm.registroDelMotor = { folio -> empezadas.incrementAndGet(); try { deAntes(folio) } finally { terminadas.incrementAndGet() } }
+        }
+
+        /** Pasan los 5 s y la pregunta termina. El reloj no se mueve con una pregunta en curso: sus topes también son virtuales. */
+        fun unaVuelta() {
+            val van = terminadas.get()
+            e.hasta("la espera volvió a preguntar") {
+                if (empezadas.get() == van) e.armado.principal.scheduler.advanceTimeBy(5_001)
+                terminadas.get() > van
+            }
         }
     }
 

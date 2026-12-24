@@ -185,7 +185,7 @@ internal fun MessageRow(
     val typeBadgeText = when (message.type) {
         "ANNOUNCEMENT" -> "Anuncio"
         "SURVEY" -> "Encuesta"
-        "ACTION" -> "Accion"
+        "ACTION" -> "Acción"
         else -> message.type
     }
 

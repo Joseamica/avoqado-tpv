@@ -105,7 +105,12 @@ class TableSyncCoordinator @Inject constructor(
             .filter { it.noSeSeparo }
             .firstNotNullOfOrNull { fila ->
                 parsear(fila.payloadJson)?.asJsonObject?.takeIf { it.texto("newLocalOrderId") == nueva }?.texto("orderId")
-                    ?.let { SeparacionQueNoSeHizo(it, porResolver = fila.status == SyncIntentEntity.STATUS_REJECTED, motivo = fila.message) }
+                    ?.let {
+                        SeparacionQueNoSeHizo(
+                            it, porResolver = fila.status == SyncIntentEntity.STATUS_REJECTED, motivo = fila.message,
+                            conCobro = outbox.hayCobroQueMenciona(venueId, nueva),
+                        )
+                    }
             }
             ?: return null
         withContext(Dispatchers.Main.immediate) {
@@ -116,8 +121,9 @@ class TableSyncCoordinator @Inject constructor(
         return noSeHizo
     }
 
-    /** [original] = la cuenta donde siguen los productos. [porResolver] = está en «Acciones rechazadas». [motivo] = el texto del SERVIDOR. */
-    data class SeparacionQueNoSeHizo(val original: String, val porResolver: Boolean, val motivo: String?)
+    /** [original] = la cuenta donde siguen los productos. [porResolver] = está en «Acciones rechazadas». [motivo] = el texto del SERVIDOR. [conCobro] = en
+     *  la nueva se cobró en efectivo: el SERVIDOR pone ese dinero en la [original]. */
+    data class SeparacionQueNoSeHizo(val original: String, val porResolver: Boolean, val motivo: String?, val conCobro: Boolean)
 
     /**
      * Reconciliación pública — testeable sin levantar Room/Retrofit (ver

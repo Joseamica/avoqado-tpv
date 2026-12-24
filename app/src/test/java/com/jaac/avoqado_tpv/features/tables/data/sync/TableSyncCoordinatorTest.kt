@@ -341,6 +341,7 @@ class TableSyncCoordinatorTest {
 
     private fun laSeparacionQuedo(estado: String) {
         coEvery { outbox.separacionesQueMencionan("venue-1", "K") } returns listOf(separacion(estado))
+        coEvery { outbox.hayCobroQueMenciona("venue-1", "K") } returns false
     }
 
     private fun llegaElAckDeSeparar() {

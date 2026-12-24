@@ -162,6 +162,13 @@ interface SyncIntentDao {
     @Query("SELECT * FROM sync_intents WHERE venue_id = :venueId AND type = 'SPLIT_ORDER' AND instr(payload_json, :texto) > 0 ORDER BY seq ASC")
     suspend fun separacionesQueMencionan(venueId: String, texto: String): List<SyncIntentEntity>
 
+    /** hz:14c40593:D5: ¿hay un cobro en efectivo con [texto] —la llave de una cuenta que no se pudo separar— que ya subió o va a subir? */
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM sync_intents WHERE venue_id = :venueId AND type = 'PAY_CASH' AND status IN ('PENDING', 'ACKED') " +
+            "AND instr(payload_json, :texto) > 0)",
+    )
+    suspend fun hayCobroQueMenciona(venueId: String, texto: String): Boolean
+
     /**
      * D16: rondas (ADD_ITEMS) o, desde hz:14c40593:D5, cobros (PAY_CASH) confirmados cuyo RESULTADO menciona una cuenta aparte y [texto] —
      * el id de la cuenta que pidió esta terminal. Filtro grueso; quien llama revisa el JSON ([com.jaac.avoqado_tpv.features.tables.data.cuentaAparteDe]).

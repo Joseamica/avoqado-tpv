@@ -637,6 +637,10 @@ class SyncOutbox @Inject constructor(
     suspend fun separacionesQueMencionan(venueId: String, cuenta: String): List<SyncIntentEntity> =
         withContext(Dispatchers.IO) { dao.separacionesQueMencionan(venueId, cuenta) }
 
+    /** hz:14c40593:D5: ver [SyncIntentDao.hayCobroQueMenciona]. */
+    suspend fun hayCobroQueMenciona(venueId: String, cuenta: String): Boolean =
+        withContext(Dispatchers.IO) { dao.hayCobroQueMenciona(venueId, cuenta) }
+
     /** hz:403fe421:D5: todo lo que falta subir de [venueId], en orden. */
     suspend fun porSubir(venueId: String): List<SyncIntentEntity> = withContext(Dispatchers.IO) { dao.pendingForVenue(venueId) }
 

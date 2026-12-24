@@ -253,11 +253,14 @@ class SepararCuenta @Inject constructor(
     suspend fun regresarSiNoSeSeparo(venueId: String, sesion: TableSession.Active): String? {
         val noSeHizo = coordinador.regresarSiNoSeSeparo(venueId, sesion.orderId) ?: return null
         val detalle = if (noSeHizo.porResolver) {
-            "Lo que agregaste y cobraste se quedó en la cuenta original. Está en «Acciones rechazadas»: avísale a un gerente."
+            listOf("Lo que agregaste y cobraste se quedó en la cuenta original. Está en «Acciones rechazadas»: avísale a un gerente.")
         } else {
-            noSeHizo.motivo?.takeIf { it.isNotBlank() }
+            listOfNotNull(
+                noSeHizo.motivo?.takeIf { it.isNotBlank() },
+                "Lo que cobraste se quedó en la cuenta original.".takeIf { noSeHizo.conCobro },
+            )
         }
-        return listOfNotNull("No se pudo separar «${sesion.etiqueta}».", detalle).joinToString(" ")
+        return (listOf("No se pudo separar «${sesion.etiqueta}».") + detalle).joinToString(" ")
     }
 
     private val TableSession.Active.etiqueta: String get() = etiquetaDeCuenta(tableNumber ?: tableId, lugar)

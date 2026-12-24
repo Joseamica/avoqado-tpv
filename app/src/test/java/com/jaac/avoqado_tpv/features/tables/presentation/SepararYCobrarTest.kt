@@ -776,6 +776,27 @@ class SepararYCobrarTest {
         }
     }
 
+    /** Cobró un abono en la nueva mientras el SERVIDOR la hacía, y no se pudo: sin decirlo, el MESERO lo cobraba otra vez. */
+    @Test
+    fun `P1 si no se pudo separar y ya se había cobrado algo, dice dónde quedó ese dinero`() {
+        for (conAbono in listOf(true, false)) {
+            val m = otraMesa()
+            m.servidor.enCurso = { it.type == SPLIT_ORDER }
+            m.tocarEnElPlano()
+            val nueva = m.separar(m.entrarACobrar(), POZOLE)
+            m.hasta("se sabe cuánto debe") { nueva.debe() == "89.10" }
+            if (conAbono) m.pagarEnEfectivo(nueva, centavos = 5_000)
+            m.servidor.rechaza = { fila -> "Ese producto ya no está en la cuenta.".takeIf { fila.type == SPLIT_ORDER } }
+            m.servidor.enCurso = { false }
+            nueva.loadCheck()
+            m.hasta("lo dice") { nueva.state.value.avisoDelCobro?.startsWith("No se pudo separar") == true }
+
+            val dondeQuedo = if (conAbono) " Lo que cobraste se quedó en la cuenta original." else ""
+            assertThat(nueva.state.value.avisoDelCobro).isEqualTo("No se pudo separar «Mesa 4 - 2». Ese producto ya no está en la cuenta.$dondeQuedo")
+            assertThat(m.session.current()?.orderId).isEqualTo(ORIGINAL)
+        }
+    }
+
     // ── Dobles ──────────────────────────────────────────────────────────────
 
     private val OTRA = "cuenta-de-al-lado"

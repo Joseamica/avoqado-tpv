@@ -19,6 +19,7 @@ import com.jaac.avoqado_tpv.features.onlineorders.domain.Guardado
 import com.jaac.avoqado_tpv.features.onlineorders.domain.PaginaDeFolios
 import com.jaac.avoqado_tpv.features.onlineorders.domain.ResultadoCancelarGuardado
 import com.jaac.avoqado_tpv.features.onlineorders.domain.ResultadoYaLlego
+import com.jaac.avoqado_tpv.features.onlineorders.domain.Salida
 import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptLedger
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.PaymentStateHolder
 import com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository
@@ -750,6 +751,49 @@ class PorPagarConPinTest {
         vm.listo(sofi)
 
         assertThat(vm.ui.value.aviso).isEqualTo(TextosPorPagar.YA_CAMBIO)
+    }
+
+    // endregion
+
+    // region — hz:a5bfc2b4:D1: «Preparar ya», con su propia llave
+
+    private val esperando = sofi.copy(
+        esDeSalida = true, salida = Salida(Instant.parse("2026-12-17T15:00:00Z"), "Yoga", sale = Instant.parse("2026-12-17T14:45:00Z")),
+    )
+
+    @Test
+    fun `Preparar ya pide SU PIN y no sirve para otra accion ni para la comanda`() = runTest {
+        cargado()
+        sinPermiso("orders:update")
+        coEvery { folios.prepararYa("v1", "k9p", "tok") } returns Result.success(Unit)
+        coEvery { folios.entregado("v1", "k9p", "tok") } returns Result.success(Unit)
+        val vm = vm()
+
+        vm.prepararYa(esperando)
+
+        assertThat(vm.ui.value.toast).isEqualTo("WK9P2 se está preparando")
+        vm.entregado(sofi)
+        pidioPin("Preparar ya el folio WK9P2", "pedido-en-linea:preparar:k9p", "orders:update")
+        pidioPin("Marcar entregado el folio WK9P2", "pedido-en-linea:entregado:k9p", "orders:update")
+        coVerify(exactly = 0) { folios.reclamarImpresion(any(), any()) }
+    }
+
+    @Test
+    fun `Preparar ya con la respuesta perdida reusa el PIN en el siguiente toque`() = runTest {
+        cargado()
+        sinPermiso("orders:update")
+        coEvery { folios.prepararYa("v1", "k9p", "tok") } returnsMany listOf(perdida, Result.success(Unit))
+        coEvery { folios.leerPedido("v1", "k9p") } returns Result.failure(IOException("sin red"))
+        val vm = vm()
+
+        vm.prepararYa(esperando)
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Sin conexión. Estado sin confirmar.")
+        vm.cerrarAviso()
+        vm.prepararYa(esperando)
+
+        assertThat(vm.ui.value.toast).isEqualTo("WK9P2 se está preparando")
+        pidioPin("Preparar ya el folio WK9P2", "pedido-en-linea:preparar:k9p", "orders:update")
+        coVerify(exactly = 2) { folios.prepararYa("v1", "k9p", "tok") }
     }
 
     // endregion

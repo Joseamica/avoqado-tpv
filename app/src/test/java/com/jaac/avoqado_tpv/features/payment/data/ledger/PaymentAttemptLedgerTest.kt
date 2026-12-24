@@ -37,6 +37,23 @@ class PaymentAttemptLedgerTest {
         coVerify(exactly = 1) { dao.reserveTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
+    /** hz:a5bfc2b4:D1: por una venta con el lector espera el papel que sale solo; por un reembolso no. */
+    @Test
+    fun `sólo una venta cuenta como venta con el lector, y hasta el tope`() = runTest {
+        var ahora = 0L
+        ledger.relojMonotonico = { ahora }
+        coEvery { dao.reserveTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns 1L
+        suspend fun abre(id: String, clase: String) = ledger.openAttempt(id, "v1", PaymentAttemptEntity.PROCESSOR_ANGELPAY, 10000, 0, PaymentAttemptEntity.ROUTE_FAST, "{}", clase)
+
+        abre("reembolso", PaymentAttemptEntity.KIND_REFUND)
+        assertTrue("el reembolso sigue contando para lo demás", ledger.hayLectorEnUso())
+        assertFalse(ledger.hayVentaConElLector())
+        abre("venta", PaymentAttemptEntity.KIND_SALE)
+        assertTrue(ledger.hayVentaConElLector())
+        ahora = TOPE_LECTOR_EN_USO_MS
+        assertFalse("pasado el tope ya no frena el papel", ledger.hayVentaConElLector())
+    }
+
     @Test
     fun `leerIntento propaga la cancelacion en vez de contestar fila inexistente`() = runTest {
         // Task 7 · fix 2 (P2): `runCatching { … }.getOrNull()` convertía una lectura CANCELADA en «no hay fila», y quien lee

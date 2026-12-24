@@ -16,6 +16,7 @@ import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.withLock
 import kotlin.coroutines.resume
 
 @Singleton
@@ -38,6 +39,12 @@ class AngelPaySdkGateway() {
         const val APPROVED_RESULT_DISPLAY_MILLIS = 3000L
         const val ERROR_RESULT_DISPLAY_MILLIS = 5000L
 
+        /** Lo más que un papel espera su turno. Cabe en los 30 s que el SERVIDOR le da a un recibo pedido desde el POS. */
+        const val ESPERA_DE_LA_IMPRESORA_MS = 20_000L
+
+        /** hz:a5bfc2b4:D1: lo más que un cobro espera al papel que va saliendo: una comanda tarda ~2 s; una impresora atorada nunca impide cobrar. */
+        const val ESPERA_DEL_LECTOR_MS = 8_000L
+
         /** hz:7a1c7b0b:D1: lo que se espera a que la impresora quede libre (30 s): un resumen de 20 pagos tarda segundos. */
         const val CONSULTAS_DE_IMPRESORA = 300
         const val PAUSA_ENTRE_CONSULTAS_MS = 100L
@@ -49,7 +56,10 @@ class AngelPaySdkGateway() {
     internal var receiptPrinterFactory: (() -> com.nexgo.oaf.apiv3.device.printer.Printer)? = null
     internal var receiptPrintDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO
 
-    /** El inicio aceptado no equivale a impresión terminada. No reintenta papel automáticamente. */
+    /**
+     * El inicio aceptado no equivale a impresión terminada. No reintenta papel automáticamente. Con otro papel saliendo espera su turno,
+     * en orden de llegada: quien lo llama evita que un segundo toque mande el mismo papel (hz:a5bfc2b4:D1).
+     */
     suspend fun printTicket(ticket: com.angelpay.angelpaysdk.models.PrintTicketRequest): Result<Unit> =
         printTicket(ticket) { true }
 
@@ -63,12 +73,11 @@ class AngelPaySdkGateway() {
     ): Result<Unit> =
         withContext(receiptPrintDispatcher) {
             val owner = Any()
-            if (!receiptPrintMutex.tryLock(owner)) {
-                return@withContext Result.failure(FalloDeImpresora(com.nexgo.oaf.apiv3.SdkResult.Printer_Busy, "La impresora está ocupada"))
-            }
             var callbackOwnsPrinter = false
             try {
+                esperarTurno(owner)
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (!sigueVigente()) return@withContext Result.failure(ImpresionNoEmpezada()) // con el lector ya encendido, ni `status`
                 val rows = prepareReceiptRows(ticket) // Validate/decode everything BEFORE buffer writes.
                 val printer = receiptPrinterFactory?.invoke() ?: com.nexgo.oaf.apiv3.APIProxy
                     .getDeviceEngine(checkNotNull(receiptContext) { "Impresora no inicializada" }).printer
@@ -135,24 +144,23 @@ class AngelPaySdkGateway() {
             } catch (error: Exception) {
                 Result.failure(error)
             } finally {
-                if (!callbackOwnsPrinter) receiptPrintMutex.unlock(owner)
+                if (!callbackOwnsPrinter && receiptPrintMutex.holdsLock(owner)) receiptPrintMutex.unlock(owner)
             }
         }
 
     /**
      * hz:7a1c7b0b:D1: la copia de «Pagos». Sale por [AngelPaySDK.printTicket] para conservar sus candados de reimpresión (C219/C220),
      * pero ése contesta éxito al ENVIAR y, si la impresora sigue con el ticket anterior, tira el nuevo sin decirlo. Es la misma
-     * impresora que aquí: se espera a que esté libre y se revisa antes de mandar y al terminar.
+     * impresora que aquí: hace la fila de [printTicket], se espera a que esté libre y se revisa antes de mandar y al terminar.
      *
      * ponytail: al terminar se lee el ESTADO, no el resultado de ese ticket (el SDK no lo entrega). No ve una falla que ya se quitó
      * sola, p. ej. la tapa abierta y vuelta a cerrar a media impresión. Si AngelPay entrega el resultado, se usa ése.
      */
     suspend fun imprimirCopia(ticket: com.angelpay.angelpaysdk.models.PrintTicketRequest): Result<Unit> =
         withContext(receiptPrintDispatcher) {
-            if (!receiptPrintMutex.tryLock()) {
-                return@withContext Result.failure(FalloDeImpresora(com.nexgo.oaf.apiv3.SdkResult.Printer_Busy, "La impresora está ocupada"))
-            }
+            val owner = Any()
             try {
+                esperarTurno(owner)
                 val printer = receiptPrinterFactory?.invoke() ?: com.nexgo.oaf.apiv3.APIProxy
                     .getDeviceEngine(checkNotNull(receiptContext) { "Impresora no inicializada" }).printer
                 esperarImpresoraLibre(printer)
@@ -166,9 +174,28 @@ class AngelPaySdkGateway() {
             } catch (error: Exception) {
                 Result.failure(error)
             } finally {
-                receiptPrintMutex.unlock()
+                if (receiptPrintMutex.holdsLock(owner)) receiptPrintMutex.unlock(owner)
             }
         }
+
+    /**
+     * 🔴 hz:a5bfc2b4:D1: antes de encender el lector, que acabe el papel que va saliendo. En la N86 los dos usan el mismo chip y a la vez lo
+     * congelan (~33 s sin leer tarjetas, 23-dic). Se llama con el lector ya apartado en la libreta: ninguna comanda arranca después.
+     */
+    suspend fun esperarElPapel() {
+        kotlinx.coroutines.withTimeoutOrNull(ESPERA_DEL_LECTOR_MS) { receiptPrintMutex.withLock { } }
+    }
+
+    /**
+     * La fila de la impresora (hz:a5bfc2b4:D1). El tope puede vencer justo al ganar el candado: decide quién lo tiene, no lo que regresa la
+     * espera.
+     */
+    private suspend fun esperarTurno(owner: Any) {
+        kotlinx.coroutines.withTimeoutOrNull(ESPERA_DE_LA_IMPRESORA_MS) { receiptPrintMutex.lock(owner) }
+        if (!receiptPrintMutex.holdsLock(owner)) {
+            throw FalloDeImpresora(com.nexgo.oaf.apiv3.SdkResult.Printer_Busy, "La impresora está ocupada")
+        }
+    }
 
     /** Se pregunta con `initPrinter()`: ocupada contesta Busy sin tocar nada; `status` abre y cierra el hardware a media impresión. */
     private suspend fun esperarImpresoraLibre(printer: com.nexgo.oaf.apiv3.device.printer.Printer) {

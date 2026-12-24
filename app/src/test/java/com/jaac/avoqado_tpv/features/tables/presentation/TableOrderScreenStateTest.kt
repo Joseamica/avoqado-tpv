@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
 import com.google.common.truth.Truth.assertThat
+import com.jaac.avoqado_tpv.features.tables.data.SEPARAR_CON_COBRO
 import com.jaac.avoqado_tpv.features.tables.data.SepararCuenta
 import com.jaac.avoqado_tpv.features.tables.data.paraSeparar
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
@@ -392,6 +393,12 @@ class TableOrderScreenStateTest {
             assertThat(motivos(check = cuenta).cancelar).isEqualTo("Ya tiene un pago")
             assertThat(motivos(check = cuenta).cambiar).isNull()
         }
+    }
+
+    @Test
+    fun D5_con_un_cobro_de_esta_terminal_que_no_ha_subido_tampoco_se_junta() {
+        assertThat(motivos(noSeSepara = SEPARAR_CON_COBRO).juntar).isEqualTo("Ya tiene un pago")
+        assertThat(motivos(noSeSepara = "Esta cuenta tiene un premio aplicado: quítalo para separarla.").juntar).isNull()
     }
 
     @Test

@@ -81,6 +81,7 @@ import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
 import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
+import com.jaac.avoqado_tpv.features.tables.data.SEPARAR_CON_COBRO
 import com.jaac.avoqado_tpv.features.tables.data.SaldoSinRed
 import com.jaac.avoqado_tpv.features.tables.data.SepararCuenta
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
@@ -1066,6 +1067,8 @@ internal fun motivosDelMenu(
     }
     // El SERVIDOR rechaza separar, cortesía, juntar y cancelar con un abono: el dinero ya quedó amarrado a esta cuenta.
     val conPago = "Ya tiene un pago".takeIf { (check?.tarjeta?.pagado ?: check?.paidAmount ?: BigDecimal.ZERO).signum() > 0 }
+    // hz:14c40593:D5: también el que esta terminal cobró y el SERVIDOR todavía no conoce.
+    val conCobro = conPago ?: "Ya tiene un pago".takeIf { separable?.motivo == SEPARAR_CON_COBRO }
     return MotivosDelMenu(
         cambiar = ajena,
         separar = ajena ?: conPago ?: when {
@@ -1076,7 +1079,7 @@ internal fun motivosDelMenu(
         },
         cortesia = ajena ?: sinEnviados ?: conPago ?: "Ya todo es cortesía".takeIf { enviados.all { it.isCortesia } },
         // Juntar no resuelve una cuenta con id local (mesa abierta sin internet aquí).
-        juntar = ajena ?: NECESITA_INTERNET.takeIf { isProvisional } ?: conPago ?: ronda,
+        juntar = ajena ?: NECESITA_INTERNET.takeIf { isProvisional } ?: conCobro ?: ronda,
         cancelar = ajena ?: conPago ?: ronda,
     )
 }

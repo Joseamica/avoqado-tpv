@@ -75,6 +75,7 @@ internal fun sinSeparar(): SepararCuenta = mockk {
     coEvery { preguntar(any(), any()) } returns false
     coEvery { regresarSiNoSeSeparo(any(), any()) } returns null
     coEvery { paraDeshacer(any(), any(), any()) } returns null
+    coEvery { conTarjetaPorSubir(any(), any()) } returns false
 }
 
 /**

@@ -146,8 +146,8 @@ class SepararCuenta @Inject constructor(
         return ParaDeshacer(original, motivo, sinSubir = de?.separacion != null)
     }
 
-    /** Si no se puede leer, cuenta como que sí. */
-    private suspend fun conTarjetaPorSubir(venueId: String, cuentas: List<String>): Boolean = try {
+    /** ¿Alguna de [cuentas] tiene una tarjeta de esta terminal que el SERVIDOR todavía no conoce? Si no se puede leer, cuenta como que sí. */
+    suspend fun conTarjetaPorSubir(venueId: String, cuentas: List<String>): Boolean = try {
         cuentas.any { dineroDeTarjeta.motivo(venueId, it) != null }
     } catch (e: CancellationException) {
         throw e

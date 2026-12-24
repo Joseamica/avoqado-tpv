@@ -1445,6 +1445,7 @@ class TableOrderViewModel @Inject constructor(
             repository.getTables(vId).fold(
                 onSuccess = { tables ->
                     _mergeCandidates.value = cuentasParaJuntar(tables, laDeAqui = tableSession.current()?.orderId, pendingCart::tieneSinEnviar)
+                        .map { it.copy(conTarjeta = separarCuenta.conTarjetaPorSubir(vId, listOf(it.cuenta.id))) }
                     _isLoadingMergeCandidates.value = false
                 },
                 onFailure = { e ->
@@ -1495,6 +1496,12 @@ class TableOrderViewModel @Inject constructor(
 
         _isMerging.value = true
         viewModelScope.launch {
+            // hz:14c40593:D5: la lista pudo estar abierta un rato, y de esa tarjeta el SERVIDOR todavía no sabe: las juntaría.
+            if (separarCuenta.conTarjetaPorSubir(vId, listOf(session.orderId, sourceOrderId))) {
+                _isMerging.value = false
+                _error.value = JUNTAR_CON_COBRO
+                return@launch
+            }
             var detras = vaDetrasDeLaCola(vId, session.orderId, sourceOrderId)
             // El mesero no puede juntar por su cuenta: un gerente lo autoriza con su PIN, como la cortesía (hz:9a3fa1e1:D4). Antes sólo le
             // salía «Permission 'orders:merge' required».
@@ -1756,6 +1763,8 @@ class TableOrderViewModel @Inject constructor(
         }
     }
 }
+
+internal const val JUNTAR_CON_COBRO = "Una de estas cuentas ya tiene un pago: ya no se pueden juntar."
 
 /** D16: la ronda de esta terminal que cayó en una cuenta aparte de la mesa, ya con su texto para la mesera. */
 data class AvisoDeCuentaAparte(val orderId: String, val texto: String)

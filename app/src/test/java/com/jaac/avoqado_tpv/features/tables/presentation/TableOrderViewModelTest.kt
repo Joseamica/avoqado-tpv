@@ -1403,6 +1403,27 @@ class TableOrderViewModelTest {
         assertThat(viewModel.mergeCandidates.value.filter { it.motivo?.startsWith("Envía o quita") == true }.map { it.cuenta.id }).containsExactly("orden-2")
     }
 
+    /** hz:14c40593:D5: el SERVIDOR todavía no sabe de esa tarjeta y las juntaría: el cobro llegaría a una cuenta que ya no existe. */
+    @Test
+    fun D5_con_una_tarjeta_sin_registrar_de_cualquiera_de_las_dos_no_se_junta_nada() = runTest {
+        val viewModel = conCuenta()
+        for (conTarjeta in listOf("orden-1", "orden-2")) {
+            coEvery { separarCuenta.conTarjetaPorSubir(venueId, any()) } answers { conTarjeta in secondArg<List<String>>() }
+
+            viewModel.mergeOrders(cuentaDeOtraMesa)
+
+            assertThat(viewModel.error.value).isEqualTo("Una de estas cuentas ya tiene un pago: ya no se pueden juntar.")
+            assertThat(viewModel.isMerging.value).isFalse()
+            viewModel.consumeError(viewModel.error.value!!, cortesias = 0)
+        }
+        coVerify(exactly = 0) { repository.mergeOrders(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { autorizacion.paraPermiso(any(), any(), any(), any(), any(), any()) }
+
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(DiningTable(id = "mesa-7", number = "7", openOrders = listOf(OpenCheckSummary(id = "orden-2", itemCount = 1)))))
+        viewModel.loadMergeCandidates()
+        assertThat(viewModel.mergeCandidates.value.single().motivo).isEqualTo("Ya tiene un pago")
+    }
+
     private val cuentaDeOtraMesa = CuentaParaJuntar(DiningTable(id = "mesa-7", number = "7"), OpenCheckSummary(id = "orden-2"))
     private val juntadas = Result.success(TablesRepository.MergeOutcome(queued = false, targetTotal = null, mergedOrderNumber = null, tableFreed = true))
 

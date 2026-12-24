@@ -6,6 +6,7 @@ import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.realtime.SocketManager
 import com.jaac.avoqado_tpv.core.data.realtime.events.SocketEvent
 import com.jaac.avoqado_tpv.core.domain.models.Result
+import com.jaac.avoqado_tpv.core.printer.ReportPaymentBlock
 import com.jaac.avoqado_tpv.features.reports.domain.models.ComparisonMetrics
 import com.jaac.avoqado_tpv.features.reports.domain.models.HistoricalGrouping
 import com.jaac.avoqado_tpv.features.reports.domain.models.HistoricalPeriod
@@ -186,6 +187,8 @@ class ReportsViewModel @Inject constructor(
                     reportsCache[period.type]?.let { cachedReport ->
                         Timber.d("✅ Using cached report for ${period.type}")
                         _state.value = cachedReport
+                        // El filtro se calculó con las ventas del período anterior: aquí también se quita.
+                        clearStaffFilter()
                         currentPeriod = period
                         return@launch
                     }
@@ -468,7 +471,9 @@ class ReportsViewModel @Inject constructor(
             totalOrders = filteredTotalOrders,
             totalTips = filteredTotalTips,
             averageOrderValue = filteredAvgOrder,
-            averageTipPercentage = filteredAvgTipPct
+            averageTipPercentage = filteredAvgTipPct,
+            staffSales = selectedStaff,
+            waiterTips = currentState.summary.waiterTips.filter { it.staffId in selectedIds }
         )
     }
 
@@ -687,6 +692,9 @@ class ReportsViewModel @Inject constructor(
      * - Payment method breakdown
      * - Comparison data (if comparison toggle is ON)
      *
+     * Con el filtro por mesero puesto sale sólo lo suyo y su nombre arriba. Lo que sólo existe para todo el negocio
+     * (formas de pago, comparación, reseñas) no se imprime.
+     *
      * **Error handling:**
      * - Shows error message in state if printer unavailable
      * - Logs technical errors with Timber
@@ -705,6 +713,10 @@ class ReportsViewModel @Inject constructor(
             return
         }
 
+        // Se fija al tocar «Imprimir»: consultar el desglose tarda, y mientras tanto el filtro puede cambiar.
+        val filtrado = _filteredSummary.value
+        val resumen = filtrado ?: currentState.summary
+
         viewModelScope.launch {
             try {
                 // Format date range
@@ -714,7 +726,7 @@ class ReportsViewModel @Inject constructor(
                 val dateRange = "$startDateFormatted - $endDateFormatted"
 
                 // Format comparison text (if enabled)
-                val comparisonText = if (_isComparisonEnabled.value && currentState.comparison != null) {
+                val comparisonText = if (filtrado == null && _isComparisonEnabled.value && currentState.comparison != null) {
                     buildString {
                         append("Ventas:   ")
                         val salesChange = currentState.comparison.salesChange.setScale(1, java.math.RoundingMode.HALF_UP)
@@ -731,7 +743,7 @@ class ReportsViewModel @Inject constructor(
                 }
 
                 // Format amounts without dollar sign (PrinterManager adds it)
-                val avgOrderValue = currentState.summary.averageOrderValue.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString()
+                val avgOrderValue = resumen.averageOrderValue.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString()
 
                 // 🔴 El desglose por metodo se pide al MISMO endpoint que usa el corte de
                 // caja de la tablet (`cash-drawer/tender-breakdown`), porque es el unico
@@ -743,17 +755,24 @@ class ReportsViewModel @Inject constructor(
                 // CONSTRUCCION: no pueden divergir aunque nadie se acuerde de cuidarlo.
                 // Si no se puede consultar, el ticket imprime la venta por metodo desde
                 // `shifts-summary` y DICE que le falta la propina — nunca calla el hueco.
-                val venueId = secureStorage.getVenueId() ?: ""
-                val tenderBreakdown = if (venueId.isNotEmpty()) {
-                    reportsRepository.getTenderBreakdown(venueId, currentState.period)
+                //
+                // Con filtro no se pide: el servidor sólo lo manda para todo el negocio.
+                val bloqueDePagos = if (filtrado != null) {
+                    ReportPaymentBlock.linesFiltradas(filtrado.totalSales, filtrado.totalTips)
                 } else {
-                    Timber.w("⚠️ Sin venueId: el desglose con propina no se puede pedir")
-                    com.jaac.avoqado_tpv.features.reports.domain.models.TenderBreakdownResult.Unavailable
+                    val venueId = secureStorage.getVenueId() ?: ""
+                    val tenderBreakdown = if (venueId.isNotEmpty()) {
+                        reportsRepository.getTenderBreakdown(venueId, currentState.period)
+                    } else {
+                        Timber.w("⚠️ Sin venueId: el desglose con propina no se puede pedir")
+                        com.jaac.avoqado_tpv.features.reports.domain.models.TenderBreakdownResult.Unavailable
+                    }
+                    ReportPaymentBlock.lines(tenderBreakdown, currentState.paymentBreakdown)
                 }
 
                 // Waiter tips (optional)
-                val waiterTipsPrint = if (includeWaiterTips && currentState.summary.waiterTips.isNotEmpty()) {
-                    currentState.summary.waiterTips.map { wt ->
+                val waiterTipsPrint = if (includeWaiterTips) {
+                    resumen.waiterTips.map { wt ->
                         com.jaac.avoqado_tpv.core.printer.PrinterManager.WaiterTipPrint(
                             name = wt.name,
                             amount = wt.amount.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString(),
@@ -762,21 +781,15 @@ class ReportsViewModel @Inject constructor(
                     }
                 } else null
 
-                val avgTipPct = if (includeWaiterTips && currentState.summary.averageTipPercentage > BigDecimal.ZERO) {
-                    currentState.summary.averageTipPercentage.setScale(1, java.math.RoundingMode.HALF_UP).toPlainString()
+                val avgTipPct = if (includeWaiterTips && resumen.averageTipPercentage > BigDecimal.ZERO) {
+                    resumen.averageTipPercentage.setScale(1, java.math.RoundingMode.HALF_UP).toPlainString()
                 } else null
 
-                val ratings = if (includeRatings) currentState.summary.ratingsCount else null
+                val ratings = if (includeRatings && filtrado == null) currentState.summary.ratingsCount else null
 
                 // Staff sales (optional)
-                val staffSalesPrint = if (includeStaffSales && currentState.summary.staffSales.isNotEmpty()) {
-                    val displaySummary = _filteredSummary.value ?: currentState.summary
-                    val staffToShow = if (_selectedStaffIds.value.isNotEmpty()) {
-                        displaySummary.staffSales.filter { it.staffId in _selectedStaffIds.value }
-                    } else {
-                        currentState.summary.staffSales
-                    }
-                    staffToShow.map { ss ->
+                val staffSalesPrint = if (includeStaffSales) {
+                    resumen.staffSales.map { ss ->
                         com.jaac.avoqado_tpv.core.printer.PrinterManager.StaffSalesPrint(
                             name = ss.name,
                             totalSales = ss.totalSales.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString(),
@@ -786,12 +799,7 @@ class ReportsViewModel @Inject constructor(
                     }
                 } else null
 
-                val staffFilterLabel = if (includeStaffSales && _selectedStaffIds.value.isNotEmpty()) {
-                    val names = currentState.summary.staffSales
-                        .filter { it.staffId in _selectedStaffIds.value }
-                        .joinToString(", ") { it.name }
-                    "Filtrado: $names"
-                } else null
+                val filtradoPor = filtrado?.staffSales.orEmpty().map { it.name }
 
                 // Get venue name (optional)
                 val venueName = secureStorage.getVenueName()
@@ -800,17 +808,16 @@ class ReportsViewModel @Inject constructor(
                 val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { printerManager.printReport(
                     periodLabel = currentState.period.getLabel(venueZoneId),
                     dateRange = dateRange,
-                    totalOrders = currentState.summary.totalOrders,
+                    totalOrders = resumen.totalOrders,
                     avgOrderValue = avgOrderValue,
-                    tenderBreakdown = tenderBreakdown,
-                    paymentBreakdown = currentState.paymentBreakdown,
+                    bloqueDePagos = bloqueDePagos,
                     comparisonText = comparisonText,
                     venueName = venueName,
                     averageTipPercentage = avgTipPct,
                     waiterTips = waiterTipsPrint,
                     ratingsCount = ratings,
                     staffSales = staffSalesPrint,
-                    staffFilterLabel = staffFilterLabel
+                    filtradoPor = filtradoPor
                 ) }
 
                 when {

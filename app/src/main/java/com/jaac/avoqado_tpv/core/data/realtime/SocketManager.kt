@@ -1734,11 +1734,18 @@ class SocketManager @Inject constructor(
                         is com.jaac.avoqado_tpv.features.cobropropio.EvidenciaEnElFolio.Destino.Motor -> {
                             if (d.marca.isSuccess) {
                                 val recibo = data.optJSONObject("receipt")
-                                remotePaymentInbox.cerrarConCobro(
-                                    requestId, attemptId, paymentId,
-                                    recibo?.optString("receiptUrl")?.takeIf { it.isNotBlank() },
-                                    recibo?.optString("receiptAccessKey")?.takeIf { it.isNotBlank() },
-                                )
+                                // Con la base caída no se cierra aquí (la cierra [BandejaServerRecovery] después) y la pantalla se entera igual.
+                                try {
+                                    remotePaymentInbox.cerrarConCobro(
+                                        requestId, attemptId, paymentId,
+                                        recibo?.optString("receiptUrl")?.takeIf { it.isNotBlank() },
+                                        recibo?.optString("receiptAccessKey")?.takeIf { it.isNotBlank() },
+                                    )
+                                } catch (cancelada: kotlinx.coroutines.CancellationException) {
+                                    throw cancelada
+                                } catch (error: Exception) {
+                                    Timber.e(error, "📣 [Socket] terminal:payment_confirmed | requestId=%s: no se pudo cerrar su solicitud", requestId)
+                                }
                             }
                             null
                         }

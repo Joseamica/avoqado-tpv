@@ -30,6 +30,8 @@ import javax.inject.Singleton
  *    ya terminó; si trae dinero, su obligación sigue contando aparte en Caja);
  *  · no interpreta un 404, un error de red ni una respuesta sin `resuelta` como «no se cobró»: se conserva la fila.
  *
+ * Hito 3 (motor propio): si el SERVIDOR ya registró el cobro (COMPLETED con su pago), la cierra con él ([cerrarConElCobroDelServidor]).
+ *
  * Es de sólo lectura contra el servidor e idempotente: repetirla sobre una fila ya cerrada no hace nada.
  */
 @Singleton
@@ -90,16 +92,17 @@ class BandejaServerRecovery @Inject constructor(
                     continue
                 }
                 val cuerpo = respuesta.body()
-                // Sólo `resuelta = true` autoriza cerrar. Un cuerpo sin ese campo (servidor anterior a la pieza D)
-                // se comporta como antes: no se toca nada.
-                if (cuerpo?.resuelta != true) { dao.estamparConsultaHuerfana(fila.requestId, venueId, now); continue }
-
-                val status = runCatching { cuerpo.request?.get("status")?.asString }.getOrNull()
-                if (status == null) { dao.estamparConsultaHuerfana(fila.requestId, venueId, now); continue }
-                val failureCode = runCatching { cuerpo.request?.get("failureCode")?.asString }.getOrNull()
-                val paymentId = runCatching { cuerpo.request?.get("paymentId")?.asString }.getOrNull()
-                val cerradas = if (status == "COMPLETED" && paymentId != null) cerrarConElCobroDelServidor(venueId, fila.requestId, paymentId, now)
-                    else dao.conciliarHuerfanaConElServidor(fila.requestId, venueId, status, failureCode, now)
+                val status = runCatching { cuerpo?.request?.get("status")?.asString }.getOrNull()
+                val failureCode = runCatching { cuerpo?.request?.get("failureCode")?.asString }.getOrNull()
+                val paymentId = runCatching { cuerpo?.request?.get("paymentId")?.asString }.getOrNull()
+                val cerradas = when {
+                    // Hito 3: `resuelta` sólo acredita que NO se cobró. Una solicitud cobrada llega COMPLETED, con su pago y `resuelta = false`.
+                    status == "COMPLETED" && paymentId != null -> cerrarConElCobroDelServidor(venueId, fila.requestId, paymentId, now)
+                    // Sólo `resuelta = true` autoriza cerrar con un negativo. Un cuerpo sin ese campo (servidor anterior a la pieza D)
+                    // se comporta como antes: no se toca nada.
+                    status != null && cuerpo?.resuelta == true -> dao.conciliarHuerfanaConElServidor(fila.requestId, venueId, status, failureCode, now)
+                    else -> 0
+                }
                 if (cerradas != 1) dao.estamparConsultaHuerfana(fila.requestId, venueId, now)
                 if (cerradas == 1) {
                     conciliadas++

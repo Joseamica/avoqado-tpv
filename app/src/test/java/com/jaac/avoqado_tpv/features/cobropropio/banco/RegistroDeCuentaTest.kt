@@ -23,6 +23,7 @@ import com.jaac.avoqado_tpv.features.payment.data.repository.OrderPaymentRecorde
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentContext
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt
 import com.jaac.avoqado_tpv.features.payment.domain.model.SplitType
+import com.jaac.avoqado_tpv.features.verification.data.ActionableSalesRepository
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -219,17 +220,18 @@ class RegistroDeCuentaTest {
         }
     }
 
-    /** El cableado de la app: al registrarse, la solicitud de la tablet se cierra con su cobro; una venta de la terminal no toca ninguna. */
+    /** El cableado de la app: al registrarse, la solicitud de la tablet se cierra con su cobro; una venta de la terminal no toca ninguna. Con SIM, va a «Pendientes». */
     @Test(timeout = T) fun `el registro cierra la solicitud de la tablet, y sin solicitud no cierra nada`() {
         for (solicitud in listOf("req-1", null)) banco { b ->
-            val folio = ventaAprobada(b) { contextoDeCuenta(it, solicitud = solicitud) }
+            val folio = ventaAprobada(b) { contextoDeCuenta(it, solicitud = solicitud, seriales = listOf("sim-1")) }
+            val ventas = mockk<ActionableSalesRepository>(relaxed = true)
             val bandeja = mockk<RemotePaymentInbox>()
             coEvery { bandeja.cerrarConCobro(any(), any(), any(), any(), any()) } returns "{}"
             val api = apiDe(b)
             val real = LedgerApprovalRecovery(
                 b.db.paymentAttemptDao(), FastPaymentRecorder(api), OrderPaymentRecorder(api),
                 mockk { every { isAuthenticated() } returns true }, mockk { every { isConnected() } returns true }, mockk(relaxed = true), b.db,
-                { mockk { every { libreta() } returns b.libreta } }, mockk(relaxed = true), { bandeja },
+                { mockk { every { libreta() } returns b.libreta } }, ventas, { bandeja },
             )
 
             runBlocking { RegistradorDelMotor(b.libreta, real).registrarYa(folio) }
@@ -237,6 +239,7 @@ class RegistroDeCuentaTest {
             val pago = checkNotNull(b.fila(folio)!!.servidorPagoId)
             coVerify(exactly = if (solicitud != null) 1 else 0) { bandeja.cerrarConCobro("req-1", folio.valor, pago, any(), any()) }
             coVerify(exactly = if (solicitud != null) 1 else 0) { bandeja.cerrarConCobro(any(), any(), any(), any(), any()) }
+            coVerify(exactly = 1) { ventas.addLocalSale(pago, BigDecimal("85.00"), any(), any(), listOf("sim-1"), VENUE, "staff-prueba") }
         }
     }
 
@@ -290,12 +293,12 @@ class RegistroDeCuentaTest {
     }
 
     /** El contexto que congela la pantalla: $85 de su parte de la cuenta más $15 de propina. */
-    private fun contextoDeCuenta(id: AttemptId, orden: String = ORDEN, solicitud: String? = null): String = Gson().toJson(
+    private fun contextoDeCuenta(id: AttemptId, orden: String = ORDEN, solicitud: String? = null, seriales: List<String> = emptyList()): String = Gson().toJson(
         PaymentContext.OrderPayment(
             venueId = VENUE, staffId = "staff-prueba", orderId = orden, amount = BigDecimal("85.00"), tip = BigDecimal("15.00"),
             merchantAccountId = "cuenta-prueba", deviceSerialNumber = "serie-prueba", idempotencyKey = id.valor,
             splitType = SplitType.PERPRODUCT, paidProductIds = listOf("cm1renglon01"), shiftMembership = "NO_SHIFT_SYSTEM",
-            terminalPaymentRequestId = solicitud,
+            terminalPaymentRequestId = solicitud, serialNumbers = seriales,
         ),
     )
 

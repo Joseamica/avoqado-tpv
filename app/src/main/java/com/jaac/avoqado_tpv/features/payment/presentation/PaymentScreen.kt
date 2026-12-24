@@ -629,7 +629,7 @@ fun PaymentScreen(
                         onStartPayment = {
                             // ✅ FIX: Pass SUBTOTAL (not totalAmount) - tip is tracked separately in currentTip
                             // Backend receives: amount (subtotal) + tip (currentTip) separately
-                            puerta.abrir { viewModel.startPayment(currentState.subtotal) }
+                            puerta.abrir { viewModel.startPayment(currentState.subtotal, null) }
                         },
                         onStartPaymentWithMsi = { selectedMsi ->
                             // ✅ FIX: Pass SUBTOTAL (not totalAmount); MSI only affects Blumon TPV auth params.

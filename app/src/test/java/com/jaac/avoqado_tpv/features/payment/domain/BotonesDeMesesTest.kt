@@ -20,6 +20,7 @@ class BotonesDeMesesTest {
     @Test fun `cada boton dice lo que va a cobrar`() {
         val tabla = listOf(
             error(3, NoDeMeses.LA_TARJETA) to BotonesDeMeses("Usar otra tarjeta a 3 meses", deContado = true),
+            error(3, NoDeMeses.EL_CHIP) to BotonesDeMeses("Usar otra tarjeta a 3 meses", deContado = true),
             error(3, NoDeMeses.EL_PLAZO) to BotonesDeMeses(null, deContado = true), // otra tarjeta tampoco pasaría
             error(3) to BotonesDeMeses("Reintentar a 3 meses", deContado = true),
             error(null) to BotonesDeMeses("Reintentar", deContado = false),
@@ -49,6 +50,7 @@ class BotonesDeMesesTest {
         assertEquals("Pago de contado", textoDelPlazo(null, hayMeses = true))
         assertEquals(null, textoDelPlazo(null, hayMeses = false))
         assertEquals("Esta tarjeta no acepta meses sin intereses", textoDelNo(NoDeMeses.LA_TARJETA, 12))
+        assertEquals("Esta terminal no puede cobrar a meses con esta tarjeta; de contado, acércala", textoDelNo(NoDeMeses.EL_CHIP, 12))
         assertEquals("Los 12 meses sin intereses no están disponibles", textoDelNo(NoDeMeses.EL_PLAZO, 12))
         val ventana = File("src/main/java/com/jaac/avoqado_tpv/features/payment/presentation/MerchantSelectionContent.kt").readText()
         assertTrue("la ventana que lo pregunta usa las palabras de la espera", "label = DE_CONTADO," in ventana)
@@ -67,6 +69,15 @@ class BotonesDeMesesTest {
             "soloChip = currentState.soloChip," to 1,
             "plazo = currentState.cardDetails?.meses?.let(::textoDeMeses)," to 1,
         )) assertEquals(linea, cuantas, veces(linea))
+        // De una línea, para leer bloques enteros: lo que cobra «Cobrar de contado» y que el plazo de verdad se pinte.
+        val corrido = pantalla.replace(Regex("\\s+"), " ")
+        for (bloque in listOf(
+            "onDeContado = deContado?.let { contexto -> { puerta.abrir(sinConfirmar = { viewModel.returnToSelectingMerchantFromError(contexto) }) { " +
+                "viewModel.retryPayment(contexto) } } },",
+            "plazo?.let { PlazoDelCobro(it) } // Instructions", // la espera
+            "plazo?.let { Spacer(modifier = Modifier.height(10.dp)) PlazoDelCobro(it) }", // «Procesando chip...» y «Autorizando con el banco...»
+            "plazo?.let { Text( text = it,", // «Cobrado»
+        )) assertEquals(bloque, 2, corrido.split(bloque).size)
         val errores = pantalla.substringAfter("private fun PaymentErrorContent(").substringBefore("\n}\n")
         val enOrden = listOf("BotonReiniciar(", "\"Cobrar en Efectivo\"", "text = retryText", "\"Cobrar de contado\"", "text = cancelText")
         assertTrue(enOrden.all { it in errores })

@@ -20,6 +20,7 @@ import io.mockk.verify
 import java.io.File
 import java.math.BigDecimal
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -108,6 +109,18 @@ class MesesConElMotorTest {
         }
     }
 
+    /** El ticket que se imprime antes de registrar, o sin red, sale de la pantalla: ya dice los meses. */
+    @Test fun `el exito dice los meses antes de registrarse`() = conArmado {
+        elComercioOfreceMeses()
+        elMotorContesta(aprobado)
+        vm.registroDelMotor = { awaitCancellation() }
+        metodoDePago()
+        vm.startPayment("100.00", 3)
+
+        esperar("el éxito") { vm.state.value is PaymentState.Success }
+        assertEquals(null to 3, (vm.state.value as PaymentState.Success).let { it.receipt to it.cardDetails?.meses })
+    }
+
     /** La cajera eligió meses, regresó y tocó «Pago de contado»: la espera lo dice, para que nadie cobre de contado creyendo que va a meses. */
     @Test fun `de contado la espera lo dice solo si el comercio ofrece meses`() {
         for ((ofrece, plazo) in listOf(true to "Pago de contado", false to null)) conArmado {
@@ -158,15 +171,16 @@ class MesesConElMotorTest {
         assertEquals("cada cobro con su folio", 3, solicitudes.map { it.id }.toSet().size)
     }
 
-    @Test fun `con una tarjeta que no acepta meses, Usar otra tarjeta vuelve a ir a los mismos meses`() = conArmado {
+    /** Un chip de firma, por ejemplo: no se le achaca a los meses, porque esa tarjeta puede que sí los acepte en otra terminal. */
+    @Test fun `con un chip que la terminal no puede cobrar, Usar otra tarjeta vuelve a ir a los mismos meses`() = conArmado {
         elComercioOfreceMeses()
         elMotorContesta({ FinalDelMotor.NoSeCobroPor(CausaDelNoSeCobro.ACERCA_LA_TARJETA) }, aprobado)
         metodoDePago()
         vm.startPayment("100.00", 6)
 
         val no = esperarError()
-        assertEquals("Esta tarjeta no acepta meses sin intereses", no.message)
-        assertEquals(NoDeMeses.LA_TARJETA, no.noDeMeses)
+        assertEquals("Esta terminal no puede cobrar a meses con esta tarjeta; de contado, acércala", no.message)
+        assertEquals(NoDeMeses.EL_CHIP, no.noDeMeses)
         vm.retryPayment(no.context)
 
         assertEquals(6, exito().cardDetails?.meses)
@@ -249,7 +263,13 @@ class MesesConElMotorTest {
                 "val meses = venta?.solicitud?.meses",
                 "val noDeMeses = noDeMesesDe(final, meses)",
                 "createPaymentContext().let { if (venta != null) it.copy(selectedMsiMonths = meses) else it }",
+                "porLosMeses ?: blumonDeclineMessage(authorization = null, description = final.leyenda, isRefund = false), contexto(), noDeMeses,",
+                "message = porLosMeses ?: checkNotNull(mensajeDelFinal(final)),",
+                "cardDetails = aprobadoDelMotor?.tarjeta,",
+                "startPayment(context.amount, context.selectedMsiMonths)",
             )) assertEquals("$sabor: $linea", 2, vm.split(linea).size)
+            val sinCobrar = vm.substringAfter("message = porLosMeses ?: checkNotNull(mensajeDelFinal(final)),").substringBefore("is FinalDelMotor.NoSePudo ->")
+            assertTrue("$sabor: el «no» lleva su plazo y su motivo", "context = contexto()," in sinCobrar && "noDeMeses = noDeMeses," in sinCobrar)
             val alReembolsar = vm.substringAfter("reason = \"startRefund\",").substringBefore("if (conElMotor != null)")
             assertTrue("$sabor: el reembolso limpia los meses", "selectedMsiMonthsClear = true," in alReembolsar)
         }

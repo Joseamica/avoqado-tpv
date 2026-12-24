@@ -8898,7 +8898,7 @@ class PaymentViewModel @Inject constructor(
         )
 
         // ✅ Go directly to payment processing (skip amount/tip/rating steps)
-        startPayment(context.amount)
+        startPayment(context.amount, context.selectedMsiMonths)
     }
 
     fun returnToSelectingMerchantFromError(context: RetryContext?) {

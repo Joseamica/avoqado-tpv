@@ -1,7 +1,7 @@
 package com.jaac.avoqado_tpv.features.payment.domain
 
 /** Por qué una venta a meses no pasó, cuando se sabe: decide qué botones sirven ([botonesDeMeses]). */
-enum class NoDeMeses { LA_TARJETA, EL_PLAZO }
+enum class NoDeMeses { LA_TARJETA, EL_CHIP, EL_PLAZO }
 
 /** Las mismas palabras en la espera, en «Cobrado» y en el ticket. */
 internal fun textoDeMeses(meses: Int): String = "$meses meses sin intereses"
@@ -18,6 +18,7 @@ internal fun textoDelPlazo(meses: Int?, hayMeses: Boolean): String? = when {
 
 internal fun textoDelNo(no: NoDeMeses, meses: Int): String = when (no) {
     NoDeMeses.LA_TARJETA -> "Esta tarjeta no acepta meses sin intereses"
+    NoDeMeses.EL_CHIP -> "Esta terminal no puede cobrar a meses con esta tarjeta; de contado, acércala"
     NoDeMeses.EL_PLAZO -> "Los ${textoDeMeses(meses)} no están disponibles"
 }
 
@@ -34,8 +35,8 @@ internal fun botonesDeMeses(error: PaymentState.Error): BotonesDeMeses {
     return when {
         !error.canRetry -> BotonesDeMeses(null, deContado = false)
         meses == null -> BotonesDeMeses("Reintentar", deContado = false)
-        error.noDeMeses == NoDeMeses.LA_TARJETA -> BotonesDeMeses("Usar otra tarjeta a $meses meses", deContado = true)
         error.noDeMeses == NoDeMeses.EL_PLAZO -> BotonesDeMeses(null, deContado = true)
+        error.noDeMeses != null -> BotonesDeMeses("Usar otra tarjeta a $meses meses", deContado = true)
         else -> BotonesDeMeses("Reintentar a $meses meses", deContado = !error.showCashFallback)
     }
 }

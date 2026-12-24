@@ -105,11 +105,11 @@ internal fun solicitudDelMotor(
 /**
  * Por qué una venta a [meses] no pasó, si su fila lo dice (`null` = de contado, o un «no» que no es de los meses). Un código de Blumon o del
  * banco sólo llega aquí como `Rechazado` si el motor lo midió como negativa; los demás siguen en duda y no traen código. Un chip que el motor
- * no puede cobrar tampoco sirve a meses, porque acercando la tarjeta no hay.
+ * no puede cobrar (de firma, por ejemplo) no dice nada de los meses: sólo que aquí no se puede, porque acercando la tarjeta no hay.
  */
 internal fun noDeMesesDe(final: FinalDelMotor, meses: Int?): NoDeMeses? = when {
     meses == null -> null
-    final is FinalDelMotor.NoSeCobroPor && final.causa == CausaDelNoSeCobro.ACERCA_LA_TARJETA -> NoDeMeses.LA_TARJETA
+    final is FinalDelMotor.NoSeCobroPor && final.causa == CausaDelNoSeCobro.ACERCA_LA_TARJETA -> NoDeMeses.EL_CHIP
     final is FinalDelMotor.Rechazado -> when (final.codigo) {
         "TX_012" -> NoDeMeses.LA_TARJETA // BIN no válido para promociones
         "TX_005", "TX_006", "89" -> NoDeMeses.EL_PLAZO // promociones no activas; plan o plazo inválido

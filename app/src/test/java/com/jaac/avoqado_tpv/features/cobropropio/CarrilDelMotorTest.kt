@@ -78,7 +78,7 @@ class CarrilDelMotorTest {
         fun rechazado(codigo: String?) = FinalDelMotor.Rechazado("lo que diga el banco", codigo)
         val tabla = listOf(
             rechazado("TX_012") to NoDeMeses.LA_TARJETA,
-            FinalDelMotor.NoSeCobroPor(CausaDelNoSeCobro.ACERCA_LA_TARJETA) to NoDeMeses.LA_TARJETA,
+            FinalDelMotor.NoSeCobroPor(CausaDelNoSeCobro.ACERCA_LA_TARJETA) to NoDeMeses.EL_CHIP,
             rechazado("TX_005") to NoDeMeses.EL_PLAZO,
             rechazado("TX_006") to NoDeMeses.EL_PLAZO,
             rechazado("89") to NoDeMeses.EL_PLAZO,

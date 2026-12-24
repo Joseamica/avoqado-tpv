@@ -30,6 +30,10 @@ class TopeDeLaCajaTest {
 
     private fun venta(cuerpo: String, http: Int = 200, e: Esperado = esperado) = Clasificador.venta(Respuesta.Http(http, cuerpo, true), e, catalogo)
 
+    /** El mismo sobre con otro código y SU leyenda del catálogo. */
+    private fun medidoCon(codigo: String) =
+        medido.replace("TX_001", codigo).replace("LA TRANSACCIÓN EXCEDE EL MONTO PERMITIDO", requireNotNull(catalogo.leyenda(codigo)))
+
     private fun nuncaRechazada(porque: String, cuerpo: String, http: Int = 200) =
         assertFalse("$porque: $cuerpo", venta(cuerpo, http) is DesenlaceDeVenta.Rechazada)
 
@@ -66,9 +70,17 @@ class TopeDeLaCajaTest {
         for (otra in listOf("LA TRANSACCION EXCEDE EL MONTO PERMITIDO", "$leyenda ", leyenda.lowercase(), "LA TRANSACCIÓN E\u0338XCEDE EL MONTO PERMITIDO")) {
             nuncaRechazada("leyenda «$otra»", medido.replace(leyenda, otra))
         }
-        for (sinMedir in listOf("TX_002", "TX_003", "TX_015")) {
-            val suya = requireNotNull(catalogo.leyenda(sinMedir))
-            nuncaRechazada(sinMedir, medido.replace("TX_001", sinMedir).replace(leyenda, suya))
+        for (sinMedir in listOf("TX_002", "TX_003", "TX_012", "TX_015")) nuncaRechazada(sinMedir, medidoCon(sinMedir))
+    }
+
+    /** hz:4583764e:D3: una venta a meses con las promociones apagadas en la cuenta. Medido en el sandbox el 22-dic: 14 de 14 y 6 de 6. */
+    @Test fun `las promociones apagadas son el mismo no de Blumon y con el mismo sobre`() {
+        for ((codigo, leyenda) in mapOf("TX_005" to "PROMOCIONES NO ACTIVAS", "TX_006" to "PROMOCIÓN NO ACTIVA")) {
+            val cuerpo = medidoCon(codigo)
+            assertEquals(DesenlaceDeVenta.Rechazada(codigo, leyenda), venta(cuerpo))
+            assertEquals(DesenlaceDeVenta.Rechazada(codigo, leyenda), venta(cuerpo, e = Esperado(intento, 200, "4111111111111111", Ambiente.SANDBOX)))
+            Alteraciones(cuerpo).run { quitando() + cambiando() + agregando() }.forEach { (que, alterado) -> nuncaRechazada("$codigo, $que", alterado) }
+            nuncaRechazada("$codigo con la leyenda del otro", medido.replace("TX_001", codigo))
         }
     }
 

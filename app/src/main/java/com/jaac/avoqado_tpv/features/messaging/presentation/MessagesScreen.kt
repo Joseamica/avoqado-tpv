@@ -135,7 +135,7 @@ fun MessagesScreen(
                     val emptyText = when (currentFilter) {
                         MessageFilter.ALL -> "No hay mensajes"
                         MessageFilter.UNREAD -> "No hay mensajes sin leer"
-                        MessageFilter.READ -> "No hay mensajes leidos"
+                        MessageFilter.READ -> "No hay mensajes leídos"
                     }
                     Box(
                         modifier = Modifier.fillMaxSize(),
@@ -198,7 +198,7 @@ fun MessagesScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
-                                        text = "No hay mas mensajes",
+                                        text = "No hay más mensajes",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
                                     )

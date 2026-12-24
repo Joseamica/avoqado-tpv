@@ -151,6 +151,16 @@ class QuarantineViewModelTest {
         assertThat(hint).doesNotContain("efectivo")
     }
 
+    /** hz:14c40593:D5: «Revísala y repítela a mano» invitaba a separar otra vez una cuenta ya cobrada. */
+    @Test
+    fun D5_separar_rechazado_dice_donde_quedo_lo_que_se_agrego_y_se_cobro() {
+        listOf(null, "ORDER_CANCEL_BLOCKED_BY_TERMINAL_CHARGE", "ITEMS_NOT_RESOLVED").forEach { codigo ->
+            assertThat(resolutionHintFor(codigo, SyncIntentTypes.SPLIT_ORDER)).isEqualTo("Lo que agregaste y cobraste se quedó en la cuenta original.")
+        }
+        assertThat(resolutionHintFor("OUTCOME_UNKNOWN", SyncIntentTypes.SPLIT_ORDER)).contains("no confirmó")
+        assertThat(resolutionHintFor("ITEMS_NOT_RESOLVED", SyncIntentTypes.SPLIT_BY_SEAT)).contains("Revisa las dos cuentas")
+    }
+
     @Test
     fun D6_una_ronda_rechazada_dice_que_hay_que_volver_a_capturarla() {
         listOf(null, "ORDER_NOT_FOUND", "BUSINESS_RULE").forEach { codigo ->

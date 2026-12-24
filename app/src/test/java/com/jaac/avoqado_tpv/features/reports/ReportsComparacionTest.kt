@@ -270,6 +270,11 @@ class ReportsComparacionTest {
         }
         assertEquals("2026-10-31T19:00:00Z", corte("2026-11-01", "2026-11-01T20:00:00Z"))
         assertEquals("2026-03-07T20:00:00Z", corte("2026-03-08", "2026-03-08T19:00:00Z"))
+        // «90 días» con el cambio de horario en medio: empieza, y el anterior termina, a la misma hora de pared y no una después.
+        val ultimos90 = ReportPeriod.last90Days(tijuana, Instant.parse("2026-12-24T20:00:30Z"))
+        assertEquals("2026-09-25T19:00:30Z", ultimos90.startDate.toString())
+        assertEquals("vs. 27 jun - 25 sep hasta las 12:00 p. m.",
+            ReportPeriod.comparison(ultimos90.startDate, ultimos90.endDate, ultimos90.type, tijuana).contraQue(tijuana)?.replace("sept", "sep"))
         // La terminal ya cree que es mañana y el SERVIDOR no: el anterior queda vacío, nunca al revés.
         assertEquals("2026-11-02T08:00:00Z", corte("2026-11-03", "2026-11-03T07:50:00Z"))
     }

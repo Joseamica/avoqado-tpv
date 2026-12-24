@@ -865,7 +865,10 @@ class HomeViewModelTest {
     @Test fun `P1 D8 si el cobro no suelta el lector a tiempo el POS lee que no salio y ya no sale despues`() = conReciboPedidoALaNexgo {
         lector.set(true)
         pide("no alcanza")
-        ahora.set(22_000)
+        ahora.set(4_999)
+        unRato()
+        assertThat(respuestas).isEmpty()
+        ahora.set(5_000) // la cajera sigue mirando esa pantalla: con más espera ya se fue y no se entera (Codex D8 r1 #1)
         assertThat(respuestas.siguiente()).containsExactly("no alcanza", "failed",
             "El ticket no salió: la terminal está cobrando con tarjeta. Inténtalo otra vez cuando termine.").inOrder()
 

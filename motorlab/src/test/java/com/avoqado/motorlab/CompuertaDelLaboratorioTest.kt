@@ -3,6 +3,7 @@ package com.avoqado.motorlab
 import android.app.Application
 import android.os.SystemClock
 import com.avoqado.cobropropio.dominio.MotivoNoSalio
+import com.avoqado.cobropropio.dominio.Operacion
 import com.avoqado.cobropropio.dominio.Red
 import com.avoqado.cobropropio.libreta.Compuerta
 import com.avoqado.cobropropio.libreta.EstadoDelIntento
@@ -209,7 +210,7 @@ class CompuertaDelLaboratorioTest {
 
     /** Una PAX que nunca da tarjeta: si el motor llegara a leer, vencería. */
     private class PaxQueNoLee : Pax {
-        override fun preparar(importeCentavos: Long): Int = 0
+        override fun preparar(importeCentavos: Long, operacion: Operacion): Int = 0
         override fun sondear(esperaMs: Long): Sondeo = Sondeo.VENCIO
         override fun pararSondeo() = Unit
         override fun leerConElKernel() = Kernel(KernType.KERNTYPE_VIS, 0, TransResultEnum.RESULT_REQ_ONLINE, CvmResultEnum.CVM_NO_CVM)

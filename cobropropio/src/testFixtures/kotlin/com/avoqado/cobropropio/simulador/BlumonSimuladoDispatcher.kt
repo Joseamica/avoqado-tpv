@@ -96,6 +96,9 @@ public class BlumonSimuladoDispatcher(
      */
     @Volatile var antesDeContestarReverso: (folio: String) -> Unit = {}
 
+    /** Hito 3: lo que Blumon dice en `binInformation.type` de cada éxito (`DEBITO`, `CREDITO`); `null` = no lo manda. */
+    @Volatile var tipoDeTarjeta: String? = null
+
     /** Las peticiones a [ruta] (de [id], si se da). [CANCELACION] cuenta las de cualquier folio. */
     fun pedidas(ruta: String, id: AttemptId? = null) = registro.value.filter { it.de(ruta, id) }
 
@@ -282,6 +285,7 @@ public class BlumonSimuladoDispatcher(
                 })
                 add("binInformation", JsonObject().apply {
                     addProperty("bank", TEXTO_DEL_BANCO)
+                    tipoDeTarjeta?.let { addProperty("type", it) }
                     addProperty("brand", "VISA")
                 })
                 addProperty("simulation", simulation)

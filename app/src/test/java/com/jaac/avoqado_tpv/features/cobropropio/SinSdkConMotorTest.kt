@@ -39,11 +39,15 @@ import com.jaac.avoqado_tpv.core.domain.repository.TerminalConfigRepository
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.CriticalNetworkOperationManager
 import com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler
+import com.jaac.avoqado_tpv.features.ordering.domain.OrderRepository
+import com.jaac.avoqado_tpv.features.ordering.domain.OrderSyncCoordinator
 import com.jaac.avoqado_tpv.features.payment.data.InitializationManager
 import com.jaac.avoqado_tpv.features.payment.data.MultiMerchantSDKManager
 import com.jaac.avoqado_tpv.features.payment.data.SdkTokenRefreshScheduler
 import com.jaac.avoqado_tpv.features.payment.data.ledger.CercaDeSolicitud
 import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptLedger
+import com.jaac.avoqado_tpv.features.payment.data.ledger.TerminalAttemptApiService
+import com.jaac.avoqado_tpv.features.payment.data.ledger.TerminalRequestStatusResponse
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.PaymentStateHolder
 import com.jaac.avoqado_tpv.features.payment.domain.AuthWatchdogLevel
 import com.jaac.avoqado_tpv.features.payment.domain.PaymentState
@@ -258,24 +262,22 @@ class SinSdkConMotorTest {
 
     @Test fun `f cada entrada del SDK da su texto`() {
         assumeElMotorSeOfrece()
+        val textos = mapOf("msi" to TextosDelMotor.SIN_MESES, "msi de la tablet" to TextosDelMotor.SIN_MESES)
         val entradas: List<Pair<String, ArmadoDelMotor.() -> Unit>> = listOf(
-            "propina" to { metodoDePago { submitAmountConPropinaYaElegida("100.00", 1_000) }; vm.startPayment("100.00") },
             "msi" to { metodoDePago(); vm.startPayment("100.00", 3) },
-            "orden" to { metodoDePago { submitAmount("100.00", orderId = "orden-1") }; vm.startPayment("100.00") },
-            "pos" to { vm.setSocketPaymentSource("SOCKET", "req-1"); metodoDePago(); vm.startPayment("100.00") },
-            "prueba" to { metodoDePago { submitAmountDirectToMerchant("100.00") }; vm.startPayment("100.00") },
+            "msi de la tablet" to { vm.setSocketPaymentSource("SOCKET", "req-1"); metodoDePago(); vm.startPayment("100.00", 3) },
         )
         for ((nombre, entrada) in entradas) conArmado {
             entrada()
             val error = esperarError()
-            assertEquals(nombre, TextosDelMotor.SOLO_PAGO_RAPIDO, error.message)
+            assertEquals(nombre, textos.getValue(nombre), error.message)
             assertFalse(nombre, error.canRetry)
             assertTrue(nombre, error.showCashFallback)
             assertEquals(nombre, "100.00", error.context?.amount)
             assertFalse(nombre, vm.isPaymentInProgress.value)
             sinFila()
             coVerify(exactly = 0) { lector.awaitInitialization(any()) }
-            if (nombre == "pos") {
+            if (nombre == "msi de la tablet") {
                 verify(exactly = 1) { socket.emitTerminalPaymentResult("req-1", "failed", any(), any(), any(), any(), any(), any(), any(), any()) }
             } else {
                 // Fuera del POS, «Cobrar en Efectivo» registra el mismo importe sin tocar el SDK.
@@ -288,7 +290,7 @@ class SinSdkConMotorTest {
             }
             verify { delSdk wasNot Called }
         }
-        // La devolución con tarjeta no existe con el lector del motor: sin SDK y sin folio de devolución.
+        // Con el lector del motor tampoco devuelve el SDK: una venta que no es del motor se dice y no se intenta.
         conArmado {
             vm.startRefund(
                 PaymentContext.RefundPayment(
@@ -298,18 +300,16 @@ class SinSdkConMotorTest {
                     blumonSerialNumber = ArmadoDelMotor.SERIE, originalOperationNumber = 75_656,
                 ),
             )
-            val error = vm.state.value as PaymentState.Error
-            assertEquals(TextosDelMotor.SIN_DEVOLUCIONES, error.message)
+            val error = esperarError()
+            assertEquals(TextosDeLaDevolucion.NO_DESDE_AQUI, error.message)
             assertFalse(error.canRetry)
-            assertNull(folioDeDevolucion())
-            verify { refundQueue wasNot Called }
+            coVerify(exactly = 0) { refundQueue.enqueueClaimed(any(), any()) }
             verify { delSdk wasNot Called }
         }
     }
 
     @Test fun `g sin afiliacion o sin cache no se pudo preparar`() {
         val configs = listOf(
-            ArmadoDelMotor.configConElMotor(bandera = false),
             ArmadoDelMotor.configConElMotor(cuentas = emptyList()),
             null,
         )
@@ -326,8 +326,14 @@ class SinSdkConMotorTest {
         }
     }
 
-    @Test fun `h pago rapido elegible cobra con el motor sin esperar al SDK`() = conArmado {
+    @Test fun `h pago rapido elegible cobra con el motor sin esperar al SDK`() = cobraConElMotor(bandera = true)
+
+    /** Hito 3, entrega 4: apagarlo no deja a la terminal sin cobrar; este proceso sigue con el motor hasta reiniciar. */
+    @Test fun `h2 apagado con el lector del motor sigue cobrando con el motor`() = cobraConElMotor(bandera = false)
+
+    private fun cobraConElMotor(bandera: Boolean) = conArmado {
         assumeElMotorSeOfrece()
+        config = ArmadoDelMotor.configConElMotor(bandera)
         coEvery { cobro.cobrar(any(), any(), any()) } coAnswers {
             thirdArg<(PasoDelMotor) -> Unit>()(PasoDelMotor.PideTarjeta)
             FinalDelMotor.NoSeCobro
@@ -434,6 +440,7 @@ class SinSdkConMotorTest {
             val entradas: List<PaymentViewModel.() -> Unit> = listOf(
                 { submitAmountConPropinaYaElegida("100.00", 1_000) },
                 { submitAmount("100.00") },
+                { submitAmount("100.00", orderId = "cm1orden0001") },
             )
             for (entrada in entradas) conArmado {
                 metodoDePago(entrada)
@@ -450,7 +457,7 @@ class SinSdkConMotorTest {
                 sinFila()
                 verify { delSdk wasNot Called }
             }
-            verify(exactly = 0) { eleccionDelMotor(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+            verify(exactly = 0) { eleccionDelMotor(any(), any(), any(), any(), any(), any()) }
         } finally {
             unmockkStatic("com.jaac.avoqado_tpv.features.cobropropio.EleccionDelMotorKt")
         }
@@ -491,7 +498,7 @@ class SinSdkConMotorTest {
     }
 
     @Test fun `l una excepcion antes de cobrar no se pudo preparar`() = conArmado {
-        vm.fabricaDelCobro = { throw IllegalStateException("prueba") }
+        vm.fabricaDelCobro = { _, _ -> throw IllegalStateException("prueba") }
         metodoDePago()
         vm.startPayment("100.00")
 
@@ -1053,6 +1060,8 @@ internal class ArmadoDelMotor(
     despachoDelAlcance: CoroutineDispatcher = Dispatchers.IO,
     /** Task 16: la Caja del VM (la de verdad sobre una base, en `SinFilaDeLaAppTest`). */
     val turnos: ShiftRepository = legacyShiftBoundaryFixture(),
+    /** Hito 3: la cola de devoluciones (la de verdad sobre una base, en `DevolverConElMotorTest`). */
+    val refundQueue: RefundQueueRepository = mockk(relaxed = true),
 ) {
     /** Task 16: `isAuthenticated()` del VM; `false` = la sesión se cerró antes de registrar. */
     @Volatile var autenticado = true
@@ -1104,6 +1113,8 @@ internal class ArmadoDelMotor(
         coEvery { l.iniciarEjecucionNoTarjeta(any()) } returns CercaDeSolicitud.LIBRE
         coEvery { l.retencionDelAparato() } returns null
         coEvery { l.retencionDeLaVenta(any()) } returns null
+        coEvery { l.hayDineroEnJuegoDeLaVenta(any()) } returns false
+        coEvery { l.elMotorApartaLaVenta(any()) } returns false
         bridgeLegacyLedgerFixture(l)
     }
 
@@ -1122,7 +1133,10 @@ internal class ArmadoDelMotor(
         coEvery { ensureEffectivelyActive(any(), any()) } returns Result.success(Unit)
     }
     val socket: SocketManager = mockk(relaxed = true) { every { events } returns MutableSharedFlow() }
-    val refundQueue: RefundQueueRepository = mockk(relaxed = true)
+
+    /** Hito 3: la cuenta que se cobra, como la da el SERVIDOR, y su copia en la terminal. */
+    val cuentasDelServidor: OrderRepository = mockk(relaxed = true)
+    val copiaDeCuentas: OrderSyncCoordinator = mockk(relaxed = true)
 
     // El motor del proceso: el alcance de la app y un motor que no hace nada por sí solo.
     val alcance = CoroutineScope(SupervisorJob() + despachoDelAlcance)
@@ -1139,6 +1153,9 @@ internal class ArmadoDelMotor(
         every { alcance } returns this@ArmadoDelMotor.alcance
         every { libreta() } returns this@ArmadoDelMotor.libreta
         coEvery { motor(any()) } returns this@ArmadoDelMotor.motor
+        // Hito 3: la libreta de este armado no tiene ventas del motor.
+        coEvery { ventaParaDevolver(any()) } returns VentaParaDevolver.No(TextosDeLaDevolucion.NO_DESDE_AQUI)
+        coEvery { devolucionQueEstorba(any()) } returns null
     }
 
     /** Las banderas del cobro en curso de la terminal (la de verdad): las pruebas leen `isCharging()`. */
@@ -1147,6 +1164,14 @@ internal class ArmadoDelMotor(
     /** El cobro con el motor: un doble que cada prueba guioniza; [fabricados] cuenta las veces que el VM lo armó. */
     val cobro: CobroConElMotor = mockk()
     @Volatile var fabricados = 0
+
+    /** Hito 3: la última pregunta de la pantalla antes de ir al banco (`MotorDeCobro.cobrar`), como se la dio a [cobro]. */
+    @Volatile var antesDeEnviar: (suspend () -> Boolean)? = null
+
+    /** El SERVIDOR deja cobrar cualquier solicitud de la tablet, salvo que la prueba diga otra cosa. */
+    val attemptApi: TerminalAttemptApiService = mockk {
+        coEvery { getRequestStatus(any(), any()) } returns retrofit2.Response.success(TerminalRequestStatusResponse(ejecutable = true))
+    }
 
     private val terminalConfig: TerminalConfigRepository = mockk(relaxed = true) { every { getCachedConfig() } answers { config } }
 
@@ -1206,8 +1231,8 @@ internal class ArmadoDelMotor(
             printerManager = mockk(relaxed = true),
             socketManager = socket,
             shiftRepository = turnos,
-            orderRepository = mockk(relaxed = true),
-            orderSyncCoordinator = mockk(relaxed = true),
+            orderRepository = cuentasDelServidor,
+            orderSyncCoordinator = copiaDeCuentas,
             tpvSettingsRepository = mockk(relaxed = true) {
                 every { getCurrentSettings() } returns TpvSettings.DEFAULT.copy(showReviewScreen = false, showTipScreen = false)
             },
@@ -1235,7 +1260,8 @@ internal class ArmadoDelMotor(
             subirVentaGuardadaUseCase = mockk(relaxed = true),
             motorDelProceso = motorDelProceso,
             terminalConfigRepository = terminalConfig,
-        ).also { it.fabricaDelCobro = { fabricados++; cobro } }
+            attemptApi = attemptApi,
+        ).also { it.fabricaDelCobro = { _, antes -> fabricados++; antesDeEnviar = antes; cobro } }
     }
 
     /** «Método de pago» listo (la cuenta única ya quedó elegida), por la entrada que diga la prueba. */

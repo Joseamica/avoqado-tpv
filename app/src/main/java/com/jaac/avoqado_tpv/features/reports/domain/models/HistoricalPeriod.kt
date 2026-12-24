@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.reports.domain.models
 
+import com.jaac.avoqado_tpv.core.util.CurrencyFormatter
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.Instant
@@ -94,24 +95,18 @@ data class HistoricalPeriod(
 
     /**
      * Format total sales as currency string
-     * Example: "$12,450"
+     * Example: "$12,450.00"
      */
     fun formatTotalSales(): String {
-        return enPesos(totalSales)
-    }
-
-    /** Con más devoluciones que cobros la venta es negativa: el menos va antes del signo de pesos. */
-    private fun enPesos(importe: BigDecimal): String {
-        val entero = importe.setScale(0, RoundingMode.HALF_UP)
-        return (if (entero.signum() < 0) "-$" else "$") + entero.abs().toPlainString()
+        return CurrencyFormatter.format(totalSales)
     }
 
     /**
      * Format average order value as currency string
-     * Example: "$86"
+     * Example: "$86.00"
      */
     fun formatAverageOrderValue(): String {
-        return enPesos(averageOrderValue)
+        return CurrencyFormatter.format(averageOrderValue)
     }
 
     /** El mismo periodo aunque un cobro le cambie el total: con [getUniqueKey] «hoy» se despalomeaba solo (hz:3f3a16d1:D5). */

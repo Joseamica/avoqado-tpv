@@ -3,6 +3,10 @@ package com.jaac.avoqado_tpv.features.payment.data.ledger
 import android.app.Application
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.avoqado.cobropropio.dominio.Ambiente
+import com.avoqado.cobropropio.dominio.Operacion
+import com.avoqado.cobropropio.dominio.Origen
+import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.google.common.truth.Truth.assertThat
 import com.google.gson.Gson
 import com.google.gson.JsonParser
@@ -151,6 +155,30 @@ class VersionVistaRoomTest {
         assertThat(registrados.map { it.versionVista }).containsExactly(null, null)
     }
 
+    /** El motor propio guarda su venta en `intentos`, no en la libreta: subía sin ella y el SERVIDOR no sabía que otro aparato separó en medio. */
+    @Test
+    fun `P1 la tarjeta que cobra el motor propio lleva la de la última revisión de su cuenta`() = runBlocking<Unit> {
+        ventaDelMotor("m1")
+        libreta.anotarCuentaVista("cuenta-1", 8)
+        registrar(libreta, "m1")
+        registrar(libreta, "m1", solicitud = "solicitud-1") // lo que manda la tablet no lo revisó esta terminal
+        registrar(libreta, "sin-rastro") // no es del motor: no se le inventa
+        libreta.anotarCuentaVista("cuenta-2", 3)
+        registrar(libreta, "m1")
+
+        assertThat(registrados.map { it.versionVista }).containsExactly(8, null, null, null).inOrder()
+    }
+
+    private fun ventaDelMotor(folio: String) = check(
+        db.libretaDao().insertar(
+            IntentoEntity(
+                attemptId = folio, operacion = Operacion.VENTA, venueId = "venue-1", importeCentavos = 9_410, vinculado = false, posId = "376",
+                serieBlumon = "serie-1", ambiente = Ambiente.SANDBOX, versionSdk = "v-prueba", origen = Origen.VINCULADO_AL_POS,
+                contextoJson = Gson().toJson(contexto(folio, "cuenta-1")),
+            ),
+        ) > 0,
+    )
+
     private fun contexto(intento: String, cuenta: String, solicitud: String? = null) = PaymentContext.OrderPayment(
         venueId = "venue-1", staffId = "staff-1", orderId = cuenta, amount = BigDecimal("89.10"), tip = BigDecimal("5.00"),
         merchantAccountId = "comercio-1", blumonSerialNumber = "serie-1", splitType = SplitType.FULLPAYMENT, idempotencyKey = intento,
@@ -177,9 +205,9 @@ class VersionVistaRoomTest {
 
     private fun versiones() = registrados.groupBy({ it.idempotencyKey!! }, { it.versionVista }).mapValues { it.value.toSet() }
 
-    private suspend fun registrar(con: PaymentAttemptLedger?, intento: String) {
+    private suspend fun registrar(con: PaymentAttemptLedger?, intento: String, solicitud: String? = null) {
         OrderPaymentRecorder(api, libreta = con).recordPayment(
-            context = contexto(intento, "cuenta-1"),
+            context = contexto(intento, "cuenta-1", solicitud),
             cardDetails = CardDetails(maskedPan = "411111******1111", cardBrand = CardBrand.VISA, entryMode = CardEntryMode.CHIP, isInternational = false),
             authorizationNumber = "123456",
             referenceNumber = "000000188231",

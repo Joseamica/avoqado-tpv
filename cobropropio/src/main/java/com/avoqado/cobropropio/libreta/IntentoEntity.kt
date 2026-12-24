@@ -138,6 +138,9 @@ public data class IntentoEntity(
     // Bloque 3 (libreta v4, Room 51). Nula en toda fila de antes.
     /** El plazo a meses sin intereses de la venta, congelado al anotar; `null` = de contado. */
     val meses: Int? = null,
+    // Hito 3 (libreta v5, Room 52). Nula en toda fila de antes.
+    /** Débito o crédito como lo dijo Blumon al aprobar (`DEBITO`, `CREDITO`), escrito junto con [autorizacion]; `null` = no lo dijo. */
+    val tipoDeTarjeta: String? = null,
 ) {
     /** El mismo formato que `Identidad.ambito()`. */
     public fun ambito(): String = "$posId|$serieBlumon|$ambiente"

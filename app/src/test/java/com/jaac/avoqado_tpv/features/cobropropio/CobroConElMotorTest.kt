@@ -191,7 +191,7 @@ class CobroConElMotorTest {
 
     /** El motor falso: su `cobrar` avisa que la barrera ya pasó y corre [pasos] (escribe la fila de `intentos` y emite). */
     private fun guion(pasos: suspend FlowCollector<EventoDeCobro>.() -> Unit) {
-        every { motor.cobrar(solicitud, any()) } returns flow { arranco.complete(Unit); pasos() }
+        every { motor.cobrar(solicitud, any(), any()) } returns flow { arranco.complete(Unit); pasos() }
     }
 
     /** `PideTarjeta`, `ENVIADO` a los 2 s con `Autorizando`, y `PorConfirmar`: la fila queda `ENVIADO` + `NINGUNO`. */
@@ -220,7 +220,7 @@ class CobroConElMotorTest {
     // ───────────── sin fila de la app (Task 16) ─────────────
 
     @Test fun `l2 el motor que lanza corta a los 60 s`() = runTest(prueba) {
-        every { motor.cobrar(solicitud, any()) } returns flow { throw IllegalStateException("prueba") }
+        every { motor.cobrar(solicitud, any(), any()) } returns flow { throw IllegalStateException("prueba") }
         assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = true), enMarcha().await())
         assertEquals(60_000L, ahora())
         coVerify(exactly = 1) { motor.cortar(solicitud) }
@@ -953,6 +953,18 @@ class CobroConElMotorTest {
         }
         val enVivo = enMarcha().await() as FinalDelMotor.Cobrado
         assertEquals(CardEntryMode.CHIP, enVivo.datos.tarjeta.entryMode)
+        assertEquals(enVivo, salida(RelojDelCobro(Toque(solicitud.id, ahora())), flujoTerminado = true))
+    }
+
+    /** Hito 3: el cobro que se queda en pantalla y el que se recupera de la fila dicen lo mismo de la tarjeta. */
+    @Test fun `z9 el debito y el pais salen iguales en vivo y por la fila`() = runTest(prueba) {
+        guion {
+            anotar(); emit(EventoDeCobro.PideTarjeta); enviar(); emit(EventoDeCobro.Autorizando)
+            aprobar(); escribir { it.copy(tipoDeTarjeta = "DEBITO", paisEmisor = "0840") }
+            emit(aprobado().copy(tipoDeTarjeta = "DEBITO", paisEmisor = "0840"))
+        }
+        val enVivo = enMarcha().await() as FinalDelMotor.Cobrado
+        assertEquals("DEBIT_CARD" to true, enVivo.datos.tarjeta.toPaymentMethod() to enVivo.datos.tarjeta.isInternational)
         assertEquals(enVivo, salida(RelojDelCobro(Toque(solicitud.id, ahora())), flujoTerminado = true))
     }
 

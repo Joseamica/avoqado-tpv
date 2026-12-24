@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.shift.presentation
 
+import com.jaac.avoqado_tpv.core.util.CurrencyFormatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -109,7 +110,7 @@ private fun RefundBlockingCard(
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Text(
-                text = "Reembolso de $${refund.amount.setScale(2).toPlainString()}",
+                text = "Reembolso de ${CurrencyFormatter.format(refund.amount)}",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
             )

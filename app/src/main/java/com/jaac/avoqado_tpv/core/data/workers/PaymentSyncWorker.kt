@@ -6,6 +6,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
+import com.jaac.avoqado_tpv.core.data.network.CODIGO_ORDEN_INEXISTENTE
 import com.jaac.avoqado_tpv.core.util.PaymentQueueStateManager
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentContext
 import com.jaac.avoqado_tpv.features.payment.domain.processor.ProcessorType
@@ -144,15 +145,6 @@ class PaymentSyncWorker @AssistedInject constructor(
 
         /** Tope de reembolsos por corrida, por la misma razón que [MAX_PAYMENTS_PER_RUN]. */
         private const val MAX_REFUNDS_PER_RUN = 10
-
-        /**
-         * Espejo por nombre EXACTO del `code` del servidor (`NotFoundError(..., 'ORDER_NOT_FOUND')`
-         * en `payment.tpv.service.ts`, serializado por `src/app.ts`). Un nombre mal escrito NO
-         * truena: el respaldo a venta rápida simplemente deja de ocurrir y el cobro queda en
-         * revisión manual — el lado seguro, pero hay que enterarse. Por eso vive en una constante
-         * y no suelto en la comparación.
-         */
-        private const val CODIGO_ORDEN_INEXISTENTE = "ORDER_NOT_FOUND"
 
         /**
          * Encargo 29ef3d: mientras una venta tenga menos de esto, un intento sin respuesta ([nadieContesto]) no se cuenta.

@@ -29,11 +29,14 @@ public sealed interface EventoDeCobro {
         val paisEmisor: String?,
         /** Por dónde entró la tarjeta, como lo congeló la fila; `null` si esa fila no lo dice. */
         val entrada: Entrada? = null,
+        /** Débito o crédito como lo dijo Blumon (`DEBITO`, `CREDITO`); `null` si esa fila no lo dice. */
+        val tipoDeTarjeta: String? = null,
     ) : EventoDeCobro {
         /** Revisión final E1: un log o una aserción que lo imprima no lleva BIN ni últimos 4. */
         override fun toString(): String =
             "Aprobado(operationNumber=$operationNumber, autorizacion=$autorizacion, paymentId=$paymentId, marca=$marca, medio=$medio, " +
-                "bin=${bin?.let { "<oculto>" }}, ultimos4=${ultimos4?.let { "<oculto>" }}, paisEmisor=$paisEmisor, entrada=$entrada)"
+                "bin=${bin?.let { "<oculto>" }}, ultimos4=${ultimos4?.let { "<oculto>" }}, paisEmisor=$paisEmisor, entrada=$entrada, " +
+                "tipoDeTarjeta=$tipoDeTarjeta)"
     }
     public data class Cancelada(val operationNumber: Long) : EventoDeCobro
     public data class Rechazado(val codigo: String, val leyenda: String) : EventoDeCobro

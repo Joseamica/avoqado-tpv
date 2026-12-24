@@ -232,7 +232,11 @@ import com.jaac.avoqado_tpv.core.remotepayment.RemotePaymentRequestEntity
     // (MIGRATION_50_51); las filas de la 50 quedan en NULL = de contado.
     // 🔴 Cruza versión de esquema: para retroceder hace falta un APK que YA traiga la v51. Instalar encima uno con base v50 o
     // anterior es un downgrade DESTRUCTIVO (`fallbackToDestructiveMigrationOnDowngrade`) que BORRA la base local, cobros incluidos.
-    version = 51,
+    // ⭐ Version 52 (23-dic-2026, motor propio · débito o crédito): `intentos.tipoDeTarjeta`. Aditiva y nullable (MIGRATION_51_52); las filas
+    // de la 51 quedan en NULL = no lo dicen, se registran como hasta hoy.
+    // 🔴 Cruza versión de esquema: para retroceder hace falta un APK que YA traiga la v52. Instalar encima uno con base v51 o
+    // anterior es un downgrade DESTRUCTIVO (`fallbackToDestructiveMigrationOnDowngrade`) que BORRA la base local, cobros incluidos.
+    version = 52,
     exportSchema = true // Schema JSONs in app/schemas/ — canonical DDL for writing migrations
 )
 @TypeConverters(ProductTypeConverters::class)  // Add ProductTypeConverters for ModifierGroups
@@ -2346,6 +2350,19 @@ abstract class AvoqadoDatabase : RoomDatabase() {
                     buildList { while (c.moveToNext()) add(c.getString(c.getColumnIndexOrThrow("name"))) }
                 }
                 if ("meses" !in columnas) db.execSQL("ALTER TABLE `intentos` ADD COLUMN `meses` INTEGER")
+            }
+        }
+
+        /**
+         * v52 (motor propio, débito o crédito): `intentos.tipoDeTarjeta`, TEXT nullable. Sólo ADICIÓN, sin backfill: una fila de la 51
+         * queda en NULL. Idempotente por `PRAGMA table_info`.
+         */
+        val MIGRATION_51_52 = object : Migration(51, 52) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val columnas = db.query("PRAGMA table_info(intentos)").use { c ->
+                    buildList { while (c.moveToNext()) add(c.getString(c.getColumnIndexOrThrow("name"))) }
+                }
+                if ("tipoDeTarjeta" !in columnas) db.execSQL("ALTER TABLE `intentos` ADD COLUMN `tipoDeTarjeta` TEXT")
             }
         }
 

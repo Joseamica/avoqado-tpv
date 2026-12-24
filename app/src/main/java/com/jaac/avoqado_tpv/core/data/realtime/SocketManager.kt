@@ -1730,7 +1730,25 @@ class SocketManager @Inject constructor(
                     // Codex r15 (P1): sin la marca, el veredicto NO se guarda — lo retoma la consulta siguiente, que sí puede protegerlo.
                     // Task 16 (C15): un folio del motor guarda la evidencia (con su pago) en `intentos` y no lleva veredicto aquí.
                     when (val d = evidenciaEnElFolio.marcar(venueId, attemptId, paymentId, System.currentTimeMillis())) {
-                        is com.jaac.avoqado_tpv.features.cobropropio.EvidenciaEnElFolio.Destino.Motor -> null
+                        // Hito 3: y con la evidencia guardada, la solicitud queda cobrada aquí (el SERVIDOR ya lo sabe: no se le repite).
+                        is com.jaac.avoqado_tpv.features.cobropropio.EvidenciaEnElFolio.Destino.Motor -> {
+                            if (d.marca.isSuccess) {
+                                val recibo = data.optJSONObject("receipt")
+                                // Con la base caída no se cierra aquí: la cierra [BandejaServerRecovery] después.
+                                try {
+                                    remotePaymentInbox.cerrarConCobro(
+                                        requestId, attemptId, paymentId,
+                                        recibo?.optString("receiptUrl")?.takeIf { it.isNotBlank() },
+                                        recibo?.optString("receiptAccessKey")?.takeIf { it.isNotBlank() },
+                                    )
+                                } catch (cancelada: kotlinx.coroutines.CancellationException) {
+                                    throw cancelada
+                                } catch (error: Exception) {
+                                    Timber.e(error, "📣 [Socket] terminal:payment_confirmed | requestId=%s: no se pudo cerrar su solicitud", requestId)
+                                }
+                            }
+                            null
+                        }
                         is com.jaac.avoqado_tpv.features.cobropropio.EvidenciaEnElFolio.Destino.App ->
                             if (d.marca.isFailure) null else paymentAttemptLedger.aplicarVeredictoDelServidor(veredicto).getOrNull()
                     }

@@ -253,8 +253,8 @@ public data class SolicitudDeVenta(
 }
 
 /**
- * DP3: la Caja de un folio de venta, tal como la app la ve al tocar «Cobrar». `shiftMembership` es `MANAGED` o `NO_SHIFT_SYSTEM`;
- * `contextoJson`, lo que lee `restoreContext`, sin datos de la tarjeta.
+ * DP3: la Caja de un folio, tal como la app la ve al tocar «Cobrar» o «Reembolsar». `shiftMembership` es `MANAGED` o `NO_SHIFT_SYSTEM`, y
+ * en una devolución sin caja abierta, `UNKNOWN`; `contextoJson`, lo que necesita su registro, sin datos de la tarjeta.
  */
 public data class CajaDelFolio(
     val shiftMembership: String,
@@ -264,5 +264,12 @@ public data class CajaDelFolio(
     val contextoJson: String,
 )
 
-/** La cancelación con la tarjeta de una venta aprobada: `id` es un folio NUEVO; `original`, el de la venta. */
-public data class SolicitudDeCancelacion(override val id: AttemptId, override val venueId: String, val original: AttemptId) : Solicitud
+/**
+ * La cancelación con la tarjeta de una venta aprobada: `id` es un folio NUEVO; `original`, el de la venta. [caja] es la de la DEVOLUCIÓN, no la
+ * de la venta: con ella la app escribe su registro al quedar `CANCELADA` (`Libreta.sobre`, `alCancelar`). [operacionEnAvoqado] es el número de
+ * operación de la venta según Avoqado: sólo cuenta si la terminal no lo oyó del banco y el SERVIDOR registró la venta por el aviso de Blumon.
+ */
+public data class SolicitudDeCancelacion(
+    override val id: AttemptId, override val venueId: String, val original: AttemptId, val caja: CajaDelFolio? = null,
+    val operacionEnAvoqado: Long? = null,
+) : Solicitud

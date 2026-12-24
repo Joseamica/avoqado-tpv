@@ -64,10 +64,14 @@ class PaymentAttemptLedger(
         vistaDelEfectivo[attemptId] = vista.second
     }
 
-    /** La versión que se vio al cobrar con [attemptId]; `null` si no era de una mesa o no se pudo leer: nunca frena un registro. */
-    suspend fun versionVista(attemptId: String): Int? = vistaDelEfectivo[attemptId] ?: try {
+    /**
+     * La versión que se vio al cobrar con [attemptId]; `null` si no era de una mesa o no se pudo leer: nunca frena un registro. La venta del
+     * motor propio vive en `intentos` y no pasa por [abrirIntento]: lleva la de la última revisión de [cuentaRevisada] (en memoria, como el efectivo).
+     */
+    suspend fun versionVista(attemptId: String, cuentaRevisada: String? = null): Int? = vistaDelEfectivo[attemptId] ?: try {
         withContext(Dispatchers.IO) {
             dao.getById(attemptId)?.let { com.google.gson.JsonParser.parseString(it.paymentContextJson).asJsonObject.get(VERSION_VISTA)?.asInt }
+                ?: cuentaVista?.takeIf { it.first == cuentaRevisada && dao.esVentaDelMotor(attemptId) }?.second
         }
     } catch (cancelled: kotlinx.coroutines.CancellationException) {
         throw cancelled
@@ -1442,10 +1446,17 @@ class PaymentAttemptLedger(
      * cerca 2 de `reserveTerminal` ([PaymentAttemptEntity.SQL_CERCA_LA_VENTA]) con el mismo fragmento que [retencionDeLaVenta]:
      * un cobro con tarjeta corriendo, aprobado y sin registrar (AUTORIZADO, REGISTRO_FALLIDO…) o con evidencia del servidor.
      * La PAX y la Nexgo escriben en la misma libreta. Lo que ya está en la cola (ENTREGADA_A_COLA) o registrado no cuenta.
+     * Hito 3: la venta del motor vive en `intentos` ([PaymentAttemptDao.motorCercaLaVenta]) y cuenta igual.
      * A diferencia de [retencionDeLaVenta], un fallo de lectura SE LANZA: quien pregunta para no cobrar dos veces falla cerrado.
      */
-    suspend fun hayDineroEnJuegoDeLaVenta(orderId: String): Boolean =
-        dao.retencionDeLaVenta("\"orderId\":" + com.google.gson.Gson().toJson(orderId), processToken) != null
+    suspend fun hayDineroEnJuegoDeLaVenta(orderId: String): Boolean {
+        val fragmento = "\"orderId\":" + com.google.gson.Gson().toJson(orderId)
+        return dao.retencionDeLaVenta(fragmento, processToken) != null || dao.motorCercaLaVenta(fragmento)
+    }
+
+    /** Hito 3: sólo la mitad del motor de [hayDineroEnJuegoDeLaVenta], para el cobro del SDK (sus propias filas ya las retiene su reserva). */
+    suspend fun elMotorApartaLaVenta(orderId: String): Boolean =
+        dao.motorCercaLaVenta("\"orderId\":" + com.google.gson.Gson().toJson(orderId))
 
     /**
      * D9 (Mesas, Codex r3): [PaymentAttemptDao.dineroDeTarjetaDeLaCuenta] —cola y libreta de ESTA cuenta en una sola

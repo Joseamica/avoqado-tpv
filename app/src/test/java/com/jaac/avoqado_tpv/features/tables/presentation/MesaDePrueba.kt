@@ -42,11 +42,14 @@ import com.jaac.avoqado_tpv.features.tables.data.api.dto.SyncIntentAck
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.SyncIntentInput
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.SyncIntentsRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.SyncIntentsResponse
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.TablesResponse
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentDao
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
 import com.jaac.avoqado_tpv.features.tables.data.sync.TableSyncCoordinator
+import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
+import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import io.mockk.Runs
 import io.mockk.coEvery
@@ -75,7 +78,7 @@ internal fun sinSeparar(): SepararCuenta = mockk {
     coEvery { preguntar(any(), any()) } returns false
     coEvery { regresarSiNoSeSeparo(any(), any()) } returns null
     coEvery { paraDeshacer(any(), any(), any()) } returns null
-    coEvery { conTarjetaPorSubir(any(), any()) } returns false
+    coEvery { conCobroPorSubir(any(), any()) } returns false
 }
 
 /**
@@ -105,6 +108,7 @@ internal class MesaDePrueba {
         coEvery { api.getOrder(VENUE, any()) } coAnswers { servidor.leer(secondArg()) }
         coEvery { api.clearTable(VENUE, any()) } coAnswers { servidor.liberar() }
         coEvery { api.mergeOrders(VENUE, any(), any(), any()) } coAnswers { servidor.juntar(secondArg(), thirdArg(), arg(3)) }
+        coEvery { api.getTables(VENUE) } answers { servidor.plano() }
     }
     private val secureStorage = mockk<SecureStorage>(relaxed = true).also {
         every { it.getSerialNumber() } returns "AVQD-PRUEBA"
@@ -457,6 +461,13 @@ internal class ServidorDeMesas {
         }
         leida.ademas()
         return Response.success(OrderDetailResponse(data = Gson().fromJson(leida, OrderDetail::class.java)))
+    }
+
+    fun plano(): Response<TablesResponse> {
+        if (!conRed) throw IOException("sin red")
+        val abiertas = cuentas.filterValues { it.juntadaCon == null && it.debe > 0 }
+            .map { (id, c) -> OpenCheckSummary(id, c.folio, itemCount = c.renglones.size, version = c.version) }
+        return Response.success(TablesResponse(data = listOf(DiningTable(MesaDePrueba.MESA, "4", openOrders = abiertas))))
     }
 
     fun liberar(): Response<SimpleSuccessResponse> {

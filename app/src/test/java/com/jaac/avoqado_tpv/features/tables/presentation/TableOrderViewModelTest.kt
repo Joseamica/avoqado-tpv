@@ -1403,12 +1403,12 @@ class TableOrderViewModelTest {
         assertThat(viewModel.mergeCandidates.value.filter { it.motivo?.startsWith("Envía o quita") == true }.map { it.cuenta.id }).containsExactly("orden-2")
     }
 
-    /** hz:14c40593:D5: el SERVIDOR todavía no sabe de esa tarjeta y las juntaría: el cobro llegaría a una cuenta que ya no existe. */
+    /** hz:14c40593:D5: el SERVIDOR todavía no sabe de ese cobro y las juntaría: llegaría a una cuenta que ya no existe. */
     @Test
-    fun D5_con_una_tarjeta_sin_registrar_de_cualquiera_de_las_dos_no_se_junta_nada() = runTest {
+    fun D5_con_un_cobro_sin_subir_de_cualquiera_de_las_dos_no_se_junta_nada() = runTest {
         val viewModel = conCuenta()
-        for (conTarjeta in listOf("orden-1", "orden-2")) {
-            coEvery { separarCuenta.conTarjetaPorSubir(venueId, any()) } answers { conTarjeta in secondArg<List<String>>() }
+        for (cobrada in listOf("orden-1", "orden-2")) {
+            coEvery { separarCuenta.conCobroPorSubir(venueId, any()) } answers { cobrada in secondArg<List<String>>() }
 
             viewModel.mergeOrders(cuentaDeOtraMesa)
 

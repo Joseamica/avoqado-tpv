@@ -1445,7 +1445,7 @@ class TableOrderViewModel @Inject constructor(
             repository.getTables(vId).fold(
                 onSuccess = { tables ->
                     _mergeCandidates.value = cuentasParaJuntar(tables, laDeAqui = tableSession.current()?.orderId, pendingCart::tieneSinEnviar)
-                        .map { it.copy(conTarjeta = separarCuenta.conTarjetaPorSubir(vId, listOf(it.cuenta.id))) }
+                        .map { it.copy(conCobro = separarCuenta.conCobroPorSubir(vId, listOf(it.cuenta.id))) }
                     _isLoadingMergeCandidates.value = false
                 },
                 onFailure = { e ->
@@ -1496,8 +1496,8 @@ class TableOrderViewModel @Inject constructor(
 
         _isMerging.value = true
         viewModelScope.launch {
-            // hz:14c40593:D5: la lista pudo estar abierta un rato, y de esa tarjeta el SERVIDOR todavía no sabe: las juntaría.
-            if (separarCuenta.conTarjetaPorSubir(vId, listOf(session.orderId, sourceOrderId))) {
+            // hz:14c40593:D5: la lista pudo estar abierta un rato, y de ese cobro el SERVIDOR todavía no sabe: las juntaría.
+            if (separarCuenta.conCobroPorSubir(vId, listOf(session.orderId, sourceOrderId))) {
                 _isMerging.value = false
                 _error.value = JUNTAR_CON_COBRO
                 return@launch

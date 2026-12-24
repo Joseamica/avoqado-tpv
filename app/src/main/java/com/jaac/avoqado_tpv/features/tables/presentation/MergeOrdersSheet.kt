@@ -32,14 +32,14 @@ import java.math.BigDecimal
  * Una cuenta abierta que se puede juntar con la de esta pantalla. Una mesa con dos cuentas son DOS renglones, como en el POS de ANDROID:
  * antes salía un renglón por mesa, se juntaba sólo la primera y nada decía que había otra (hz:9a3fa1e1:D4).
  */
-data class CuentaParaJuntar(val mesa: DiningTable, val cuenta: OpenCheckSummary, val sinEnviar: Boolean = false, val conTarjeta: Boolean = false) {
+data class CuentaParaJuntar(val mesa: DiningTable, val cuenta: OpenCheckSummary, val sinEnviar: Boolean = false, val conCobro: Boolean = false) {
     /**
      * Por qué el SERVIDOR no la juntaría, o qué se perdería; `null` = se puede. [sinEnviar] = esta terminal le capturó algo que no ha enviado.
-     * [conTarjeta] = le cobró con tarjeta y el SERVIDOR todavía no lo sabe (hz:14c40593:D5).
+     * [conCobro] = le cobró y el SERVIDOR todavía no lo sabe (hz:14c40593:D5).
      */
     val motivo: String?
         get() = when {
-            conTarjeta || (cuenta.saldo?.pagado ?: BigDecimal.ZERO).signum() > 0 -> "Ya tiene un pago"
+            conCobro || (cuenta.saldo?.pagado ?: BigDecimal.ZERO).signum() > 0 -> "Ya tiene un pago"
             sinEnviar -> "Envía o quita los productos pendientes antes de juntar"
             cuenta.itemCount == 0 -> "No tiene productos"
             else -> null

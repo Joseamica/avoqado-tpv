@@ -663,7 +663,44 @@ class SepararYCobrarTest {
         assertThat(conCortesia.totalPorCambiar.value).isTrue()
     }
 
+    /** El SERVIDOR todavía no sabe de ese efectivo y sí las juntaría: el abono se quedaría sin cuenta. */
+    @Test
+    fun `P1 con efectivo de esta terminal sin subir en cualquiera de las dos, «Juntar cuentas» no la ofrece ni la junta`() {
+        val casos = mapOf<String, MesaDePrueba.(String) -> Unit>(
+            "en espera" to { encolar(PAY_CASH, """{"orderId":"$it","amountCents":5000}""") },
+            "rechazado" to {
+                val efectivo = encolar(PAY_CASH, """{"orderId":"$it","amountCents":5000}""")
+                correr { outbox.applyAck(efectivo, SyncIntentEntity.STATUS_REJECTED, "SHIFT_CLOSED") }
+            },
+            "la cola no abre" to { coEvery { dao.vivasQueMencionan(any(), any()) } throws SQLiteException("no abre") },
+        )
+        for ((caso, preparar) in casos) for (cobrada in listOf(OTRA, ORIGINAL)) {
+            val m = otraMesa()
+            m.servidor.cuentas[OTRA] = ServidorDeMesas.Cuenta("A-102", 3, mutableListOf(POZOLE))
+            m.servidor.enCurso = { true } // lo que está en la cola se queda ahí
+            m.tocarEnElPlano(cuentas = 2)
+            val ver = m.entrarAVerCuenta()
+            m.hasta("lee la cuenta") { ver.check.value != null }
+            ver.loadMergeCandidates()
+            m.hasta("sale la lista") { ver.mergeCandidates.value.isNotEmpty() }
+            val yaEnLaLista = ver.mergeCandidates.value.single()
+            assertWithMessage(caso).that(yaEnLaLista.motivo).isNull()
+            m.preparar(cobrada)
+
+            ver.mergeOrders(yaEnLaLista) // la lista ya estaba abierta
+            m.hasta("dice que no ($caso, $cobrada)") { ver.error.value == JUNTAR_CON_COBRO }
+            m.pasan(1)
+            assertWithMessage(caso).that(m.servidor.juntadas).isEmpty()
+            if (cobrada == ORIGINAL) continue
+
+            ver.loadMergeCandidates()
+            m.hasta("sale en gris ($caso)") { ver.mergeCandidates.value.singleOrNull()?.motivo == "Ya tiene un pago" }
+        }
+    }
+
     // ── Dobles ──────────────────────────────────────────────────────────────
+
+    private val OTRA = "cuenta-de-al-lado"
 
     private fun otraMesa() = MesaDePrueba().also { abiertas += it }
 

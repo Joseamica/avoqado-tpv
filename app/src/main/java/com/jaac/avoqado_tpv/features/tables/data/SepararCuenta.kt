@@ -14,6 +14,7 @@ import javax.inject.Inject
 
 internal const val PERMISO_DE_JUNTAR = "orders:merge"
 internal const val MOTIVO_PIN_JUNTAR = "Para juntar estas cuentas"
+private val EFECTIVO_POR_SUBIR = setOf(MESA_COBRO_SIN_SINCRONIZAR, MESA_COBRO_POR_REVISAR)
 
 /** hz:14c40593:D5: «Separar cuenta», igual desde «Ver cuenta» y desde «Cobrar»: si se puede, separarla y pasar a la cuenta nueva. Y deshacerlo. */
 class SepararCuenta @Inject constructor(
@@ -139,7 +140,7 @@ class SepararCuenta @Inject constructor(
             filas = de?.filas,
             separacion = de?.separacion,
             mesaDe = mesaDe(sesion, leida),
-            conCobro = conAbono(leida) || conTarjetaPorSubir(venueId, ids),
+            conCobro = conAbono(leida) || algunaTiene(ids) { dineroDeTarjeta.motivo(venueId, it) != null },
             rondaEnCamino = ids.any(pendingCart::vaEnCamino),
             sinEnviar = pendingCart.tieneSinEnviar(sesion.orderId),
             delServidor = leida?.separadaDe?.noSePuedeDeshacer.takeUnless { alJuntar },
@@ -147,13 +148,21 @@ class SepararCuenta @Inject constructor(
         return ParaDeshacer(original, motivo, sinSubir = de?.separacion != null)
     }
 
-    /** ¿Alguna de [cuentas] tiene una tarjeta de esta terminal que el SERVIDOR todavía no conoce? Si no se puede leer, cuenta como que sí. */
-    suspend fun conTarjetaPorSubir(venueId: String, cuentas: List<String>): Boolean = try {
-        cuentas.any { dineroDeTarjeta.motivo(venueId, it) != null }
+    /**
+     * Para «Juntar cuentas»: ¿alguna de [cuentas] tiene un cobro de esta terminal que el SERVIDOR todavía no conoce, con tarjeta o en efectivo (en
+     * espera o rechazado)? Las juntaría, y ese dinero llegaría a una cuenta que ya no existe.
+     */
+    suspend fun conCobroPorSubir(venueId: String, cuentas: List<String>): Boolean = algunaTiene(cuentas) {
+        dineroDeTarjeta.motivo(venueId, it) != null || saldos.pendienteDeSubir(venueId, it) in EFECTIVO_POR_SUBIR
+    }
+
+    /** ¿Alguna de [cuentas] tiene ese [cobro]? Si no se puede leer, cuenta como que sí. */
+    private suspend fun algunaTiene(cuentas: List<String>, cobro: suspend (String) -> Boolean): Boolean = try {
+        cuentas.any { cobro(it) }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        Timber.w(e, "⚠️ [Tables] No se pudo revisar si hay una tarjeta por registrar en %s", cuentas)
+        Timber.w(e, "⚠️ [Tables] No se pudo revisar si hay un cobro por subir en %s", cuentas)
         true
     }
 

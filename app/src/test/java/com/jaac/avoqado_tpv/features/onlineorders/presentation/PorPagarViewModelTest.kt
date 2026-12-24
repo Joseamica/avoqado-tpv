@@ -2650,4 +2650,85 @@ class PorPagarViewModelTest {
     }
 
     // endregion
+
+    // region — hz:77a30fe8:D2: la sucursal suspendida
+
+    private val suspendida = "Sucursal suspendida: no se puede cobrar. Avísale al dueño."
+
+    @Test
+    fun `suspendida - Cobrar un folio no abre el cobro y dice por que`() = runTest {
+        val ana = folio("7k3p")
+        cargado(porPagar = listOf(ana))
+        coEvery { folios.listar("v1", false) } returns Result.success(pagina(porPagar = listOf(ana)))
+        every { storage.sucursalSuspendida() } returns true
+        val vm = vm()
+        var abrio = false
+
+        assertThat(vm.cobrar(ana) { abrio = true }).isNull()
+
+        assertThat(abrio).isFalse()
+        assertThat(vm.ui.value.aviso?.cuerpo).isEqualTo(suspendida)
+        assertThat(vm.ui.value.ocupados).isEmpty()
+    }
+
+    /** Lo ya cobrado manda: un cobro con saldo en duda se comprueba igual, y su aviso va antes que el de la suspensión. */
+    @Test
+    fun `P1 suspendida - un cobro con saldo en duda se comprueba primero`() = runTest {
+        val ana = folio("7k3p")
+        cargado(porPagar = listOf(ana))
+        every { storage.sucursalSuspendida() } returns true
+        every { saldo.saldoDe("7k3p") } returns SaldoGuardado.EnDuda(mockk(relaxed = true))
+        coEvery { saldo.resolver("7k3p") } returns com.jaac.avoqado_tpv.features.giftcards.data.DesenlaceDeSaldo.Incierto
+        val vm = vm()
+
+        vm.cobrar(ana)
+
+        coVerify(atLeast = 1) { saldo.resolver("7k3p") }
+        assertThat(vm.ui.value.aviso).isEqualTo(TextosPorPagar.SALDO_SIN_CONFIRMAR)
+    }
+
+    @Test
+    fun `suspendida - Ya llego no manda nada ni pide PIN, y deja la pantalla libre`() = runTest {
+        val g = guardado()
+        conGuardados(g)
+        every { storage.sucursalSuspendida() } returns true
+        val vm = vm()
+
+        assertThat(vm.yaLlego(g)).isNull()
+
+        coVerify(exactly = 0) { folios.yaLlego(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { autorizacion.paraPermiso(any(), any(), any(), any(), any(), any()) }
+        assertThat(vm.ui.value.aviso?.cuerpo).isEqualTo(suspendida)
+        assertThat(vm.ui.value.ocupados).isEmpty()
+    }
+
+    @Test
+    fun `suspendida - Abrir y cobrar no manda cobrar la tarjeta apartada`() = runTest {
+        val t1 = tarjeta("t1", folio = "W7K3P")
+        conTarjetas(t1)
+        every { storage.sucursalSuspendida() } returns true
+        val vm = vm()
+
+        vm.abrirYCobrar(t1)
+
+        coVerify(exactly = 0) { folios.aceptar(any(), any(), any()) }
+        assertThat(vm.ui.value.aviso?.cuerpo).isEqualTo(suspendida)
+        assertThat(vm.ui.value.ocupados).isEmpty()
+    }
+
+    /** Entregar lo ya pagado no es cobrar. */
+    @Test
+    fun `suspendida - Listo y Entregado siguen`() = runTest {
+        val leo = folio("m2c", falta = "0.00", estado = "ACCEPTED")
+        cargado(porEntregar = listOf(leo))
+        every { storage.sucursalSuspendida() } returns true
+        coEvery { folios.entregado("v1", "m2c") } returns Result.success(Unit)
+        val vm = vm()
+
+        vm.entregado(leo)
+
+        coVerify(exactly = 1) { folios.entregado("v1", "m2c") }
+    }
+
+    // endregion
 }

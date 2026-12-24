@@ -90,10 +90,17 @@ internal object CobroRemotoDelPos {
      * y la tablet dice por qué. `null` = sin candado. El bloqueo manda: sólo Avoqado lo quita (el mantenimiento, el cajero). El
      * texto del cobro va detrás del «En la terminal: » de la admisión (D8); el de la devolución viaja tal cual.
      */
-    fun motivoDelCandado(bloqueada: Boolean, enMantenimiento: Boolean, esDevolucion: Boolean = false): String? {
+    fun motivoDelCandado(
+        bloqueada: Boolean,
+        enMantenimiento: Boolean,
+        esDevolucion: Boolean = false,
+        sucursalSuspendida: Boolean = false,
+    ): String? {
         val estado = when {
             bloqueada -> "está bloqueada desde Avoqado"
             enMantenimiento -> "está en mantenimiento"
+            // hz:77a30fe8:D2: suspendida sí se puede reembolsar.
+            sucursalSuspendida && !esDevolucion -> return "La sucursal está suspendida. Este cobro NO se inició."
             else -> return null
         }
         return if (esDevolucion) "La terminal $estado. No se abrió el reembolso."

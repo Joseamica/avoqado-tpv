@@ -310,4 +310,54 @@ class SaldoDeRegaloViewModelTest {
     }
 
     // endregion
+
+    // region — hz:77a30fe8:D2: la sucursal suspendida
+
+    @Test
+    fun `suspendida - el saldo se consulta pero no se cobra, y al reactivar vuelve solo`() = runTest {
+        saldo(35000)
+        val vm = vm()
+        vm.teclear(valido)
+
+        vm.ponerSucursalSuspendida("Sucursal suspendida: no se puede cobrar. Avísale al dueño.")
+        assertThat(vm.ui.value.puedeCobrar).isFalse()
+        assertThat(etiquetaDeCobrar(vm.ui.value)).isEqualTo(TextosDeSaldo.COBRAR)
+        vm.cobrar()
+        coVerify(exactly = 0) { repo.cobrar(any(), any(), any(), any()) }
+
+        vm.ponerSucursalSuspendida(null)
+        assertThat(vm.ui.value.puedeCobrar).isTrue()
+    }
+
+    /** Un cobro con saldo que ya salió termina y se ve, aunque la suspensión llegue a la mitad; uno en duda se sigue comprobando. */
+    @Test
+    fun `P1 suspendida a la mitad - el cobro que ya salio termina y el que quedo en duda se comprueba`() = runTest {
+        saldo(35000)
+        val respuesta = CompletableDeferred<DesenlaceDeSaldo>()
+        coEvery { repo.cobrar(any(), any(), any(), any()) } coAnswers { respuesta.await() }
+        val vm = vm()
+        vm.teclear(valido)
+        vm.cobrar()
+
+        vm.ponerSucursalSuspendida("Sucursal suspendida: no se puede cobrar. Avísale al dueño.")
+        assertThat(vm.ui.value.cobrando).isTrue()
+        respuesta.complete(DesenlaceDeSaldo.Incierto)
+        assertThat(vm.ui.value.enDuda).isTrue()
+
+        coEvery { repo.resolver("cord1") } returns DesenlaceDeSaldo.Cobrado(0, 13400, "HB7T", 21600)
+        vm.comprobar()
+        assertThat(vm.ui.value.pagado).isEqualTo(PagoConSaldo(13400, "HB7T", 21600))
+        verify(exactly = 1) { despues.alConfirmarse(comanda) }
+    }
+
+    /** La pantalla lee el motivo de la suspensión y lo pinta encima de los botones (no se monta Compose en la JVM). */
+    @Test
+    fun `la pantalla pone el motivo y lo dice`() {
+        val pantalla = java.io.File("src/main/java/com/jaac/avoqado_tpv/features/giftcards/presentation/SaldoDeRegaloScreen.kt").readText()
+        assertThat(pantalla).contains("LaunchedEffect(suspendida) { viewModel.ponerSucursalSuspendida(suspendida) }")
+        assertThat(pantalla.substringAfter("private fun Captura(").substringBefore("OutlinedButton(\n                onClick = onSalir"))
+            .contains("ui.sucursalSuspendida?.let {")
+    }
+
+    // endregion
 }

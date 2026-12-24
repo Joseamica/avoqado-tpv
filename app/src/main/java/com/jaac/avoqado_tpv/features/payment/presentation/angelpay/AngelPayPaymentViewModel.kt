@@ -2710,6 +2710,7 @@ class AngelPayPaymentViewModel @Inject constructor(
      */
     suspend fun confirmarLanzamientoDelSdk(): Boolean {
         val intento = currentPaymentAttemptId ?: return true
+        sdkGateway.esperarElPapel() // antes de la última palabra: esperar también es tiempo en que la solicitud se pudo cerrar
         if (paymentAttemptLedger.relanzaConElLector(intento)) return true
         Timber.w("🔐 [AngelPay SDK] el lector del intento %s venció o su solicitud se cerró antes de lanzar: NO se lanza", intento)
         if (cerrarIntentoQueNoSeLanzo(intento, causa = "lector_vencido")) {

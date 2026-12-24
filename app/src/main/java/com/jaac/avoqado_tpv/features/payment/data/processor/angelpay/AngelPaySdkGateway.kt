@@ -16,6 +16,7 @@ import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.withLock
 import kotlin.coroutines.resume
 
 @Singleton
@@ -40,6 +41,9 @@ class AngelPaySdkGateway() {
 
         /** Lo más que un papel espera su turno. Cabe en los 30 s que el SERVIDOR le da a un recibo pedido desde el POS. */
         const val ESPERA_DE_LA_IMPRESORA_MS = 20_000L
+
+        /** hz:a5bfc2b4:D1: lo más que un cobro espera al papel que va saliendo: una comanda tarda ~2 s; una impresora atorada nunca impide cobrar. */
+        const val ESPERA_DEL_LECTOR_MS = 8_000L
 
         /** hz:7a1c7b0b:D1: lo que se espera a que la impresora quede libre (30 s): un resumen de 20 pagos tarda segundos. */
         const val CONSULTAS_DE_IMPRESORA = 300
@@ -73,6 +77,7 @@ class AngelPaySdkGateway() {
             try {
                 esperarTurno(owner)
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (!sigueVigente()) return@withContext Result.failure(ImpresionNoEmpezada()) // con el lector ya encendido, ni `status`
                 val rows = prepareReceiptRows(ticket) // Validate/decode everything BEFORE buffer writes.
                 val printer = receiptPrinterFactory?.invoke() ?: com.nexgo.oaf.apiv3.APIProxy
                     .getDeviceEngine(checkNotNull(receiptContext) { "Impresora no inicializada" }).printer
@@ -172,6 +177,14 @@ class AngelPaySdkGateway() {
                 if (receiptPrintMutex.holdsLock(owner)) receiptPrintMutex.unlock(owner)
             }
         }
+
+    /**
+     * 🔴 hz:a5bfc2b4:D1: antes de encender el lector, que acabe el papel que va saliendo. En la N86 los dos usan el mismo chip y a la vez lo
+     * congelan (~33 s sin leer tarjetas, 23-dic). Se llama con el lector ya apartado en la libreta: ninguna comanda arranca después.
+     */
+    suspend fun esperarElPapel() {
+        kotlinx.coroutines.withTimeoutOrNull(ESPERA_DEL_LECTOR_MS) { receiptPrintMutex.withLock { } }
+    }
 
     /**
      * La fila de la impresora (hz:a5bfc2b4:D1). El tope puede vencer justo al ganar el candado: decide quién lo tiene, no lo que regresa la

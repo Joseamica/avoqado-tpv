@@ -9,9 +9,11 @@ import com.jaac.avoqado_tpv.features.ordering.domain.KitchenStatus
 import com.jaac.avoqado_tpv.features.ordering.domain.ModifierType
 import com.jaac.avoqado_tpv.features.ordering.domain.OrderItem
 import com.jaac.avoqado_tpv.features.ordering.domain.ProductModifier
+import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptLedger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.math.BigDecimal
@@ -62,12 +64,14 @@ class ComandaDeApoyo internal constructor(
     private val impresora: PrinterManager,
     /** Dónde corre todo, papel incluido (bloqueante): E/S. Las pruebas del vigía lo dejan en su hilo para medir con su reloj. */
     private val hilo: CoroutineContext = Dispatchers.IO,
+    /** ¿Un cobro tiene ahora el lector de tarjetas? ([esperarAlLector]). Con tope propio: nunca se queda en «sí». */
+    private val lectorEnUso: () -> Boolean = { false },
     /** Reloj MONÓTONO (no salta si cambian la hora del aparato): de él sale la edad del reclamo (Ruling 50). */
-    private val monotonico: () -> Long,
+    private val monotonico: () -> Long = SystemClock::elapsedRealtime,
 ) {
     @Inject
-    constructor(folios: FoliosRepository, impresora: PrinterManager) :
-        this(folios, impresora, Dispatchers.IO, SystemClock::elapsedRealtime)
+    constructor(folios: FoliosRepository, impresora: PrinterManager, libreta: PaymentAttemptLedger) :
+        this(folios, impresora, lectorEnUso = { libreta.hayLectorEnUso() })
 
     /**
      * (negocio, pedido) cuyo papel ya salió aquí → si el SERVIDOR contestó su confirmación. En memoria y con tope: reiniciar la app lo
@@ -81,6 +85,15 @@ class ComandaDeApoyo internal constructor(
     fun puedeImprimir(): Boolean = impresora.isPrinterAvailable()
 
     /**
+     * 🔴 hz:a5bfc2b4:D1: esta comanda sale sola, también con un cobro abierto. La N86 lee la tarjeta y mueve la impresora por el mismo chip:
+     * imprimir con el lector esperando lo congeló ~33 s (23-dic): no leía tarjetas y el papel salió a medias. La comanda espera a que el
+     * cobro suelte el lector; el lector, a que acabe el papel que ya va saliendo (`AngelPaySdkGateway.esperarElPapel`).
+     */
+    private suspend fun esperarAlLector() {
+        while (lectorEnUso()) delay(PAUSA_DEL_LECTOR_MS)
+    }
+
+    /**
      * [edadMaximaDelReclamo] (D661 · Ruling 50): con él, si al quedar libre la impresora el reclamo ya tiene esa edad, no se imprime
      * ([ResultadoDeComanda.RECLAMO_VENCIDO]). Lo pasa sólo quien tiene un siguiente sondeo que la vuelve a pedir ([VigiaDeFolios]); sin
      * él (la comanda de un folio pagado en caja) sale como siempre: nadie más la pediría.
@@ -89,6 +102,15 @@ class ComandaDeApoyo internal constructor(
         venueId: String,
         folio: ComandaDeFolio,
         edadMaximaDelReclamo: Long? = null,
+    ): ResultadoDeComanda {
+        esperarAlLector() // antes de reclamarla: mientras tanto la puede sacar otra caja, y si se cierra la sesión se deja de esperar
+        return reclamarEImprimir(venueId, folio, edadMaximaDelReclamo)
+    }
+
+    private suspend fun reclamarEImprimir(
+        venueId: String,
+        folio: ComandaDeFolio,
+        edadMaximaDelReclamo: Long?,
     ): ResultadoDeComanda = withContext(NonCancellable + hilo) {
         if (!impresora.isPrinterAvailable()) return@withContext ResultadoDeComanda.NO_SALIO
         // hz:3a184f5b:D7: un folio de puros paquetes de clases no tiene comanda; ni se reclama.
@@ -96,7 +118,7 @@ class ComandaDeApoyo internal constructor(
         if (renglones.isEmpty()) return@withContext ResultadoDeComanda.OTRA_CAJA
         // Ruling 50: la edad se cuenta desde ANTES de pedir el reclamo (el SERVIDOR lo concede después): nunca se queda corta.
         val pedidoEn = monotonico()
-        val sigueVigente: (() -> Boolean)? = edadMaximaDelReclamo?.let { maxima -> { monotonico() - pedidoEn < maxima } }
+        fun reclamoVigente() = edadMaximaDelReclamo == null || monotonico() - pedidoEn < edadMaximaDelReclamo
         val reclamo = folios.reclamarImpresion(venueId, folio.orderId).getOrElse { e ->
             // Un 403 no es «la sacó otra caja»: con esta sesión el papel no sale aquí.
             val sinPermiso = (e as? BackendHttpException)?.statusCode == 403
@@ -109,21 +131,26 @@ class ComandaDeApoyo internal constructor(
             confirmar(pedido)
             return@withContext ResultadoDeComanda.IMPRESA
         }
-        val papel = try {
-            impresora.printKitchenTicket(
-                orderNumber = folio.orderNumber,
-                orderItems = renglones,
-                cliente = folio.nombre,
-                notaDelPedido = folio.nota,
-                esComandaDeFolio = true,
-                posibleRepetida = reclamo.posibleRepetida,
-                sigueVigente = sigueVigente,
-            )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
+        var papel: Result<Unit>
+        do {
+            esperarAlLector()
+            papel = try {
+                impresora.printKitchenTicket(
+                    orderNumber = folio.orderNumber,
+                    orderItems = renglones,
+                    cliente = folio.nombre,
+                    notaDelPedido = folio.nota,
+                    esComandaDeFolio = true,
+                    posibleRepetida = reclamo.posibleRepetida,
+                    // Justo antes de arrancar el papel: el cobro aparta el lector y luego espera a la impresora, así que uno de los dos ve al otro.
+                    sigueVigente = { reclamoVigente() && !lectorEnUso() },
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        } while (papel.exceptionOrNull() is ComandaNoEmpezada && reclamoVigente())
         if (papel.exceptionOrNull() is ComandaNoEmpezada) {
             Timber.w("🧾 [Folios] La comanda de %s esperó la impresora y su reclamo ya casi vence: no sale", folio.orderNumber)
             return@withContext ResultadoDeComanda.RECLAMO_VENCIDO
@@ -159,6 +186,9 @@ class ComandaDeApoyo internal constructor(
         /** D661 · Ruling 50: el reclamo dura 90 s en el SERVIDOR; con 15 s de margen, a los 75 s ya no se empieza el papel. */
         const val EDAD_MAXIMA_DEL_RECLAMO_MS = 75_000L
         private const val TOPE_DE_SALIERON = 200
+
+        /** Cada cuánto se mira si el cobro ya soltó el lector. */
+        private const val PAUSA_DEL_LECTOR_MS = 500L
     }
 }
 

@@ -939,6 +939,23 @@ class AngelPayPaymentViewModelTest {
     }
 
     @Test
+    fun `antes de encender el lector espera el papel que sale, con el lector ya apartado`() = runTest(testDispatcher) {
+        val vm = createViewModel()
+        try {
+            vm.prepararSesionSdkValida()
+            vm.primeSdkLaunch()
+            runCurrent()
+            assertThat(vm.confirmarLanzamientoDelSdk()).isTrue()
+            coVerifyOrder {
+                sdkGateway.esperarElPapel()
+                paymentAttemptLedger.relanzaConElLector(any()) // la última palabra, y renueva el tope, después de la espera
+            }
+        } finally {
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    @Test
     fun `D26 Codex r2-1 la pantalla no lanza el SDK si en medio vencio el lector o se cerro la solicitud`() = runTest(testDispatcher) {
         val vm = createViewModel()
         try {

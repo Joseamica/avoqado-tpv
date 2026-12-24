@@ -562,6 +562,38 @@ class AngelPayPublicPrinterTest {
         assertEquals(papeles, text)
     }
 
+    @Test fun `el lector espera el papel que ya esta saliendo, y con la impresora atorada solo unos segundos`() = runTest {
+        gateway.receiptPrintDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
+        gateway.esperarElPapel() // sin papel saliendo no se espera
+        assertEquals(0L, testScheduler.currentTime)
+
+        val sale = async { gateway.printTicket(ticket("sale")) }
+        runCurrent()
+        val lector = async { gateway.esperarElPapel() }
+        advanceTimeBy(3_000)
+        assertTrue("todavía sale el papel", !lector.isCompleted)
+        callbacks.removeAt(0).onPrintResult(0)
+        runCurrent()
+        assertTrue(lector.isCompleted)
+        assertTrue(sale.await().isSuccess)
+
+        val atorado = async { gateway.printTicket(ticket("atorado")) }
+        runCurrent()
+        val conAtorada = async { gateway.esperarElPapel() }
+        advanceTimeBy(AngelPaySdkGateway.ESPERA_DEL_LECTOR_MS + 1)
+        assertTrue("una impresora atorada nunca impide cobrar", conAtorada.isCompleted)
+        callbacks.removeAt(0).onPrintResult(0)
+        assertTrue(atorado.await().isSuccess)
+        elSiguienteImprime()
+    }
+
+    @Test fun `con el lector ya encendido la comanda ni le habla a la impresora`() = runTest {
+        gateway.receiptPrintDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
+        assertTrue(gateway.printTicket(ticket("comanda")) { false }.exceptionOrNull() is ImpresionNoEmpezada)
+        io.mockk.verify(exactly = 0) { printer.status; printer.initPrinter(); printer.startPrint(any(), any()) }
+        elSiguienteImprime()
+    }
+
     @Test fun `con la impresora atorada el que espera falla a los 20 segundos y al soltarse el siguiente imprime`() = runTest {
         gateway.receiptPrintDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
         val atorado = async { gateway.printTicket(ticket("atorado")) }

@@ -21,6 +21,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -55,7 +56,7 @@ class ComandaDeApoyoTest {
     )
 
     private fun imprime(resultado: Result<Unit>) {
-        every { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any()) } returns resultado
+        every { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns resultado
     }
 
     @Before
@@ -72,7 +73,7 @@ class ComandaDeApoyoTest {
 
         coVerifyOrder {
             folios.reclamarImpresion("v1", "ord-1")
-            impresora.printKitchenTicket("W7K3P", null, any(), null, "Ana", "sin azúcar, por favor", true)
+            impresora.printKitchenTicket("W7K3P", null, any(), null, "Ana", "sin azúcar, por favor", true, any(), any())
             folios.confirmarImpresion("v1", "ord-1")
         }
     }
@@ -80,7 +81,7 @@ class ComandaDeApoyoTest {
     @Test
     fun `la comanda lleva cada renglon con su cantidad, sus extras y su nota, sin precios`() = runTest {
         val renglones = slot<List<OrderItem>>()
-        every { impresora.printKitchenTicket(any(), any(), capture(renglones), any(), any(), any(), true) } returns Result.success(Unit)
+        every { impresora.printKitchenTicket(any(), any(), capture(renglones), any(), any(), any(), true, any(), any()) } returns Result.success(Unit)
 
         comanda.intentar("v1", folio)
 
@@ -94,7 +95,7 @@ class ComandaDeApoyoTest {
     @Test
     fun `D7 el paquete de clases no va a la cocina y lo demas si`() = runTest {
         val renglones = slot<List<OrderItem>>()
-        every { impresora.printKitchenTicket(any(), any(), capture(renglones), any(), any(), any(), true) } returns Result.success(Unit)
+        every { impresora.printKitchenTicket(any(), any(), capture(renglones), any(), any(), any(), true, any(), any()) } returns Result.success(Unit)
 
         comanda.intentar("v1", folio.copy(renglones = listOf(FolioProducto("5 clases", 1, null, emptyList(), esPaquete = true)) + folio.renglones))
 
@@ -107,7 +108,7 @@ class ComandaDeApoyoTest {
 
         assertThat(resultado).isEqualTo(ResultadoDeComanda.OTRA_CAJA)
         coVerify(exactly = 0) { folios.reclamarImpresion(any(), any()) }
-        verify(exactly = 0) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any()) }
+        verify(exactly = 0) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -127,7 +128,7 @@ class ComandaDeApoyoTest {
         comanda.intentar("v1", folio)
 
         coVerify(exactly = 0) { folios.reclamarImpresion(any(), any()) }
-        verify(exactly = 0) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any()) }
+        verify(exactly = 0) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
         coVerify(exactly = 0) { folios.confirmarImpresion(any(), any()) }
     }
 
@@ -137,7 +138,7 @@ class ComandaDeApoyoTest {
 
         comanda.intentar("v1", folio)
 
-        verify(exactly = 0) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any()) }
+        verify(exactly = 0) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
         coVerify(exactly = 0) { folios.confirmarImpresion(any(), any()) }
     }
 
@@ -147,13 +148,13 @@ class ComandaDeApoyoTest {
 
         comanda.intentar("v1", folio)
 
-        verify(exactly = 0) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any()) }
+        verify(exactly = 0) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
         coVerify(exactly = 0) { folios.confirmarImpresion(any(), any()) }
     }
 
     @Test
     fun `un fallo de la impresora que truena no sale de la comanda`() = runTest {
-        every { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any()) } throws IllegalStateException("SDK")
+        every { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) } throws IllegalStateException("SDK")
 
         comanda.intentar("v1", folio)
 
@@ -386,6 +387,85 @@ class ComandaDeApoyoTest {
         impresoraQueTarda(200_000)
         assertThat(conReloj.intentar("v1", folio)).isEqualTo(ResultadoDeComanda.IMPRESA)
         coVerify(exactly = 1) { folios.confirmarImpresion("v1", "ord-1") }
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // hz:a5bfc2b4:D1: la N86 lee la tarjeta y mueve la impresora por el mismo chip. Imprimir con el lector esperando lo congeló ~33 s (23-dic).
+    // ═══════════════════════════════════════════════════════════════════════════
+
+    private var lectorEnUso = false
+    private val conLector = ComandaDeApoyo(folios, impresora, EmptyCoroutineContext, { lectorEnUso }) { monotonico }
+
+    @Test
+    fun `con el lector esperando una tarjeta ni se reclama ni se imprime, y sale en cuanto se suelta`() = runTest {
+        for (tope in listOf(null, 75_000L)) {
+            val conLector = ComandaDeApoyo(folios, impresora, EmptyCoroutineContext, { lectorEnUso }) { monotonico }
+            lectorEnUso = true
+            val pedida = async { conLector.intentar("v1", folio, tope) }
+            advanceTimeBy(60_000)
+            coVerify(exactly = 0) { folios.reclamarImpresion(any(), any()) }
+            verify(exactly = 0) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+
+            lectorEnUso = false
+            assertThat(pedida.await()).isEqualTo(ResultadoDeComanda.IMPRESA)
+            coVerify(exactly = 1) { folios.confirmarImpresion("v1", "ord-1") }
+            io.mockk.clearMocks(folios, impresora)
+            setUp()
+        }
+    }
+
+    @Test
+    fun `si se cierra la sesion mientras espera al lector ya no la reclama`() = runTest {
+        lectorEnUso = true
+        val pedida = async { conLector.intentar("v1", folio, 75_000) }
+        advanceTimeBy(5_000)
+        pedida.cancel()
+        lectorEnUso = false
+        advanceTimeBy(5_000)
+        assertThat(pedida.isCancelled).isTrue()
+        coVerify(exactly = 0) { folios.reclamarImpresion(any(), any()) }
+    }
+
+    @Test
+    fun `si el lector se enciende con la comanda ya reclamada no arranca el papel, y sale al soltarse sin otro reclamo`() = runTest {
+        impresoraQueTarda(0)
+        coEvery { folios.reclamarImpresion("v1", "ord-1") } answers { lectorEnUso = true; Result.success(ReclamoDeComanda(true)) }
+        val pedida = async { conLector.intentar("v1", folio, 75_000) }
+        advanceTimeBy(20_000)
+        coVerify(exactly = 0) { folios.confirmarImpresion(any(), any()) }
+
+        lectorEnUso = false
+        assertThat(pedida.await()).isEqualTo(ResultadoDeComanda.IMPRESA)
+        coVerify(exactly = 1) { folios.reclamarImpresion("v1", "ord-1") }
+    }
+
+    @Test
+    fun `el lector que se enciende justo antes de arrancar el papel lo detiene`() = runTest {
+        var vueltas = 0
+        every { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            if (++vueltas == 1) lectorEnUso = true // «Tarjeta» mientras la comanda se dicta
+            if (arg<(() -> Boolean)?>(8)?.invoke() == false) Result.failure(ComandaNoEmpezada()) else Result.success(Unit)
+        }
+        val pedida = async { conLector.intentar("v1", folio, 75_000) }
+        advanceTimeBy(5_000)
+        assertThat(vueltas).isEqualTo(1)
+
+        lectorEnUso = false
+        assertThat(pedida.await()).isEqualTo(ResultadoDeComanda.IMPRESA)
+        assertThat(vueltas).isEqualTo(2)
+    }
+
+    @Test
+    fun `si el cobro dura mas que el reclamo no sale aqui - la siguiente lectura la vuelve a pedir`() = runTest {
+        impresoraQueTarda(0)
+        coEvery { folios.reclamarImpresion("v1", "ord-1") } answers { lectorEnUso = true; Result.success(ReclamoDeComanda(true)) }
+        val pedida = async { conLector.intentar("v1", folio, 75_000) }
+        advanceTimeBy(1_000)
+        monotonico += 75_000
+        lectorEnUso = false
+
+        assertThat(pedida.await()).isEqualTo(ResultadoDeComanda.RECLAMO_VENCIDO)
+        coVerify(exactly = 0) { folios.confirmarImpresion(any(), any()) }
     }
 
     /**

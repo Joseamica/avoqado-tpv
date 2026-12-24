@@ -49,6 +49,8 @@
   - **La tablet nunca lee «no se cobró» sin que sea cierto (hz:4583764e:D4)**: si el banco no contestó, la terminal le avisa al momento que está en duda, decide el SERVIDOR y la terminal no ofrece «Reintentar». Si el cobro se registra después, aunque la app se haya cerrado, la solicitud queda cobrada con su tarjeta.
   - **Cerrar la caja con un cobro de la tablet a medias cuenta un pendiente, no dos (hz:4583764e:D4)**.
   - **El papel que sale solo espera también a un cobro del motor (hz:4583764e:D4)**: la comanda de un pedido en línea ya esperaba a que el SDK soltara el lector; ahora también al motor propio.
+- **Motor propio: el reembolso con tarjeta (hz:4583764e:D4)**: con el motor prendido (hoy apagado en todas las terminales), una venta que cobró esta terminal se reembolsa completa acercando la misma tarjeta.
+  - **El lector ya lee para reembolsar (hz:4583764e:D4)**: prepara la PAX como reembolso y sólo sin contacto. Una Visa de celular le contesta «rechazada» a cualquier reembolso, pero ya dio sus datos: también sirve.
 
 ### **Changed**
 - **Cobrar: la lista del carrito dice «En el local» en lugar de «En tienda» (hz:7192648a:D3)**: la misma palabra que el POS, y le queda a una estética, un consultorio o un restaurante. Sólo cambia el texto.

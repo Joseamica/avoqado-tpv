@@ -4,6 +4,7 @@ import com.avoqado.cobropropio.dominio.CampoDelBanco.Falta
 import com.avoqado.cobropropio.dominio.CampoDelBanco.Invalido
 import com.avoqado.cobropropio.dominio.CampoDelBanco.Presente
 import com.avoqado.cobropropio.dominio.EntregaAlChip
+import com.avoqado.cobropropio.dominio.Operacion
 import com.avoqado.cobropropio.dominio.RespuestaDelBanco
 import com.avoqado.cobropropio.dominio.TipoDeCriptograma
 import com.avoqado.cobropropio.dominio.entrega
@@ -93,7 +94,7 @@ class ContactoTest {
     /** Sin sobreescribir nada, el contacto no se prepara y lo que necesita un chip armado truena: nunca se arma solo. */
     @Test fun `por omision el contacto nunca arma el chip`() {
         val pax = object : Pax {
-            override fun preparar(importeCentavos: Long) = 0
+            override fun preparar(importeCentavos: Long, operacion: Operacion) = 0
             override fun sondear(esperaMs: Long) = Sondeo.VENCIO
             override fun pararSondeo() = Unit
             override fun leerConElKernel() = Kernel(null, 0, TransResultEnum.RESULT_REQ_ONLINE, CvmResultEnum.CVM_NO_CVM)

@@ -150,7 +150,7 @@ class SepararCuenta @Inject constructor(
 
     /**
      * Para «Juntar cuentas»: ¿alguna de [cuentas] tiene un cobro de esta terminal que el SERVIDOR todavía no conoce, con tarjeta o en efectivo (en
-     * espera o rechazado)? Las juntaría, y ese dinero llegaría a una cuenta que ya no existe.
+     * espera o rechazado)? Las juntaría sin contarlo, o diría que no cuando ya nadie está enfrente.
      */
     suspend fun conCobroPorSubir(venueId: String, cuentas: List<String>): Boolean = algunaTiene(cuentas) {
         dineroDeTarjeta.motivo(venueId, it) != null || saldos.pendienteDeSubir(venueId, it) in EFECTIVO_POR_SUBIR

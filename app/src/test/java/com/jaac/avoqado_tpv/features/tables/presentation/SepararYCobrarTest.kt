@@ -741,18 +741,10 @@ class SepararYCobrarTest {
         cerrarPantallas()
     }
 
-    /** El SERVIDOR todavía no sabe de ese efectivo y sí las juntaría: el abono se quedaría sin cuenta. */
+    /** De un efectivo rechazado el SERVIDOR no sabe: las juntaba y ese dinero se quedaba sin cuenta. En espera, las rechazaba ya sin nadie enfrente. */
     @Test
     fun `P1 con efectivo de esta terminal sin subir en cualquiera de las dos, «Juntar cuentas» no la ofrece ni la junta`() {
-        val casos = mapOf<String, MesaDePrueba.(String) -> Unit>(
-            "en espera" to { encolar(PAY_CASH, """{"orderId":"$it","amountCents":5000}""") },
-            "rechazado" to {
-                val efectivo = encolar(PAY_CASH, """{"orderId":"$it","amountCents":5000}""")
-                correr { outbox.applyAck(efectivo, SyncIntentEntity.STATUS_REJECTED, "SHIFT_CLOSED") }
-            },
-            "la cola no abre" to { coEvery { dao.vivasQueMencionan(any(), any()) } throws SQLiteException("no abre") },
-        )
-        for ((caso, preparar) in casos) for (cobrada in listOf(OTRA, ORIGINAL)) {
+        for (caso in listOf("en espera", "rechazado", "la cola no abre")) for (cobrada in listOf(OTRA, ORIGINAL)) {
             val m = otraMesa()
             m.servidor.cuentas[OTRA] = ServidorDeMesas.Cuenta("A-102", 3, mutableListOf(POZOLE))
             m.servidor.enCurso = { true } // lo que está en la cola se queda ahí
@@ -763,7 +755,9 @@ class SepararYCobrarTest {
             m.hasta("sale la lista") { ver.mergeCandidates.value.isNotEmpty() }
             val yaEnLaLista = ver.mergeCandidates.value.single()
             assertWithMessage(caso).that(yaEnLaLista.motivo).isNull()
-            m.preparar(cobrada)
+            val efectivo = m.encolar(PAY_CASH, """{"orderId":"$cobrada","amountCents":5000}""")
+            if (caso == "rechazado") m.correr { m.outbox.applyAck(efectivo, SyncIntentEntity.STATUS_REJECTED, "SHIFT_CLOSED") }
+            if (caso == "la cola no abre") coEvery { m.dao.vivasQueMencionan(any(), any()) } throws SQLiteException("no abre")
 
             ver.mergeOrders(yaEnLaLista) // la lista ya estaba abierta
             m.hasta("dice que no ($caso, $cobrada)") { ver.error.value == JUNTAR_CON_COBRO }

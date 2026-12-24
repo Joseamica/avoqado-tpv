@@ -223,7 +223,7 @@ class TablesRepositoryOfflineTest {
 
     // endregion
 
-    // region — RECHAZO del server (o fallo desconocido): el intent write-ahead se DESCARTA, error normal
+    // region — RECHAZO del server: el intent write-ahead se DESCARTA, error normal
 
     @Test
     fun un_500_del_server_deja_el_intent_write_ahead_RECHAZADO_y_se_propaga() = runTest {
@@ -376,18 +376,29 @@ class TablesRepositoryOfflineTest {
     // endregion
 
     @Test
-    fun un_throwable_desconocido_deja_el_intent_write_ahead_RECHAZADO_y_se_propaga() = runTest {
-        // 🔴 EL CASO PRINCIPAL del defecto original: un bug de programación propio
-        // (aquí simulado con NPE) NUNCA debe disfrazarse de "guardado offline". El
-        // clasificador de Pagos (Plan A) caía a Retryable en su `else` — cualquier
-        // throwable desconocido se encolaba en silencio. El de Mesas hace lo
-        // opuesto: ante la duda, PROPAGA (y descarta el write-ahead).
+    fun D4_un_error_que_no_es_del_servidor_ni_de_la_red_no_prueba_que_no_llego_y_lo_decide_la_misma_ronda() = runTest {
+        // Antes se daba por rechazada. PAX, 23-dic: la terminal no supo leer el «sí» del SERVIDOR, la ronda volvió a «Por enviar» con la
+        // cuenta ya cobrándola, y otro toque la mandaba doble. Tampoco se disfraza de guardada: la cola pregunta con sus mismas llaves.
+        val intent = slot<String>()
+        coEvery { outbox.enqueue(any(), any(), any(), capture(intent)) } answers { intent.captured }
         coEvery { api.addItems(any(), any(), any()) } throws NullPointerException("bug propio")
+        coEvery { api.getOrder(venueId, orderId) } returns successResponse()
+        coEvery { outbox.resolverSinEsperarDeMas(any(), any()) } returns SyncOutbox.DesenlaceDelIntent.Aceptado(null)
 
-        val result = repo.addItems(venueId, orderId, items, version = 1)
+        val entro = repo.addItems(venueId, orderId, items, version = 1).getOrThrow()
 
-        assertThat(result.isFailure).isTrue()
-        coVerify(exactly = 1) { outbox.rechazar(venueId, any(), any(), any()) }
+        assertThat(TablesRepository.wasQueuedOffline(entro)).isFalse()
+        coVerify(exactly = 1) { outbox.resolverSinEsperarDeMas(venueId, intent.captured) }
+
+        // Un «sí» sin la cuenta adentro es lo mismo.
+        coEvery { api.addItems(any(), any(), any()) } returns Response.success(OrderDetailResponse(success = true, data = null))
+        assertThat(repo.addItems(venueId, orderId, items, version = 1).isSuccess).isTrue()
+        coVerify(exactly = 0) { outbox.rechazar(any(), any(), any(), any()) }
+
+        // Si el SERVIDOR sí la rechaza, se dice.
+        coEvery { outbox.resolverSinEsperarDeMas(any(), any()) } returns SyncOutbox.DesenlaceDelIntent.Rechazado("BUSINESS_RULE", "agotado")
+        coEvery { outbox.rechazar(any(), any(), any(), any()) } returns SyncIntentEntity.STATUS_REJECTED
+        assertThat(repo.addItems(venueId, orderId, items, version = 1).exceptionOrNull()).hasMessageThat().isEqualTo("agotado")
     }
 
     // endregion

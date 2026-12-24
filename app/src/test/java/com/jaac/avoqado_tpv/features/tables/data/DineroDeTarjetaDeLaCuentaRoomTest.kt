@@ -106,6 +106,17 @@ class DineroDeTarjetaDeLaCuentaRoomTest {
         assertThat(consulta("orden")).isNull()
     }
 
+    @Test
+    fun D4_el_plano_sabe_que_cuentas_tienen_un_cobro_que_el_servidor_no_tiene() = runTest {
+        enCola("REF-1", PendingPaymentEntity.SYNC_STATUS_PENDING, "por-subir")
+        enCola("REF-2", PendingPaymentEntity.SYNC_STATUS_PENDING, "por-subir")
+        enCola("REF-3", "FAILED", "rechazado")
+        enCola("REF-4", "FAILED", "revisado", revisada = true)
+        enCola("REF-5", "SUCCESS", "ya-subio")
+        assertThat(db.pendingPaymentDao().cuentasConCobroSinSubir(venue)).containsExactly("por-subir", "rechazado")
+        assertThat(db.pendingPaymentDao().cuentasConCobroSinSubir("otro-negocio")).isEmpty()
+    }
+
     /** hz:80ad6cb1:D2 (dirección A): la foto de la libreta para «Tarjeta» de Mesas: los intentos de ESTA venta y si apartan dinero. */
     @Test
     fun la_foto_de_la_libreta_trae_los_intentos_de_la_venta_y_si_apartan_dinero() = runTest {

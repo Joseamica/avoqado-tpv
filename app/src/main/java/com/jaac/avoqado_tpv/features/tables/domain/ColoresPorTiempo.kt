@@ -2,6 +2,7 @@ package com.jaac.avoqado_tpv.features.tables.domain
 
 import android.os.SystemClock
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
+import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
 import com.jaac.avoqado_tpv.features.tables.domain.model.TableTimeColors
 import java.time.Instant
 
@@ -31,10 +32,13 @@ data class TiempoEnMesa(
     fun horaMs(): Long = encendidaEnMs?.let { it + SystemClock.elapsedRealtime() } ?: System.currentTimeMillis()
 }
 
-/** Lo que lleva la cuenta abierta MÁS VIEJA de la mesa a las [horaMs]. `null` = sin cuenta o sin una hora legible. Límites inclusivos. */
-fun DiningTable.espera(ajuste: TableTimeColors?, horaMs: Long): EsperaDeMesa? {
-    val desde = openChecks.mapNotNull { cuenta -> runCatching { Instant.parse(cuenta.createdAt).toEpochMilli() }.getOrNull() }.minOrNull()
-        ?: return null
+/** Lo que lleva la cuenta abierta MÁS VIEJA de la mesa a las [horaMs]. `null` = sin cuenta o sin una hora legible. */
+fun DiningTable.espera(ajuste: TableTimeColors?, horaMs: Long): EsperaDeMesa? =
+    openChecks.mapNotNull { it.espera(ajuste, horaMs) }.maxByOrNull { it.minutos }
+
+/** Lo que lleva abierta UNA cuenta a las [horaMs]. `null` = sin una hora legible. Límites inclusivos. */
+fun OpenCheckSummary.espera(ajuste: TableTimeColors?, horaMs: Long): EsperaDeMesa? {
+    val desde = runCatching { Instant.parse(createdAt).toEpochMilli() }.getOrNull() ?: return null
     val minutos = ((horaMs - desde).coerceAtLeast(0L) / 60_000L).toInt()
     val nivel = when {
         ajuste == null || !ajuste.enabled -> NivelDeEspera.NORMAL

@@ -715,8 +715,8 @@ fun CheckoutScreen(
             onBarcodeScanned = { barcode, _format ->
                 showBarcodeScanner = false
                 viewModel.findProductByBarcode(barcode) { product, delCatalogoGuardado ->
-                    when {
-                        product == null -> scope.launch {
+                    when (val accion = accionAlElegirEnCobro(product)) {
+                        AccionAlElegir.Cerrar -> scope.launch {
                             snackbarHostState.showSnackbar(
                                 // Sin red sólo se buscó en el catálogo guardado: decir «no encontrado» sería falso.
                                 message = if (delCatalogoGuardado) {
@@ -727,9 +727,9 @@ fun CheckoutScreen(
                                 duration = SnackbarDuration.Short,
                             )
                         }
-                        !product.available -> productUnavailableInfo = product
-                        product.hasModifiers -> productForModifiers = product
-                        else -> viewModel.addProduct(product)
+                        is AccionAlElegir.NoDisponible -> productUnavailableInfo = accion.variante
+                        is AccionAlElegir.AbrirExtras -> productForModifiers = accion.variante
+                        is AccionAlElegir.Agregar -> viewModel.addProduct(accion.variante)
                     }
                 }
             },
@@ -855,6 +855,7 @@ private fun UnavailableProductDialog(
                 ImmersiveSystemUiEffect()
 
                 when {
+                    !product.categoryIsActive -> Text(avisoDeCategoriaDesactivada(product))
                     // Fase 2: sabemos QUÉ insumo(s) faltan.
                     isRecipe && shortages.isNotEmpty() -> {
                         Text("No disponible porque falta:")

@@ -58,6 +58,11 @@ internal const val MESA_COBRO_POR_REVISAR =
 internal const val COBRO_CON_LO_DE_ESTA_TERMINAL =
     "Sin conexión: se cobra con lo que esta terminal le mandó a la mesa; se sube solo al volver la conexión."
 
+/** Lo que esta terminal puede tener sin subir y no mueve lo que debe la cuenta. */
+private val NO_CAMBIAN_EL_IMPORTE = setOf(
+    SyncIntentTypes.OPEN_TABLE, SyncIntentTypes.MOVE_ORDER, SyncIntentTypes.ASSIGN_ORDER, SyncIntentTypes.UPDATE_DETAILS, SyncIntentTypes.CLEAR_TABLE,
+)
+
 /** D86: cuánta calma espera el aviso de la cola antes de que las pantallas recalculen (un replay escribe muchas filas). */
 internal const val CALMA_DE_LA_COLA_MS = 500L
 
@@ -77,7 +82,7 @@ sealed interface SaldoSinRed {
  * ÚNICO número con el que se cobra una mesa provisional. Todo lo que no se puede asegurar queda en gris con su razón:
  *
  * - sin su OPEN_TABLE PENDING (sin él, el SERVIDOR ya pudo conocerla, o la app murió a media apertura);
- * - cualquier fila de la cuenta que no sea OPEN_TABLE/ADD_ITEMS/PAY_CASH PENDING (mover, cancelar, descuento, liberar, un
+ * - cualquier fila de la cuenta que no sea OPEN_TABLE/ADD_ITEMS/PAY_CASH PENDING, o sólo su nombre (mover, cancelar, descuento, liberar, un
  *   rechazo…): la cuenta ya no es la suma de lo que le mandó esta terminal;
  * - un ADD_ITEMS sin su valor (la app se reinició: la libreta murió con el proceso) o un valor sin su ADD_ITEMS PENDING;
  * - un PAY_CASH con un importe ilegible.
@@ -91,7 +96,10 @@ internal fun saldoDeCuentaProvisional(cuenta: String, filas: List<SyncIntentEnti
     if (deLaCuenta.any { (fila, _) -> fila.status == SyncIntentEntity.STATUS_REJECTED && fila.type == SyncIntentTypes.PAY_CASH }) {
         return SaldoSinRed.EnGris(MESA_COBRO_POR_REVISAR)
     }
-    if (deLaCuenta.any { (fila, _) -> fila.status != SyncIntentEntity.STATUS_PENDING || fila.type !in permitidos }) {
+    // hz:d5513640:D2: corregir sólo el nombre no mueve lo que se debe. Las personas sí pueden: el cargo por grupo del SERVIDOR.
+    fun sinMoverElImporte(fila: SyncIntentEntity, payload: com.google.gson.JsonElement) =
+        fila.type in permitidos || (fila.type == SyncIntentTypes.UPDATE_DETAILS && !payload.asJsonObject.has("covers"))
+    if (deLaCuenta.any { (fila, payload) -> fila.status != SyncIntentEntity.STATUS_PENDING || !sinMoverElImporte(fila, payload) }) {
         return SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR)
     }
     if (enCamino.none { (fila, _) -> fila.type == SyncIntentTypes.OPEN_TABLE }) return SaldoSinRed.EnGris(SALDO_NO_RECUPERADO)
@@ -363,16 +371,29 @@ class SaldoDeMesaSinRed @Inject constructor(
             cuentasSinSubir(syncOutbox.porSubir(venueId), libreta::rondasDe, haceMs = { System.currentTimeMillis() - it }, horaMs = horaMs)
         }
 
+    /**
+     * hz:9a3fa1e1:D4: las cuentas del SERVIDOR con algo de esta terminal sin subir que cambia su importe (en la cola o en la de pagos): lo
+     * que trae el plano no lo cuenta, y con «$0.00» parecía que la ronda se perdió.
+     */
+    suspend fun cuentasPorSincronizar(venueId: String): Set<String> {
+        val filas = syncOutbox.porSubir(venueId).filter { it.type !in NO_CAMBIAN_EL_IMPORTE }
+        val idReal = idsReales(venueId, filas)
+        val enCola = filas.mapNotNull { fila ->
+            parsear(fila.payloadJson)?.asJsonObject?.let { it.texto("orderId") ?: idReal[it.texto("localOrderId")] }
+        }
+        return (enCola + colaDePagos?.cuentasConCobroSinSubir(venueId).orEmpty()).toSet()
+    }
+
     /** hz:ad478f92:D3: ver [trasladosSinSubir]. Una cuenta que se abrió sin red y cuya apertura ya subió va por su id real. */
     suspend fun trasladosSinSubir(venueId: String): List<Traslado> {
         val filas = syncOutbox.porSubir(venueId)
-        val idReal = idsReales(venueId, filas)
+        val idReal = idsReales(venueId, filas.filter { it.type == SyncIntentTypes.MOVE_ORDER })
         return withContext(Dispatchers.Default) { trasladosSinSubir(filas, idReal) }
     }
 
-    /** localOrderId → id real, de las cuentas abiertas sin red que algún MOVE_ORDER de [filas] mueve y cuya apertura ya subió. */
+    /** localOrderId → id real, de las cuentas abiertas sin red que nombra alguna de [filas] y cuya apertura ya subió. */
     private suspend fun idsReales(venueId: String, filas: List<SyncIntentEntity>): Map<String, String> {
-        val locales = filas.filter { it.type == SyncIntentTypes.MOVE_ORDER }
+        val locales = filas
             .mapNotNull { fila -> parsear(fila.payloadJson)?.asJsonObject?.get("localOrderId")?.takeIf { it.isJsonPrimitive }?.asString }
             .distinct()
         return buildMap { for (local in locales) aperturaConfirmada(venueId, local)?.let { put(local, it.orderId) } }
@@ -398,7 +419,7 @@ class SaldoDeMesaSinRed @Inject constructor(
         // Sin brincar de hilo: la cola es corta y esto corre una vez, al abrir el selector.
         val filas = (antes + syncOutbox.porSubir(venueId)).distinctBy { it.id }.sortedBy { it.seq }
         val cuentas = cuentasSinSubir(filas, libreta::rondasDe, haceMs = { System.currentTimeMillis() - it }, horaMs = 0L)
-        mesas.conCuentasSinSubir(cuentas).conTraslados(trasladosSinSubir(filas, idsReales(venueId, filas)))
+        mesas.conCuentasSinSubir(cuentas).conTraslados(trasladosSinSubir(filas, idsReales(venueId, filas.filter { it.type == SyncIntentTypes.MOVE_ORDER })))
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -486,12 +507,33 @@ class SaldoDeMesaSinRed @Inject constructor(
 
     /**
      * ¿Hay una ronda de la cuenta [orderId] en la cola? Tras reiniciar la app ya no se puede listar, pero se dice (Codex r11 #3, r12 #3).
-     * Si la apertura de [mesa] sigue sin acuse, la ronda va a su nombre (r13): ver [pendienteDeSubir].
+     * Si la apertura de [mesa] sigue sin acuse, la ronda va a su nombre (r13): ver [pendienteDeSubir]. Las de [yaVienen] no cuentan: la
+     * cuenta ya las trae y sólo falta el acuse (hz:9a3fa1e1:D4).
      */
-    suspend fun rondaSinSubir(venueId: String, orderId: String, otrosIds: List<String>, mesa: String, abiertaEn: String?): Boolean =
+    suspend fun rondaSinSubir(
+        venueId: String,
+        orderId: String,
+        otrosIds: List<String>,
+        mesa: String,
+        abiertaEn: String?,
+        yaVienen: Set<String> = emptySet(),
+    ): Boolean =
         faltaConfirmarSuApertura(venueId, mesa, abiertaEn) ||
             vivasDe(venueId, idsDe(venueId, orderId, otrosIds))
-                .any { it.type == SyncIntentTypes.ADD_ITEMS && it.status == SyncIntentEntity.STATUS_PENDING }
+                .any { it.type == SyncIntentTypes.ADD_ITEMS && it.status == SyncIntentEntity.STATUS_PENDING && it.id !in yaVienen }
+
+    /** [rondaSinSubir] de una cuenta que se abrió sin red aquí: todas las suyas van con su id local. */
+    suspend fun rondaDeProvisional(venueId: String, cuenta: String): Boolean =
+        vivasDe(venueId, listOf(cuenta)).any { it.type == SyncIntentTypes.ADD_ITEMS && it.status == SyncIntentEntity.STATUS_PENDING }
+
+    /**
+     * hz:9a3fa1e1:D4: ¿espera en la cola algo que cambia el total de [orderId] y no es una ronda ni efectivo, que ya se dicen aparte (una
+     * cortesía, un descuento, un cargo, separar o juntar)?
+     */
+    suspend fun totalPorCambiar(venueId: String, orderId: String, otrosIds: List<String>): Boolean =
+        vivasDe(venueId, idsDe(venueId, orderId, otrosIds)).any {
+            it.status == SyncIntentEntity.STATUS_PENDING && it.type !in NO_CAMBIAN_EL_IMPORTE && it.type !in setOf(SyncIntentTypes.ADD_ITEMS, SyncIntentTypes.PAY_CASH)
+        }
 
     /** Cómo está en la cola lo que sigue vivo de la cuenta [orderId], por id: en espera o rechazado. */
     suspend fun estadosEnLaCola(venueId: String, orderId: String, otrosIds: List<String> = emptyList()): Map<String, String> =

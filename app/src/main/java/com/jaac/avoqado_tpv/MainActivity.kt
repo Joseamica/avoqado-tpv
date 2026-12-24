@@ -36,6 +36,7 @@ import com.jaac.avoqado_tpv.core.domain.repository.TerminalConfigRepository
 import com.jaac.avoqado_tpv.core.presentation.navigation.AppNavigation
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoBrandLoader
 import com.jaac.avoqado_tpv.core.presentation.systemui.applyTpvImmersiveMode
+import com.jaac.avoqado_tpv.core.presentation.systemui.avisarCuandoSeGuardeElTeclado
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.core.util.EstadoDelProceso
@@ -214,6 +215,7 @@ class MainActivity : ComponentActivity() {
         // This allows ModalBottomSheet scrim to cover the entire screen seamlessly
         enableEdgeToEdge()
         applyTpvImmersiveMode(window)
+        avisarCuandoSeGuardeElTeclado(window)
 
         // Check/Request READ_PHONE_STATE permission (MANDATORY on Android 8+)
         checkAndRequestPhoneStatePermission()

@@ -93,11 +93,13 @@ class TablesApiServiceContractTest {
     }
 
     @Test
-    fun `compOrder lleva el token de PIN en el header X-Permission-Override`() {
-        val m = TablesApiService::class.java.declaredMethods.first { it.name == "compOrder" }
-        val headers = m.parameterAnnotations.flatMap { it.toList() }.filterIsInstance<retrofit2.http.Header>()
+    fun `compOrder y mergeOrders llevan el token de PIN en el header X-Permission-Override`() {
+        listOf("compOrder", "mergeOrders").forEach { nombre ->
+            val m = TablesApiService::class.java.declaredMethods.first { it.name == nombre }
+            val headers = m.parameterAnnotations.flatMap { it.toList() }.filterIsInstance<retrofit2.http.Header>()
 
-        assertThat(headers.map { it.value }).contains("X-Permission-Override")
+            assertThat(headers.map { it.value }).contains("X-Permission-Override")
+        }
     }
 
     @Test

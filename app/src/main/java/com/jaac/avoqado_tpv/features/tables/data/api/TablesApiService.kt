@@ -159,6 +159,7 @@ interface TablesApiService {
         @Path("venueId") venueId: String,
         @Path("orderId") orderId: String,
         @Body body: MergeOrdersRequest,
+        @Header("X-Permission-Override") overrideToken: String? = null,
     ): Response<MergeOrdersResponse>
 
     /**

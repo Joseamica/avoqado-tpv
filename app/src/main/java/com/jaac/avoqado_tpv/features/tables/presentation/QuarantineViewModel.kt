@@ -234,6 +234,7 @@ fun describirMotivo(type: String, message: String?): String? {
     if (type == SyncIntentTypes.APPLY_DISCOUNT && message == RECHAZO_POR_AMBITO) {
         return "El descuento no estaba en la cuenta cuando la terminal intentó sincronizarlo. Revisa la cuenta antes de darlo otra vez."
     }
+    if (type == SyncIntentTypes.MERGE_ORDERS && message?.startsWith("La cuenta cambió después de separar") == true) return DESHACER_CAMBIO
     if (type != SyncIntentTypes.CLEAR_TABLE || message?.startsWith(RECHAZO_MESA_CON_SALDO) != true) return message
     val cuenta = message.removePrefix(RECHAZO_MESA_CON_SALDO).trim()
     return "La mesa sigue ocupada: la cuenta ${if (cuenta.isEmpty()) "" else "$cuenta "}todavía debe."

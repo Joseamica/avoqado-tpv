@@ -218,7 +218,8 @@ class SepararCuenta @Inject constructor(
             regresarSiNoSeSeparo(venueId, sesion)?.let { return Desenlace.SoloAvisa(it) }
             return when (e) {
                 is TablesRepository.NoConfirmadaException -> Desenlace.SoloAvisa(e.message.orEmpty())
-                is BackendHttpException -> Desenlace.NoSePudo(e.message, sePuedeJuntar = e.errorCode == "SEPARACION_CAMBIO")
+                is BackendHttpException ->
+                    if (e.errorCode == "SEPARACION_CAMBIO") Desenlace.NoSePudo(DESHACER_CAMBIO, sePuedeJuntar = true) else Desenlace.NoSePudo(e.message)
                 is PermisoRequeridoException -> Desenlace.NoSePudo(e.message ?: alFallar)
                 else -> Desenlace.NoSePudo(alFallar)
             }

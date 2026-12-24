@@ -15,6 +15,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizacion
 import com.jaac.avoqado_tpv.features.tables.data.CUENTA_SE_ACTUALIZA
+import com.jaac.avoqado_tpv.features.tables.data.DESHACER_CAMBIO
 import com.jaac.avoqado_tpv.features.tables.data.DESHACER_CON_CAMBIOS
 import com.jaac.avoqado_tpv.features.tables.data.DESHACER_CON_COBRO
 import com.jaac.avoqado_tpv.features.tables.data.DESHACER_SIN_ENVIAR
@@ -210,7 +211,7 @@ class DeshacerSeparacionTest {
     fun `P1 si la cuenta cambió dice que no, se queda donde estaba y ofrece juntarlas con los importes de ahora`() {
         servidor.noJunta = { deshacer -> CAMBIO.takeIf { deshacer } }
         val nueva = separada()
-        servidor.ademas = { getAsJsonObject("separadaDe")?.addProperty("noSePuedeDeshacer", CAMBIO.second) }
+        servidor.ademas = { getAsJsonObject("separadaDe")?.addProperty("noSePuedeDeshacer", "Ya no se puede.") }
         nueva.deshacer()
         mesa.hasta("contesta que no") { nueva.state.value.noSePudoDeshacer != null }
 
@@ -220,7 +221,7 @@ class DeshacerSeparacionTest {
         assertThat(mesa.session.current()?.orderId).isEqualTo("cuenta-nueva-1")
         assertThat(mesa.tiposEnLaCola()).containsExactly(SPLIT_ORDER)
         mesa.hasta("se puede seguir cobrando la de siempre") { nueva.state.value.cardPaymentEnabled && nueva.debe() == "89.10" }
-        mesa.hasta("ya no se puede deshacer") { nueva.state.value.motivoParaNoDeshacer == CAMBIO.second }
+        mesa.hasta("ya no se puede deshacer") { nueva.state.value.motivoParaNoDeshacer == "Ya no se puede." }
 
         nueva.juntarConLaOriginal()
         mesa.hasta("se juntan") { nueva.state.value.cuentaNueva }
@@ -453,11 +454,11 @@ class DeshacerSeparacionTest {
         var juntar = 0
         var cerrar = 0
         fun ventana(sePuede: Boolean) = nodos(enVentana = true) {
-            NoSePuedeDeshacer(CAMBIO.second, sePuedeJuntar = sePuede, onCerrar = { cerrar++ }, onJuntar = { juntar++ })
+            NoSePuedeDeshacer(DESHACER_CAMBIO, sePuedeJuntar = sePuede, onCerrar = { cerrar++ }, onJuntar = { juntar++ })
         }
 
         val conJuntar = ventana(true)
-        assertThat(conJuntar.textos()).containsAtLeast("No se puede deshacer", CAMBIO.second)
+        assertThat(conJuntar.textos()).containsAtLeast("No se puede deshacer", DESHACER_CAMBIO)
         conJuntar.queSeTocan().single { it.dice("Juntar cuentas") }.tocar()
         conJuntar.queSeTocan().single { it.dice("Cerrar") }.tocar()
         assertThat(juntar to cerrar).isEqualTo(1 to 1)
@@ -493,7 +494,7 @@ class DeshacerSeparacionTest {
         val sale = mutableStateOf(true)
         nodos(enVentana = true) {
             Box(Modifier.sinDobleToque().fillMaxSize())
-            if (sale.value) NoSePuedeDeshacer(CAMBIO.second, sePuedeJuntar = true, onCerrar = {}, onJuntar = { juntar++ })
+            if (sale.value) NoSePuedeDeshacer(DESHACER_CAMBIO, sePuedeJuntar = true, onCerrar = {}, onJuntar = { juntar++ })
         }
         val enLaVentana = laVentanaAhora().queSeTocan().single { it.dice("Juntar cuentas") }.boundsInRoot.center
         sale.value = false
@@ -519,8 +520,9 @@ class DeshacerSeparacionTest {
         esperarMs(400)
     }
 
+    /** Tal como lo contesta el SERVIDOR (`exigirQueNadaCambioEnTx`): con el nombre que esa opción tiene en otras pantallas. */
     private val CAMBIO = "SEPARACION_CAMBIO" to
-        "La cuenta cambió después de separar. Para unirlas usa «Juntar cuentas»: se quedan los importes de ahora."
+        "La cuenta cambió después de separar. Para unirlas usa «Fusionar cuentas»: se quedan los importes de ahora."
 
     private fun otraMesa() = MesaDePrueba().also { abiertas += it }
 

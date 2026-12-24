@@ -159,6 +159,9 @@ internal const val DESHACER_CON_CAMBIOS = "Hubo cambios después de separar: par
 internal const val DESHACER_SIN_RED = "Esta separación ya se sincronizó: para deshacer hace falta internet."
 internal const val DESHACER_SIN_ENVIAR = "Envía o quita los productos pendientes antes de deshacer"
 
+/** El «no» del SERVIDOR (`SEPARACION_CAMBIO`) con las palabras de aquí: el suyo manda a «Fusionar cuentas», que en la terminal no existe. */
+internal const val DESHACER_CAMBIO = "La cuenta cambió después de separar. Para unirlas usa «Juntar cuentas»: se quedan los importes de ahora."
+
 /**
  * hz:14c40593:D5: por qué una separación no se deshace ahora; `null` = se puede. [filas] = lo de la cola con cualquiera de los [ids] de las DOS
  * cuentas (`null` = no se pudo leer) y [separacion] = el lugar en la cola de la que las separó, si todavía no sube: detrás de ella no puede ir

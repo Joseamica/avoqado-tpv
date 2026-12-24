@@ -206,6 +206,15 @@ class QuarantineViewModelTest {
             .isEqualTo("Un producto de esta ronda ya no está en el menú.")
     }
 
+    /** hz:14c40593:D5: el texto del SERVIDOR manda a «Fusionar cuentas», que en la terminal se llama «Juntar cuentas». */
+    @Test
+    fun D5_deshacer_rechazado_porque_la_cuenta_cambio_manda_a_Juntar_cuentas() {
+        val delServidor = "La cuenta cambió después de separar. Para unirlas usa «Fusionar cuentas»: se quedan los importes de ahora."
+        assertThat(describirMotivo(SyncIntentTypes.MERGE_ORDERS, delServidor))
+            .isEqualTo("La cuenta cambió después de separar. Para unirlas usa «Juntar cuentas»: se quedan los importes de ahora.")
+        assertThat(describirMotivo(SyncIntentTypes.MERGE_ORDERS, "La cuenta origen ya está cerrada")).isEqualTo("La cuenta origen ya está cerrada")
+    }
+
     @Test
     fun d2_el_rechazo_por_ambito_dice_en_llano_solo_lo_que_se_sabe() {
         assertThat(describirMotivo(SyncIntentTypes.APPLY_DISCOUNT, "Solo descuentos de orden aplican a la cuenta completa"))

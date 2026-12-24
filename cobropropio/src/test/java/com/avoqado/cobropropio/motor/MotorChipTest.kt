@@ -986,7 +986,7 @@ class MotorChipTest {
         lector.alReservar = { alAnotar = libreta.buscar(it); true }
         for ((i, plazo) in SolicitudDeVenta.PLAZOS.withIndex()) {
             val s = solicitud().copy(meses = plazo)
-            assertTrue("$plazo", cobrar(s).last() is Aprobado)
+            assertEquals("lo que dice la pantalla", plazo, (cobrar(s).last() as Aprobado).meses)
             prueba.advanceUntilIdle()
             assertEquals("$plazo: una sola venta", i + 1, blumon.ventas)
             assertEquals("la fila al anotar", plazo, alAnotar?.meses)
@@ -996,7 +996,7 @@ class MotorChipTest {
         }
 
         val deContado = solicitud()
-        assertTrue(cobrar(deContado).last() is Aprobado)
+        assertNull((cobrar(deContado).last() as Aprobado).meses)
         assertFalse("promotion" in blumon.cuerpos.last())
         assertNull(alAnotar?.meses)
         assertNull(fila(deContado).meses)

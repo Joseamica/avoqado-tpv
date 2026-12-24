@@ -1407,7 +1407,7 @@ public class MotorDeCobro internal constructor(
         /** H: la fila manda. ENVIADO y NO_SE ⇒ PorConfirmar; ANOTADO ⇒ NO_SALIO(INTERRUMPIDO). */
         fun desdeLaFila(f: IntentoEntity): EventoDeCobro = when (f.estado) {
             EstadoDelIntento.APROBADO -> EventoDeCobro.Aprobado(
-                f.operationNumber, f.autorizacion, f.paymentId, f.marca, f.medio, f.bin, f.ultimos4, f.paisEmisor, f.entrada, f.tipoDeTarjeta,
+                f.operationNumber, f.autorizacion, f.paymentId, f.marca, f.medio, f.bin, f.ultimos4, f.paisEmisor, f.entrada, f.tipoDeTarjeta, f.meses,
             )
             EstadoDelIntento.RECHAZADO -> EventoDeCobro.Rechazado(f.codigo ?: Clasificador.DESCONOCIDO, f.leyenda ?: LEYENDA_GENERICA)
             EstadoDelIntento.NO_SALIO -> NoSalioAlBanco(f.motivoNoSalio ?: MotivoNoSalio.INTERRUMPIDO, null)

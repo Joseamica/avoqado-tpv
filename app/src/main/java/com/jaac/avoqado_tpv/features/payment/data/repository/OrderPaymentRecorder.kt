@@ -108,7 +108,10 @@ class OrderPaymentRecorder @Inject constructor(
                     buildAngelPayOrderPaymentRequest(context, cardDetails, authorizationNumber, referenceNumber)
                 }
                 else -> error("Unexpected context type")
-            }.copy(versionVista = context.idempotencyKey?.let { libreta?.versionVista(it) }).normalizedCashMerchantAccount()
+            }.copy(
+                // Lo que manda la tablet no lo revisó esta terminal.
+                versionVista = context.idempotencyKey?.let { libreta?.versionVista(it, orderId.takeIf { context.terminalPaymentRequestId == null }) },
+            ).normalizedCashMerchantAccount()
 
             Timber.d("📤 OrderPaymentRequest: amount=${request.amount}cents, tip=${request.tip}cents, method=${request.method}, splitType=${request.splitType}, hasMerchant=${!request.merchantAccountId.isNullOrBlank()}")
 

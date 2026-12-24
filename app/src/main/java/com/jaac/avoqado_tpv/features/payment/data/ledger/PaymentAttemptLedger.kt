@@ -64,10 +64,14 @@ class PaymentAttemptLedger(
         vistaDelEfectivo[attemptId] = vista.second
     }
 
-    /** La versión que se vio al cobrar con [attemptId]; `null` si no era de una mesa o no se pudo leer: nunca frena un registro. */
-    suspend fun versionVista(attemptId: String): Int? = vistaDelEfectivo[attemptId] ?: try {
+    /**
+     * La versión que se vio al cobrar con [attemptId]; `null` si no era de una mesa o no se pudo leer: nunca frena un registro. La venta del
+     * motor propio vive en `intentos` y no pasa por [abrirIntento]: lleva la de la última revisión de [cuentaRevisada] (en memoria, como el efectivo).
+     */
+    suspend fun versionVista(attemptId: String, cuentaRevisada: String? = null): Int? = vistaDelEfectivo[attemptId] ?: try {
         withContext(Dispatchers.IO) {
             dao.getById(attemptId)?.let { com.google.gson.JsonParser.parseString(it.paymentContextJson).asJsonObject.get(VERSION_VISTA)?.asInt }
+                ?: cuentaVista?.takeIf { it.first == cuentaRevisada && dao.esVentaDelMotor(attemptId) }?.second
         }
     } catch (cancelled: kotlinx.coroutines.CancellationException) {
         throw cancelled

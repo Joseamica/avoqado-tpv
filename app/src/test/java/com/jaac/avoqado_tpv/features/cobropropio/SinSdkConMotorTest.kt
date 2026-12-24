@@ -10,6 +10,7 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.avoqado.cobropropio.dominio.AttemptId
 import com.avoqado.cobropropio.dominio.Origen
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
 import com.avoqado.cobropropio.libreta.Libreta
@@ -39,6 +40,7 @@ import com.jaac.avoqado_tpv.core.domain.repository.TerminalConfigRepository
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.CriticalNetworkOperationManager
 import com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler
+import com.jaac.avoqado_tpv.features.onlineorders.data.DespuesDeCobrarFolio
 import com.jaac.avoqado_tpv.features.ordering.domain.OrderRepository
 import com.jaac.avoqado_tpv.features.ordering.domain.OrderSyncCoordinator
 import com.jaac.avoqado_tpv.features.payment.data.InitializationManager
@@ -1133,6 +1135,9 @@ internal class ArmadoDelMotor(
     /** Las banderas del cobro en curso de la terminal (la de verdad): las pruebas leen `isCharging()`. */
     val estadoDelCobro = PaymentStateHolder()
 
+    /** Tienda híbrida (P4): lo que sigue a cobrar un folio de «Pedidos por pagar». */
+    val despuesDeCobrarFolio: DespuesDeCobrarFolio = mockk(relaxed = true)
+
     /** El cobro con el motor: un doble que cada prueba guioniza; [fabricados] cuenta las veces que el VM lo armó. */
     val cobro: CobroConElMotor = mockk()
     @Volatile var fabricados = 0
@@ -1230,6 +1235,7 @@ internal class ArmadoDelMotor(
             ventaLocalRepository = mockk(relaxed = true),
             pendingPaymentDao = mockk(relaxed = true),
             subirVentaGuardadaUseCase = mockk(relaxed = true),
+            despuesDeCobrarFolio = despuesDeCobrarFolio,
             motorDelProceso = motorDelProceso,
             terminalConfigRepository = terminalConfig,
             recuperacionDeAprobados = recuperacion?.let { dagger.Lazy { it } },
@@ -1259,13 +1265,21 @@ internal class ArmadoDelMotor(
         return vm.state.value as PaymentState.Error
     }
 
-    private fun campo(nombre: String): Any? =
-        PaymentViewModel::class.java.getDeclaredField(nombre).apply { isAccessible = true }.get(vm)
+    private fun reflejo(nombre: String) = PaymentViewModel::class.java.getDeclaredField(nombre).apply { isAccessible = true }
+    private fun campo(nombre: String): Any? = reflejo(nombre).get(vm)
 
     fun folio(): String? = (campo("sessionSnapshot") as PaymentSession).paymentAttemptId
     fun folioDeDevolucion(): String? = (campo("sessionSnapshot") as PaymentSession).refundAttemptId
     fun ventaDelMotor(): Any? = campo("ventaDelMotor")
     fun flujo(): Job? = campo("flujoDelCobro") as Job?
+
+    /** hz:6e9bf65f:D8: la espera del recibo de un cobro con «Ticket pendiente», y si el cobro en pantalla sigue sin resolver. */
+    fun esperaDelRecibo(): Job? = campo("esperaDelReciboDelMotor") as Job?
+    fun sinResolver(): Boolean = campo("authorizationUnresolved") as Boolean
+
+    /** Otro cobro en la misma pantalla: sólo cambia su folio. */
+    fun otroCobroEnPantalla() =
+        reflejo("sessionSnapshot").set(vm, (campo("sessionSnapshot") as PaymentSession).copy(paymentAttemptId = AttemptId.nuevo().valor))
 
     /** La pantalla se va de verdad: su `ViewModelStore` la limpia (cancela su alcance y luego llama a `onCleared`). */
     fun morir() {

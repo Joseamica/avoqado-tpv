@@ -884,8 +884,8 @@ class PaymentViewModel @Inject constructor(
                     // sites that never call handlePaymentSuccess — there are ~13 Success sites but
                     // only 3 record through it). Nothing owns the flags, so close them here or the
                     // terminal would refuse every future POS charge until an app restart.
-                    paymentStateHolder.setChargeAttemptActive(false)
-                    paymentStateHolder.setCharging(false)
+                    // hz:6e9bf65f:D8: sólo si no hay una pantalla de cobro más nueva: el recibo del motor puede llegar con ésta tapada.
+                    paymentStateHolder.soltarBanderasDe(pantallaDeCobro, soltarVentanaDelDinero = true)
                 }
                 // Success WITH recordingInFlight: leave both flags alone — handlePaymentSuccess's
                 // `finally` owns them until the record (or its offline-queue fallback) is done.
@@ -1276,6 +1276,34 @@ class PaymentViewModel @Inject constructor(
             while (isActive && paymentAttemptLedger.revisarAprobacionPendiente(attemptId)) delay(1_000)
             if (sessionSnapshot.paymentAttemptId == attemptId) quitarAvisoDeAprobacionSinGuardar(_state.value)?.let { _state.value = it }
         }
+    }
+
+    /** hz:6e9bf65f:D8: la espera del recibo de un cobro del motor que salió con «Ticket pendiente»; una sola viva. */
+    private var esperaDelReciboDelMotor: Job? = null
+
+    /**
+     * hz:6e9bf65f:D8: el cobro se registra solo minutos después y nadie le avisaba a esta pantalla: se quedaba sin QR, Email ni WhatsApp. Mientras
+     * [folio] siga en pantalla vuelve a preguntar como el registro en vivo, que respeta la pausa entre envíos y siempre lee la fila; con el
+     * recibo hace lo mismo que él ([alRegistrarse]), una vez. Va APARTE de `handlePaymentSuccess`: ahí dentro, la terminal seguiría «cobrando».
+     */
+    private fun esperarElReciboDelMotor(folio: String, alRegistrarse: suspend (RegistroDelFolio) -> Unit) {
+        esperaDelReciboDelMotor = viewModelScope.launch {
+            while (esLaLlaveEnPantalla(folio)) {
+                delay(5_000)
+                val registro = preguntarRegistroDelMotor(folio) ?: continue
+                if (esLaLlaveEnPantalla(folio)) alRegistrarse(registro) // la respuesta de otro cobro no toca la bandera del que está en pantalla
+                return@launch
+            }
+        }
+    }
+
+    private suspend fun preguntarRegistroDelMotor(folio: String): RegistroDelFolio? = try {
+        registroDelMotor(AttemptId(folio))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Timber.w("🧾 [Motor] el registro falló | folio=…%s | %s", folio.takeLast(4), e.javaClass.simpleName)
+        null
     }
 
     private fun exitoConAvisoDeLaLibreta(exito: PaymentState.Success, referencia: String?): PaymentState.Success =
@@ -8588,40 +8616,27 @@ class PaymentViewModel @Inject constructor(
                 // `/fast` por folio que la recuperación: con recibo, el QR; sin él a tiempo, «quedó en cola» con la sesión abierta y el
                 // aviso del PIN sólo con la sesión cerrada. La fila `intentos` sigue PENDIENTE y la recuperación lo termina.
                 if (aprobadoDelMotor != null) {
-                    val registro = attemptIdDelCobro?.let { folio ->
-                        try {
-                            withContext(NonCancellable) { registroDelMotor(AttemptId(folio)) }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            Timber.w("🧾 [Motor] el registro en vivo falló | folio=…%s | %s", folio.takeLast(4), e.javaClass.simpleName)
-                            null
-                        }
-                    }
-                    when {
-                        registro != null -> {
-                            authorizationUnresolved = false // como `markRecorded` en el camino del SDK: sin esto, salir del éxito vuelve a pintarlo
-                            folioDelCobro?.let { despuesDeCobrarFolio?.alConfirmarse(it) }
-                            // Hito 3: como el camino del SDK de abajo, la cuenta recuerda con qué comercio se pagó.
-                            if (cuentaDelCobro != null && comercioDelCobro != null) {
-                                orderSyncCoordinator.updateOrderMerchant(
-                                    cuentaDelCobro, comercioDelCobro.merchantAccountId, comercioDelCobro.displayName,
-                                )
-                            }
-                            applyRecordedReceiptToSuccessState(
-                                receipt = registro.recibo ?: com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt(
-                                    paymentId = registro.paymentId, receiptUrl = "", accessKey = "",
-                                    amount = java.math.BigDecimal.ZERO, tipAmount = java.math.BigDecimal.ZERO,
-                                ),
-                                cardDetails = cardDetails,
-                                referenceNumber = referenceNumber,
-                                orderIdForFlow = cuentaDelCobro,
-                                llave = attemptIdDelCobro,
+                    esperaDelReciboDelMotor?.cancel() // el éxito se volvió a pintar: la espera de antes no le pone el recibo a la mitad de éste
+                    val folioDelIntento = folioDelCobro
+                    // hz:6e9bf65f:D8: lo que sigue al registro es lo mismo si llega aquí o, minutos después, a la espera.
+                    val alRegistrarse: suspend (RegistroDelFolio) -> Unit = { registro ->
+                        authorizationUnresolved = false // como `markRecorded` en el camino del SDK: sin esto, salir del éxito vuelve a pintarlo
+                        folioDelIntento?.let { despuesDeCobrarFolio?.alConfirmarse(it) }
+                        // Hito 3: como el camino del SDK de abajo, la cuenta recuerda con qué comercio se pagó.
+                        if (cuentaDelCobro != null && comercioDelCobro != null) {
+                            orderSyncCoordinator.updateOrderMerchant(
+                                cuentaDelCobro, comercioDelCobro.merchantAccountId, comercioDelCobro.displayName,
                             )
                         }
+                        applyRecordedReceiptToSuccessState(registro.recibo, cardDetails, referenceNumber, cuentaDelCobro, attemptIdDelCobro)
+                    }
+                    val registro = attemptIdDelCobro?.let { withContext(NonCancellable) { preguntarRegistroDelMotor(it) } }
+                    when {
+                        registro != null -> alRegistrarse(registro)
                         hasAuth && hasStaffId && hasVenueId -> alExitoVisible(attemptIdDelCobro) { buildPendingSyncState(it, referenceNumber) }
                         else -> alExitoVisible(attemptIdDelCobro) { buildPendingLoginState(it, referenceNumber) }
                     }
+                    if (registro == null) attemptIdDelCobro?.let { esperarElReciboDelMotor(it, alRegistrarse) }
                     return@launch
                 }
 

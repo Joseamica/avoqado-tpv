@@ -63,11 +63,18 @@ class RegistradorDelMotorTopeTest {
     }
 
     @Test fun `el registro que queda al tope no suma otra espera encima`() {
-        every { libreta.buscar(folio) } returns fila(EstadoDelRegistro.REGISTRADO)
+        every { libreta.buscar(folio) } returns fila(EstadoDelRegistro.REGISTRADO, DE_LA_FILA)
         coEvery { recovery.registrarFolio(libreta, folio, any()) } coAnswers { delay(10_000); null }
         val (r, ms) = medir { RegistradorDelMotor(libreta, recovery, tope = TOPE).registrarYa(folio) }
-        assertEquals("REGISTRADO sin recibo en la fila (p. ej., por la evidencia del SERVIDOR)", RegistroDelFolio("pago-1", null), r)
+        assertEquals(RegistroDelFolio(DE_LA_FILA.paymentId, DE_LA_FILA), r)
         assertTrue("esperó $ms ms con un tope de $TOPE", ms < TOPE + HOLGURA)
+    }
+
+    /** hz:6e9bf65f:D8: la registró la evidencia del SERVIDOR, sin su recibo: nada que pintar todavía (antes, «Total pagado $0.00»). */
+    @Test fun `registrado sin su recibo no se da por completo`() {
+        every { libreta.buscar(folio) } returns fila(EstadoDelRegistro.REGISTRADO)
+        coEvery { recovery.registrarFolio(libreta, folio, any()) } returns null
+        assertNull(runBlocking { RegistradorDelMotor(libreta, recovery).registrarYa(folio) })
     }
 
     /**

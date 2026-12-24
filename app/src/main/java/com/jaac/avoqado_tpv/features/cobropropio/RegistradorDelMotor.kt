@@ -34,6 +34,8 @@ class RegistradorDelMotor(
      *     y el recibo que se guardó en la misma escritura ([LedgerApprovalRecovery.reciboDeLaFila]); si no, null;
      *  3. sólo si esa lectura falla, no encuentra la fila o no contesta a tiempo, lo que trajo el paso 1 (puede ser null).
      * Arreglo r5 (R5.3): el recibo de la fila se arma DENTRO de la lectura acotada, no después.
+     * hz:6e9bf65f:D8: una fila `REGISTRADO` sin recibo (la registró la evidencia del SERVIDOR) también es null: sin su ticket la pantalla no la da
+     * por completa, y nunca la pinta en ceros. El paso 1 manda ese registro otra vez, y con él llega el recibo.
      * Tarda a lo más [tope] + [TOPE_DE_LA_LECTURA_MS] (31 s con los de producción); ningún paso espera una lectura sin tope.
      */
     suspend fun registrarYa(folio: AttemptId): RegistroDelFolio? {
@@ -41,7 +43,7 @@ class RegistradorDelMotor(
         return (withTimeoutOrNull(TOPE_DE_LA_LECTURA_MS) { leer(folio) } ?: return delRegistro).registro
     }
 
-    /** Lo que dijo la fila: su registro, o null si no está `REGISTRADO`. */
+    /** Lo que dijo la fila: su registro, o null si no está `REGISTRADO` o no trae su recibo. */
     private class Leida(val registro: RegistroDelFolio?)
 
     /**
@@ -52,8 +54,8 @@ class RegistradorDelMotor(
         try {
             libreta.buscar(folio)?.let { f ->
                 Leida(
-                    f.takeIf { it.registro == EstadoDelRegistro.REGISTRADO }
-                        ?.let { RegistroDelFolio(it.servidorPagoId.orEmpty(), LedgerApprovalRecovery.reciboDeLaFila(it)) },
+                    f.takeIf { it.registro == EstadoDelRegistro.REGISTRADO }?.let(LedgerApprovalRecovery::reciboDeLaFila)
+                        ?.let { RegistroDelFolio(f.servidorPagoId.orEmpty(), it) },
                 )
             }
         } catch (e: FilaIlegible) {
@@ -77,7 +79,6 @@ class RegistradorDelMotor(
 }
 
 /**
- * DP7: el pago que registró el SERVIDOR y el mismo [PaymentReceipt] que devuelve `FastPaymentRecorder` (arreglo r4: leído de la fila;
- * null si la fila no lo trae, p. ej. la registró la evidencia del SERVIDOR).
+ * DP7: el pago que registró el SERVIDOR y el mismo [PaymentReceipt] que devuelve `FastPaymentRecorder` (arreglo r4: leído de la fila).
  */
-data class RegistroDelFolio(val paymentId: String, val recibo: PaymentReceipt?)
+data class RegistroDelFolio(val paymentId: String, val recibo: PaymentReceipt)

@@ -5,6 +5,7 @@ import com.avoqado.cobropropio.dominio.AttemptId
 import com.avoqado.cobropropio.dominio.EventoDeCobro
 import com.avoqado.cobropropio.libreta.Compuerta
 import com.avoqado.cobropropio.libreta.EstadoDelIntento
+import com.avoqado.cobropropio.libreta.EstadoDelRegistro
 import com.avoqado.cobropropio.motor.Ocupacion
 import com.avoqado.cobropropio.simulador.BlumonSimuladoDispatcher.Companion.VENTA
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
@@ -291,6 +292,38 @@ class SinFilaDeLaAppTest {
         }
     }
 
+    // ── Condición 13 (hz:4583764e:D3): un cobro que la CAJERA ya vio aprobado no es una tarjeta tardía ──────────────────────
+
+    /**
+     * El SERVIDOR abre el caso «Tarjeta aprobada tarde» con la edad del intento. Con el SERVIDOR caído al aprobar, la CAJERA ve «Cobrado» y el
+     * registro sale minutos después: va sin edad. Si la pantalla se cerró antes del aprobado nadie lo vio, y va con ella.
+     */
+    @Test(timeout = T) fun `lo que la cajera ya vio cobrado se registra sin la edad de su intento, y lo que nadie vio, con ella`() {
+        assumeElMotorSeOfrece()
+        for (viva in listOf(true, false)) escena {
+            vm.fabricaDelCobro = { m, _ -> CobroConElMotor(m, b.libreta, mockk(relaxed = true), armado.alcance, vm::agendarPasadaDeAprobados, b.reloj::ahora) }
+            b.servidor.codigoDelFast = 503 // el SERVIDOR, caído al aprobar
+            val enElBanco = Pausa()
+            if (!viva) b.blumon.simulador.alRecibirVenta.let { deAntes -> b.blumon.simulador.alRecibirVenta = { deAntes(it); enElBanco.detener() } }
+            val folio = AttemptId(cobrar("100.00"))
+            if (!viva) { // la pantalla se cierra con la venta en el banco
+                hasta("la venta llegó al banco") { enElBanco.llego }
+                armado.morir()
+                enElBanco.abrir()
+            }
+            hasta("aprobada") { b.fila(folio)?.estado == EstadoDelIntento.APROBADO }
+            if (viva) hasta("la CAJERA ve «Cobrado»") { exito() != null }
+
+            b.servidor.codigoDelFast = null
+            hasta("se registró") {
+                runBlocking { recuperacion.recoverDelMotor(VENUE, System.currentTimeMillis() + LedgerApprovalRecovery.pausaBlumon(9)) }
+                b.fila(folio)?.registro == EstadoDelRegistro.REGISTRADO
+            }
+            val ultimo = b.postsFast.last().body.clone().readUtf8()
+            assertEquals("con la pantalla ${if (viva) "viva" else "cerrada"}: $ultimo", !viva, "edadDelIntentoMs" in ultimo)
+        }
+    }
+
     // ── C14: la segunda venta espera a que el motor quede libre ─────────────────────────────────────────────────────────
 
     @Test(timeout = T) fun `la segunda venta espera a que el motor quede libre`() = escena {
@@ -383,13 +416,13 @@ internal class Escena(
     val b: BancoSobreLaBase, turnos: ShiftRepository, topeDelRegistro: Long,
     dueno: DuenoDelLector = DuenoDelLector.MOTOR, colaDeReembolsos: RefundQueueRepository = mockk(relaxed = true),
 ) {
-    val armado = ArmadoDelMotor(
-        dueno, ledgerReal = PaymentAttemptLedger(b.db.paymentAttemptDao(), mockk(relaxed = true)), turnos = turnos, refundQueue = colaDeReembolsos,
-    )
-    val vm get() = armado.vm
-
     /** Una sola recuperación para la escena, como el `@Singleton` de producción: el registro en vuelo de un folio es uno por proceso. */
     val recuperacion = recuperacion(b)
+    val armado = ArmadoDelMotor(
+        dueno, ledgerReal = PaymentAttemptLedger(b.db.paymentAttemptDao(), mockk(relaxed = true)), turnos = turnos, refundQueue = colaDeReembolsos,
+        recuperacion = recuperacion,
+    )
+    val vm get() = armado.vm
 
     /** Todo lo que pintó la pantalla, en orden. */
     val historia = CopyOnWriteArrayList<PaymentState>()

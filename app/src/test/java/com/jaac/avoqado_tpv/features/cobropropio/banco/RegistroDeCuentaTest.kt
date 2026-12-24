@@ -95,6 +95,22 @@ class RegistroDeCuentaTest {
         assertEquals("req-2", solicitud(b.postsFast.single().body.clone().readUtf8()))
     }
 
+    /** Condición 13 (hz:4583764e:D3): la edad abre el caso «Tarjeta aprobada tarde» de Pago rápido, y en una cuenta fecha su comanda. */
+    @Test(timeout = T) fun `solo la venta suelta que la cajera ya vio cobrada va sin la edad de su intento`() = banco { b ->
+        val vista = ventaAprobada(b) { contextoSuelto(it) }
+        val sinVer = ventaAprobada(b) { contextoSuelto(it) }
+        val cuenta = ventaAprobada(b)
+        val r = recuperacion(b)
+        r.laCajeraLoVio(vista)
+        r.laCajeraLoVio(cuenta)
+
+        assertEquals(3, runBlocking { r.recoverDelMotor(VENUE, pared(b)) })
+
+        val conEdad = (b.postsFast + b.postsOrden).map { JsonParser.parseString(it.body.clone().readUtf8()).asJsonObject }
+            .associate { it["idempotencyKey"].asString to it.has("edadDelIntentoMs") }
+        assertEquals(mapOf(vista.valor to false, sinVer.valor to true, cuenta.valor to true), conEdad)
+    }
+
     @Test(timeout = T) fun `respuesta perdida, la segunda pasada manda la misma llave y hay un solo pago`() = banco { p1 ->
         val folio = ventaAprobada(p1)
         val copia = p1.copiarEn("marcarRegistrado", Compuerta.ANTES_DE_ABRIR)

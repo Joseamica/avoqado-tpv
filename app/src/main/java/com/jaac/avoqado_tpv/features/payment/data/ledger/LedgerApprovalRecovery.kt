@@ -80,6 +80,9 @@ class LedgerApprovalRecovery(
     /** Arreglo r2 (B.1): el registro en vuelo de cada folio; sale del mapa al terminar (bien, mal o con excepción). */
     private val enVuelo = ConcurrentHashMap<String, Deferred<Desenlace>>()
 
+    /** Folios que la CAJERA ya vio «Cobrado» en este proceso ([laCajeraLoVio]). Sólo en memoria: si la app muere, se registran como hoy. */
+    private val vistos: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
     /** Arreglo r5: cómo terminó UN registro. [sinRespuesta] = Avoqado no contestó (o no se pudo preguntar); un rechazo no lo es. */
     private class Desenlace(val registro: RegistroDelFolio?, val sinRespuesta: Boolean = false)
 
@@ -114,6 +117,13 @@ class LedgerApprovalRecovery(
             }
         },
     )
+
+    /**
+     * hz:4583764e:D3 (condición 13 del motor propio): la pantalla ya dijo «Cobrado» de [folio]. Su Pago rápido se registra SIN la edad del
+     * intento, que el SERVIDOR sólo usa para abrir el caso «Tarjeta aprobada tarde»: nadie la cobró de otra forma, aunque el registro
+     * llegue minutos después (SERVIDOR o internet caídos). Una cuenta la manda siempre: de ahí sale la hora de su comanda.
+     */
+    fun laCajeraLoVio(folio: AttemptId) { vistos += folio.valor }
 
     suspend fun recover(venueId: String, now: Long): Int {
         if (!puedeRegistrar()) {
@@ -300,7 +310,9 @@ class LedgerApprovalRecovery(
             // Revisión final A4: la hora al tomar ESTE folio; una pasada larga no le acorta el arriendo a los últimos.
             val ahora = maxOf(now, relojDePared())
             if (!libreta.tomarRegistro(folio, ahora, ahora + pausaBlumon(f.registroIntentos))) return Desenlace(null)
-            val context = contextoDelMotor(f)
+            val context = contextoDelMotor(f)?.let {
+                if (it is PaymentContext.FastPayment && folio.valor in vistos) it.copy(capturadoEnAparato = null) else it
+            }
             if (context == null) {
                 // Revisión final A2: nunca un arriendo eterno. El intento cuenta y vuelve tras su pausa (un arreglo lo destraba solo);
                 // con sus intentos agotados, la Caja manda a soporte ([seRegistraSolaDelMotor]). No es de red.

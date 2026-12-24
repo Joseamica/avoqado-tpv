@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.addCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -35,6 +36,7 @@ import com.jaac.avoqado_tpv.core.domain.repository.TerminalConfigRepository
 import com.jaac.avoqado_tpv.core.presentation.navigation.AppNavigation
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoBrandLoader
 import com.jaac.avoqado_tpv.core.presentation.systemui.applyTpvImmersiveMode
+import com.jaac.avoqado_tpv.core.presentation.systemui.avisarCuandoSeGuardeElTeclado
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.core.util.EstadoDelProceso
@@ -58,6 +60,17 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import javax.inject.Inject
+
+/**
+ * «Atrás» en el Inicio manda la app atrás, nunca la cierra: cerrada, nadie saca la comanda de un pedido que espera su hora
+ * (hz:a5bfc2b4:D1). Android 12+ ya lo hace; las terminales, con Android 9 y 10, la cerraban. Una segunda ventana encima sí se cierra.
+ * Va en `onCreate`, antes que las pantallas: cualquier otro «atrás» le gana.
+ */
+internal fun ComponentActivity.atrasNoCierraLaApp() {
+    onBackPressedDispatcher.addCallback(this) {
+        if (isTaskRoot) moveTaskToBack(true) else finish()
+    }
+}
 
 /**
  * Activity principal de Avoqado TPV
@@ -187,6 +200,7 @@ class MainActivity : ComponentActivity() {
         val estado = EstadoDelProceso.paraCrear(savedInstanceState)
         if (savedInstanceState != null && estado == null) Timber.w("🧭 [MainActivity] Proceso nuevo: se descarta la pantalla que guardó el anterior")
         super.onCreate(estado)
+        atrasNoCierraLaApp()
 
         // El launcher de AngelPay (Nexgo) abre la app con FLAG_ACTIVITY_NEW_TASK sin RESET_TASK_IF_NEEDED: si la app
         // ya estaba abierta, Android apila una SEGUNDA MainActivity encima — y esconde el cobro del SDK que seguía
@@ -201,6 +215,7 @@ class MainActivity : ComponentActivity() {
         // This allows ModalBottomSheet scrim to cover the entire screen seamlessly
         enableEdgeToEdge()
         applyTpvImmersiveMode(window)
+        avisarCuandoSeGuardeElTeclado(window)
 
         // Check/Request READ_PHONE_STATE permission (MANDATORY on Android 8+)
         checkAndRequestPhoneStatePermission()

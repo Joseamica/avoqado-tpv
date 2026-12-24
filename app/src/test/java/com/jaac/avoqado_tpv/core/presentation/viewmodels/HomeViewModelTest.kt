@@ -100,6 +100,7 @@ class HomeViewModelTest {
     private lateinit var modulesRepository: com.jaac.avoqado_tpv.features.modules.domain.repository.ModulesRepository
     private val pendientes = MutableStateFlow(com.jaac.avoqado_tpv.features.verification.data.ActionableState(emptyList(), isOffline = false, nextCursor = null))
     private lateinit var printerManager: com.jaac.avoqado_tpv.core.printer.PrinterManager
+    private lateinit var paymentAttemptLedger: com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptLedger
 
     private val fakeSessionEvents = MutableSharedFlow<com.jaac.avoqado_tpv.core.session.SessionEvent>()
     private val fakeSocketEvents = MutableSharedFlow<com.jaac.avoqado_tpv.core.data.realtime.events.SocketEvent>()
@@ -149,6 +150,7 @@ class HomeViewModelTest {
         modulesRepository = mockk(relaxed = true)
         every { modulesRepository.isModuleEnabled("SERIALIZED_INVENTORY") } returns true
         printerManager = mockk(relaxed = true)
+        paymentAttemptLedger = mockk(relaxed = true)
 
         every { sessionManager.sessionEvents } returns fakeSessionEvents
         every { socketManager.events } returns fakeSocketEvents
@@ -215,6 +217,7 @@ class HomeViewModelTest {
             tpvSettingsRepository = tpvSettingsRepository,
             actionableSales = actionableSales,
             modulesRepository = modulesRepository,
+            paymentAttemptLedger = paymentAttemptLedger,
         ).also { createdViewModels.add(it) }
     }
 
@@ -751,6 +754,166 @@ class HomeViewModelTest {
             clearMocks(socketManager, answers = false, recordedCalls = true)
             clearMocks(printerManager, answers = false, recordedCalls = true)
         }
+    }
+
+    /** hz:a5bfc2b4:D1: con la fila de la impresora, el mismo recibo pedido dos veces desde el POS sería dos papeles. */
+    @Test fun `D1 el mismo recibo pedido dos veces a la Nexgo es un papel y el de otro cobro hace fila`() = runTest(testDispatcher) {
+        val printer = mockk<com.nexgo.oaf.apiv3.device.printer.Printer>(relaxed = true)
+        every { printer.status } returns 0
+        every { printer.initPrinter() } returns 0
+        val saliendo = java.util.concurrent.LinkedBlockingQueue<com.nexgo.oaf.apiv3.device.printer.OnPrintListener>()
+        every { printer.startPrint(any(), any()) } answers { saliendo.add(secondArg()); 0 }
+        val gateway = com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPaySdkGateway()
+        gateway.receiptPrinterFactory = { printer }
+        every { angelPaySdkGatewayProvider.get() } returns gateway
+        val respuestas = java.util.concurrent.LinkedBlockingQueue<List<String?>>()
+        every { socketManager.emitTerminalReceiptPrintResult(any(), any(), any()) } answers {
+            respuestas.add(listOf<String?>(firstArg(), secondArg(), thirdArg())); Unit
+        }
+        suspend fun <T : Any> java.util.concurrent.BlockingQueue<T>.siguiente(): T =
+            checkNotNull(withContext(Dispatchers.IO) { poll(5, TimeUnit.SECONDS) }) { "no llegó nada" }
+        suspend fun pide(id: String, cobro: String) = fakeSocketEvents.emit(
+            com.jaac.avoqado_tpv.core.data.realtime.events.SocketEvent.TerminalReceiptPrintRequest(
+                requestId = id, receipt = receiptT11() + ("paymentId" to cobro), venueId = "venue-123", timestamp = "2026-10-10T12:00:00Z"))
+        val vm = createViewModel()
+        vm.usaPaxParaReciboRemoto = false
+        try {
+            fakeSocketEvents.subscriptionCount.first { it > 0 }
+            pide("primera", "pay-A")
+            val papelDeA = saliendo.siguiente()
+            pide("repetida", "pay-A")
+            assertThat(respuestas.siguiente()).containsExactly("repetida", "failed", "La impresora está ocupada").inOrder()
+
+            pide("la de otro cobro", "pay-B")
+            withContext(Dispatchers.IO) { Thread.sleep(300) }
+            assertThat(respuestas).isEmpty() // espera su turno
+            assertThat(saliendo).isEmpty()
+            papelDeA.onPrintResult(0)
+            assertThat(respuestas.siguiente().take(2)).containsExactly("primera", "success").inOrder()
+            saliendo.siguiente().onPrintResult(0)
+            assertThat(respuestas.siguiente().take(2)).containsExactly("la de otro cobro", "success").inOrder()
+
+            // Ya salió: pedirlo otra vez saca otro papel, como hoy.
+            pide("reimpresion", "pay-A")
+            saliendo.siguiente().onPrintResult(0)
+            assertThat(respuestas.siguiente().take(2)).containsExactly("reimpresion", "success").inOrder()
+        } finally {
+            vm.viewModelScope.coroutineContext[Job]?.cancelAndJoin()
+            clearMocks(socketManager, answers = false, recordedCalls = true)
+        }
+    }
+
+    /** hz:16b4e757:D8: una Nexgo a la que un POS le pide recibos. [lector]: una venta tiene el lector; [ahora]: el reloj del tope. */
+    private inner class ReciboPedidoALaNexgo {
+        val lector = AtomicBoolean(false)
+        val ahora = java.util.concurrent.atomic.AtomicLong(0)
+        val saliendo = java.util.concurrent.LinkedBlockingQueue<com.nexgo.oaf.apiv3.device.printer.OnPrintListener>()
+        val respuestas = java.util.concurrent.LinkedBlockingQueue<List<String?>>()
+        val printer = mockk<com.nexgo.oaf.apiv3.device.printer.Printer>(relaxed = true)
+        val gateway = com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPaySdkGateway()
+
+        init {
+            every { printer.status } returns 0
+            every { printer.initPrinter() } returns 0
+            every { printer.startPrint(any(), any()) } answers { saliendo.add(secondArg()); 0 }
+            gateway.receiptPrinterFactory = { printer }
+            every { angelPaySdkGatewayProvider.get() } returns gateway
+            every { paymentAttemptLedger.hayVentaConElLector() } answers { lector.get() }
+            every { socketManager.emitTerminalReceiptPrintResult(any(), any(), any()) } answers {
+                respuestas.add(listOf<String?>(firstArg(), secondArg(), thirdArg())); Unit
+            }
+        }
+
+        suspend fun <T : Any> java.util.concurrent.BlockingQueue<T>.siguiente(): T =
+            checkNotNull(withContext(Dispatchers.IO) { poll(5, TimeUnit.SECONDS) }) { "no llegó nada" }
+
+        suspend fun pide(id: String, cobro: String = "pay-A") = fakeSocketEvents.emit(
+            com.jaac.avoqado_tpv.core.data.realtime.events.SocketEvent.TerminalReceiptPrintRequest(
+                requestId = id, receipt = receiptT11() + ("paymentId" to cobro), venueId = "venue-123", timestamp = "2026-10-10T12:00:00Z"))
+
+        /** Más que la pausa con la que el recibo vuelve a preguntar por el lector. */
+        suspend fun unRato() = withContext(Dispatchers.IO) { Thread.sleep(1_200) }
+    }
+
+    private fun conReciboPedidoALaNexgo(prueba: suspend ReciboPedidoALaNexgo.() -> Unit) = runTest(testDispatcher) {
+        val nexgo = ReciboPedidoALaNexgo()
+        val vm = createViewModel()
+        vm.usaPaxParaReciboRemoto = false
+        vm.relojDelReciboRemoto = nexgo.ahora::get
+        try {
+            fakeSocketEvents.subscriptionCount.first { it > 0 }
+            nexgo.prueba()
+        } finally {
+            vm.viewModelScope.coroutineContext[Job]?.cancelAndJoin()
+            clearMocks(socketManager, answers = false, recordedCalls = true)
+        }
+    }
+
+    @Test fun `P1 D8 con el lector esperando la tarjeta el recibo del POS no arranca y sale al soltarse`() = conReciboPedidoALaNexgo {
+        lector.set(true)
+        pide("espera")
+        unRato()
+        assertThat(saliendo).isEmpty()
+        assertThat(respuestas).isEmpty()
+        verify(exactly = 0) { printer.status } // ni le pregunta a la impresora: es el mismo chip
+
+        lector.set(false)
+        saliendo.siguiente().onPrintResult(0)
+        assertThat(respuestas.siguiente().take(2)).containsExactly("espera", "success").inOrder()
+    }
+
+    @Test fun `P1 D8 si el cobro no suelta el lector a tiempo el POS lee que no salio y ya no sale despues`() = conReciboPedidoALaNexgo {
+        lector.set(true)
+        pide("no alcanza")
+        ahora.set(4_999)
+        unRato()
+        assertThat(respuestas).isEmpty()
+        ahora.set(5_000) // la cajera sigue mirando esa pantalla: con más espera ya se fue y no se entera (Codex D8 r1 #1)
+        assertThat(respuestas.siguiente()).containsExactly("no alcanza", "failed",
+            "El ticket no salió: la terminal está cobrando con tarjeta. Inténtalo otra vez cuando termine.").inOrder()
+
+        lector.set(false)
+        unRato()
+        assertThat(saliendo).isEmpty()
+        assertThat(respuestas).isEmpty()
+
+        // La cajera lo pide otra vez: es otra petición y sale.
+        pide("otra vez")
+        saliendo.siguiente().onPrintResult(0)
+        assertThat(respuestas.siguiente().take(2)).containsExactly("otra vez", "success").inOrder()
+    }
+
+    @Test fun `P1 D8 un cobro que toma el lector justo antes de arrancar detiene el recibo`() = conReciboPedidoALaNexgo {
+        val abreElCobro = AtomicBoolean(true)
+        every { printer.initPrinter() } answers { if (abreElCobro.getAndSet(false)) lector.set(true); 0 }
+        pide("detenido")
+        unRato()
+        assertThat(saliendo).isEmpty()
+        assertThat(respuestas).isEmpty()
+
+        lector.set(false)
+        saliendo.siguiente().onPrintResult(0)
+        assertThat(respuestas.siguiente().take(2)).containsExactly("detenido", "success").inOrder()
+    }
+
+    @Test fun `P1 D8 el recibo que hizo fila hasta pasarse del tope ya no sale`() = conReciboPedidoALaNexgo {
+        pide("primero", cobro = "pay-A")
+        val papelDelPrimero = saliendo.siguiente()
+        pide("en la fila", cobro = "pay-B")
+        unRato()
+        ahora.set(22_000)
+        papelDelPrimero.onPrintResult(0)
+        assertThat(listOf(respuestas.siguiente(), respuestas.siguiente()).map { it.take(2) })
+            .containsExactly(listOf("primero", "success"), listOf("en la fila", "failed"))
+        assertThat(saliendo).isEmpty()
+    }
+
+    @Test fun `P1 D8 el recibo ya atendido que el socket reentrega a otro Inicio no vuelve a salir`() = conReciboPedidoALaNexgo {
+        every { remotePaymentCoordinator.esDevolucionNueva("reentregado") } returns false
+        pide("reentregado")
+        unRato()
+        assertThat(saliendo).isEmpty()
+        assertThat(respuestas).isEmpty()
     }
 
     @Test fun `T11 public Nexgo Home waits callback and renders discount charge tip cash`() = runTest(testDispatcher) {

@@ -98,6 +98,12 @@ fun minimoInalcanzable(grupo: MenuModifierGroup): Boolean {
     return minimoExigido(grupo) > tope
 }
 
+/** hz:9a3fa1e1:D4: lo elegido con el menú de ahora, que puede llegar con la hoja abierta: la opción que ya no está no cuenta. */
+fun conElMenuDeAhora(grupos: List<MenuModifierGroup>, elegidos: List<ExtraElegido>): List<ExtraElegido> = elegidos.mapNotNull { elegido ->
+    val opciones = grupos.firstOrNull { it.id == elegido.grupoId }?.modifiers.orEmpty()
+    opciones.firstOrNull { it.id == elegido.extra.id }?.let { elegido.copy(extra = it) }
+}
+
 /** El texto del botón de la hoja: «Agregar», o qué grupo falta (el primero, en el orden en que se ven). */
 fun textoDelBoton(grupos: List<MenuModifierGroup>, actuales: List<ExtraElegido>): String {
     val pendiente = grupos.firstOrNull { faltaElegir(it, actuales) } ?: return "Agregar"

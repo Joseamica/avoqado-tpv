@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
@@ -286,10 +288,10 @@ private suspend fun ensureAngelPayRefundAccount(
 /**
  * 🔔 D661 (Ruling 19 · 67 · 68 · 69): los avisos de la tienda en línea arriba de la app, sólo donde la cajera puede verlos
  * ([avisoALaVista]; la misma regla con la que el vigía se anuncia como «puedo avisar»). La banda de «Pedido pagado en línea · ábrelo
- * para cobrar» lleva a «Pedidos por pagar»; sin turno o sin entrada sólo dice por dónde se entra. Debajo, UNA banda con las comandas de
- * lo que ESTA caja abrió y no salió aquí, con «Entendido». Lleva su propio reloj (cada 15 s) para que una copia que envejece se quite
- * sola, y en el cobro con tarjeta mira cada 250 ms si hay una venta en curso (esas banderas no avisan). Ronda 4: con la app bloqueada o
- * en mantenimiento ([bloqueo], [mantenimiento]) no sale ninguna: sus velos son translúcidos y dejan ver la app de abajo.
+ * para cobrar» lleva a «Pedidos por pagar»; sin turno o sin entrada sólo dice por dónde se entra. Debajo, UNA banda con las comandas que
+ * no salieron ([EstadoDeFolios.comandasSinSalir]), con «Entendido». Lleva su propio reloj (cada 15 s) para que una copia que envejece se
+ * quite sola, y en el cobro con tarjeta mira cada 250 ms si hay una venta en curso (esas banderas no avisan). Ronda 4: con la app
+ * bloqueada o en mantenimiento ([bloqueo], [mantenimiento]) no sale ninguna: sus velos son translúcidos y dejan ver la app de abajo.
  */
 @Composable
 private fun AvisosDeLaTienda(
@@ -387,7 +389,7 @@ private fun AvisosDeLaTiendaPreview() {
             )
             BandaDePagadosEnLinea(AvisoDePagados(TextosPorPagar.avisoDePagadosEnLinea(2), llevaAPorPagar = true)) {}
             BandaDePagadosEnLinea(AvisoDePagados(TextosPorPagar.abreTuTurno(1), llevaAPorPagar = false)) {}
-            BandaDeComandaSinSalir(TextosPorPagar.comandasNoSalieron(2)) {}
+            BandaDeComandaSinSalir(TextosPorPagar.comandasNoSalieron(listOf("WDY2C", "W6QYG", "WFEGW", "W7K3P", "W494E", "WAB12", "WCD34"))) {}
         }
     }
 }
@@ -1121,8 +1123,10 @@ fun AppNavigation(
 
     Column(modifier = Modifier
         .fillMaxSize()
-        .background(MaterialTheme.colorScheme.surface) // Fill status bar area with surface color
-        .statusBarsPadding() // Consume status bar inset ONCE here (above banner + screens)
+        .background(MaterialTheme.colorScheme.surface)
+        // La app va sin barra del sistema. Si se asoma un momento (al abrir una ventana), pasa encima: haciéndole lugar, toda la pantalla
+        // brincaba 24 dp y de regreso (hz:9a3fa1e1:D4). Se consume aquí para que nadie de abajo se lo haga tampoco.
+        .consumeWindowInsets(WindowInsets.statusBars)
     ) {
         // 🏥 UNIFIED ALERT SYSTEM (Square/Toast pattern)
         // Shows ALL alerts in priority order: connection (P0, P2) + device health (P1, P3-P6)
@@ -1276,7 +1280,7 @@ fun AppNavigation(
 
         // 🔔 D661 (Ruling 19 · 68 · 69): mientras suena un pedido pagado en línea, lo dice arriba toda pantalla donde la cajera puede usar
         // la terminal (no con una venta en curso en el cobro con tarjeta, ni en el kiosco o antes de la sesión) y lleva a «Pedidos por
-        // pagar»; y la comanda de lo que esta caja abrió y no salió aquí, también. Ruling 68: el vigía sólo se anuncia como «puedo avisar»
+        // pagar»; y las comandas que no salieron, también. Ruling 68: el vigía sólo se anuncia como «puedo avisar»
         // con el aviso a la vista; para eso sabe qué pantalla hay enfrente.
         LaunchedEffect(bannerRoute) { vigiaDeFolios.rutaALaVista = bannerRoute }
         AvisosDeLaTienda(
@@ -1830,13 +1834,16 @@ fun AppNavigation(
         // shared ViewModel, no shared Room tables (D-3 of the design spec).
         // The canvas here is READ-ONLY (no edit mode, no drag) — the legacy
         // screen above is a plano EDITOR; this one only operates it.
-        composable(NavRoute.Tables.route) {
+        composable(NavRoute.Tables.route) { entradaDeMesas ->
             TablesScreen(
                 onNavigateBack = {
-                    navController.safePopBackStack()
+                    navController.regresarDe(entradaDeMesas)
                 },
                 onNavigateToTableOrder = {
                     navController.abrirCuentaDeLaMesa()
+                },
+                onNavigateToTableMenu = {
+                    navController.abrirMenuDeLaMesa()
                 },
                 onNavigateToTableCheckout = {
                     navController.abrirCobroDeLaMesa()
@@ -1847,24 +1854,34 @@ fun AppNavigation(
         // 🪑 Mesas — Plan C, Task 7. TableOrderScreen/TableMenuScreen: rondas.
         // Sin argumentos de ruta — leen la mesa activa de TableSession
         // (singleton), igual criterio que TablesScreen arriba.
-        composable(NavRoute.TableOrder.route) {
+        composable(NavRoute.TableOrder.route) { entradaDeLaCuenta ->
             TableOrderScreen(
+                enviarRonda = entradaDeLaCuenta.savedStateHandle.getStateFlow(CLAVE_ENVIAR_RONDA, false).collectAsStateWithLifecycle().value,
+                alAtenderEnviarRonda = { entradaDeLaCuenta.savedStateHandle[CLAVE_ENVIAR_RONDA] = false },
                 onNavigateBack = {
-                    navController.safePopBackStack()
+                    navController.regresarDe(entradaDeLaCuenta)
                 },
+                // Igual que «atrás»: la cuenta que ya se está yendo no abre nada.
                 onAddProducts = {
-                    navController.navigate(NavRoute.TableMenu.route)
+                    if (navController.currentBackStackEntry == entradaDeLaCuenta) navController.navigate(NavRoute.TableMenu.route)
                 },
                 onNavigateToCheckout = {
-                    navController.navigate(NavRoute.TableCheckout.route)
+                    if (navController.currentBackStackEntry == entradaDeLaCuenta) navController.navigate(NavRoute.TableCheckout.route)
                 },
             )
         }
 
-        composable(NavRoute.TableMenu.route) {
+        composable(NavRoute.TableMenu.route) { entradaDelMenu ->
             TableMenuScreen(
                 onNavigateBack = {
-                    navController.safePopBackStack()
+                    navController.regresarDe(entradaDelMenu)
+                },
+                // Se marca sólo si de verdad regresó a la cuenta: un segundo toque mientras el menú se va no manda nada ni sale de la mesa.
+                onEnviarRonda = {
+                    val cuenta = navController.previousBackStackEntry
+                    if (navController.regresarDe(entradaDelMenu)) {
+                        cuenta?.savedStateHandle?.set(CLAVE_ENVIAR_RONDA, true)
+                    }
                 },
             )
         }
@@ -1881,7 +1898,7 @@ fun AppNavigation(
         composable(NavRoute.TableCheckout.route) { entradaDeCobrar ->
             TableCheckoutScreen(
                 onNavigateBack = {
-                    navController.safePopBackStack()
+                    navController.regresarDe(entradaDeCobrar)
                 },
                 // hz:80ad6cb1:D2 (dirección A tras Codex c-r7, founder 14-dic): «Tarjeta» no espera al sistema de pagos de la PAX. Si no
                 // está listo, la pantalla avisa y lo prepara en segundo plano (sin el aviso «Preparando…», que ya lo dice ella).
@@ -3999,6 +4016,9 @@ private const val MENSAJE_SISTEMA_DE_PAGOS_NO_INICIALIZADO = "Sistema de pagos n
 
 /** hz:80ad6cb1:D2 (Codex c-r8 #1): en la entrada de «Cobrar mesa», `true` = «Cobrar» se cerró sin mostrar «Método de Pago». */
 internal const val CLAVE_TARJETA_NO_ABRIO = "tarjetaDeMesaNoAbrio"
+
+/** hz:9a3fa1e1:D4: «Enviar ronda» se tocó en el menú de Mesas; «Ver cuenta» la manda. */
+internal const val CLAVE_ENVIAR_RONDA = "enviarRondaDeMesa"
 
 /** hz:80ad6cb1:D2 (Codex c-r9 #4): en la entrada de «Cobrar», `true` = su «Método de Pago» ya se mostró (sobrevive a recrear la pantalla). */
 internal const val CLAVE_PANTALLA_DE_PAGO_YA_MOSTRADA = "pantallaDePagoYaMostrada"

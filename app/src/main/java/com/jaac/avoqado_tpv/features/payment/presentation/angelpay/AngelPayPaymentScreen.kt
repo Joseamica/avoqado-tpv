@@ -381,12 +381,14 @@ fun AngelPayPaymentScreen(
     }
     // Registrando (RecordingPayment, ProcessingCash) también (Codex r4 #1): el éxito se publica desde ahí y, hasta que la pantalla
     // se vuelve a pintar, ningún otro manejador lo atendería; el NavHost sacaba la pantalla y regresaba al carrito lleno.
+    // LaunchingAngelPaySdk (hz:a5bfc2b4:D1): puede durar unos segundos esperando un papel; saliendo ahí, AngelPay se abría sin pantalla.
     BackHandler(
         enabled = state is AngelPayPaymentState.Success || state is AngelPayPaymentState.Queued ||
             state is AngelPayPaymentState.RecordingPayment || state is AngelPayPaymentState.ProcessingCash ||
+            state is AngelPayPaymentState.LaunchingAngelPaySdk ||
             showApprovedAnimation || showSuccessContent || huboExito,
     ) {
-        Timber.d("🔙 [AngelPay] «atrás» en el tramo del éxito sin recibo a la vista: se ignora")
+        Timber.d("🔙 [AngelPay] «atrás» abriendo el lector, o en el tramo del éxito sin recibo a la vista: se ignora")
     }
 
     // ── Full-screen overlays (no scaffold) ───────────────────────────
@@ -406,7 +408,7 @@ fun AngelPayPaymentScreen(
             val formattedTotal = remember(successState?.amount, successState?.tipAmount) {
                 val subtotal = successState?.amount?.toBigDecimalOrNull() ?: java.math.BigDecimal.ZERO
                 val tip = successState?.tipAmount?.toBigDecimalOrNull() ?: java.math.BigDecimal.ZERO
-                "$${String.format(java.util.Locale.US, "%.2f", subtotal.add(tip))}"
+                "$${String.format(java.util.Locale.US, "%,.2f", subtotal.add(tip))}"
             }
 
             PaymentApprovedScreen(

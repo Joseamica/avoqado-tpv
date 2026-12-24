@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.core.data.network
 
 import com.google.gson.JsonParser
+import com.google.gson.JsonPrimitive
 
 /**
  * Devuelve el `code` del cuerpo de error del servidor, o null si no hay uno CONFIABLE.
@@ -31,6 +32,10 @@ fun parseBackendErrorMessage(rawBody: String?, fallback: String): String {
         if (!json.isJsonObject) return@runCatching null
 
         val obj = json.asJsonObject
+        // El 403 de permiso llega en inglés y con el nombre técnico: «Permission 'orders:merge' required» (hz:9a3fa1e1:D4).
+        obj.get("required")?.takeIf { obj.get("error") == JsonPrimitive("Forbidden") }?.let { falta ->
+            return@runCatching textoDePermiso(runCatching { falta.asString }.getOrNull(), SIN_ESTE_PERMISO)
+        }
         obj.get("message")?.takeUnless { it.isJsonNull }?.asString
             ?: obj.get("error")?.takeUnless { it.isJsonNull }?.asString
             ?: obj.get("code")?.takeUnless { it.isJsonNull }?.asString

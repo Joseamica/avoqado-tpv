@@ -9,6 +9,10 @@ import io.mockk.mockkObject
 import io.mockk.unmockkAll
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.setMain
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.cancel
@@ -510,17 +514,162 @@ class AngelPayPublicPrinterTest {
         val local = async { gateway.printTicket(ticket("local")) }
         runCurrent()
         assertEquals(1, callbacks.size)
-        val remote = gateway.printTicket(ticket("remote"))
-        assertTrue(remote.isFailure)
-        assertEquals(listOf("local"), text)
-        assertEquals(-1004, (remote.exceptionOrNull() as FalloDeImpresora).codigo)
+        val remote = async { gateway.printTicket(ticket("remote")) }
+        runCurrent()
+        assertTrue("espera su turno", !remote.isCompleted)
+        assertEquals("sin tocar el papel que va saliendo", listOf("local"), text)
         callbacks.removeAt(0).onPrintResult(0)
         assertTrue(local.await().isSuccess)
-        val next = async { gateway.printTicket(ticket("remote")) }
         runCurrent()
         assertEquals(listOf("local", "remote"), text)
         callbacks.removeAt(0).onPrintResult(0)
-        assertTrue(next.await().isSuccess)
+        assertTrue(remote.await().isSuccess)
+    }
+
+    /** Con la impresora tomada, [label] espera 20 s y contesta que está ocupada: ni antes ni después (hz:a5bfc2b4:D1). */
+    private suspend fun TestScope.fallaALos20Segundos(label: String) {
+        val espera = async { gateway.printTicket(ticket(label)) }
+        advanceTimeBy(20_000)
+        assertTrue("$label: antes de los 20 s sigue esperando", !espera.isCompleted)
+        runCurrent()
+        assertTrue("$label: a los 20 s contesta", espera.isCompleted)
+        val fallo = espera.await().exceptionOrNull() as FalloDeImpresora
+        assertEquals("La impresora está ocupada", fallo.message)
+        assertEquals(-1004, fallo.codigo) // D6: con él se elige el aviso de la cajera
+    }
+
+    /** Con la impresora libre, el siguiente papel sale. */
+    private suspend fun TestScope.elSiguienteImprime(label: String = "siguiente") {
+        val siguiente = async { gateway.printTicket(ticket(label)) }
+        runCurrent()
+        assertEquals("$label llega a la impresora", 1, callbacks.size)
+        callbacks.removeAt(0).onPrintResult(0)
+        assertTrue(siguiente.await().isSuccess)
+        assertEquals(label, text.last())
+    }
+
+    @Test fun `varios papeles a la vez salen en el orden en que llegaron`() = runTest {
+        gateway.receiptPrintDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
+        val papeles = listOf("primero", "segundo", "tercero")
+        val pedidos = papeles.map { async { gateway.printTicket(ticket(it)) } }
+        repeat(3) {
+            runCurrent()
+            assertEquals("uno a la vez", 1, callbacks.size)
+            advanceTimeBy(9_000)
+            callbacks.removeAt(0).onPrintResult(0)
+        }
+        pedidos.forEach { assertTrue(it.await().isSuccess) }
+        assertEquals(papeles, text)
+    }
+
+    @Test fun `el lector espera el papel que ya esta saliendo, y con la impresora atorada solo unos segundos`() = runTest {
+        gateway.receiptPrintDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
+        gateway.esperarElPapel() // sin papel saliendo no se espera
+        assertEquals(0L, testScheduler.currentTime)
+
+        val sale = async { gateway.printTicket(ticket("sale")) }
+        runCurrent()
+        val lector = async { gateway.esperarElPapel() }
+        advanceTimeBy(3_000)
+        assertTrue("todavía sale el papel", !lector.isCompleted)
+        callbacks.removeAt(0).onPrintResult(0)
+        runCurrent()
+        assertTrue(lector.isCompleted)
+        assertTrue(sale.await().isSuccess)
+
+        val atorado = async { gateway.printTicket(ticket("atorado")) }
+        runCurrent()
+        val conAtorada = async { gateway.esperarElPapel() }
+        advanceTimeBy(8_001)
+        assertTrue("una impresora atorada nunca impide cobrar", conAtorada.isCompleted)
+        callbacks.removeAt(0).onPrintResult(0)
+        assertTrue(atorado.await().isSuccess)
+        elSiguienteImprime()
+    }
+
+    @Test fun `con el lector ya encendido la comanda ni le habla a la impresora`() = runTest {
+        gateway.receiptPrintDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
+        assertTrue(gateway.printTicket(ticket("comanda")) { false }.exceptionOrNull() is ImpresionNoEmpezada)
+        io.mockk.verify(exactly = 0) { printer.status; printer.initPrinter(); printer.startPrint(any(), any()) }
+        elSiguienteImprime()
+    }
+
+    @Test fun `con la impresora atorada el que espera falla a los 20 segundos y al soltarse el siguiente imprime`() = runTest {
+        gateway.receiptPrintDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
+        val atorado = async { gateway.printTicket(ticket("atorado")) }
+        runCurrent()
+        val soltar = callbacks.removeAt(0)
+        fallaALos20Segundos("espera")
+        soltar.onPrintResult(0)
+        assertTrue(atorado.await().isSuccess)
+        elSiguienteImprime()
+        assertEquals("el que se rindió no sale después", listOf("atorado", "siguiente"), text)
+    }
+
+    @Test fun `si el tope vence justo cuando le toca, la impresora no se queda tomada`() = runTest {
+        gateway.receiptPrintDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
+        for (seSueltaAntesDelTope in listOf(true, false)) {
+            val sale = async { gateway.printTicket(ticket("sale")) }
+            runCurrent()
+            val soltar = callbacks.removeAt(0)
+            // En el mismo instante, los dos órdenes posibles.
+            fun seSueltaALos20() = launch { delay(20_000); soltar.onPrintResult(0) }
+            if (seSueltaAntesDelTope) { seSueltaALos20(); runCurrent() }
+            val espera = async { gateway.printTicket(ticket("espera")) }
+            runCurrent()
+            if (!seSueltaAntesDelTope) { seSueltaALos20(); runCurrent() }
+            advanceTimeBy(20_000)
+            assertTrue(!espera.isCompleted)
+            runCurrent()
+            assertTrue(sale.await().isSuccess)
+            callbacks.toList().forEach { it.onPrintResult(0) } // si alcanzó a ganar su turno, su papel termina
+            callbacks.clear()
+            runCurrent()
+            assertTrue("sale o falla, pero no se queda esperando", espera.isCompleted)
+            elSiguienteImprime()
+        }
+    }
+
+    @Test fun `cancelar al que espera, antes o justo cuando le toca, deja imprimir al siguiente`() = runTest {
+        gateway.receiptPrintDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
+        for (justoCuandoLeToca in listOf(false, true)) { // `true`: ya le pasaron el turno y todavía no sigue
+            text.clear()
+            val sale = async { gateway.printTicket(ticket("sale")) }
+            runCurrent()
+            val espera = async { gateway.printTicket(ticket("cancelado")) }
+            runCurrent()
+            if (!justoCuandoLeToca) { espera.cancel(); runCurrent() }
+            callbacks.removeAt(0).onPrintResult(0)
+            if (justoCuandoLeToca) espera.cancel()
+            runCurrent()
+            assertTrue(sale.await().isSuccess)
+            assertTrue(espera.isCancelled)
+            elSiguienteImprime()
+            assertEquals("el cancelado no sale", listOf("sale", "siguiente"), text)
+        }
+    }
+
+    /** Avisa cuando la espera pone su tope, justo antes de tomar el candado: así la cancelación llega con él ya ganado. */
+    @OptIn(kotlinx.coroutines.InternalCoroutinesApi::class)
+    private class AlPonerElTope(private val base: kotlinx.coroutines.test.TestDispatcher, private val pasa: () -> Unit) :
+        kotlinx.coroutines.CoroutineDispatcher(), kotlinx.coroutines.Delay by base {
+        override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) = base.dispatch(context, block)
+        override fun invokeOnTimeout(timeMillis: Long, block: Runnable, context: kotlin.coroutines.CoroutineContext): kotlinx.coroutines.DisposableHandle {
+            pasa()
+            return base.invokeOnTimeout(timeMillis, block, context)
+        }
+    }
+
+    @Test fun `cancelar cuando ya gano la impresora la suelta y el siguiente imprime`() = runTest {
+        val normal = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
+        lateinit var cancelado: kotlinx.coroutines.Deferred<Result<Unit>>
+        gateway.receiptPrintDispatcher = AlPonerElTope(normal) { cancelado.cancel() }
+        cancelado = async { gateway.printTicket(ticket("cancelado")) }
+        runCurrent()
+        assertTrue(cancelado.isCancelled)
+        gateway.receiptPrintDispatcher = normal
+        elSiguienteImprime()
+        assertEquals("el cancelado no sale", listOf("siguiente"), text)
     }
 
     @Test fun `public printer cancellation keeps hardware owner until callback and duplicate cannot unlock next`() = runTest {
@@ -531,14 +680,14 @@ class AngelPayPublicPrinterTest {
         val oldCallback = callbacks.removeAt(0)
         original.cancel()
         original.join()
-        assertTrue(gateway.printTicket(ticket("blocked")).isFailure)
+        fallaALos20Segundos("blocked")
         assertEquals(listOf("original"), text)
         oldCallback.onPrintResult(0)
         val next = async { gateway.printTicket(ticket("next")) }
         runCurrent()
         assertEquals(1, callbacks.size)
         oldCallback.onPrintResult(0)
-        assertTrue(gateway.printTicket(ticket("still blocked")).isFailure)
+        fallaALos20Segundos("still blocked")
         assertEquals(listOf("original", "next"), text)
         callbacks.single().onPrintResult(0)
         assertTrue(next.await().isSuccess)
@@ -571,7 +720,7 @@ class AngelPayPublicPrinterTest {
         }
         assertTrue(gateway.printTicket(ticket("uncertain")).isFailure)
         assertEquals(1, callbacks.size)
-        assertTrue(gateway.printTicket(ticket("blocked")).isFailure)
+        fallaALos20Segundos("blocked")
         assertEquals(listOf("uncertain"), text)
         callbacks.removeAt(0).onPrintResult(-1005)
         io.mockk.every { printer.startPrint(any(), any()) } answers { callbacks.add(secondArg()); 0 }

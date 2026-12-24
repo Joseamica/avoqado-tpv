@@ -141,6 +141,9 @@ class DeviceHealthViewModel @Inject constructor(
     // Dismissed alerts (user can dismiss non-critical alerts)
     private val dismissedAlerts = mutableSetOf<DeviceAlertType>()
 
+    /** Activo mientras la franja dice «Conectado» ([DeviceAlert.Conectado]). */
+    private var conectadoJob: Job? = null
+
     // ══════════════════════════════════════════════════════════════════════
     // INITIALIZATION
     // ══════════════════════════════════════════════════════════════════════
@@ -412,7 +415,9 @@ class DeviceHealthViewModel @Inject constructor(
         // PAYMENT QUEUE ALERTS (P4) - Pending or failed payments
         // ══════════════════════════════════════════════════════════════════════
         val queueState = paymentQueueStateManager.queueState.value
-        if (queueState.hasAnyPayments) {
+        // Sin conexión, los cobros que esperan ya los explica su franja: «Lo cobrado se guarda y sube solo».
+        val yaLoDice = queueState.totalCount == queueState.pendingCount && alerts.any { it is DeviceAlert.NoInternet || it is DeviceAlert.ServerDown }
+        if (queueState.hasAnyPayments && !yaLoDice) {
             alerts.add(DeviceAlert.PendingPayments(
                 pendingCount = queueState.pendingCount,
                 failedCount = queueState.failedCount,
@@ -426,13 +431,28 @@ class DeviceHealthViewModel @Inject constructor(
         // ══════════════════════════════════════════════════════════════════════
         alerts.addAll(simulatedAlertsManager.simulatedAlerts.value)
 
+        // Al volver la conexión, la franja no se quita de golpe: 2 s en verde en el mismo lugar. Si no, todo lo de abajo sube en ese
+        // instante y el toque que iba a «Reintentar» cae en otro botón (deuda de hz:518a5782:D8).
+        if (alerts.any { it.esSinConexion }) {
+            conectadoJob?.cancel()
+        } else if (_activeAlerts.value.any { it.esSinConexion }) {
+            conectadoJob = viewModelScope.launch {
+                delay(CONECTADO_MS)
+                conectadoJob = null
+                updateAlerts()
+            }
+        }
+        if (conectadoJob?.isActive == true) alerts.add(DeviceAlert.Conectado)
+
         // ══════════════════════════════════════════════════════════════════════
         // FILTER AND SORT
         // ══════════════════════════════════════════════════════════════════════
         val filteredAlerts = alerts
             .distinctBy { it.type } // Remove duplicates (real + simulated)
             .filter { it.type !in dismissedAlerts || it.priority <= 2 } // Critical alerts can't be dismissed
-            .sortedBy { it.priority } // Sort by priority (lowest number = highest priority)
+            // Lowest number = highest priority. Sin conexión va antes que «Nueva versión»: sin internet no se puede bajar, y Mesas ya no
+            // repite el aviso (hz:9a3fa1e1:D4).
+            .sortedBy { if (it.esSinConexion || it is DeviceAlert.Conectado) -2 else it.priority }
 
         _activeAlerts.value = filteredAlerts
 
@@ -453,7 +473,7 @@ class DeviceHealthViewModel @Inject constructor(
      * reconnect path ([com.jaac.avoqado_tpv.core.presentation.viewmodels.HomeViewModel])
      * must keep excluding `permanent = true` rows (F-10 — that's the infinite-retry loop
      * this whole change exists to kill). But a HUMAN tap is different: the badge reads
-     * "$failedCount pagos fallidos — Toca para reintentar sincronización" counting ALL
+     * "$failedCount pagos fallidos" with a «Reintentar» button, counting ALL
      * FAILED rows regardless of `permanent` ([DeviceAlert.PendingPayments], driven by
      * [getFailedCount]), so if every failed row happened to be permanent (e.g. a stuck
      * token refresh misfired a 401 before fix round 1 — see `SyncOutcome.kt`),
@@ -510,6 +530,9 @@ class DeviceHealthViewModel @Inject constructor(
  */
 private const val CONNECTION_RETRY_TIMEOUT_MS = 12_000L
 
+/** Lo que dura «Conectado» en la franja al volver la conexión. */
+internal const val CONECTADO_MS = 2_000L
+
 /**
  * Estado del reintento de conexion, tal como lo VE el cajero.
  *
@@ -530,6 +553,7 @@ sealed interface ConnectionRetryState {
 enum class DeviceAlertType {
     UPDATE_AVAILABLE,  // P-1 - Highest priority (special - blue color)
     NO_INTERNET,       // P0 - Most critical
+    CONECTADO,         // P0 - la conexión acaba de volver (2 s)
     BATTERY_CRITICAL,  // P1
     SERVER_DOWN,       // P2
     WIFI_SIN_SALIDA,   // P2 - WiFi enlazado sin pasar datos
@@ -549,9 +573,9 @@ enum class DeviceAlertType {
  *
  * **Priority Hierarchy (Unified):**
  * - P-1: Update available - BLUE (highest priority, special color)
- * - P0: No internet - RED (most critical)
+ * - P0: No internet - ORANGE (sin red es un estado normal, no una falla: nunca en rojo)
  * - P1: Battery critical (<10%) - RED
- * - P2: Server down - RED
+ * - P2: Server down - ORANGE
  * - P3: Battery low (<20%) - ORANGE
  * - P4: Storage low (<1GB) - YELLOW
  * - P5: WiFi weak (signal 0-1) - YELLOW
@@ -561,6 +585,11 @@ sealed class DeviceAlert(
     val priority: Int,
     val type: DeviceAlertType
 ) {
+    private companion object {
+        /** Sólo lo YA cobrado: con tarjeta no se puede cobrar sin conexión (hz:e3330e43:D23). */
+        const val LO_COBRADO_SE_GUARDA = "Lo cobrado se guarda y sube solo"
+    }
+
     /**
      * ¿Esta alerta muestra botón "Reintentar"?
      *
@@ -569,7 +598,11 @@ sealed class DeviceAlert(
      * el tap debe distinguirlos — el feedback al operador no es intercambiable.
      */
     val isRetryable: Boolean
-        get() = this is NoInternet || this is ServerDown || this is SlowConnection || this is PendingPayments
+        get() = this is NoInternet || this is ServerDown || this is PendingPayments
+
+    /** ¿Dice que la terminal no llega a Avoqado? Al quitarse deja un momento «Conectado». */
+    val esSinConexion: Boolean
+        get() = this is NoInternet || this is ServerDown || this is WifiSinSalida
 
     /**
      * Update available (P-1) - Highest priority, special blue color
@@ -586,12 +619,17 @@ sealed class DeviceAlert(
     }
 
     /**
-     * No internet connection (P0) - Most critical
-     * Cannot process any payments
+     * No internet connection (P0). Con tarjeta no se puede cobrar; lo demás se guarda en la terminal. No manda a revisar el WiFi: la
+     * terminal también usa su chip.
      */
     data object NoInternet : DeviceAlert(0, DeviceAlertType.NO_INTERNET) {
-        val message: String get() = "Sin conexión a internet"
-        val description: String get() = "Verifica tu conexión WiFi"
+        val message: String get() = "Sin internet"
+        val description: String get() = LO_COBRADO_SE_GUARDA
+    }
+
+    /** La conexión acaba de volver: [CONECTADO_MS] en verde, en el lugar del aviso que se va. */
+    data object Conectado : DeviceAlert(0, DeviceAlertType.CONECTADO) {
+        val message: String get() = "Conectado"
     }
 
     /**
@@ -605,11 +643,11 @@ sealed class DeviceAlert(
 
     /**
      * Server down (P2) - Cannot reach Avoqado servers
-     * Payments will fail
+     * Avoqado no contesta (2 latidos fallidos)
      */
     data object ServerDown : DeviceAlert(2, DeviceAlertType.SERVER_DOWN) {
-        val message: String get() = "Sin conexión al servidor"
-        val description: String get() = "Reintentando conexión..."
+        val message: String get() = "Sin conexión con Avoqado"
+        val description: String get() = LO_COBRADO_SE_GUARDA
     }
 
     /**
@@ -637,7 +675,7 @@ sealed class DeviceAlert(
      */
     data class SlowConnection(val latencyMs: Long) : DeviceAlert(3, DeviceAlertType.SLOW_CONNECTION) {
         val message: String get() = "Internet lento"
-        val description: String get() = "Los pagos pueden tardar más — Latencia: ${latencyMs / 1000}s"
+        val description: String get() = "Los cobros pueden tardar más"
     }
 
     /**
@@ -654,17 +692,17 @@ sealed class DeviceAlert(
         // realidad son devoluciones sin registrar engañan al cajero sobre qué falta en la caja.
         val message: String get() {
             val partes = mutableListOf<String>()
-            if (failedCount > 0) partes += "$failedCount pagos fallidos"
+            if (failedCount > 0) partes += "$failedCount ${if (failedCount == 1) "pago fallido" else "pagos fallidos"}"
             if (failedRefundCount > 0) partes += "$failedRefundCount ${if (failedRefundCount == 1) "reembolso" else "reembolsos"} rechazado${if (failedRefundCount == 1) "" else "s"}"
-            if (partes.isEmpty() && pendingCount > 0) partes += "$pendingCount pagos pendientes"
+            if (partes.isEmpty() && pendingCount > 0) partes += "$pendingCount ${if (pendingCount == 1) "pago pendiente" else "pagos pendientes"}"
             if (partes.isEmpty() && pendingRefundCount > 0) partes += "$pendingRefundCount ${if (pendingRefundCount == 1) "reembolso" else "reembolsos"} sin registrar"
             if (partes.isEmpty()) partes += "$pendingCount pagos pendientes"
             return partes.joinToString(" · ")
         }
         val description: String get() = when {
             failedRefundCount > 0 -> "Revísalos en Caja antes de cerrar la caja"
-            failedCount > 0 -> "Toca para reintentar sincronización"
-            pendingRefundCount > 0 -> "Se registrarán solas al recuperar la conexión"
+            failedCount > 0 -> "Todavía no llegan a Avoqado"
+            pendingRefundCount > 0 -> "Se registran solos al volver la red"
             else -> "Pendientes de sincronizar"
         }
 
@@ -726,7 +764,9 @@ sealed class DeviceAlert(
 fun DeviceAlert.getAlertColor(): AlertColor {
     return when {
         priority == -1 -> AlertColor.UPDATE        // Blue - Update available (special)
-        priority in 0..2 -> AlertColor.CRITICAL    // Red - P0 (No internet), P1 (Battery critical), P2 (Server down)
+        this is DeviceAlert.Conectado -> AlertColor.OK
+        esSinConexion -> AlertColor.WARNING        // Naranja: sin red se sigue trabajando, no es una falla
+        priority in 0..2 -> AlertColor.CRITICAL    // Red - P1 (Battery critical)
         this is DeviceAlert.SlowConnection -> AlertColor.WARNING  // Orange - Slow connection
         this is DeviceAlert.PendingPayments && (this as DeviceAlert.PendingPayments).failedCount > 0 -> AlertColor.WARNING  // Orange - Failed payments
         priority == 3 -> AlertColor.WARNING        // Orange - P3 (Battery low)
@@ -739,6 +779,7 @@ fun DeviceAlert.getAlertColor(): AlertColor {
  */
 enum class AlertColor {
     UPDATE,    // Blue - Update available (special, not an error)
+    OK,        // Green - la conexión acaba de volver
     CRITICAL,  // Red - Immediate action required
     WARNING,   // Orange - Action needed soon
     CAUTION    // Yellow - Informational warning

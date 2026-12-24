@@ -66,13 +66,13 @@ class TablesRepositoryPayCashTest {
     fun el_intent_PAY_CASH_se_escribe_write_ahead_ANTES_de_decidir_su_desenlace() = runTest {
         val idSlot = slot<String>()
         coEvery { outbox.enqueue(venueId, SyncIntentTypes.PAY_CASH, any(), capture(idSlot)) } answers { idSlot.captured }
-        coEvery { outbox.reproducirYResolver(venueId, any()) } returns SyncOutbox.DesenlaceDelIntent.EnEspera
+        coEvery { outbox.resolverSinEsperarDeMas(venueId, any()) } returns SyncOutbox.DesenlaceDelIntent.EnEspera
 
         repo.payCash(venueId, orderId, isProvisional = false, amount = BigDecimal("150.00"))
 
         coVerifyOrder {
             outbox.enqueue(venueId, SyncIntentTypes.PAY_CASH, any(), any())
-            outbox.reproducirYResolver(venueId, idSlot.captured)
+            outbox.resolverSinEsperarDeMas(venueId, idSlot.captured)
         }
     }
 
@@ -82,7 +82,7 @@ class TablesRepositoryPayCashTest {
         // cuyo desenlace se pide: TablesRepository nunca genera un segundo id.
         val idSlot = slot<String>()
         coEvery { outbox.enqueue(venueId, SyncIntentTypes.PAY_CASH, any(), capture(idSlot)) } answers { idSlot.captured }
-        coEvery { outbox.reproducirYResolver(venueId, any()) } answers {
+        coEvery { outbox.resolverSinEsperarDeMas(venueId, any()) } answers {
             if (secondArg<String>() == idSlot.captured) {
                 SyncOutbox.DesenlaceDelIntent.Aceptado(jsonOf("paymentId" to "pay-1", "orderNumber" to "A-100"))
             } else {
@@ -105,7 +105,7 @@ class TablesRepositoryPayCashTest {
     @Test
     fun en_espera_el_cobro_se_ve_como_exito_encolado() = runTest {
         coEvery { outbox.enqueue(any(), any(), any(), any()) } returns "intent-1"
-        coEvery { outbox.reproducirYResolver(venueId, any()) } returns SyncOutbox.DesenlaceDelIntent.EnEspera
+        coEvery { outbox.resolverSinEsperarDeMas(venueId, any()) } returns SyncOutbox.DesenlaceDelIntent.EnEspera
 
         val result = repo.payCash(venueId, orderId, isProvisional = false, amount = BigDecimal("150.00"))
 
@@ -120,7 +120,7 @@ class TablesRepositoryPayCashTest {
     @Test
     fun P1_rechazado_propaga_PayCashRejectedException_con_el_mensaje_del_server_nunca_guardado() = runTest {
         coEvery { outbox.enqueue(any(), any(), any(), any()) } returns "intent-1"
-        coEvery { outbox.reproducirYResolver(venueId, any()) } returns
+        coEvery { outbox.resolverSinEsperarDeMas(venueId, any()) } returns
             SyncOutbox.DesenlaceDelIntent.Rechazado("BUSINESS_RULE", "Order not found")
 
         val result = repo.payCash(venueId, orderId, isProvisional = false, amount = BigDecimal("203.00"))
@@ -135,7 +135,7 @@ class TablesRepositoryPayCashTest {
     fun un_rechazo_sin_texto_del_servidor_se_explica_con_su_codigo() = runTest {
         // El acuse repetido del SERVIDOR (`ackFromExisting`) trae sólo el código.
         coEvery { outbox.enqueue(any(), any(), any(), any()) } returns "intent-1"
-        coEvery { outbox.reproducirYResolver(venueId, any()) } returns SyncOutbox.DesenlaceDelIntent.Rechazado("PERMISSION_DENIED", null)
+        coEvery { outbox.resolverSinEsperarDeMas(venueId, any()) } returns SyncOutbox.DesenlaceDelIntent.Rechazado("PERMISSION_DENIED", null)
 
         val error = repo.payCash(venueId, orderId, isProvisional = false, amount = BigDecimal("50.00")).exceptionOrNull()
 
@@ -147,7 +147,7 @@ class TablesRepositoryPayCashTest {
     @Test
     fun P1_sin_saber_que_paso_es_una_duda_nunca_guardado() = runTest {
         coEvery { outbox.enqueue(any(), any(), any(), any()) } returns "intent-1"
-        coEvery { outbox.reproducirYResolver(venueId, any()) } returns SyncOutbox.DesenlaceDelIntent.NoSeSabe("base")
+        coEvery { outbox.resolverSinEsperarDeMas(venueId, any()) } returns SyncOutbox.DesenlaceDelIntent.NoSeSabe("base")
 
         val error = repo.payCash(venueId, orderId, isProvisional = false, amount = BigDecimal("50.00")).exceptionOrNull()
 
@@ -165,7 +165,7 @@ class TablesRepositoryPayCashTest {
         val error = result.exceptionOrNull()
         assertThat(error).isInstanceOf(TablesRepository.PayCashNoGuardadoException::class.java)
         assertThat(error?.message).isEqualTo("Abre la caja antes de iniciar otra venta.")
-        coVerify(exactly = 0) { outbox.reproducirYResolver(any(), any()) }
+        coVerify(exactly = 0) { outbox.resolverSinEsperarDeMas(any(), any()) }
     }
 
     @Test(expected = kotlinx.coroutines.CancellationException::class)
@@ -186,7 +186,7 @@ class TablesRepositoryPayCashTest {
         // debe dar EXACTO 15055/1005.
         val payloadSlot = slot<JsonObject>()
         coEvery { outbox.enqueue(venueId, SyncIntentTypes.PAY_CASH, capture(payloadSlot), any()) } returns "intent-1"
-        coEvery { outbox.reproducirYResolver(venueId, any()) } returns SyncOutbox.DesenlaceDelIntent.EnEspera
+        coEvery { outbox.resolverSinEsperarDeMas(venueId, any()) } returns SyncOutbox.DesenlaceDelIntent.EnEspera
 
         repo.payCash(venueId, orderId, isProvisional = false, amount = BigDecimal("150.55"), tip = BigDecimal("10.05"))
 
@@ -199,13 +199,27 @@ class TablesRepositoryPayCashTest {
     fun sesion_provisional_manda_localOrderId_en_vez_de_orderId() = runTest {
         val payloadSlot = slot<JsonObject>()
         coEvery { outbox.enqueue(venueId, SyncIntentTypes.PAY_CASH, capture(payloadSlot), any()) } returns "intent-1"
-        coEvery { outbox.reproducirYResolver(venueId, any()) } returns SyncOutbox.DesenlaceDelIntent.EnEspera
+        coEvery { outbox.resolverSinEsperarDeMas(venueId, any()) } returns SyncOutbox.DesenlaceDelIntent.EnEspera
 
         repo.payCash(venueId, "local-uuid-123", isProvisional = true, amount = BigDecimal("50.00"))
 
         assertThat(payloadSlot.captured.has("localOrderId")).isTrue()
         assertThat(payloadSlot.captured.get("localOrderId").asString).isEqualTo("local-uuid-123")
         assertThat(payloadSlot.captured.has("orderId")).isFalse()
+        assertThat(payloadSlot.captured.has("expectedBalanceBeforeCents")).isFalse()
+    }
+
+    /** hz:14c40593:D5 (T3): la cuenta nueva de una separación sin red sí sabe cuánto debe, aunque el SERVIDOR todavía no la conozca. */
+    @Test
+    fun una_cuenta_separada_sin_red_manda_lo_que_debia_antes_del_cobro() = runTest {
+        val payloadSlot = slot<JsonObject>()
+        coEvery { outbox.enqueue(venueId, SyncIntentTypes.PAY_CASH, capture(payloadSlot), any()) } returns "intent-1"
+        coEvery { outbox.resolverSinEsperarDeMas(venueId, any()) } returns SyncOutbox.DesenlaceDelIntent.EnEspera
+
+        repo.payCash(venueId, "K1", isProvisional = true, amount = BigDecimal("100.00"), saldoEsperado = SaldoVisto(BigDecimal("128.70"), version = null))
+
+        assertThat(payloadSlot.captured.get("localOrderId").asString).isEqualTo("K1")
+        assertThat(payloadSlot.captured.get("expectedBalanceBeforeCents").asLong).isEqualTo(12_870)
     }
 
     // endregion
@@ -222,7 +236,7 @@ class TablesRepositoryPayCashTest {
                 |"digitalReceipt":{"accessKey":"key-1","receiptUrl":"https://avoqado.io/r/key-1","autofacturaAvailable":true}}
             """.trimMargin(),
         ).asJsonObject
-        coEvery { outbox.reproducirYResolver(venueId, any()) } returns SyncOutbox.DesenlaceDelIntent.Aceptado(result)
+        coEvery { outbox.resolverSinEsperarDeMas(venueId, any()) } returns SyncOutbox.DesenlaceDelIntent.Aceptado(result)
 
         val outcome = repo.payCash(venueId, orderId, isProvisional = false, amount = BigDecimal("150.00")).getOrThrow()
 
@@ -233,7 +247,7 @@ class TablesRepositoryPayCashTest {
     @Test
     fun aceptado_sin_digitalReceipt_deja_receiptUrl_null_y_autofactura_en_false_sin_crashear() = runTest {
         coEvery { outbox.enqueue(any(), any(), any(), any()) } returns "intent-1"
-        coEvery { outbox.reproducirYResolver(venueId, any()) } returns
+        coEvery { outbox.resolverSinEsperarDeMas(venueId, any()) } returns
             SyncOutbox.DesenlaceDelIntent.Aceptado(jsonOf("paymentId" to "pay-1", "orderNumber" to "A-100"))
 
         val outcome = repo.payCash(venueId, orderId, isProvisional = false, amount = BigDecimal("150.00")).getOrThrow()
@@ -246,7 +260,7 @@ class TablesRepositoryPayCashTest {
     fun aceptado_sin_result_no_crashea() = runTest {
         // Aceptado leído de una fila cuyo `resultJson` no se pudo leer.
         coEvery { outbox.enqueue(any(), any(), any(), any()) } returns "intent-1"
-        coEvery { outbox.reproducirYResolver(venueId, any()) } returns SyncOutbox.DesenlaceDelIntent.Aceptado(null)
+        coEvery { outbox.resolverSinEsperarDeMas(venueId, any()) } returns SyncOutbox.DesenlaceDelIntent.Aceptado(null)
 
         val outcome = repo.payCash(venueId, orderId, isProvisional = false, amount = BigDecimal("150.00")).getOrThrow()
 
@@ -258,7 +272,7 @@ class TablesRepositoryPayCashTest {
     fun un_cobro_en_espera_no_tiene_receiptUrl_todavia() = runTest {
         // queued=true — el server ni siquiera contestó todavía, así que NUNCA puede haber generado un digitalReceipt.
         coEvery { outbox.enqueue(any(), any(), any(), any()) } returns "intent-1"
-        coEvery { outbox.reproducirYResolver(venueId, any()) } returns SyncOutbox.DesenlaceDelIntent.EnEspera
+        coEvery { outbox.resolverSinEsperarDeMas(venueId, any()) } returns SyncOutbox.DesenlaceDelIntent.EnEspera
 
         val outcome = repo.payCash(venueId, orderId, isProvisional = false, amount = BigDecimal("150.00")).getOrThrow()
 

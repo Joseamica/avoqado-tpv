@@ -439,7 +439,7 @@ class RecordPaymentUseCaseTest {
         val conReloj = com.jaac.avoqado_tpv.core.di.PaymentModule.provideRecordPaymentUseCase(
             fastPaymentRecorder = fastRecorder, orderPaymentRecorder = orderRecorder, paymentQueueRepository = queue,
             shiftRepository = shift, actionableSales = mockk(relaxed = true),
-            conexion = com.jaac.avoqado_tpv.core.util.ConnectionStateManager(), reloj = reloj,
+            conexion = com.jaac.avoqado_tpv.core.util.ConnectionStateManager(), reloj = reloj, libreta = mockk(relaxed = true),
         )
         val context = PaymentContext.OrderPayment(
             venueId = "FULLTEST-venue", staffId = "FULLTEST-staff", orderId = "FULLTEST-order", amount = BigDecimal("50.00"),

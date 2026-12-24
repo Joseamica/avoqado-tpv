@@ -24,6 +24,7 @@ import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.core.util.NetworkMonitor
 import com.jaac.avoqado_tpv.features.tables.data.DineroDeTarjetaDeLaCuenta
 import com.jaac.avoqado_tpv.features.tables.data.SaldoDeMesaSinRed
+import com.jaac.avoqado_tpv.features.tables.data.SaldoVisto
 import com.jaac.avoqado_tpv.features.tables.data.TARJETA_REGISTRANDOSE
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
@@ -38,11 +39,15 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDiscountLine
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderStaffSummary
 import com.jaac.avoqado_tpv.features.tables.domain.model.TarjetaDeLaCuenta
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailPayment
+import io.mockk.Runs
 import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
+import io.mockk.verify
+import io.mockk.verifyOrder
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
@@ -113,6 +118,8 @@ class TableCheckoutViewModelTest {
         every { networkMonitor.networkStateFlow } returns emptyFlow()
         coEvery { tableSyncCoordinator.replay(any()) } returns Unit
         coEvery { syncOutbox.vivasQueMencionan(any(), any()) } returns emptyList()
+        coEvery { syncOutbox.separacionesQueMencionan(any(), any()) } returns emptyList()
+        coEvery { repository.esperaSuSeparacion(any(), any()) } returns false
         coEvery { syncOutbox.aperturasConfirmadasQueMencionan(any(), any()) } returns emptyList()
         coEvery { syncOutbox.aperturasConfirmadasConResultado(any(), any()) } returns emptyList()
         coEvery { syncOutbox.confirmadasConCuentaAparte(any(), any()) } returns emptyList()
@@ -120,6 +127,7 @@ class TableCheckoutViewModelTest {
         every { syncOutbox.reloj } returns reloj
         coEvery { dineroDeTarjeta.motivo(any(), any()) } returns null
         coEvery { dineroDeTarjeta.fotoDeLaLibreta(any()) } returns emptyMap()
+        every { dineroDeTarjeta.anotarCuentaVista(any(), any()) } just Runs
     }
 
     @After
@@ -138,6 +146,7 @@ class TableCheckoutViewModelTest {
         dineroDeTarjeta = dineroDeTarjeta,
         shiftRepository = caja,
         socketManager = socketManager,
+        separarCuenta = sinSeparar(),
     )
 
     // region — el cobro con TARJETA apunta a la orden EXISTENTE, nunca crea una nueva
@@ -951,6 +960,41 @@ class TableCheckoutViewModelTest {
         assertThat(lecturasAlCobrar).isEqualTo(1)
         assertThat(viewModel.state.value.notice).contains("Sin conexión")
         viewModel.viewModelScope.cancel()
+    }
+
+    /**
+     * hz:14c40593:D5: la cuenta separada se cobró aquí sin red ($89.10, a su llave) y sigue sin subir. La primera lectura no dijo con qué
+     * llave nació y la de «Efectivo» sí: ni la cuenta completa, ni un abono, ni una parte se cobran encima.
+     */
+    @Test
+    fun hz14c40593_D5_si_al_releer_se_sabe_que_ya_se_cobro_aqui_el_efectivo_no_se_cobra_otra_vez() = runTest {
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "llave-k") } returns
+            listOf(filaD86("c1", SyncIntentTypes.PAY_CASH, """{"orderId":"llave-k","amountCents":8910,"tipCents":0}"""))
+        coEvery { repository.payCash(any(), any(), any(), any(), any(), any()) } returns cobroRegistrado()
+        coEvery { repository.clearTable(any(), any(), any(), any()) } returns Result.success(Unit)
+
+        for ((forma, importe) in listOf(
+            CheckoutSplitType.FULLPAYMENT to "89.10", CheckoutSplitType.CUSTOMAMOUNT to "40", CheckoutSplitType.EQUALPARTS to "44.55",
+        )) {
+            val orden = "orden-$forma"
+            var lecturas = 0
+            coEvery { repository.getOrder(venueId, orden) } coAnswers {
+                if (++lecturas == 2) reloj.nacioCon(orden, "llave-k") // lo que hace TablesRepository con `separadaDe`
+                Result.success(OrderDetail(id = orden, total = BigDecimal("89.10"), amountLeft = BigDecimal("89.10")))
+            }
+            tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = orden, total = BigDecimal("89.10")))
+            val viewModel = createViewModel()
+            viewModel.selectSplitType(forma)
+            viewModel.setCustomAmountInput("40")
+            assertThat(viewModel.state.value.efectivoBloqueadoPor).isNull()
+
+            viewModel.payCash(BigDecimal(importe))
+
+            assertWithMessage("$forma, tras $lecturas lecturas").that(viewModel.state.value.avisoDelCobro).isEqualTo(MESA_COBRO_SIN_SINCRONIZAR)
+            assertThat(viewModel.state.value.isProcessingCash).isFalse()
+            viewModel.viewModelScope.cancel()
+        }
+        coVerify(exactly = 0) { repository.payCash(any(), any(), any(), any(), any(), any()) }
     }
 
     // endregion
@@ -2610,7 +2654,7 @@ class TableCheckoutViewModelTest {
 
         viewModel.payCash(BigDecimal("50.00"))
 
-        coVerify(exactly = 1) { repository.payCash(venueId, "orden-1", false, BigDecimal("50.00"), any(), BigDecimal("120.00")) }
+        coVerify(exactly = 1) { repository.payCash(venueId, "orden-1", false, BigDecimal("50.00"), any(), SaldoVisto(BigDecimal("120.00"), version = 1)) }
     }
 
     @Test
@@ -4131,6 +4175,52 @@ class TableCheckoutViewModelTest {
     }
 
     /**
+     * hz:14c40593:D5 (H5): la tarjeta se registra diciendo qué versión de la cuenta se vio, y es la de la relectura de justo antes del lector:
+     * con la de la pantalla, el SERVIDOR creería que la CAJERA no vio lo último. En cada intento, también en «Reintentar».
+     */
+    @Test
+    fun hz14c40593_D5_antes_del_lector_se_anota_la_version_que_se_acaba_de_leer() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        var cuenta = cuentaD2()
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { cuenta }
+        val viewModel = entregada()
+        verify(exactly = 0) { dineroDeTarjeta.anotarCuentaVista(any(), any()) }
+
+        cuenta = Result.success(cuentaD2().getOrThrow().copy(version = 8))
+        assertThat(viewModel.revisarAntesDelLector(yaSeIntentoCobrar = false)).isEqualTo(RevisionDelLector.Sigue)
+        cuenta = Result.success(cuentaD2().getOrThrow().copy(version = 9))
+        assertThat(viewModel.revisarAntesDelLector(yaSeIntentoCobrar = true)).isEqualTo(RevisionDelLector.Sigue)
+        verifyOrder {
+            dineroDeTarjeta.anotarCuentaVista("orden-1", 8)
+            dineroDeTarjeta.anotarCuentaVista("orden-1", 9)
+        }
+
+        cuenta = Result.failure(IOException("colgado"))
+        assertThat(viewModel.revisarAntesDelLector(yaSeIntentoCobrar = true)).isEqualTo(RevisionDelLector.SinConfirmar(TARJETA_SIN_CONFIRMAR))
+        verify(exactly = 2) { dineroDeTarjeta.anotarCuentaVista(any(), any()) }
+        viewModel.viewModelScope.cancel()
+    }
+
+    /**
+     * El efectivo sigue sin poder releer: se anota la versión de la cuenta que se ve. Sin eso se quedaba la de una revisión anterior, y el SERVIDOR
+     * juntaría una separación que la CAJERA sí vio.
+     */
+    @Test
+    fun hz14c40593_D5_el_efectivo_sin_respuesta_anota_la_version_de_la_cuenta_que_se_ve() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        var cuenta = Result.success(cuentaD2().getOrThrow().copy(version = 7))
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { cuenta }
+        val viewModel = entregada()
+
+        cuenta = Result.failure(IOException("colgado"))
+        assertThat(viewModel.revisarAntesDelLector(yaSeIntentoCobrar = false, efectivo = true)).isEqualTo(RevisionDelLector.Sigue)
+        verify(exactly = 1) { dineroDeTarjeta.anotarCuentaVista("orden-1", 7) }
+        viewModel.viewModelScope.cancel()
+    }
+
+    /**
      * El CLIENTE elige propina y, en ese rato, otra caja abona $50: el lector no se abre con $115. «Cobrar mesa» vuelve con lo que falta,
      * su aviso y la propina escrita; el saldo sigue por confirmar (Codex plan-r1 #6) y el siguiente toque sale con $65.
      */
@@ -4618,7 +4708,9 @@ class TableCheckoutViewModelTest {
         viewModel.payCash(BigDecimal("100.00"), restanteDeLaPantalla = BigDecimal("100.00"), recibido = BigDecimal("200"))
 
         coVerify(exactly = 1) {
-            repository.payCash(venueId, "orden-1", false, BigDecimal("100.00"), BigDecimal("10.00"), BigDecimal("100.00"))
+            repository.payCash(
+                venueId, "orden-1", false, BigDecimal("100.00"), BigDecimal("10.00"), SaldoVisto(BigDecimal("100.00"), version = 1),
+            )
         }
         val recibo = viewModel.state.value.cashReceipt!!
         assertThat(recibo.totalAmount).isEqualTo(BigDecimal("110.00"))

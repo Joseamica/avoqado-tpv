@@ -117,39 +117,68 @@ interface SyncIntentDao {
     suspend fun ultimaSecuencia(venueId: String): Long?
 
     /**
-     * hz:403fe421:D5: cuántas aperturas (y, desde hz:ad478f92:D3, movimientos de mesa) se han confirmado. Sólo sube: las filas
-     * confirmadas no se borran.
+     * hz:403fe421:D5: cuántas aperturas (y, desde hz:ad478f92:D3, movimientos de mesa; desde hz:14c40593:D5, separaciones y cuentas
+     * juntadas) se han confirmado. Sólo sube: las filas confirmadas no se borran.
      */
-    @Query("SELECT COUNT(*) FROM sync_intents WHERE venue_id = :venueId AND type IN ('OPEN_TABLE', 'MOVE_ORDER') AND status = 'ACKED'")
+    @Query("SELECT COUNT(*) FROM sync_intents WHERE venue_id = :venueId AND type IN ('OPEN_TABLE', 'MOVE_ORDER', 'SPLIT_ORDER', 'MERGE_ORDERS') AND status = 'ACKED'")
     suspend fun aperturasConfirmadas(venueId: String): Int
 
-    /** D86: aperturas (OPEN_TABLE) ya confirmadas cuyo payload menciona [texto] — el id local de una cuenta abierta sin red. */
+    /**
+     * D86: aperturas (OPEN_TABLE y, desde hz:14c40593:D5, SPLIT_ORDER) ya confirmadas cuyo payload menciona [texto] — el id local de una
+     * cuenta que nació sin red.
+     */
     @Query(
-        "SELECT * FROM sync_intents WHERE venue_id = :venueId AND type = 'OPEN_TABLE' AND status = 'ACKED' " +
+        "SELECT * FROM sync_intents WHERE venue_id = :venueId AND type IN ('OPEN_TABLE', 'SPLIT_ORDER') AND status = 'ACKED' " +
             "AND instr(payload_json, :texto) > 0 ORDER BY seq DESC LIMIT 5",
     )
     suspend fun aperturasConfirmadasQueMencionan(venueId: String, texto: String): List<SyncIntentEntity>
 
     /**
-     * D86 (Codex r1 #2): aperturas (OPEN_TABLE) confirmadas cuyo RESULTADO menciona [texto] — el id real de una cuenta —, para
-     * saber con qué id local la abrió esta terminal aunque la sesión ya no lo recuerde («Ver cuenta» desde el plano).
+     * D86 (Codex r1 #2): aperturas (OPEN_TABLE y SPLIT_ORDER) confirmadas cuyo RESULTADO menciona [texto] — el id real de una cuenta —,
+     * para saber con qué id local nació en esta terminal aunque la sesión ya no lo recuerde («Ver cuenta» desde el plano). Veinte: cada
+     * separación de esa cuenta la menciona, y la de su apertura es la más vieja.
      */
     @Query(
-        "SELECT * FROM sync_intents WHERE venue_id = :venueId AND type = 'OPEN_TABLE' AND status = 'ACKED' " +
-            "AND result_json IS NOT NULL AND instr(result_json, :texto) > 0 ORDER BY seq DESC LIMIT 5",
+        "SELECT * FROM sync_intents WHERE venue_id = :venueId AND type IN ('OPEN_TABLE', 'SPLIT_ORDER') AND status = 'ACKED' " +
+            "AND result_json IS NOT NULL AND instr(result_json, :texto) > 0 ORDER BY seq DESC LIMIT 20",
     )
     suspend fun aperturasConfirmadasConResultado(venueId: String, texto: String): List<SyncIntentEntity>
 
     /**
-     * D16: rondas (ADD_ITEMS) confirmadas cuyo RESULTADO menciona una cuenta aparte y [texto] — el id de la cuenta que pidió esta
-     * terminal. Filtro grueso; quien llama revisa el JSON ([com.jaac.avoqado_tpv.features.tables.data.cuentaAparteDe]).
+     * hz:14c40593:D5: las separaciones de la cuenta [texto] que no procedieron: lo cobrado en la nueva casi siempre cae en ella
+     * ([com.jaac.avoqado_tpv.features.tables.data.idsLocalesDe]). Aparte de la de arriba y sin ordenar para que las dos entren por el índice
+     * de `status`: juntas con un `OR`, o ésta con `ORDER BY seq`, SQLite recorría toda la cola, que nunca se borra.
      */
     @Query(
-        "SELECT * FROM sync_intents WHERE venue_id = :venueId AND type = 'ADD_ITEMS' AND status = 'ACKED' " +
+        "SELECT * FROM sync_intents WHERE venue_id = :venueId AND type = 'SPLIT_ORDER' AND status IN ('REJECTED', 'DISMISSED') " +
+            "AND instr(payload_json, :texto) > 0",
+    )
+    suspend fun separacionesQueNoProcedieron(venueId: String, texto: String): List<SyncIntentEntity>
+
+    /**
+     * hz:14c40593:D5: las separaciones que mencionan [texto] —la cuenta original o la llave de la nueva— en CUALQUIER estado: la que no
+     * procedió se marca, no se borra. Filtro grueso; quien llama revisa el JSON.
+     */
+    @Query("SELECT * FROM sync_intents WHERE venue_id = :venueId AND type = 'SPLIT_ORDER' AND instr(payload_json, :texto) > 0 ORDER BY seq ASC")
+    suspend fun separacionesQueMencionan(venueId: String, texto: String): List<SyncIntentEntity>
+
+    /** hz:14c40593:D5: ¿hay un cobro en efectivo con [texto] —la llave de una cuenta que no se pudo separar— que ya subió o va a subir? */
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM sync_intents WHERE venue_id = :venueId AND type = 'PAY_CASH' AND status IN ('PENDING', 'ACKED') " +
+            "AND instr(payload_json, :texto) > 0)",
+    )
+    suspend fun hayCobroQueMenciona(venueId: String, texto: String): Boolean
+
+    /**
+     * D16: rondas (ADD_ITEMS) o, desde hz:14c40593:D5, cobros (PAY_CASH) confirmados cuyo RESULTADO menciona una cuenta aparte y [texto] —
+     * el id de la cuenta que pidió esta terminal. Filtro grueso; quien llama revisa el JSON ([com.jaac.avoqado_tpv.features.tables.data.cuentaAparteDe]).
+     */
+    @Query(
+        "SELECT * FROM sync_intents WHERE venue_id = :venueId AND type = :tipo AND status = 'ACKED' " +
             "AND result_json IS NOT NULL AND instr(result_json, 'cuentaAparte') > 0 AND instr(result_json, :texto) > 0 " +
             "ORDER BY seq DESC LIMIT 20",
     )
-    suspend fun confirmadasConCuentaAparte(venueId: String, texto: String): List<SyncIntentEntity>
+    suspend fun confirmadasConCuentaAparte(venueId: String, texto: String, tipo: String): List<SyncIntentEntity>
 
     @Query("SELECT * FROM sync_intents WHERE venue_id = :venueId AND status = 'REJECTED' ORDER BY seq ASC")
     suspend fun rejectedForVenue(venueId: String): List<SyncIntentEntity>

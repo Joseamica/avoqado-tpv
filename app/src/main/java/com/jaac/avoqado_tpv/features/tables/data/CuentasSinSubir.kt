@@ -1,7 +1,5 @@
 package com.jaac.avoqado_tpv.features.tables.data
 
-import com.google.gson.JsonObject
-import com.google.gson.JsonParser
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.domain.model.CuentaSaliendo
@@ -14,48 +12,69 @@ import java.time.Instant
 /** Cómo se llama en el plano la que no tiene nombre. */
 internal const val ABIERTA_SIN_INTERNET = "Abierta sin internet"
 
-/** hz:403fe421:D5: una cuenta que esta terminal abrió sin red, con la mesa donde está. */
-data class CuentaSinSubir(val tableId: String, val cuenta: OpenCheckSummary)
+/**
+ * hz:403fe421:D5: una cuenta que esta terminal abrió sin red, con la mesa donde está. Desde hz:14c40593:D5 también las dos de una separación sin
+ * red: la nueva y la original, que ya está en el plano (no es `sinSubir`) y sólo se corrige; [cerrada] = la original ya no se debe.
+ */
+data class CuentaSinSubir(val tableId: String, val cuenta: OpenCheckSummary, val cerrada: Boolean = false)
 
 /**
- * hz:403fe421:D5: las cuentas que esta terminal abrió sin red y todavía no suben, leídas de la cola ([filas], PENDING en orden). Sin
+ * hz:403fe421:D5: las cuentas que esta terminal abrió sin red y todavía no suben, leídas de la cola ([filas], en orden). Sin
  * esto el plano las pintaba «Libre» y el mesero abría otra. No cuenta la que ya se canceló o se soltó, ni la que ya se cobró completa.
  * [haceMs] = cuánto hace de una hora de ESTA terminal; [horaMs] = la del plano: así el tiempo de la mesa no depende de su reloj.
+ *
+ * hz:14c40593:D5: también las que nacieron de separar otra (menos la que ya se deshizo o se juntó) y las originales, con lo que les quedó. Lo que
+ * ya no está PENDING sólo dice si una separación no procedió ([cuentaSeparadaDe]).
  */
 internal fun cuentasSinSubir(
     filas: List<SyncIntentEntity>,
     haceMs: (Long) -> Long,
     horaMs: Long,
 ): List<CuentaSinSubir> {
-    val leidas = filas.mapNotNull { fila -> leer(fila.payloadJson)?.let { fila to it } }
-    return leidas.filter { (fila, _) -> fila.type == SyncIntentTypes.OPEN_TABLE }.mapNotNull { (apertura, datos) ->
-        val id = datos.texto("localOrderId") ?: return@mapNotNull null
-        val suyas = leidas.filter { (_, p) -> p.texto("localOrderId") == id }
+    val leidas = filas.filter { it.status == SyncIntentEntity.STATUS_PENDING }
+        .mapNotNull { fila -> parsear(fila.payloadJson)?.asJsonObject?.let { fila to it } }
+    val cuentas = leidas.flatMap { (fila, datos) ->
+        val ids = when (fila.type) {
+            SyncIntentTypes.OPEN_TABLE -> listOf(datos.texto("localOrderId"))
+            SyncIntentTypes.SPLIT_ORDER -> listOf(datos.texto("newLocalOrderId"), datos.texto("orderId"))
+            else -> emptyList()
+        }
+        ids.filterNotNull().map { Triple(it, fila, datos) }
+    }.distinctBy { (id, _, _) -> id }
+    return cuentas.mapNotNull { (id, nace, datos) ->
+        val esLaOriginal = nace.type == SyncIntentTypes.SPLIT_ORDER && datos.texto("orderId") == id
+        val suyas = leidas.filter { (_, p) -> p.texto(if (esLaOriginal) "orderId" else "localOrderId") == id }
         val tipos = suyas.map { (fila, _) -> fila.type }.toSet()
         // Con un abono el SERVIDOR rechaza la cancelación: la mesa sigue ocupada (Codex r1 #4).
         val cancelada = SyncIntentTypes.CANCEL_ORDER in tipos && SyncIntentTypes.PAY_CASH !in tipos
-        if (cancelada || SyncIntentTypes.CLEAR_TABLE in tipos) return@mapNotNull null
-        // En la mesa donde se abrió: si se movió, la pinta [conTraslados] (hz:ad478f92:D3), que también cuida la mesa de donde salió.
-        val mesa = datos.texto("tableId") ?: return@mapNotNull null
         val saldo = saldoDeCuentaProvisional(id, filas) as? SaldoSinRed.Conocido
-        if (saldo != null && saldo.cobrado.signum() > 0 && saldo.porPagar.signum() == 0) return@mapNotNull null
+        val cobrada = saldo != null && saldo.cobrado.signum() > 0 && saldo.porPagar.signum() == 0
+        // La nueva regresó a la original o se juntó con otra.
+        val yaNoEsta = nace.type == SyncIntentTypes.SPLIT_ORDER && leidas.any { (_, p) -> p.texto("sourceLocalOrderId") == id }
+        val cerrada = cancelada || cobrada || yaNoEsta || SyncIntentTypes.CLEAR_TABLE in tipos
+        if (cerrada && !esLaOriginal) return@mapNotNull null
+        // En la mesa donde se abrió: si se movió, la pinta [conTraslados] (hz:ad478f92:D3), que también cuida la mesa de donde salió. La
+        // original se corrige donde la traiga el plano.
+        val mesa = datos.texto("tableId") ?: if (esLaOriginal) "" else return@mapNotNull null
+        val productos = cuentaSeparadaDe(id, filas)?.renglones.orEmpty().sumOf { it.cantidad }
         CuentaSinSubir(
             tableId = mesa,
             cuenta = OpenCheckSummary(
                 id = id,
                 // El último que le pusieron: el de «Nombre y personas» también espera en la cola.
                 name = suyas.mapNotNull { (fila, p) -> p.texto(if (fila.type == SyncIntentTypes.UPDATE_DETAILS) "name" else "customerName") }
-                    .lastOrNull()?.ifBlank { null } ?: ABIERTA_SIN_INTERNET,
+                    .lastOrNull()?.ifBlank { null } ?: ABIERTA_SIN_INTERNET.takeIf { nace.type == SyncIntentTypes.OPEN_TABLE },
                 covers = suyas.mapNotNull { (_, p) -> p.get("covers")?.takeIf { it.isJsonPrimitive }?.let { runCatching { it.asInt }.getOrNull() } }.lastOrNull(),
                 total = saldo?.porPagar ?: BigDecimal.ZERO,
                 saldo = saldo?.let { SaldoDeLaCuenta(total = it.rondas, pagado = it.cobrado, restante = it.porPagar) },
-                itemCount = suyas.filter { (fila, _) -> fila.type == SyncIntentTypes.ADD_ITEMS }.sumOf { (_, p) ->
+                itemCount = productos + suyas.filter { (fila, _) -> fila.type == SyncIntentTypes.ADD_ITEMS }.sumOf { (_, p) ->
                     p.get("items")?.takeIf { it.isJsonArray }?.asJsonArray?.sumOf { runCatching { it.asJsonObject.get("quantity").asInt }.getOrDefault(1) } ?: 0
                 },
-                createdAt = Instant.ofEpochMilli(horaMs - haceMs(apertura.createdAt).coerceAtLeast(0L)).toString(),
-                sinSubir = true,
+                createdAt = Instant.ofEpochMilli(horaMs - haceMs(nace.createdAt).coerceAtLeast(0L)).toString(),
+                sinSubir = !esLaOriginal,
                 importeDesconocido = saldo == null,
             ),
+            cerrada = cerrada,
         )
     }
 }
@@ -69,10 +88,13 @@ internal fun List<DiningTable>.conCuentasSinSubir(
     cuentas: List<CuentaSinSubir>,
     confirmadas: Map<String, AperturaConfirmada> = emptyMap(),
 ): List<DiningTable> {
-    val porMesa = cuentas.groupBy({ it.tableId }, { it.cuenta })
+    val (nuevas, originales) = cuentas.partition { it.cuenta.sinSubir }
+    val porMesa = nuevas.groupBy({ it.tableId }, { it.cuenta })
+    val restos = originales.associateBy { it.cuenta.id }
     // Si el plano ya la trae, manda dónde la puso: la pudieron mover de mesa (Codex r9 #3).
     val yaEstan = flatMap { it.openOrders }.filter { !it.sinSubir }.map { it.id }.toSet()
-    return map { mesa ->
+    return map { delPlano ->
+        val mesa = delPlano.conLoQueLeQuedo(restos)
         val suyas = porMesa[mesa.id].orEmpty()
         if (suyas.isEmpty() && mesa.openOrders.none { it.sinSubir }) return@map mesa
         val delSalon = mesa.openOrders.mapNotNull { cuenta ->
@@ -89,6 +111,21 @@ internal fun List<DiningTable>.conCuentasSinSubir(
 internal fun List<DiningTable>.conLoQueFaltaSubir(cuentas: Set<String>): List<DiningTable> =
     if (cuentas.isEmpty()) this
     else map { mesa -> mesa.copy(openOrders = mesa.openOrders.map { if (it.id in cuentas) it.copy(faltaSubir = true) else it }) }
+
+/**
+ * hz:14c40593:D5: la cuenta que se separó sin red dice lo que le quedó (o «Actualizando…» si no se sabe) en vez del total de cuando se pidió el
+ * plano, esté en la mesa que esté. Ya cobrada o cancelada, sale de la mesa, también del puntero.
+ */
+private fun DiningTable.conLoQueLeQuedo(restos: Map<String, CuentaSinSubir>): DiningTable {
+    if (openOrders.none { it.id in restos }) return this
+    return copy(
+        currentOrder = currentOrder?.takeIf { restos[it.id]?.cerrada != true },
+        openOrders = openOrders.filter { restos[it.id]?.cerrada != true }.map { cuenta ->
+            val resto = restos[cuenta.id]?.cuenta ?: return@map cuenta
+            cuenta.copy(total = resto.total, itemCount = resto.itemCount, saldo = resto.saldo, importeDesconocido = resto.importeDesconocido)
+        },
+    )
+}
 
 /**
  * hz:ad478f92:D3 (recorrido en la PAX, 17-dic): el plano con las cuentas que esta terminal abrió CON red después de pedirlo ([abiertas]:
@@ -118,7 +155,7 @@ data class Traslado(val cuenta: String, val hacia: List<String>, val actualizand
  */
 internal fun trasladosSinSubir(filas: List<SyncIntentEntity>, idReal: Map<String, String> = emptyMap()): List<Traslado> =
     filas.filter { it.type == SyncIntentTypes.MOVE_ORDER }.mapNotNull { fila ->
-        val datos = leer(fila.payloadJson) ?: return@mapNotNull null
+        val datos = parsear(fila.payloadJson)?.asJsonObject ?: return@mapNotNull null
         val local = datos.texto("localOrderId")
         val cuenta = datos.texto("orderId") ?: local?.let { idReal[it] ?: it } ?: return@mapNotNull null
         Traslado(cuenta, listOf(datos.texto("targetTableId") ?: return@mapNotNull null), local = local?.takeIf { idReal[it] == cuenta })
@@ -169,7 +206,3 @@ internal fun List<DiningTable>.conTraslados(traslados: List<Traslado>): List<Din
         )
     }
 }
-
-private fun leer(json: String): JsonObject? = runCatching { JsonParser.parseString(json).asJsonObject }.getOrNull()
-
-private fun JsonObject.texto(clave: String): String? = get(clave)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString

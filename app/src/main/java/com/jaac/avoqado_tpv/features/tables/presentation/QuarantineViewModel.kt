@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository
+import com.jaac.avoqado_tpv.features.tables.data.DESHACER_CAMBIO
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -207,6 +208,9 @@ fun labelFor(type: String): String = when (type) {
  */
 private const val RONDA_RECHAZADA = "Estos productos no entraron a la cuenta. Si el cliente los sigue esperando, vuelve a capturarlos en su mesa."
 
+/** hz:14c40593:D5: la cuenta nueva no nació; lo suyo que va detrás en la cola le cae a la original. */
+private const val NO_SE_SEPARO = "Lo que agregaste y cobraste se quedó en la cuenta original."
+
 /** Prefijo con que el SERVIDOR rechaza un «Liberar mesa» con saldo (`table.tpv.service.ts`); ANDROID lo traduce igual. */
 private const val RECHAZO_MESA_CON_SALDO = "Cannot clear table with unpaid order"
 
@@ -231,6 +235,7 @@ fun describirMotivo(type: String, message: String?): String? {
     if (type == SyncIntentTypes.APPLY_DISCOUNT && message == RECHAZO_POR_AMBITO) {
         return "El descuento no estaba en la cuenta cuando la terminal intentó sincronizarlo. Revisa la cuenta antes de darlo otra vez."
     }
+    if (type == SyncIntentTypes.MERGE_ORDERS && message?.startsWith("La cuenta cambió después de separar") == true) return DESHACER_CAMBIO
     if (type != SyncIntentTypes.CLEAR_TABLE || message?.startsWith(RECHAZO_MESA_CON_SALDO) != true) return message
     val cuenta = message.removePrefix(RECHAZO_MESA_CON_SALDO).trim()
     return "La mesa sigue ocupada: la cuenta ${if (cuenta.isEmpty()) "" else "$cuenta "}todavía debe."
@@ -246,7 +251,7 @@ fun resolutionHintFor(errorCode: String?, type: String): String = when (errorCod
         // hz:403fe421:D6: el cliente sigue esperando esos productos; «no requiere ninguna acción» los dejaba sin pedir.
         if (type == SyncIntentTypes.ADD_ITEMS) RONDA_RECHAZADA
         else "La cuenta ya no existe (probablemente ya se cerró). No requiere ninguna acción."
-    "ITEMS_NOT_RESOLVED" -> "No se encontraron todos los productos al separar la cuenta. Revisa las dos cuentas."
+    "ITEMS_NOT_RESOLVED" -> if (type == SyncIntentTypes.SPLIT_ORDER) NO_SE_SEPARO else "No se encontraron todos los productos al separar la cuenta. Revisa las dos cuentas."
     "INVALID_PAYLOAD" -> "Faltó información para completar la acción. Repítela desde la terminal."
     "FEATURE_LOCKED" -> "El plan de esta sucursal no tiene esta función activa. Contacta a administración."
     "OUTCOME_UNKNOWN" -> "El servidor no confirmó si se aplicó. Revisa la cuenta y la caja antes de repetir la acción."
@@ -261,6 +266,8 @@ fun resolutionHintFor(errorCode: String?, type: String): String = when (errorCod
         "La cuenta todavía tenía saldo cuando llegó. Si ya se cobró y la mesa no tiene otra cuenta abierta, se libera sola: márcala como resuelta."
     } else if (type == SyncIntentTypes.ADD_ITEMS) {
         RONDA_RECHAZADA
+    } else if (type == SyncIntentTypes.SPLIT_ORDER) {
+        NO_SE_SEPARO
     } else {
         "El servidor rechazó esta acción. Revísala y repítela a mano si sigue aplicando."
     }

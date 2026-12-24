@@ -149,7 +149,7 @@ class VerCuentaConDesgloseTest {
 
     @Test
     fun ver_cuenta_pinta_el_desglose_sin_quitar() {
-        val bloque = verCuenta.substring(verCuenta.indexOf("resumenDeVerCuenta(check, session.isProvisional)"))
+        val bloque = verCuenta.substring(verCuenta.indexOf("resumenDeVerCuenta(check, sinSubir)"))
         val llamada = bloque.substring(0, bloque.indexOf("conQuitar = false") + "conQuitar = false".length)
         assertThat(llamada).contains("CheckSummaryCard(")
         assertThat(llamada).contains("remaining = montoDePagar(")

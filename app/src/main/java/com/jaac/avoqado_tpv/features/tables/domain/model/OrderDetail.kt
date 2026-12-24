@@ -108,8 +108,14 @@ data class OrderDetail(
     val tarjeta: TarjetaDeLaCuenta? = null,
     /** La hora exacta, al milisegundo, en que un aparato abrió esta cuenta sin red (ISO). Con ella se reconoce aunque la muevan de mesa. */
     val clientCreatedAt: String? = null,
+    /** hz:14c40593:D5: de qué cuenta se separó ésta; `null` si de ninguna, si la separación se deshizo o con un SERVIDOR que no lo manda. */
+    val separadaDe: SeparadaDe? = null,
+    /** hz:14c40593:D5: por qué el SERVIDOR no la deja separar (un premio, vales, puntos…); `null` si se puede o si no lo manda. */
+    val noSePuedeSeparar: String? = null,
     /** La cuenta con la que se juntó ésta: quedó cancelada y sus productos se cobran allá. */
     val mergedIntoOrderId: String? = null,
+    /** hz:14c40593:D5: la cuenta donde HOY se cobra lo de ésta, si se juntó con otra; `null` si no, o con un SERVIDOR que no lo manda. */
+    val juntadaCon: JuntadaCon? = null,
 )
 
 /** hz:80ad6cb1:D2: espejo de `TarjetaDeLaCuenta` del SERVIDOR. Pesos; `estado` = ABIERTA · SALDADA · ANULADA. */
@@ -187,6 +193,10 @@ data class OrderDetailItem(
      * devoluciones). `null` sin descuentos, con un SERVIDOR que no lo manda o si no se puede repartir: cuenta [total].
      */
     val chargedTotal: BigDecimal? = null,
+    /** hz:14c40593:D5: lo que le toca del total de la cuenta, en centavos; `null` si el SERVIDOR no lo manda o no lo puede repartir. */
+    val parteCents: Long? = null,
+    /** hz:14c40593:D5: el combo o la promoción de la que es parte: esos renglones se separan juntos. */
+    val orderPromotionId: String? = null,
     val notes: String? = null,
     val modifiers: List<OrderDetailModifier> = emptyList(),
     /** Curso/tiempo bajo el que se envió la línea. Null = "Inmediato". */
@@ -247,3 +257,18 @@ data class OrderDetailPayment(
 )
 
 data class OrderDetailAllocation(val orderItemId: String? = null)
+
+/**
+ * hz:14c40593:D5: la cuenta de la que se separó una que sigue abierta. [newLocalOrderId] es la llave que le puso la terminal que la separó:
+ * a nombre de ella está en su cola hasta el acuse. `null` si nació sin llave o con un SERVIDOR que no la manda. [noSePuedeDeshacer] = por qué
+ * el SERVIDOR ya no deja deshacer la separación, con el texto para el mesero; `null` si se puede.
+ */
+data class SeparadaDe(
+    val orderId: String = "",
+    val orderNumber: String = "",
+    val newLocalOrderId: String? = null,
+    val noSePuedeDeshacer: String? = null,
+)
+
+/** Ver [OrderDetail.juntadaCon]. */
+data class JuntadaCon(val orderId: String = "", val orderNumber: String = "")

@@ -32,6 +32,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import retrofit2.Response
+import java.io.IOException
 import java.math.BigDecimal
 
 /**
@@ -55,7 +56,8 @@ class SaldoTrasReiniciarRoomTest {
         val saldo = SaldoDeMesaSinRed(outbox)
         val sesion = TableSession()
         val carrito = PendingRoundCart()
-        val envio = EnvioDeRondas(carrito, sesion, mockk(), outbox)
+        val repositorio = TablesRepository(api, outbox, mockk(relaxed = true), mockk(relaxed = true))
+        val envio = EnvioDeRondas(carrito, sesion, repositorio, outbox)
 
         suspend fun abreLaMesa() {
             sesion.open(tableId = "mesa-1", localOrderId = CUENTA)
@@ -101,6 +103,29 @@ class SaldoTrasReiniciarRoomTest {
         assertThat(enElPlano.porCobrarDisplay).isEqualTo("$60.00")
     }
 
+    /** hz:14c40593:D5: la cuenta original ya existe en el SERVIDOR; su ronda se guarda por otro camino ([TablesRepository.addItems]). */
+    @Test
+    fun D5_lo_que_se_pide_despues_de_separar_sin_red_se_cobra_completo_tras_reiniciar() = runBlocking<Unit> {
+        coEvery { api.syncIntents(VENUE, any()) } throws IOException("sin red")
+        val nueva = App().run {
+            val renglones = listOf(RenglonDeCuenta("tacos", "Tacos", 1, parteCents = 11_880), RenglonDeCuenta("pozole", "Pozole", 1, parteCents = 8_910))
+            val cuenta = CuentaParaSeparar(renglones, sinAjustes = true, cobrable = true, version = 7)
+            val nueva = repositorio.separarCuenta(VENUE, ORIGINAL, "mesa-1", "Mesa 4", cuenta, setOf("pozole")).getOrThrow().orderId
+            sesion.start(TableSession.Active(tableId = "mesa-1", orderId = ORIGINAL, version = 7))
+            mandaRonda("45.50", "20.00")
+            sesion.open(tableId = "mesa-1", localOrderId = nueva)
+            mandaRonda("30.00")
+            nueva
+        }
+
+        val reiniciada = App()
+
+        assertThat((reiniciada.saldo.saldo(VENUE, ORIGINAL) as? SaldoSinRed.Conocido)?.porPagar).isEqualTo(BigDecimal("184.30")) // 118.80 + 65.50
+        assertThat((reiniciada.saldo.saldo(VENUE, nueva) as? SaldoSinRed.Conocido)?.porPagar).isEqualTo(BigDecimal("119.10")) // 89.10 + 30
+        assertThat(reiniciada.saldo.cuentasSinSubir(VENUE, horaMs = 0L).associate { it.cuenta.id to it.cuenta.porCobrarDisplay })
+            .containsExactly(ORIGINAL, "$184.30", nueva, "$119.10")
+    }
+
     @Test
     fun D9_el_valor_de_la_ronda_se_queda_en_la_terminal() = runBlocking<Unit> {
         val enviados = mutableListOf<SyncIntentsRequest>()
@@ -123,5 +148,6 @@ class SaldoTrasReiniciarRoomTest {
     private companion object {
         const val VENUE = "v"
         const val CUENTA = "local-1"
+        const val ORIGINAL = "cuenta-original"
     }
 }

@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.permissions.presentation.override
 
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
+import com.jaac.avoqado_tpv.core.data.network.PermisoRequeridoException
 import com.jaac.avoqado_tpv.features.permissions.data.override.ErrorDeAutorizacion
 import com.jaac.avoqado_tpv.features.permissions.data.override.PermissionOverrideRepository
 import com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository
@@ -166,5 +167,41 @@ class AutorizacionDeGerente @Inject constructor(
         const val TEXTO_NEGADA_OTRO = "Lo autoriza un gerente con su sesión"
         const val PIN_APAGADO_OTRO = "En este negocio el PIN de gerente está apagado. $TEXTO_NEGADA_OTRO"
         const val GENERICO = "No se pudo autorizar. Intenta otra vez"
+    }
+}
+
+/**
+ * Manda [accion] con el PIN de un gerente si a esta sesión le falta [permiso]. `null` = no se mandó: cerró el PIN, o [alNegar] ya le dijo por
+ * qué no. Un 403 CON token no es un permiso que falta: el servidor ya lo gastó en un primer envío (OkHttp pudo reenviar el POST) y la
+ * acción pudo aplicarse; se trata como [sinConfirmar].
+ */
+internal suspend fun <T> conGerente(
+    permiso: String,
+    sinConfirmar: Exception,
+    alNegar: (String) -> Unit,
+    pedir: suspend (forzar: Boolean) -> Autorizacion,
+    accion: suspend (token: String?) -> Result<T>,
+): Result<T>? {
+    var forzar = false
+    while (true) {
+        val auth = try {
+            pedir(forzar)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+        if (auth is Autorizacion.Cancelada) return null
+        if (auth is Autorizacion.Negada) {
+            alNegar(auth.texto)
+            return null
+        }
+        val token = (auth as? Autorizacion.ConPin)?.token
+        val resultado = accion(token)
+        val falta = resultado.exceptionOrNull() as? PermisoRequeridoException ?: return resultado
+        if (token != null) return Result.failure(sinConfirmar)
+        // La lista de permisos local pudo estar vieja: un 403 sin PIN pide el PIN y reintenta UNA vez.
+        if (forzar || falta.required != permiso) return resultado
+        forzar = true
     }
 }

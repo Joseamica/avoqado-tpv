@@ -69,6 +69,25 @@ class RelojDeLaColaTest {
         assertThat(outbox.reloj.esperarEscrituras(setOf("orden-A"), topeMs = 0)).isTrue()
     }
 
+    /** hz:14c40593:D5 (T2): separar escribe la llave de la cuenta nueva, y «Deshacer» la nombra como origen: quien la cobre también espera. */
+    @Test
+    fun separar_y_deshacer_tambien_cuentan_como_escritura_de_la_cuenta_nueva() = runTest {
+        val dao = mockk<SyncIntentDao>()
+        lateinit var outbox: SyncOutbox
+        val terminaron = mutableListOf<Boolean>()
+        coEvery { dao.insertWithSeq(any()) } coAnswers {
+            terminaron += outbox.reloj.esperarEscrituras(setOf("K"), topeMs = 20)
+            1L
+        }
+        outbox = SyncOutbox(dao, mockk<TablesApiService>(), mockk<SecureStorage>(relaxed = true), shiftRepository = com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture())
+
+        for ((tipo, llave) in listOf(SyncIntentTypes.SPLIT_ORDER to "newLocalOrderId", SyncIntentTypes.MERGE_ORDERS to "sourceLocalOrderId")) {
+            outbox.enqueue("v", tipo, com.google.gson.JsonObject().apply { addProperty("orderId", "O"); addProperty(llave, "K") })
+        }
+
+        assertThat(terminaron).containsExactly(false, false)
+    }
+
     @Test
     fun la_espera_termina_cuando_termina_la_escritura() = runTest {
         val reloj = RelojDeLaCola()

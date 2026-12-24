@@ -13,6 +13,9 @@ import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/** hz:14c40593:D5: el campo del contexto guardado con el intento ([PaymentAttemptLedger.anotarCuentaVista]). */
+private const val VERSION_VISTA = "versionVista"
+
 /**
  * La Libreta — the single write-ahead API every payment path calls (spec §4.4).
  *
@@ -41,6 +44,41 @@ class PaymentAttemptLedger(
         settingsRepository: TpvSettingsRepository,
         pila: PilaDePantallasDeAndroid,
     ) : this(dao, settingsRepository, pila as PilaDePantallas)
+
+    /** hz:14c40593:D5: la cuenta que se acaba de revisar para cobrarla, con su versión. Se la queda el siguiente cobro de ESA cuenta. */
+    @Volatile private var cuentaVista: Pair<String, Int>? = null
+
+    /**
+     * El efectivo de «Método de Pago» no abre intento: la suya se queda aquí con su llave, para sus reintentos y para cuando lo suba la cola.
+     * ponytail: en memoria. Si la app muere antes de que suba, sube sin ella (el SERVIDOR lo registra igual); guardarla pide una columna.
+     */
+    private val vistaDelEfectivo = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    /** Justo antes de cobrar: la versión de [orderId] que se vio. `null` = no se sabe cuál, y la de una revisión anterior ya no vale. */
+    fun anotarCuentaVista(orderId: String, version: Int?) { cuentaVista = version?.let { orderId to it } }
+
+    /** El efectivo [attemptId] de [orderId] ya se va a guardar: se queda con la versión que se acaba de revisar, si es de esa cuenta. */
+    fun efectivoDeLaCuentaVista(attemptId: String, orderId: String) {
+        val vista = cuentaVista?.takeIf { it.first == orderId } ?: return
+        cuentaVista = null
+        vistaDelEfectivo[attemptId] = vista.second
+    }
+
+    /**
+     * La versión que se vio al cobrar con [attemptId]; `null` si no era de una mesa o no se pudo leer: nunca frena un registro. La venta del
+     * motor propio vive en `intentos` y no pasa por [abrirIntento]: lleva la de la última revisión de [cuentaRevisada] (en memoria, como el efectivo).
+     */
+    suspend fun versionVista(attemptId: String, cuentaRevisada: String? = null): Int? = vistaDelEfectivo[attemptId] ?: try {
+        withContext(Dispatchers.IO) {
+            dao.getById(attemptId)?.let { com.google.gson.JsonParser.parseString(it.paymentContextJson).asJsonObject.get(VERSION_VISTA)?.asInt }
+                ?: cuentaVista?.takeIf { it.first == cuentaRevisada && dao.esVentaDelMotor(attemptId) }?.second
+        }
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Timber.w(error, "📒 [Libreta] sin la versión de la cuenta de %s", attemptId)
+        null
+    }
 
     fun observarIntento(attemptId: String, venueId: String) = dao.observeAttempt(attemptId, venueId)
 
@@ -341,6 +379,9 @@ class PaymentAttemptLedger(
                 // aceptado o con su desenlace final ya escrito NO admite ningún intento nuevo (C.5 / H.3).
                 val solicitudRemota = json?.get("terminalPaymentRequestId")?.takeUnless { it.isJsonNull }
                     ?.asString?.takeIf { it.isNotBlank() }
+                // hz:14c40593:D5: sólo la cuenta que se releyó, y una vez; lo que manda la tablet no lo leyó esta terminal.
+                val vista = cuentaVista?.takeIf { (cuenta, _) -> cuenta == order && solicitudRemota == null }?.also { cuentaVista = null }
+                val contexto = if (vista == null) contextJson else json!!.apply { addProperty(VERSION_VISTA, vista.second) }.toString()
                 val belonging = com.jaac.avoqado_tpv.features.shift.domain.ShiftBelonging.fromStored(
                     json?.get("shiftMembership")?.takeUnless { it.isJsonNull }?.asString,
                     json?.get("localShiftSessionId")?.takeUnless { it.isJsonNull }?.asString,
@@ -365,7 +406,7 @@ class PaymentAttemptLedger(
                     } else dao.reserveTerminal(
                         attemptId = attemptId, venueId = venueId, processor = processor, kind = kind,
                         amountCents = amountCents, tipCents = tipCents, recordingRoute = recordingRoute,
-                        contextJson = contextJson, orderJsonFragment = fragment, now = now,
+                        contextJson = contexto, orderJsonFragment = fragment, now = now,
                         terminalPaymentRequestId = solicitudRemota, processToken = processToken,
                         shiftMembership = belonging.kind, localShiftSessionId = belonging.localSessionId,
                         cashDrawerSessionId = belonging.cashDrawerSessionId,

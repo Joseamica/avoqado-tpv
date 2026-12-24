@@ -11,6 +11,7 @@ import com.jaac.avoqado_tpv.features.permissions.presentation.override.conGerent
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.NetworkMonitor
+import com.jaac.avoqado_tpv.features.tables.data.CAMBIO_CON_COBRO_POR_REVISAR
 import com.jaac.avoqado_tpv.features.tables.data.EnvioDeRondas
 import com.jaac.avoqado_tpv.features.tables.data.MOTIVO_PIN_JUNTAR
 import com.jaac.avoqado_tpv.features.tables.data.PERMISO_DE_JUNTAR
@@ -1572,6 +1573,13 @@ class TableOrderViewModel @Inject constructor(
 
         _isCancelling.value = true
         viewModelScope.launch {
+            // hz:14c40593:D17: con un cobro en camino el SERVIDOR la rechaza al volver, ya sin nadie enfrente. Uno por revisar sí pasa: es la
+            // salida de una cuenta cuyo cobro nunca entró.
+            separarCuenta.cobroPorSubir(vId, session, _check.value)?.takeIf { it != CAMBIO_CON_COBRO_POR_REVISAR }?.let { conCobro ->
+                _isCancelling.value = false
+                _error.value = conCobro
+                return@launch
+            }
             val detras = !session.isProvisional && vaDetrasDeLaCola(vId, session.orderId)
             repository.cancelOrder(vId, session.orderId, session.isProvisional, reason, detrasDeLaCola = detras).fold(
                 onSuccess = { outcome ->

@@ -70,6 +70,25 @@ class CambiosConCobroPorSubirTest {
     @Test
     fun `P1 cambiar las personas no sale`() = noSale(PERSONAS)
 
+    /** Salía detrás del cobro, el SERVIDOR la rechazaba al volver, ya sin nadie enfrente, y un gerente tenía que revisarla. */
+    @Test
+    fun `cancelar la cuenta espera a que suba el cobro, en efectivo o con tarjeta`() {
+        for (caso in listOf(EN_ESPERA, TARJETA)) {
+            val m = otraMesa()
+            m.servidor.enCurso = { true }
+            m.tocarEnElPlano()
+            val ver = m.entrarAVerCuenta()
+            m.hasta("lee la cuenta") { ver.check.value != null }
+            m.yaCobro(caso)
+            ver.cancelOrder("Se fueron")
+            m.hasta("con $caso contesta") { ver.error.value != null || ver.cancelled.value }
+
+            assertWithMessage("con $caso: lo que lee la CAJERA").that(ver.error.value).isEqualTo(ESPERA)
+            assertWithMessage("con $caso: sigue en la cuenta").that(ver.cancelled.value || ver.isCancelling.value).isFalse()
+            assertWithMessage("con $caso: no se guarda").that(m.tiposEnLaCola()).doesNotContain(SyncIntentTypes.CANCEL_ORDER)
+        }
+    }
+
     // ── Lo que sí ───────────────────────────────────────────────────────────
 
     @Test

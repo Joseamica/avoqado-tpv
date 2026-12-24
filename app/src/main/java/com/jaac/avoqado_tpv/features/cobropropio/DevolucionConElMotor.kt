@@ -154,7 +154,7 @@ internal class DevolucionConElMotor(
             is VentaParaDevolver.No -> return FinalDeLaDevolucion.No(v.texto, reintentar = false)
             is VentaParaDevolver.Lista -> v.folio
         }
-        val af = afiliacionDelMotor(config) ?: return NO_SE_PUDO_PREPARAR
+        val af = afiliacionDelMotor(config, conBandera = false) ?: return NO_SE_PUDO_PREPARAR
         val motor = delProceso.motor(af) ?: return NO_SE_PUDO_PREPARAR
         // La cuenta es la del motor, que es la única con la que puede cancelar (si la venta fue con otra, contesta `OTRO_AMBITO`).
         val contexto = pedido.copy(merchantAccountId = af.merchantAccountId, blumonSerialNumber = af.serieBlumon, idempotencyKey = folio.valor)

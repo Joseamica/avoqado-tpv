@@ -62,9 +62,7 @@ class EleccionDelMotorTest {
         elegible().copy(posIdElegido = "4322"),
     )
 
-    @Test fun `a sin bandera, sin config o sin afiliacion da no se pudo preparar`() {
-        assertThat(Venta(config(null)).elegir()).isEqualTo(EleccionDelMotor.NoSePudoPreparar)
-        assertThat(Venta(config(false)).elegir()).isEqualTo(EleccionDelMotor.NoSePudoPreparar)
+    @Test fun `a sin config o sin una sola cuenta de blumon da no se pudo preparar`() {
         assertThat(Venta(null).elegir()).isEqualTo(EleccionDelMotor.NoSePudoPreparar)
         assertThat(Venta(config(true, emptyList())).elegir()).isEqualTo(EleccionDelMotor.NoSePudoPreparar)
         assertThat(Venta(config(true, listOf(cuenta(), cuenta(id = "cm1caja0002")))).elegir()).isEqualTo(EleccionDelMotor.NoSePudoPreparar)
@@ -73,6 +71,15 @@ class EleccionDelMotorTest {
     @Test fun `b una venta elegible va con el motor`() {
         assumeElMotorSeOfrece()
         assertThat(elegible().elegir()).isEqualTo(EleccionDelMotor.ConElMotor(af))
+    }
+
+    /** Hito 3, entrega 4: en este proceso el SDK de Blumon no arrancó. Sin el motor, la terminal no cobraría hasta reiniciar. */
+    @Test fun `apagado con el lector del motor la venta sigue con el motor`() {
+        assumeElMotorSeOfrece()
+        for (bandera in listOf(false, null)) {
+            assertThat(Venta(config(bandera)).elegir()).isEqualTo(EleccionDelMotor.ConElMotor(af))
+            assertThat(Venta(config(bandera), cuentaElegida = "cm1caja0002").elegir()).isEqualTo(EleccionDelMotor.NoSePudoPreparar)
+        }
     }
 
     @Test fun `con meses todavia no, con su texto`() {

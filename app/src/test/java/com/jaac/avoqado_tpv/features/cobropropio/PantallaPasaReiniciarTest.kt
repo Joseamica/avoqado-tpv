@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.cobropropio
 
+import com.jaac.avoqado_tpv.features.payment.domain.PaymentState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -49,10 +50,19 @@ class PantallaPasaReiniciarTest {
         assertTrue("la de siempre lo conserva", "showTimeoutWarning = elapsedSeconds >= 30," in rama.substringAfter(siNo))
     }
 
-    @Test fun `la llamada a PaymentErrorContent del error del cobro pasa showRestartButton del estado y onRestart`() {
+    /** Hito 3, entrega 4: un motor que no se pudo preparar en este proceso sólo se arregla con otro; una declinación o la red, no. */
+    @Test fun `ofreceReiniciar con el lector colgado o cuando el motor no se pudo preparar`() {
+        fun error(mensaje: String, colgado: Boolean = false) = PaymentState.Error(mensaje, canRetry = false, showRestartButton = colgado)
+        assertTrue(ofreceReiniciar(error("lo que sea", colgado = true)))
+        assertTrue(ofreceReiniciar(error("No se pudo preparar el cobro.")))
+        assertTrue(ofreceReiniciar(error("No se pudo preparar el reembolso. No se devolvió nada.")))
+        for (otro in listOf("Tarjeta declinada", "No se cobró", "Sin conexión a internet")) assertFalse(otro, ofreceReiniciar(error(otro)))
+    }
+
+    @Test fun `la llamada a PaymentErrorContent del error del cobro pasa ofreceReiniciar del estado y onRestart`() {
         val llamada = trozo("} else PaymentErrorContent(", "is PaymentState.Printing ->")
         assertTrue(llamada, "message = currentState.message," in llamada)
-        assertTrue(llamada, "showRestartButton = currentState.showRestartButton," in llamada)
+        assertTrue(llamada, "showRestartButton = ofreceReiniciar(currentState)," in llamada)
         assertTrue(llamada, "onRestart = { reiniciarLaApp(context) }," in llamada)
     }
 

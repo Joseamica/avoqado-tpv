@@ -8,6 +8,8 @@ import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.manager.LockScreenManager
 import com.jaac.avoqado_tpv.core.data.manager.MaintenanceManager
 import com.jaac.avoqado_tpv.core.data.repository.HeartbeatRepository
+import com.jaac.avoqado_tpv.features.cobropropio.MotorDelProceso
+import com.jaac.avoqado_tpv.features.cobropropio.SiguienteArranque
 import com.jaac.avoqado_tpv.features.remote_command.data.model.CommandResult
 import com.jaac.avoqado_tpv.features.remote_command.data.model.TpvCommand
 import com.jaac.avoqado_tpv.features.remote_command.data.model.TpvCommandPriority
@@ -53,6 +55,7 @@ class CommandExecutorTest {
     private lateinit var mockAvoqadoUpdateRepository: AvoqadoUpdateRepository
     private lateinit var mockAngelPayAuthRepository: AngelPayAuthRepository
     private lateinit var mockHeartbeatRepository: HeartbeatRepository
+    private val motorDelProceso = mockk<MotorDelProceso>(relaxed = true)
 
     // System under test
     private val mockDatabase = mockk<com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase>(relaxed = true)
@@ -116,6 +119,7 @@ class CommandExecutorTest {
             avoqadoUpdateRepository = mockAvoqadoUpdateRepository,
             angelPayAuthRepositoryProvider = Provider { mockAngelPayAuthRepository },
             heartbeatRepositoryProvider = Provider { mockHeartbeatRepository },
+            motorDelProceso = Provider { motorDelProceso },
         )
     }
 
@@ -315,6 +319,90 @@ class CommandExecutorTest {
         try { commandExecutor.execute(command) } catch (_: kotlinx.coroutines.CancellationException) {}
         assertThat(CommandInbox(mockSecureStorage).previousResult(command.commandId)?.status).isEqualTo(TpvCommandResultStatus.SUCCESS)
         coVerify(exactly = 0) { mockHeartbeatRepository.sendCommandAck(any(), any(), any()) }
+    }
+
+    // ========================================
+    // HITO 3, ENTREGA 4: PRENDER O APAGAR EL MOTOR PROPIO (RESTART con motivo)
+    // ========================================
+
+    private fun delApagador(id: String = "motor-1") =
+        createCommand(TpvCommandType.RESTART, payload = mapOf("motivo" to "MOTOR_DE_COBRO")).copy(commandId = id)
+
+    /** Cuántas veces se cerró la app para reiniciar. */
+    private var reinicios = 0
+
+    private fun siguienteArranque(s: SiguienteArranque) {
+        coEvery { motorDelProceso.prepararElSiguienteArranque(any()) } returns s
+        commandExecutor.stopProcess = { reinicios++ }
+    }
+
+    /** Un pago viejo por registrar puede tardar días en resolverse. Reiniciar no lo borra: el apagador no lo espera; el panel sí, como hoy. */
+    @Test fun `P1 el apagador reinicia con un pago viejo sin registrar y el RESTART del panel lo sigue esperando`() = runTest {
+        siguienteArranque(SiguienteArranque.REINICIAR)
+        coEvery { mockDatabase.pendingPaymentDao().getFailedCount() } returns 1
+
+        val delPanel = commandExecutor.execute(createCommand(TpvCommandType.RESTART).copy(commandId = "panel-1"))
+        assertThat(delPanel.status).isEqualTo(TpvCommandResultStatus.DEFERRED)
+        assertThat(delPanel.message).isEqualTo(MOTIVO_PENDIENTES)
+        assertThat(reinicios).isEqualTo(0)
+        coVerify(exactly = 0) { motorDelProceso.prepararElSiguienteArranque(any()) }
+
+        assertThat(commandExecutor.execute(delApagador()).status).isEqualTo(TpvCommandResultStatus.SUCCESS)
+        assertThat(reinicios).isEqualTo(1)
+    }
+
+    @Test fun `si el lector ya es de quien debe contesta sin reiniciar y no se repite`() = runTest {
+        siguienteArranque(SiguienteArranque.YA_ESTA)
+        val r = commandExecutor.execute(delApagador())
+        assertThat(r.status).isEqualTo(TpvCommandResultStatus.SUCCESS)
+        assertThat(commandExecutor.execute(delApagador())).isEqualTo(r)
+        assertThat(reinicios).isEqualTo(0)
+        coVerify(exactly = 1) { motorDelProceso.prepararElSiguienteArranque(any()) }
+    }
+
+    @Test fun `si el motor no se pudo armar el comando falla y dice por que`() = runTest {
+        siguienteArranque(SiguienteArranque.NO_SE_ARMO)
+        val r = commandExecutor.execute(delApagador())
+        assertThat(r.status).isEqualTo(TpvCommandResultStatus.FAILED)
+        assertThat(r.message).isEqualTo("El motor propio no se pudo preparar en esta terminal: sigue con el SDK de Blumon")
+        assertThat(reinicios).isEqualTo(0)
+    }
+
+    @Test fun `sin configuracion queda pendiente, no reinicia y se vuelve a intentar`() = runTest {
+        siguienteArranque(SiguienteArranque.TODAVIA_NO)
+        assertThat(commandExecutor.execute(delApagador()).status).isEqualTo(TpvCommandResultStatus.DEFERRED)
+        assertThat(reinicios).isEqualTo(0)
+        assertThat(CommandInbox(mockSecureStorage).previousResult("motor-1")).isNull()
+
+        siguienteArranque(SiguienteArranque.REINICIAR)
+        assertThat(commandExecutor.execute(delApagador()).status).isEqualTo(TpvCommandResultStatus.SUCCESS)
+        assertThat(reinicios).isEqualTo(1)
+    }
+
+    /** Vale para todo comando que cierra la app, venga o no del apagador. La marca del siguiente arranque ya quedó anotada. */
+    @Test fun `P1 con el motor hablando con el banco ningun comando cierra la app`() = runTest {
+        siguienteArranque(SiguienteArranque.REINICIAR)
+        every { motorDelProceso.estaOcupado() } returns true
+        for (c in listOf(delApagador(), createCommand(TpvCommandType.RESTART).copy(commandId = "panel-2"), instalar(BuildConfig.VERSION_CODE + 1, "i-1"))) {
+            assertThat(commandExecutor.execute(c).status).isEqualTo(TpvCommandResultStatus.DEFERRED)
+        }
+        assertThat(reinicios).isEqualTo(0)
+        coVerify(exactly = 1) { motorDelProceso.prepararElSiguienteArranque(any()) }
+
+        every { motorDelProceso.estaOcupado() } returns false
+        assertThat(commandExecutor.execute(delApagador()).status).isEqualTo(TpvCommandResultStatus.SUCCESS)
+        assertThat(reinicios).isEqualTo(1)
+    }
+
+    /** Se ocupó mientras se pedía el permiso (red): tampoco. */
+    @Test fun `P1 si el motor empieza a cobrar mientras se pide el permiso no reinicia`() = runTest {
+        siguienteArranque(SiguienteArranque.REINICIAR)
+        coEvery { mockHeartbeatRepository.permitCommand(any(), any()) } coAnswers {
+            every { motorDelProceso.estaOcupado() } returns true
+            com.jaac.avoqado_tpv.core.domain.models.Result.Success(true)
+        }
+        assertThat(commandExecutor.execute(delApagador()).status).isEqualTo(TpvCommandResultStatus.DEFERRED)
+        assertThat(reinicios).isEqualTo(0)
     }
 
     // ========================================

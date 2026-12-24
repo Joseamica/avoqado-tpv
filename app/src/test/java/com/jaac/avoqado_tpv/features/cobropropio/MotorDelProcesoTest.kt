@@ -29,6 +29,7 @@ import com.jaac.avoqado_tpv.core.data.network.dto.MerchantAccountDto
 import com.jaac.avoqado_tpv.core.data.network.dto.TerminalConfigData
 import com.jaac.avoqado_tpv.core.data.network.dto.TerminalDto
 import com.jaac.avoqado_tpv.core.domain.repository.TerminalConfigRepository
+import com.jaac.avoqado_tpv.core.domain.repository.TerminalInfo
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerSweepScheduler
@@ -50,8 +51,12 @@ import io.mockk.verify
 import io.mockk.verifySequence
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.runBlocking
@@ -59,6 +64,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -536,20 +542,20 @@ class MotorDelProcesoTest {
         runCurrent()
         assertEquals(emptyList<DuenoDelLector>(), anotadas)
 
-        // Con la afiliación: MOTOR una vez; la vuelta siguiente, igual, no escribe.
+        // Con la afiliación: SDK mientras arma y MOTOR al armar; la vuelta siguiente, igual, no escribe.
         cache = cfg(true)
         advanceTimeBy(5_000)
         runCurrent()
-        assertEquals(listOf(DuenoDelLector.MOTOR), anotadas)
+        assertEquals(listOf(DuenoDelLector.SDK, DuenoDelLector.MOTOR), anotadas)
         advanceTimeBy(60_000)
         runCurrent()
-        assertEquals(listOf(DuenoDelLector.MOTOR), anotadas)
+        assertEquals(listOf(DuenoDelLector.SDK, DuenoDelLector.MOTOR), anotadas)
 
         // Sin la afiliación: SDK.
         cache = cfg(false)
         advanceTimeBy(60_000)
         runCurrent()
-        assertEquals(listOf(DuenoDelLector.MOTOR, DuenoDelLector.SDK), anotadas)
+        assertEquals(listOf(DuenoDelLector.SDK, DuenoDelLector.MOTOR, DuenoDelLector.SDK), anotadas)
 
         // Un commit que no entra se reintenta en cada vuelta hasta que entra.
         respuesta = false
@@ -558,17 +564,171 @@ class MotorDelProcesoTest {
         runCurrent()
         advanceTimeBy(60_000)
         runCurrent()
-        assertEquals(listOf(DuenoDelLector.MOTOR, DuenoDelLector.SDK, DuenoDelLector.MOTOR, DuenoDelLector.MOTOR), anotadas)
+        assertEquals(listOf(DuenoDelLector.MOTOR, DuenoDelLector.MOTOR), anotadas.drop(3))
         respuesta = true
         advanceTimeBy(60_000)
         runCurrent()
         advanceTimeBy(60_000)
         runCurrent()
-        assertEquals(5, anotadas.size)
+        assertEquals(6, anotadas.size)
+        assertEquals(DuenoDelLector.MOTOR, anotadas.last())
+    }
+
+    /**
+     * Hito 3, entrega 4: apagado, el proceso del motor sigue cobrando hasta reiniciar (el SDK de Blumon no arrancó en él) y el siguiente ya es del
+     * SDK. Aunque la bandera ya venga abajo desde que abrió la app.
+     */
+    @Test fun `t2 apagado con el lector del motor se arma igual y la marca queda SDK`() = runTest {
+        assumeElMotorSeOfrece()
+        val anotadas = anotarLasMarcas()
+        var alArmar: List<DuenoDelLector>? = null
+        val m = conElLectorDeVerdad(DuenoDelLector.MOTOR).apply {
+            fabrica = { _, _, _ ->
+                creaciones++
+                alArmar = anotadas.toList()
+                motorDoble
+            }
+        }
+
+        // Sin configuración no se sabe: ni arma ni toca la marca.
+        m.arrancar()
+        runCurrent()
+        assertEquals(0, creaciones)
+        assertEquals(emptyList<DuenoDelLector>(), anotadas)
+
+        cache = cfg(false)
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(1, creaciones)
+        coVerify(exactly = 1) { motorDoble.recuperar() }
+        coVerify(exactly = 1) { motorDoble.calentar() }
+        assertEquals(listOf(DuenoDelLector.SDK), anotadas)
+        assertEquals("antes de armar: si armar tumba el proceso, el siguiente ya cobra con el SDK", anotadas, alArmar)
+    }
+
+    /** La marca decía MOTOR con sólo la bandera: si el motor no se arma, el siguiente proceso arrancaba sin SDK y sin motor, y no cobraba. */
+    @Test fun `t3 si el motor no se arma la marca queda SDK`() = runTest {
+        assumeElMotorSeOfrece()
+        for (dueno in DuenoDelLector.entries) {
+            val anotadas = anotarLasMarcas()
+            cache = cfg(true)
+            val m = conElLectorDeVerdad(dueno).apply { fabrica = { _, _, _ -> throw UnsatisfiedLinkError("x") } }
+
+            m.arrancar()
+            runCurrent()
+            assertEquals(listOf(DuenoDelLector.SDK), anotadas)
+        }
+    }
+
+    /** El motor de este proceso es de la cuenta de antes: el siguiente arranca con el SDK, que cobra con la que haya. */
+    @Test fun `t4 si cambio la cuenta la marca queda SDK`() = runTest {
+        assumeElMotorSeOfrece()
+        val anotadas = anotarLasMarcas()
+        cache = cfg(true)
+        val m = conElLectorDeVerdad(DuenoDelLector.MOTOR)
+        m.arrancar()
+        runCurrent()
         assertEquals(DuenoDelLector.MOTOR, anotadas.last())
 
-        // El dueño de ESTE proceso se consulta una sola vez, al armar (T23), y no cambia: la vuelta sólo anota el del siguiente.
-        verify(exactly = 1) { lector.dueno }
+        cache = cfg(true, cuenta(posId = "9999"))
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(DuenoDelLector.SDK, anotadas.last())
+        assertEquals(1, creaciones)
+    }
+
+    // ---------------------------------------------------------------- hito 3, entrega 4: el comando de prender o apagar
+
+    private fun conLaConfiguracion(delServidor: TerminalConfigData) =
+        coEvery { config.fetchConfig("AVQD-1234567890") } answers { cache = delServidor; Result.success(mockk<TerminalInfo>() to emptyList()) }
+
+    /** Relee la configuración (la de la caché es la de antes del apagador) y deja la marca antes de contestar. */
+    @Test fun `x prender o apagar anota el siguiente lector y pide un solo reinicio`() = runTest {
+        assumeElMotorSeOfrece()
+        for ((dueno, bandera, siguiente) in listOf(
+            Triple(DuenoDelLector.SDK, true, DuenoDelLector.MOTOR), Triple(DuenoDelLector.MOTOR, false, DuenoDelLector.SDK),
+        )) {
+            val anotadas = anotarLasMarcas()
+            cache = cfg(!bandera)
+            conLaConfiguracion(cfg(bandera))
+
+            assertEquals("$dueno", SiguienteArranque.REINICIAR, conElLectorDeVerdad(dueno).prepararElSiguienteArranque())
+            assertEquals("$dueno", siguiente, anotadas.last())
+        }
+    }
+
+    @Test fun `x2 si el lector ya es de quien debe no pide reiniciar`() = runTest {
+        assumeElMotorSeOfrece()
+        for ((dueno, bandera) in listOf(DuenoDelLector.SDK to false, DuenoDelLector.MOTOR to true)) {
+            val anotadas = anotarLasMarcas()
+            conLaConfiguracion(cfg(bandera))
+
+            assertEquals("$dueno", SiguienteArranque.YA_ESTA, conElLectorDeVerdad(dueno).prepararElSiguienteArranque())
+            assertEquals("$dueno", dueno, anotadas.last())
+        }
+    }
+
+    /** Prendido, pero el motor no se arma: una terminal del SDK se queda igual y lo dice; una del motor sí reinicia, para volver a cobrar. */
+    @Test fun `x3 si el motor no se arma lo dice y nunca reinicia a una terminal que ya cobra con el SDK`() = runTest {
+        assumeElMotorSeOfrece()
+        for ((dueno, dice) in listOf(DuenoDelLector.SDK to SiguienteArranque.NO_SE_ARMO, DuenoDelLector.MOTOR to SiguienteArranque.REINICIAR)) {
+            val anotadas = anotarLasMarcas()
+            conLaConfiguracion(cfg(true))
+            val m = conElLectorDeVerdad(dueno).apply { fabrica = { _, _, _ -> throw UnsatisfiedLinkError("x") } }
+
+            assertEquals("$dueno", dice, m.prepararElSiguienteArranque())
+            assertEquals("$dueno", listOf(DuenoDelLector.SDK), anotadas)
+        }
+    }
+
+    @Test fun `x4 sin configuracion nueva o sin guardar la marca contesta que todavia no`() = runTest {
+        assumeElMotorSeOfrece()
+        val anotadas = anotarLasMarcas()
+        cache = cfg(true) // la de antes: no sirve para decidir
+        coEvery { config.fetchConfig(any()) } returns Result.failure(java.io.IOException("sin red"))
+        assertEquals(SiguienteArranque.TODAVIA_NO, conElLectorDeVerdad(DuenoDelLector.SDK).prepararElSiguienteArranque())
+        assertEquals(emptyList<DuenoDelLector>(), anotadas)
+
+        conLaConfiguracion(cfg(true))
+        every { lector.anotarParaElSiguiente(DuenoDelLector.MOTOR) } returns false // el disco no guardó
+        assertEquals(SiguienteArranque.TODAVIA_NO, conElLectorDeVerdad(DuenoDelLector.SDK).prepararElSiguienteArranque())
+    }
+
+    /** Con hilos de verdad: la fábrica se queda colgada. El comando contesta y la terminal sigue atendiendo a los demás. */
+    @Test fun `x5 con el armado colgado contesta dentro del tope`() = runTest {
+        assumeElMotorSeOfrece()
+        val anotadas = anotarLasMarcas()
+        conLaConfiguracion(cfg(true))
+        val suelta = java.util.concurrent.CountDownLatch(1)
+        val m = conElLectorDeVerdad(DuenoDelLector.SDK).apply {
+            alcance = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            fabrica = { _, _, _ -> suelta.await(); motorDoble }
+        }
+        try {
+            val empezo = System.nanoTime()
+            assertEquals(SiguienteArranque.TODAVIA_NO, withContext(Dispatchers.IO) { m.prepararElSiguienteArranque(tope = 200) })
+            assertTrue("contestó tarde", System.nanoTime() - empezo < 5_000_000_000)
+            assertEquals("colgado, el siguiente ya cobra con el SDK", listOf(DuenoDelLector.SDK), anotadas.toList())
+        } finally {
+            suelta.countDown()
+            m.alcance.cancel()
+        }
+    }
+
+    /** Lo que espera un comando que cierra la app: un folio con el banco. Preparar la terminal no cuenta, y nunca se mira la base. */
+    @Test fun `estaOcupado solo con un folio en el banco`() = runTest {
+        val m = motorDelProceso()
+        val ocupacion = MutableStateFlow(Ocupacion.COBRANDO)
+        every { motorDoble.ocupacion } returns ocupacion
+        assertFalse("sin motor armado", m.estaOcupado())
+
+        m.motor(AF)
+        val ocupan = Ocupacion.entries.filter { ocupacion.value = it; m.estaOcupado() }
+        assertEquals(listOf(Ocupacion.COBRANDO, Ocupacion.TERMINANDO_ANTERIOR), ocupan)
+    }
+
+    private fun anotarLasMarcas() = mutableListOf<DuenoDelLector>().also { anotadas ->
+        every { lector.anotarParaElSiguiente(any()) } answers { anotadas.add(firstArg()) }
     }
 
     @Test fun `u los reportes salen sin motor`() = runTest {
@@ -648,7 +808,7 @@ class MotorDelProcesoTest {
             calentadas++
             suelta.await()
         }
-        val m = motorDelProceso()
+        val m = conElLectorDeVerdad(DuenoDelLector.MOTOR)
 
         m.arrancar()
         runCurrent()
@@ -665,6 +825,20 @@ class MotorDelProcesoTest {
         advanceTimeBy(60_000)
         runCurrent()
         assertEquals(2, calentadas)
+    }
+
+    /** Prendido y sin reiniciar todavía: el SDK sigue cobrando con sus llaves; el motor sólo recupera y no pide las suyas. */
+    @Test fun `w3 un proceso del SDK con la bandera arma y no pide llaves`() = runTest {
+        assumeElMotorSeOfrece()
+        cache = cfg(true)
+        val m = motorDelProceso()
+
+        m.arrancar()
+        runCurrent()
+
+        assertEquals(1, creaciones)
+        coVerify(exactly = 1) { motorDoble.recuperar() }
+        coVerify(exactly = 0) { motorDoble.calentar() }
     }
 
     @Test fun `w2 sin motor armado no calienta nada`() = runTest {
@@ -728,17 +902,17 @@ class MotorDelProcesoTest {
 
     // ---------------------------------------------------------------- fixtures
 
-    private fun cuenta() = MerchantAccountDto(
-        id = "cm1caja0001", displayName = "Caja", providerCode = "BLUMON", serialNumber = "SERIE00099", posId = "4321",
+    private fun cuenta(posId: String = "4321") = MerchantAccountDto(
+        id = "cm1caja0001", displayName = "Caja", providerCode = "BLUMON", serialNumber = "SERIE00099", posId = posId,
         environment = "SANDBOX", merchantId = null, credentials = null, providerConfig = null, isActive = true,
     )
 
-    private fun cfg(bandera: Boolean?) = TerminalConfigData(
+    private fun cfg(bandera: Boolean?, cuenta: MerchantAccountDto = cuenta()) = TerminalConfigData(
         terminal = TerminalDto(
             id = "term-1", serialNumber = "SN-001", name = "Terminal 1", type = "TPV_ANDROID", status = "ACTIVE", venueId = "venue-1",
             venue = null,
         ),
-        merchantAccounts = listOf(cuenta()),
+        merchantAccounts = listOf(cuenta),
         tpvSettings = null,
         inHouseSdkEnabled = bandera,
     )

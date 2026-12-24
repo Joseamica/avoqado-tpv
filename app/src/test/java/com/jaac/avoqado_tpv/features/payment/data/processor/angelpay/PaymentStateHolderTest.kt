@@ -121,8 +121,8 @@ class PaymentStateHolderTest {
             assertTrue(variante, alMorir.contains("paymentStateHolder.salePantallaDeCobro(pantallaDeCobro, soltarVentanaDelDinero = !recordingInFlight)"))
             assertFalse(variante, alMorir.contains("setChargeAttemptActive(false)"))
             assertFalse(variante, alMorir.contains("setCharging(false)"))
-            // Los dos `finally` del registro (R86) también preguntan antes de soltar.
-            assertTrue(variante, vm.split("paymentStateHolder.soltarBanderasDe(pantallaDeCobro, soltarVentanaDelDinero = true)").size == 3)
+            // Los tres `finally` del registro (R86, y el del reembolso con el motor) también preguntan antes de soltar.
+            assertTrue(variante, vm.split("paymentStateHolder.soltarBanderasDe(pantallaDeCobro, soltarVentanaDelDinero = true)").size == 4)
             assertFalse(variante, vm.contains("recordingInFlight = false\n                paymentStateHolder.setCharging(false)"))
         }
     }

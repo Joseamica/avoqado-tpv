@@ -72,6 +72,7 @@ import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTextField
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTopBar
 import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
 import com.jaac.avoqado_tpv.features.cobropropio.BotonReiniciar
+import com.jaac.avoqado_tpv.features.cobropropio.ofreceReiniciar
 import com.jaac.avoqado_tpv.features.cobropropio.reiniciarLaApp
 import com.jaac.avoqado_tpv.features.cobropropio.sigueConElChip
 import com.jaac.avoqado_tpv.features.cobropropio.textoDeEspera
@@ -1115,7 +1116,7 @@ fun PaymentScreen(
                         showCashFallback = currentState.showCashFallback &&
                             CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource),
                         isRefund = isRefundMode,  // 💸 Show "Error en el Reembolso" for refunds
-                        showRestartButton = currentState.showRestartButton,
+                        showRestartButton = ofreceReiniciar(currentState),
                         onRestart = { reiniciarLaApp(context) },
                         onRetry = {
                             // 🔄 Smart Retry: Restore context if available, otherwise reset

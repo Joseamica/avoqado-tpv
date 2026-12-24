@@ -310,7 +310,6 @@ class SinSdkConMotorTest {
 
     @Test fun `g sin afiliacion o sin cache no se pudo preparar`() {
         val configs = listOf(
-            ArmadoDelMotor.configConElMotor(bandera = false),
             ArmadoDelMotor.configConElMotor(cuentas = emptyList()),
             null,
         )
@@ -327,8 +326,14 @@ class SinSdkConMotorTest {
         }
     }
 
-    @Test fun `h pago rapido elegible cobra con el motor sin esperar al SDK`() = conArmado {
+    @Test fun `h pago rapido elegible cobra con el motor sin esperar al SDK`() = cobraConElMotor(bandera = true)
+
+    /** Hito 3, entrega 4: apagarlo no deja a la terminal sin cobrar; este proceso sigue con el motor hasta reiniciar. */
+    @Test fun `h2 apagado con el lector del motor sigue cobrando con el motor`() = cobraConElMotor(bandera = false)
+
+    private fun cobraConElMotor(bandera: Boolean) = conArmado {
         assumeElMotorSeOfrece()
+        config = ArmadoDelMotor.configConElMotor(bandera)
         coEvery { cobro.cobrar(any(), any(), any()) } coAnswers {
             thirdArg<(PasoDelMotor) -> Unit>()(PasoDelMotor.PideTarjeta)
             FinalDelMotor.NoSeCobro

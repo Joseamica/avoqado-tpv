@@ -11,14 +11,16 @@ data class AfiliacionDelMotor(val merchantAccountId: String, val serieBlumon: St
 
 /**
  * La afiliacion del motor, o `null` (todo como hoy): hace falta la bandera del SERVIDOR, la PAX con Blumon y EXACTAMENTE una
- * cuenta Blumon (sin `providerCode` cuenta como Blumon), activa y con serie y `posId`.
+ * cuenta Blumon (sin `providerCode` cuenta como Blumon), activa y con serie y `posId`. [conBandera] = `false` no mira la bandera: es para un
+ * proceso cuyo lector YA es del motor, que cobra y reembolsa con el hasta reiniciar aunque lo apaguen.
  */
 fun afiliacionDelMotor(
     config: TerminalConfigData?,
     procesador: String = BuildConfig.SUPPORTED_PROCESSOR,
     conPax: Boolean = BuildConfig.ENABLE_PAX_SDK,
+    conBandera: Boolean = true,
 ): AfiliacionDelMotor? {
-    if (config?.inHouseSdkEnabled != true || procesador != "BLUMON" || !conPax) return null
+    if (config == null || procesador != "BLUMON" || !conPax || (conBandera && config.inHouseSdkEnabled != true)) return null
     val cuenta = config.merchantAccounts
         .filter { (it.providerCode ?: "BLUMON").equals("BLUMON", ignoreCase = true) }
         .singleOrNull() ?: return null

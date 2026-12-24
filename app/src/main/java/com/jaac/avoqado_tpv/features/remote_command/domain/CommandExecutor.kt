@@ -11,6 +11,8 @@ import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.manager.LockScreenManager
 import com.jaac.avoqado_tpv.core.util.VenueTimeZone
 import com.jaac.avoqado_tpv.core.data.manager.MaintenanceManager
+import com.jaac.avoqado_tpv.features.cobropropio.MotorDelProceso
+import com.jaac.avoqado_tpv.features.cobropropio.SiguienteArranque
 import com.jaac.avoqado_tpv.features.remote_command.data.model.CommandResult
 import com.jaac.avoqado_tpv.features.remote_command.data.model.TpvCommand
 import com.jaac.avoqado_tpv.features.remote_command.data.model.TpvCommandType
@@ -80,6 +82,7 @@ class CommandExecutor @Inject constructor(
     private val angelPayAuthRepositoryProvider: Provider<com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPayAuthRepository>,
     // Resolve lazily to keep credential enrollment and command delivery outside the DI cycle.
     private val heartbeatRepositoryProvider: Provider<com.jaac.avoqado_tpv.core.data.repository.HeartbeatRepository>,
+    private val motorDelProceso: Provider<MotorDelProceso>,
 ) {
     private val executionMutex = Mutex()
     private val recoveryMutex = Mutex()
@@ -153,7 +156,16 @@ class CommandExecutor @Inject constructor(
     companion object {
         private const val TAG = "CommandExecutor"
 
+        /** El `motivo` del RESTART que manda el SERVIDOR al prender o apagar el motor propio de cobro. */
+        private const val MOTIVO_MOTOR_DE_COBRO = "MOTOR_DE_COBRO"
     }
+
+    /** ¿Hay algo vivo que un comando no debe tocar? Fuera de Inicio, un cobro, un reembolso o el motor propio con el banco. */
+    private fun ocupada() = !CommandExecutionWindow.isSafe() || paymentStateProvider.isCharging() ||
+        paymentStateProvider.isChargeAttemptActive() || paymentStateProvider.isRefundInFlight() || motorDelProceso.get().estaOcupado()
+
+    private fun pendiente(porque: String) =
+        CommandResult(com.jaac.avoqado_tpv.features.remote_command.data.model.TpvCommandResultStatus.DEFERRED, porque)
 
     /**
      * Execute a remote command
@@ -180,11 +192,22 @@ class CommandExecutor @Inject constructor(
         // primero manda LOCK y después UNLOCK.
         val enCualquierPantalla = command.type == TpvCommandType.UNLOCK ||
             (command.type == TpvCommandType.LOCK && lockScreenManager.isCurrentlyLocked())
-        if (!enCualquierPantalla && (!CommandExecutionWindow.isSafe() || paymentStateProvider.isCharging() ||
-            paymentStateProvider.isChargeAttemptActive() || paymentStateProvider.isRefundInFlight())) {
-            return@withLock CommandResult(com.jaac.avoqado_tpv.features.remote_command.data.model.TpvCommandResultStatus.DEFERRED,
-                "Pendiente hasta volver a Inicio sin pagos ni reembolsos")
+        // Hito 3, entrega 4: prender o apagar el motor propio. Primero anota quién usará el lector al reabrir, también con la terminal ocupada;
+        // reinicia sólo si ése no es el de hoy.
+        val cambiaElLector = command.type == TpvCommandType.RESTART && command.payload?.get("motivo") == MOTIVO_MOTOR_DE_COBRO
+        if (cambiaElLector) {
+            val sinReiniciar = when (motorDelProceso.get().prepararElSiguienteArranque()) {
+                SiguienteArranque.REINICIAR -> null
+                SiguienteArranque.YA_ESTA -> CommandResult.success("La terminal ya cobra como pide el ajuste: no hizo falta reiniciar")
+                SiguienteArranque.NO_SE_ARMO -> CommandResult.failed("El motor propio no se pudo preparar en esta terminal: sigue con el SDK de Blumon")
+                SiguienteArranque.TODAVIA_NO -> return@withLock pendiente("Pendiente de leer la configuración de la terminal")
+            }
+            if (sinReiniciar != null) {
+                commandInbox.complete(command.commandId, sinReiniciar)
+                return@withLock sinReiniciar
+            }
         }
+        if (!enCualquierPantalla && ocupada()) return@withLock pendiente("Pendiente hasta volver a Inicio sin pagos ni reembolsos")
         if (Instant.now().isAfter(command.expiresAt)) {
             val result = CommandResult.rejected("Command expired before execution")
             commandInbox.complete(command.commandId, result)
@@ -216,7 +239,8 @@ class CommandExecutor @Inject constructor(
             commandInbox.complete(command.commandId, rejected)
             return@withLock rejected
         }
-        if (command.type in setOf(TpvCommandType.FACTORY_RESET, TpvCommandType.REMOTE_ACTIVATE,
+        // El reinicio del apagador no espera a un pago viejo por registrar: reiniciar no borra nada y la cola sigue al reabrir.
+        if (!cambiaElLector && command.type in setOf(TpvCommandType.FACTORY_RESET, TpvCommandType.REMOTE_ACTIVATE,
                 TpvCommandType.RESTART, TpvCommandType.SHUTDOWN, TpvCommandType.INSTALL_VERSION,
                 TpvCommandType.REQUEST_UPDATE, TpvCommandType.FORCE_UPDATE)) {
             val unresolved = try {
@@ -255,8 +279,7 @@ class CommandExecutor @Inject constructor(
             }
         }
         // Recheck after the network suspension, before starting any device effect.
-        if (!enCualquierPantalla && (!CommandExecutionWindow.isSafe() || paymentStateProvider.isCharging() || paymentStateProvider.isChargeAttemptActive() || paymentStateProvider.isRefundInFlight()))
-            return@withLock CommandResult(com.jaac.avoqado_tpv.features.remote_command.data.model.TpvCommandResultStatus.DEFERRED, "La terminal está ocupada")
+        if (!enCualquierPantalla && ocupada()) return@withLock pendiente("La terminal está ocupada")
         commandInbox.begin(command.commandId)
         val result = try {
             executeCommand(command)

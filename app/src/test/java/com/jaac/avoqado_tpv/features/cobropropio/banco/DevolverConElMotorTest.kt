@@ -110,6 +110,16 @@ class DevolverConElMotorTest {
         }
     }
 
+    /** Entrega 4: el lector de este proceso es del motor hasta reiniciar, también para reembolsar. */
+    @Test(timeout = T) fun `apagado con el lector del motor tambien reembolsa`() = banco { b ->
+        val venta = aprobada(b)
+        b.pantalla {
+            armado.config = ArmadoDelMotor.configConElMotor(bandera = false)
+            reembolsar(venta)
+            hasta("reembolsado y registrado") { exito()?.receipt != null }
+        }
+    }
+
     @Test(timeout = T) fun `dos toques son un solo reembolso`() = banco { b ->
         val venta = aprobada(b)
         b.pantalla {
@@ -232,7 +242,8 @@ class DevolverConElMotorTest {
         val venta = aprobada(b)
         b.pantalla {
             val folio = reembolsar(venta)
-            hasta("salió al banco") { b.fila(AttemptId(folio))?.estado == EstadoDelIntento.ENVIADO }
+            // «Autorizando» llega después de escribir ENVIADO y de prender la bandera: con la fila sola, la bandera podía faltar.
+            hasta("salió al banco") { historia.any { (it as? PaymentState.Processing)?.message == TextosDeLaDevolucion.AUTORIZANDO } }
             assertTrue("nadie reinicia la app con el dinero en el banco", armado.estadoDelCobro.isCharging())
             armado.morir() // desde aquí el motor sólo corre si se bombea
             hasta("el banco lo hizo") { b.fila(AttemptId(folio))!!.estado == EstadoDelIntento.CANCELADA }

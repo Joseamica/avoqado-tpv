@@ -151,7 +151,11 @@ data class SystemInfoDto(
     // Version code (for downgrade detection in dashboard)
     // Added for INSTALL_VERSION command to detect downgrades
     @SerializedName("versionCode")
-    val versionCode: Int
+    val versionCode: Int,
+
+    /** Quién usa el lector de tarjetas en este proceso, `MOTOR` (el propio) o `SDK` (el de Blumon). Sólo la PAX lo manda. */
+    @SerializedName("lectorDeTarjetas")
+    val lectorDeTarjetas: String? = null
 )
 
 /**

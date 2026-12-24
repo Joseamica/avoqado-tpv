@@ -798,6 +798,7 @@ class TableCheckoutViewModel @Inject constructor(
                         return@fold
                     }
                     tableSession.updateVersion(detail.version)
+                    if (pendiente == null) seguirLaMesaDelServidor(vId, session, detail)
                     // D49 (Codex r2 #1): una cuenta anulada (o ya cobrada) no debe nada aunque el SERVIDOR conserve sus importes.
                     // hz:80ad6cb1:D2: lo que falta = lo que dice el SERVIDOR − el efectivo propio que todavía no cuenta (mientras haya, el
                     // cobro ya espera por [pendiente]).
@@ -970,6 +971,21 @@ class TableCheckoutViewModel @Inject constructor(
             if (!fila.withLock { separarCuenta.preguntar(vId, session) }) return@launch
             calcularSaldoSinRed(session)
             programarRelectura()
+        }
+    }
+
+    /**
+     * hz:14c40593:D5: con nada propio sin subir, la mesa que dice el SERVIDOR manda, como en «Ver cuenta». Si la que se separó se movió, al
+     * deshacer la sesión seguía en la mesa de ella: la pantalla decía otra mesa y al terminar de cobrar se liberaba ésa. El número y el
+     * área los confirma el plano: en la barra `tableName` es el nombre de la cuenta.
+     */
+    private fun seguirLaMesaDelServidor(vId: String, leida: TableSession.Active, detail: OrderDetail) {
+        val mesa = detail.tableId?.takeIf { it != leida.tableId } ?: return
+        val numero = detail.tableName?.removePrefix("Mesa ")?.takeIf { it.isNotBlank() }
+        if (!tableSession.cambiarDeMesa(leida.orderId, leida.tableId, mesa, numero, areaName = null)) return
+        viewModelScope.launch {
+            val delPlano = repository.getTables(vId).getOrNull()?.firstOrNull { it.id == mesa } ?: return@launch
+            tableSession.cambiarDeMesa(leida.orderId, mesa, mesa, delPlano.number, delPlano.areaName)
         }
     }
 

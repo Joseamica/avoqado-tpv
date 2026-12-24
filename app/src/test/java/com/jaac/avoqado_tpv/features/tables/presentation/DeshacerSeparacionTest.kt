@@ -29,6 +29,7 @@ import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes.ADD_ITEMS
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes.MERGE_ORDERS
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes.PAY_CASH
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes.SPLIT_ORDER
+import com.jaac.avoqado_tpv.features.tables.presentation.MesaDePrueba.Companion.MESA
 import com.jaac.avoqado_tpv.features.tables.presentation.MesaDePrueba.Companion.ORIGINAL
 import com.jaac.avoqado_tpv.features.tables.presentation.MesaDePrueba.Companion.POZOLE
 import com.jaac.avoqado_tpv.features.tables.presentation.MesaDePrueba.Companion.REFRESCO
@@ -156,6 +157,24 @@ class DeshacerSeparacionTest {
 
         assertThat(mesa.session.current()?.label).isEqualTo("Mesa 4")
         assertThat(mesa.cola()).isEmpty()
+    }
+
+    /** Se separó y ésa se movió a la 7: al deshacer, la pantalla decía «Mesa 7» y al terminar de cobrar se liberaba la 7. */
+    @Test
+    fun `P1 si la separada estaba en otra mesa, al deshacer se sigue en la mesa de la original`() {
+        servidor.ademas = {
+            val esLaOriginal = get("id").asString == ORIGINAL
+            addProperty("tableId", if (esLaOriginal) MESA else "mesa-7")
+            addProperty("tableName", if (esLaOriginal) "Ana" else "Mesa 7") // en la barra es el nombre de la cuenta
+        }
+        val nueva = separada()
+        assertThat(mesa.session.current()?.tableId).isEqualTo("mesa-7")
+        assertThat(mesa.session.current()?.tableNumber).isEqualTo("7")
+
+        val original = mesa.deshacer(nueva)
+        mesa.hasta("lee la original") { original.debe() == "247.50" }
+        assertThat(mesa.session.current()?.tableId).isEqualTo(MESA) // con la que se libera al cobrarla
+        mesa.hasta("con su número del plano") { mesa.session.current()?.tableNumber == "4" }
     }
 
     @Test

@@ -1,12 +1,14 @@
 package com.jaac.avoqado_tpv.features.reports
 
 import com.jaac.avoqado_tpv.MainDispatcherRule
+import com.jaac.avoqado_tpv.core.data.realtime.events.SocketEvent
 import com.jaac.avoqado_tpv.core.domain.models.ApiException
 import com.jaac.avoqado_tpv.core.domain.models.Result
 import com.jaac.avoqado_tpv.features.reports.domain.models.HistoricalGrouping
 import com.jaac.avoqado_tpv.features.reports.domain.models.HistoricalPeriod
 import com.jaac.avoqado_tpv.features.reports.domain.models.PaginatedHistoricalData
 import com.jaac.avoqado_tpv.features.reports.domain.models.PeriodType
+import com.jaac.avoqado_tpv.features.reports.domain.models.ReportPeriod
 import com.jaac.avoqado_tpv.features.reports.domain.models.SalesSummary
 import com.jaac.avoqado_tpv.features.reports.domain.models.StaffSales
 import com.jaac.avoqado_tpv.features.reports.presentation.HistoricalPrintMode
@@ -84,6 +86,95 @@ class ReportsRangoYPapelTest {
         vm.changePeriod(PeriodType.TODAY)
 
         assertEquals(BigDecimal("5.00"), ventasEnPantalla(vm))
+    }
+
+    // ── Al día (hz:3813e5ba:D2) ──
+
+    private fun llegaUnCobro() = assertTrue(
+        negocio.eventos.tryEmit(
+            SocketEvent.PaymentCompleted(
+                paymentId = "p", amount = 5_00, currency = "MXN", tableId = null, orderId = "o", venueId = "venue", timestamp = "t",
+            )
+        )
+    )
+
+    private fun ultimoPeriodoPedido(): ReportPeriod {
+        val pedidos = mutableListOf<ReportPeriod>()
+        coVerify { negocio.repo.getSalesSummary(any(), capture(pedidos)) }
+        return pedidos.last()
+    }
+
+    /** Como si Reportes se hubiera quedado abierto desde ayer. */
+    private fun ReportsViewModel.abiertoDesdeAyer() {
+        val campo = ReportsViewModel::class.java.getDeclaredField("currentPeriod").apply { isAccessible = true }
+        val hoy = campo.get(this) as ReportPeriod
+        campo.set(this, hoy.copy(startDate = hoy.startDate.minusSeconds(86_400), endDate = hoy.endDate.minusSeconds(86_400)))
+    }
+
+    private val inicioDeHoy = ReportPeriod.today().startDate
+
+    @Test
+    fun `un cobro que llega viendo otro periodo tambien actualiza Hoy`() {
+        val vm = negocio.viewModel()
+        vm.changePeriod(PeriodType.LAST_7_DAYS)
+        coEvery { negocio.repo.getSalesSummary(any(), any()) } returns
+            Result.Success(negocio.deTodos.copy(totalSales = BigDecimal("1205.00")))
+
+        llegaUnCobro()
+        vm.changePeriod(PeriodType.TODAY)
+
+        assertEquals(BigDecimal("1205.00"), ventasEnPantalla(vm))
+    }
+
+    @Test
+    fun `un cobro que llega viendo un rango ya terminado tambien actualiza Hoy`() {
+        val vm = negocio.viewModel()
+        vm.loadCustomDateRange(dia("2026-11-01"), dia("2026-11-15"))
+        coEvery { negocio.repo.getSalesSummary(any(), any()) } returns
+            Result.Success(negocio.deTodos.copy(totalSales = BigDecimal("1205.00")))
+
+        llegaUnCobro()
+        vm.changePeriod(PeriodType.TODAY)
+
+        assertEquals(BigDecimal("1205.00"), ventasEnPantalla(vm))
+    }
+
+    @Test
+    fun `pasada la medianoche actualizar, comparar o recibir un cobro piden el dia nuevo`() {
+        val acciones = mapOf<String, (ReportsViewModel) -> Unit>(
+            "actualizar" to { it.refresh() },
+            "comparar" to { it.toggleComparison(true) },
+            "cobro" to { llegaUnCobro() },
+        )
+        acciones.forEach { (nombre, accion) ->
+            val vm = negocio.viewModel()
+            vm.abiertoDesdeAyer()
+            accion(vm)
+            assertEquals(nombre, inicioDeHoy, ultimoPeriodoPedido().startDate)
+        }
+    }
+
+    @Test
+    fun `actualizar 7 dias pide hasta este momento y conserva la comparacion`() {
+        val vm = negocio.viewModel()
+        vm.changePeriod(PeriodType.LAST_7_DAYS)
+        vm.toggleComparison(true)
+        val antesDeActualizar = Instant.now()
+        Thread.sleep(5)
+
+        vm.refresh()
+
+        val pedido = ultimoPeriodoPedido()
+        assertTrue("${pedido.endDate} es de cuando se eligió", pedido.endDate.isAfter(antesDeActualizar))
+        assertTrue(pedido.previousPeriodStart != null)
+    }
+
+    @Test
+    fun `actualizar un rango personalizado conserva sus fechas`() {
+        val vm = negocio.viewModel()
+        vm.loadCustomDateRange(dia("2026-11-01"), dia("2026-11-15"))
+        vm.refresh()
+        assertEquals(dia("2026-11-01") to dia("2026-11-15"), ultimoPeriodoPedido().let { it.startDate to it.endDate })
     }
 
     // ── D5 ──

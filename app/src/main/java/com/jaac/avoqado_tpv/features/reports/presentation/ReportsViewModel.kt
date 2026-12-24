@@ -318,27 +318,23 @@ class ReportsViewModel @Inject constructor(
             return
         }
 
-        val newPeriod = when (periodType) {
+        loadReports(periodoAlDia(periodType))
+    }
+
+    /**
+     * El periodo con las fechas de ESTE momento. Las de `currentPeriod` son de cuando se eligió: actualizar con ellas deja
+     * fuera el cobro que acaba de entrar en «7, 30 y 90 días», y tras la medianoche pide ayer con el rótulo «Hoy»
+     * (hz:3813e5ba:D2). «Personalizado» conserva el rango elegido.
+     */
+    private fun periodoAlDia(type: PeriodType = currentPeriod.type): ReportPeriod {
+        val base = when (type) {
             PeriodType.TODAY -> ReportPeriod.today(venueZoneId)
             PeriodType.LAST_7_DAYS -> ReportPeriod.last7Days()
             PeriodType.LAST_30_DAYS -> ReportPeriod.last30Days()
             PeriodType.LAST_90_DAYS -> ReportPeriod.last90Days()
-            PeriodType.CUSTOM -> return  // Already handled above
+            PeriodType.CUSTOM -> currentPeriod.copy(previousPeriodStart = null, previousPeriodEnd = null)
         }
-
-        // Apply comparison if enabled
-        val periodToLoad = if (_isComparisonEnabled.value) {
-            Timber.d("📊 Applying comparison to new period: ${newPeriod.getLabel(venueZoneId)}")
-            ReportPeriod.comparison(
-                currentStart = newPeriod.startDate,
-                currentEnd = newPeriod.endDate,
-                periodType = newPeriod.type
-            )
-        } else {
-            newPeriod
-        }
-
-        loadReports(periodToLoad)
+        return if (_isComparisonEnabled.value) ReportPeriod.comparison(base.startDate, base.endDate, type) else base
     }
 
     /**
@@ -359,25 +355,7 @@ class ReportsViewModel @Inject constructor(
         _isComparisonEnabled.value = enabled
 
         // Reload current period with/without comparison
-        val periodToLoad = if (enabled) {
-            // Enable comparison: Add previous period calculation
-            ReportPeriod.comparison(
-                currentStart = currentPeriod.startDate,
-                currentEnd = currentPeriod.endDate,
-                periodType = currentPeriod.type
-            )
-        } else {
-            // Disable comparison: Use base period without previous dates
-            when (currentPeriod.type) {
-                PeriodType.TODAY -> ReportPeriod.today(venueZoneId)
-                PeriodType.LAST_7_DAYS -> ReportPeriod.last7Days()
-                PeriodType.LAST_30_DAYS -> ReportPeriod.last30Days()
-                PeriodType.LAST_90_DAYS -> ReportPeriod.last90Days()
-                PeriodType.CUSTOM -> currentPeriod  // Keep custom dates
-            }
-        }
-
-        loadReports(periodToLoad)
+        loadReports(periodoAlDia())
     }
 
     /**
@@ -489,9 +467,8 @@ class ReportsViewModel @Inject constructor(
         viewModelScope.launch {
             _isRefreshing.value = true
             try {
-                // Clear cache to force fresh fetch
-                reportsCache.remove(currentPeriod.type)
-                loadReportsInternal(currentPeriod)
+                reportsCache.clear()
+                loadReportsInternal(periodoAlDia())
             } finally {
                 _isRefreshing.value = false
             }
@@ -1141,7 +1118,9 @@ class ReportsViewModel @Inject constructor(
      * Only refreshes if period includes current time (e.g., "last 7 days" includes today).
      */
     private fun refreshIfViewingCurrentPeriod() {
-        if (currentPeriod.includesCurrentTime()) {
+        // Un cobro cambia todos los periodos que incluyen hoy, no sólo el que se está viendo (hz:3813e5ba:D2).
+        reportsCache.clear()
+        if (periodoAlDia().includesCurrentTime()) {
             Timber.d("🔄 Refreshing reports (viewing current period)")
             refresh()
         } else {

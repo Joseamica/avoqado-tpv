@@ -251,9 +251,11 @@ class ReportsViewModel @Inject constructor(
                     }
                 }
 
+                val summary = (summaryResult as Result.Success<SalesSummary>).data
+
                 // Fetch comparison metrics (if comparison mode enabled)
                 val comparison = if (period.previousPeriodStart != null) {
-                    val comparisonResult = reportsRepository.getComparisonMetrics(venueId, period)
+                    val comparisonResult = reportsRepository.getComparisonMetrics(venueId, period, summary)
                     when (comparisonResult) {
                         is Result.Success -> comparisonResult.data
                         is Result.Error -> {
@@ -266,7 +268,6 @@ class ReportsViewModel @Inject constructor(
                 }
 
                 // Success - update state and cache
-                val summary = (summaryResult as Result.Success<SalesSummary>).data
                 val breakdown = (breakdownResult as Result.Success<PaymentMethodBreakdown>).data
                 val shifts = (shiftsResult as Result.Success<List<Shift>>).data
 
@@ -330,7 +331,8 @@ class ReportsViewModel @Inject constructor(
             ReportPeriod.comparison(
                 currentStart = newPeriod.startDate,
                 currentEnd = newPeriod.endDate,
-                periodType = newPeriod.type
+                periodType = newPeriod.type,
+                zoneId = venueZoneId
             )
         } else {
             newPeriod
@@ -362,7 +364,8 @@ class ReportsViewModel @Inject constructor(
             ReportPeriod.comparison(
                 currentStart = currentPeriod.startDate,
                 currentEnd = currentPeriod.endDate,
-                periodType = currentPeriod.type
+                periodType = currentPeriod.type,
+                zoneId = venueZoneId
             )
         } else {
             // Disable comparison: Use base period without previous dates
@@ -404,7 +407,8 @@ class ReportsViewModel @Inject constructor(
             ReportPeriod.comparison(
                 currentStart = basePeriod.startDate,
                 currentEnd = basePeriod.endDate,
-                periodType = PeriodType.CUSTOM
+                periodType = PeriodType.CUSTOM,
+                zoneId = venueZoneId
             )
         } else {
             basePeriod
@@ -725,19 +729,18 @@ class ReportsViewModel @Inject constructor(
                 val endDateFormatted = formatter.format(java.util.Date.from(currentState.period.endDate))
                 val dateRange = "$startDateFormatted - $endDateFormatted"
 
-                // Format comparison text (if enabled)
-                val comparisonText = if (filtrado == null && _isComparisonEnabled.value && currentState.comparison != null) {
-                    buildString {
-                        append("Ventas:   ")
-                        val salesChange = currentState.comparison.salesChange.setScale(1, java.math.RoundingMode.HALF_UP)
-                        if (salesChange >= BigDecimal.ZERO) append("+") else append("")
-                        append("$salesChange% ${if (salesChange >= BigDecimal.ZERO) "↑" else "↓"}\n")
+                // Format comparison text (if enabled). Renglones de 32 letras; si no hay %, el papel dice por qué.
+                val comparisonText = if (filtrado == null && _isComparisonEnabled.value && currentState.period.previousPeriodStart != null) {
+                    fun renglon(etiqueta: String, cambio: BigDecimal?): String? = cambio?.setScale(1, java.math.RoundingMode.HALF_UP)
+                        ?.let { if (it >= BigDecimal.ZERO) "$etiqueta+$it% ↑" else "$etiqueta$it% ↓" }
 
-                        append("Ordenes:  ")
-                        val ordersChange = currentState.comparison.ordersChange.setScale(1, java.math.RoundingMode.HALF_UP)
-                        if (ordersChange >= BigDecimal.ZERO) append("+") else append("")
-                        append("$ordersChange% ${if (ordersChange >= BigDecimal.ZERO) "↑" else "↓"}\n")
-                    }
+                    val comparacion = currentState.comparison
+                    listOfNotNull(
+                        if (comparacion == null) "No se pudo comparar." else null,
+                        if (comparacion != null && comparacion.salesChange == null) "Sin ventas que comparar." else null,
+                        renglon("Ventas:   ", comparacion?.salesChange),
+                        renglon("Ordenes:  ", comparacion?.ordersChange)
+                    ).joinToString("") { "$it\n" }
                 } else {
                     null
                 }

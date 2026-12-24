@@ -15,6 +15,7 @@ import com.jaac.avoqado_tpv.MainDispatcherRule
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.realtime.SocketManager
 import com.jaac.avoqado_tpv.core.data.realtime.events.SocketEvent
+import com.jaac.avoqado_tpv.core.domain.models.ApiException
 import com.jaac.avoqado_tpv.core.domain.models.Result
 import com.jaac.avoqado_tpv.core.printer.ImpresoraPax
 import androidx.compose.material3.MaterialTheme
@@ -90,7 +91,7 @@ private class NegocioDePrueba {
                 every { totalOrders } returns 12
             })
         )
-        coEvery { repo.getComparisonMetrics(any(), any()) } returns Result.Success(
+        coEvery { repo.getComparisonMetrics(any(), any(), any()) } returns Result.Success(
             ComparisonMetrics.from(deTodos, deTodos.copy(totalSales = d("500.00"), totalOrders = 5))
         )
         coEvery { repo.getTenderBreakdown(any(), any()) } returns
@@ -110,6 +111,12 @@ private class NegocioDePrueba {
         val sockets = mockk<SocketManager>(relaxed = true)
         every { sockets.events } returns eventos
         return ReportsViewModel(repo, storage, sockets, impresora)
+    }
+
+    /** Contra qué se compara; `null` = el período anterior no contestó. */
+    fun compara(anterior: SalesSummary?) {
+        coEvery { repo.getComparisonMetrics(any(), any(), any()) } returns
+            (anterior?.let { Result.Success(ComparisonMetrics.from(deTodos, it)) } ?: Result.Error(ApiException.Unknown(Exception("503"))))
     }
 
     fun papel(): String {
@@ -240,7 +247,28 @@ class ReportsFiltroPorMeseroTest {
             "Total Ordenes: 12\n", "Ticket Promedio: $100.00\n", "DESGLOSE POR FORMA DE PAGO", "Efectivo", "TOTAL VENTA $1,200.00\n",
             "TOTAL COBRADO $1,290.00\n", "COMPARACION", "Ana Ruiz", "Beto Paz", "Total reseñas: 77",
         ).forEach { assertTrue("faltó «$it»:\n$papel", papel.contains(it)) }
+        assertTrue(papel, papel.contains("Ventas: +140.0% ↑\nOrdenes: +140.0% ↑\n"))
     }
+
+    @Test
+    fun `sin porcentajes el papel dice por que en vez de inventarlos`() {
+        val vm = viewModel()
+        negocio.compara(anterior = null)
+        vm.toggleComparison(true)
+        assertTrue(vm.imprimirTodo().comparaSolo("No se pudo comparar.\n"))
+    }
+
+    @Test
+    fun `contra un periodo sin ventas el papel no pone porcentajes`() {
+        val vm = viewModel()
+        negocio.compara(anterior = SalesSummary.empty())
+        vm.toggleComparison(true)
+        assertTrue(vm.imprimirTodo().comparaSolo("Sin ventas que comparar.\n"))
+    }
+
+    /** Lo que sigue a «COMPARACION» es sólo [renglones], sin ningún %. */
+    private fun String.comparaSolo(renglones: String): Boolean =
+        substringAfter("COMPARACION\n").substringBefore("---").trim() == "(vs periodo anterior)\n\n$renglones".trim()
 }
 
 /**
@@ -289,6 +317,24 @@ class ReportsPantallaConFiltroTest {
         val textos = textos(vm)
 
         assertTrue("$textos", textos.containsAll(deTodoElNegocio))
-        assertFalse("$textos", textos.any { it.contains("Quita el filtro") })
+        assertFalse("$textos", textos.any { it.contains("Quita el filtro") || it.contains("comparar.") })
+    }
+
+    @Test
+    fun sin_porcentajes_la_pantalla_dice_por_que() {
+        listOf(
+            null to "No se pudo comparar. Actualiza el reporte para intentarlo otra vez.",
+            SalesSummary.empty() to "Sin ventas que comparar en el período anterior.",
+        ).forEach { (anterior, aviso) ->
+            val negocio = NegocioDePrueba()
+            val vm = negocio.viewModel()
+            negocio.compara(anterior)
+            vm.toggleComparison(true)
+
+            val textos = textos(vm)
+
+            assertTrue("$textos", textos.containsAll(listOf(aviso, "$1,200.00")))
+            assertFalse("$textos", textos.any { it.contains("%") })
+        }
     }
 }

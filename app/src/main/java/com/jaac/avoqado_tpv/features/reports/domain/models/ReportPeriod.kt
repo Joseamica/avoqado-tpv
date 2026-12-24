@@ -118,18 +118,23 @@ data class ReportPeriod(
          * Create a comparison period (current vs previous)
          * Example: Last 7 days vs previous 7 days
          *
+         * El anterior son los mismos días, completos y pegados al actual, contados en la hora del negocio (hz:3f3a16d1:D6): «Hoy» se compara
+         * con todo ayer. Los días se redondean porque «Hoy» termina a las 23:59:59 y en la frontera hay días de 23 y de 25 horas.
+         *
          * @param currentStart Start of current period
          * @param currentEnd End of current period
          * @param periodType Type of the base period (to preserve in result)
+         * @param zoneId Venue time zone
          */
         fun comparison(
             currentStart: Instant,
             currentEnd: Instant,
-            periodType: PeriodType = PeriodType.LAST_7_DAYS
+            periodType: PeriodType,
+            zoneId: ZoneId
         ): ReportPeriod {
-            val periodDays = ChronoUnit.DAYS.between(currentStart, currentEnd)
-            val previousEnd = currentStart.minus(1, ChronoUnit.DAYS)
-            val previousStart = previousEnd.minus(periodDays, ChronoUnit.DAYS)
+            val periodDays = Math.round(ChronoUnit.MINUTES.between(currentStart, currentEnd) / 1440.0)
+            val previousEnd = currentStart.minusMillis(1)
+            val previousStart = currentStart.atZone(zoneId).minusDays(periodDays).toInstant()
 
             return ReportPeriod(
                 startDate = currentStart,

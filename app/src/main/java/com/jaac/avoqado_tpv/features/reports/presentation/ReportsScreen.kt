@@ -609,6 +609,21 @@ private fun ReportsSuccessContent(
                 isEnabled = isComparisonEnabled,
                 onToggle = onComparisonToggle
             )
+            // Sin porcentajes hay que decir por qué: un hueco se lee como «no cambió nada» (hz:3f3a16d1:D6).
+            val sinComparacion = when {
+                !isComparisonEnabled || hayFiltro || period.previousPeriodStart == null -> null
+                comparison == null -> "No se pudo comparar. Actualiza el reporte para intentarlo otra vez."
+                comparison.salesChange == null -> "Sin ventas que comparar en el período anterior."
+                else -> null
+            }
+            if (sinComparacion != null) {
+                Text(
+                    text = sinComparacion,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = sizes.paddingScreen)
+                )
+            }
         }
 
         // Staff filter chips (only when there are staff members to filter)

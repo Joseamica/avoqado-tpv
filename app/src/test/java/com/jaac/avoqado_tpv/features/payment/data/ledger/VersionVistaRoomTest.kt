@@ -7,6 +7,8 @@ import com.google.common.truth.Truth.assertThat
 import com.google.gson.Gson
 import com.google.gson.JsonParser
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
+import com.jaac.avoqado_tpv.core.di.PaymentModule
+import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.features.payment.data.api.PaymentApiService
 import com.jaac.avoqado_tpv.features.payment.data.dto.OrderPaymentRequest
 import com.jaac.avoqado_tpv.features.payment.data.repository.OrderPaymentRecorder
@@ -16,8 +18,8 @@ import com.jaac.avoqado_tpv.features.payment.domain.model.CardDetails
 import com.jaac.avoqado_tpv.features.payment.domain.model.CardEntryMode
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentContext
 import com.jaac.avoqado_tpv.features.payment.domain.model.SplitType
-import com.jaac.avoqado_tpv.features.payment.domain.usecase.RecordPaymentUseCase
 import com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture
+import com.jaac.avoqado_tpv.features.tables.data.sync.RelojDeLaCola
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
@@ -164,9 +166,11 @@ class VersionVistaRoomTest {
 
     /** Como sale de «Método de Pago»: guardado en su cola antes del primer intento. [desdeLaCola], como lo sube después el worker. */
     private suspend fun cobrarEnEfectivo(llave: String, cuenta: String, solicitud: String? = null, desdeLaCola: Boolean = false) {
-        val registro = RecordPaymentUseCase(
-            mockk(relaxed = true), OrderPaymentRecorder(api, libreta = libreta), PaymentQueueRepositoryImpl(db.pendingPaymentDao()),
-            legacyShiftBoundaryFixture(), libreta = libreta,
+        // Por el mismo proveedor que usa la app: así también se prueba que se la pasa.
+        val registro = PaymentModule.provideRecordPaymentUseCase(
+            fastPaymentRecorder = mockk(relaxed = true), orderPaymentRecorder = OrderPaymentRecorder(api, libreta = libreta),
+            paymentQueueRepository = PaymentQueueRepositoryImpl(db.pendingPaymentDao()), shiftRepository = legacyShiftBoundaryFixture(),
+            actionableSales = mockk(relaxed = true), conexion = ConnectionStateManager(), reloj = RelojDeLaCola(), libreta = libreta,
         )
         assertThat(registro(contexto(llave, cuenta, solicitud), CardDetails.CASH, "EFECTIVO", "CASH-$llave", desdeLaCola).isFailure).isTrue()
     }

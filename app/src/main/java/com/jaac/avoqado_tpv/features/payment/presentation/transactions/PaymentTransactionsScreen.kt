@@ -152,7 +152,12 @@ fun PaymentTransactionsScreen(
             items(uiState.transactions, key = { "${it.reference}_${it.creationDate}" }) { tx ->
                 TransactionCard(
                     transaction = tx,
-                    canPrint = uiState.canPrintTickets,
+                    printLabel = when {
+                        !uiState.canPrintTickets -> "Sin impresora"
+                        tx == uiState.imprimiendo -> "Imprimiendo…"
+                        else -> "Imprimir"
+                    },
+                    canPrint = uiState.canPrintTickets && uiState.imprimiendo == null,
                     onPrint = { viewModel.printTicket(tx) },
                     onGetTicketUrl = { viewModel.getTicketUrl(tx) },
                     onSendEmail = {
@@ -211,6 +216,7 @@ fun PaymentTransactionsScreen(
 @Composable
 private fun TransactionCard(
     transaction: UnifiedTransaction,
+    printLabel: String,
     canPrint: Boolean,
     onPrint: () -> Unit,
     onSendEmail: () -> Unit,
@@ -245,7 +251,7 @@ private fun TransactionCard(
                 OutlinedButton(
                     onClick = onPrint,
                     enabled = canPrint,
-                ) { Text(if (canPrint) "Imprimir" else "Sin impresora") }
+                ) { Text(printLabel) }
                 OutlinedButton(onClick = onGetTicketUrl) { Text("URL") }
                 OutlinedButton(onClick = onSendEmail) { Text("Email") }
             }

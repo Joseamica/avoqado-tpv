@@ -226,6 +226,138 @@ class ComandaNexgoResultadoFinalTest {
     }
 
     /**
+     * La impresora de verdad por fuera: junta los renglones de cada papel y lo termina cuando la prueba lo diga. Mientras, contesta
+     * «ocupada», también a lo que manda [AngelPaySDK.printTicket] (la copia de «Pagos»), que es la misma impresora.
+     */
+    private inner class ImpresoraALaVista {
+        val papeles = java.util.concurrent.CopyOnWriteArrayList<List<String>>()
+        private val enCurso = java.util.concurrent.CopyOnWriteArrayList<String>()
+        private val saliendo = java.util.concurrent.LinkedBlockingQueue<OnPrintListener>()
+        @Volatile private var ocupada = false
+
+        private fun sale(papel: List<String>, alTerminar: OnPrintListener) {
+            check(!ocupada) { "se encimó con otro papel" }
+            ocupada = true
+            papeles.add(papel)
+            saliendo.add(OnPrintListener { codigo -> ocupada = false; alTerminar.onPrintResult(codigo) })
+        }
+
+        init {
+            every { printer.status } returns SdkResult.Success
+            every { printer.initPrinter() } answers { if (ocupada) SdkResult.Printer_Busy else SdkResult.Success }
+            every { AngelPaySDK.printTicket(any()) } answers {
+                sale(firstArg<com.angelpay.angelpaysdk.models.PrintTicketRequest>().body.flatMap { listOfNotNull(it.text, it.left, it.right) }) {}
+                Result.success(Unit) // contesta al ENVIAR
+            }
+            every { printer.appendPrnStr(any<String>(), any<Int>(), any<com.nexgo.oaf.apiv3.device.printer.AlignEnum>(), any<Boolean>()) } answers {
+                enCurso += firstArg<String>(); SdkResult.Success
+            }
+            every { printer.startPrint(any(), any()) } answers {
+                sale(enCurso.toList(), secondArg()); enCurso.clear(); SdkResult.Success
+            }
+        }
+
+        fun loQueSale(): OnPrintListener = checkNotNull(saliendo.poll(5, TimeUnit.SECONDS)) { "ningún papel llegó a la impresora" }
+        fun nadaMasSale() = saliendo.isEmpty()
+    }
+
+    private val recibo = com.angelpay.angelpaysdk.models.PrintTicketRequest(body = listOf("RECIBO", "TOTAL").map {
+        com.angelpay.angelpaysdk.models.PrintTicketItemRequest(
+            type = com.angelpay.angelpaysdk.models.PrintTicketItemType.TEXT, text = it, addSpacingAfter = 0)
+    })
+
+    /** [segundo] llega con el papel de [primero] saliendo: espera su turno y salen los dos. */
+    private fun elSegundoEsperaSuTurno(primero: () -> Any, segundo: () -> Any): Pair<List<Any>, List<List<String>>> {
+        val impresora = ImpresoraALaVista()
+        val cajera = Executors.newFixedThreadPool(2)
+        try {
+            val uno = cajera.submit<Any> { primero() }
+            val papelDeUno = impresora.loQueSale()
+            val dos = cajera.submit<Any> { segundo() }
+            Thread.sleep(300)
+            assertFalse("el segundo espera, no falla", dos.isDone)
+            assertTrue("y no toca la impresora", impresora.nadaMasSale())
+            papelDeUno.onPrintResult(SdkResult.Success)
+            impresora.loQueSale().onPrintResult(SdkResult.Success)
+            return listOf(uno.get(5, TimeUnit.SECONDS), dos.get(5, TimeUnit.SECONDS)) to impresora.papeles.toList()
+        } finally {
+            cajera.shutdownNow()
+        }
+    }
+
+    private fun esElRecibo(papel: List<String>) = papel == listOf("RECIBO", "TOTAL")
+    private fun esLaComanda(papel: List<String>) = papel.any { it.contains("Latte") } && papel.none { it == "RECIBO" || it == "TOTAL" }
+    private val imprimirRecibo = { runBlocking { gateway.printTicket(recibo).isSuccess } }
+    private val sacarComanda = { runBlocking { ComandaDeApoyo(folios, manager).intentar("v1", folio, ComandaDeApoyo.EDAD_MAXIMA_DEL_RECLAMO_MS) } }
+
+    @Test fun `el recibo que se toca con una comanda saliendo espera y salen los dos sin mezclarse`() {
+        val (desenlaces, papeles) = elSegundoEsperaSuTurno(primero = sacarComanda, segundo = imprimirRecibo)
+        assertEquals(listOf(ResultadoDeComanda.IMPRESA, true), desenlaces)
+        assertTrue("$papeles", papeles.size == 2 && esLaComanda(papeles[0]) && esElRecibo(papeles[1]))
+    }
+
+    /** También la del pedido recién cobrado, con su recibo delante. */
+    @Test fun `la comanda que llega con un recibo saliendo espera y salen los dos sin mezclarse`() {
+        val (desenlaces, papeles) = elSegundoEsperaSuTurno(primero = imprimirRecibo, segundo = sacarComanda)
+        assertEquals(listOf(true, ResultadoDeComanda.IMPRESA), desenlaces)
+        assertTrue("$papeles", papeles.size == 2 && esElRecibo(papeles[0]) && esLaComanda(papeles[1]))
+        coVerify(exactly = 1) { folios.confirmarImpresion("v1", "ord-1") }
+    }
+
+    /** hz:a5bfc2b4:D1: con la copia o el resumen saliendo, la comanda de las 9:00 encontraba la impresora ocupada. */
+    @Test fun `la copia y el resumen de Pagos hacen la misma fila que el recibo y la comanda`() {
+        val pago = com.jaac.avoqado_tpv.features.payments.domain.models.Payment(
+            id = "pago-1", orderId = null, orderNumber = null, venueId = "v1",
+            amount = java.math.BigDecimal("90.00"), tipAmount = java.math.BigDecimal.ZERO, totalAmount = java.math.BigDecimal("90.00"),
+            method = com.jaac.avoqado_tpv.features.payments.domain.models.PaymentMethod.CASH, processedBy = null,
+            createdAt = java.time.Instant.parse("2026-12-22T18:00:00Z"),
+            status = com.jaac.avoqado_tpv.features.payments.domain.models.PaymentStatus.COMPLETED, tableName = null,
+        )
+        val copia = { manager.printPaymentHistoryReceipt(pago).isSuccess }
+        val resumen = { manager.printPaymentsSummary(listOf(pago), "Hoy").isSuccess }
+        for ((papel, titulo) in listOf(copia to "COMPROBANTE DE PAGO", resumen to "RESUMEN DE PAGOS")) {
+            fun esElPapel(renglones: List<String>) = renglones.any { it.contains(titulo) }
+            for ((otro, salio, esElOtro) in listOf(
+                Triple(imprimirRecibo, true, ::esElRecibo), Triple(sacarComanda, ResultadoDeComanda.IMPRESA, ::esLaComanda),
+            )) {
+                val (detras, papelesDetras) = elSegundoEsperaSuTurno(primero = otro, segundo = papel)
+                assertEquals(listOf(salio, true), detras)
+                assertTrue("$papelesDetras", papelesDetras.size == 2 && esElOtro(papelesDetras[0]) && esElPapel(papelesDetras[1]))
+                val (delante, papelesDelante) = elSegundoEsperaSuTurno(primero = papel, segundo = otro)
+                assertEquals(listOf(true, salio), delante)
+                assertTrue("$papelesDelante", papelesDelante.size == 2 && esElPapel(papelesDelante[0]) && esElOtro(papelesDelante[1]))
+            }
+        }
+        verify(exactly = 8) { AngelPaySDK.printTicket(any()) } // por el SDK: conserva sus candados de reimpresión (C219/C220)
+    }
+
+    @Test fun `la comanda cuyo reclamo vencio esperando el recibo no sale`() {
+        val impresora = ImpresoraALaVista()
+        val reloj = java.util.concurrent.atomic.AtomicLong(0L)
+        val cajera = Executors.newFixedThreadPool(2)
+        try {
+            val delRecibo = cajera.submit<Any> { imprimirRecibo() }
+            val papelDelRecibo = impresora.loQueSale()
+            val comanda = cajera.submit<ResultadoDeComanda> {
+                runBlocking {
+                    ComandaDeApoyo(folios, manager, kotlin.coroutines.EmptyCoroutineContext) { reloj.get() }
+                        .intentar("v1", folio, ComandaDeApoyo.EDAD_MAXIMA_DEL_RECLAMO_MS)
+                }
+            }
+            Thread.sleep(300)
+            assertFalse("espera su turno", comanda.isDone)
+            reloj.set(ComandaDeApoyo.EDAD_MAXIMA_DEL_RECLAMO_MS)
+            papelDelRecibo.onPrintResult(SdkResult.Success)
+            assertEquals(ResultadoDeComanda.RECLAMO_VENCIDO, comanda.get(5, TimeUnit.SECONDS))
+            assertEquals(true, delRecibo.get(5, TimeUnit.SECONDS))
+            assertTrue("sólo salió el recibo: ${impresora.papeles}", impresora.papeles.size == 1 && esElRecibo(impresora.papeles.single()))
+            coVerify(exactly = 0) { folios.confirmarImpresion(any(), any()) }
+        } finally {
+            cajera.shutdownNow()
+        }
+    }
+
+    /**
      * D661 · Ruling 69 (b), ronda 3: un arranque fallido de la impresora no se queda guardado, pero tampoco se reintenta en cada uso
      * (`canPrintReceipt` se lee al pintar: sin tope, una PAX con la impresora mala reintentaba en cada recomposición). A lo más uno cada
      * [REINTENTO_DE_ARRANQUE_MS]; uno bueno se guarda.

@@ -385,6 +385,8 @@ private fun ReportsScreenContent(
 ) {
     // Tab state management
     var selectedTab by remember { mutableStateOf(ReportTab.SUMMARY) }
+    // Aquí y no en la ventana ni en la lista: una recarga (entró un cobro) las quita, y al reintentar volvía a «Resumen».
+    val historicalPrintMode = remember { mutableStateOf(HistoricalPrintMode.BATCH) }
 
     Scaffold(
         topBar = {
@@ -529,6 +531,7 @@ private fun ReportsScreenContent(
                                     isPrintMode = isHistoricalPrintMode,
                                     selectedPeriodsForPrint = selectedPeriodsForPrint,
                                     showPrintDialog = showHistoricalPrintDialog,
+                                    printMode = historicalPrintMode,
                                     onGroupingSelected = onHistoricalGroupingSelected,
                                     onLoadMore = onLoadMoreHistorical,
                                     onPeriodClick = onNavigateToPeriodDetail,
@@ -884,6 +887,7 @@ private fun HistoricalReportsContent(
     isPrintMode: Boolean,
     selectedPeriodsForPrint: Set<String>,
     showPrintDialog: Boolean,
+    printMode: androidx.compose.runtime.MutableState<HistoricalPrintMode>,
     onGroupingSelected: (HistoricalGrouping) -> Unit,
     onLoadMore: () -> Unit,
     onPeriodClick: (HistoricalPeriod) -> Unit,
@@ -976,10 +980,9 @@ private fun HistoricalReportsContent(
         if (showPrintDialog) {
             HistoricalPrintDialog(
                 selectedCount = selectedPeriodsForPrint.size,
+                printModeState = printMode,
                 onDismiss = onDismissPrintDialog,
-                onConfirm = { includeComparisons, printMode ->
-                    onPrintHistoricalReports(includeComparisons, printMode)
-                }
+                onConfirm = onPrintHistoricalReports
             )
         }
     }
@@ -1052,7 +1055,7 @@ private fun HistoricalPeriodsListContent(
                 if (isPrintMode) {
                     // Show card with checkbox for selection
                     // Calculate isSelected directly from the Set for reactivity
-                    val isSelected = period.getUniqueKey() in selectedPeriodsForPrint
+                    val isSelected = period.claveParaImprimir in selectedPeriodsForPrint
 
                     HistoricalPeriodCardWithCheckbox(
                         period = period,
@@ -1298,7 +1301,7 @@ private fun HistoricalPeriodCardWithCheckbox(
             // Sales amount
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = "$${period.formatTotalSales()}",
+                    text = period.formatTotalSales(),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -1328,18 +1331,20 @@ private fun HistoricalPeriodCardWithCheckbox(
  * - Print mode: INDIVIDUAL (one receipt per period) or BATCH (all in one)
  *
  * @param selectedCount Number of periods selected for printing
+ * @param printModeState Print mode, remembered by the caller between openings
  * @param onDismiss Callback when dialog is dismissed
  * @param onConfirm Callback when print is confirmed (includeComparisons, printMode)
  */
 @Composable
 private fun HistoricalPrintDialog(
     selectedCount: Int,
+    printModeState: androidx.compose.runtime.MutableState<HistoricalPrintMode>,
     onDismiss: () -> Unit,
     onConfirm: (Boolean, HistoricalPrintMode) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var includeComparisons by remember { mutableStateOf(true) }
-    var printMode by remember { mutableStateOf(HistoricalPrintMode.BATCH) }
+    var printMode by printModeState
 
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,

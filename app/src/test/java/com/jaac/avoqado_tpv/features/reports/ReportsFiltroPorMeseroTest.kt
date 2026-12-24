@@ -58,7 +58,9 @@ import java.util.concurrent.TimeUnit
 private fun d(valor: String) = BigDecimal(valor)
 
 /** Un negocio de mentiras con la impresora de verdad (sólo se sustituye el aparato). */
-private class NegocioDePrueba {
+internal class NegocioDePrueba {
+    /** Lo que contesta la impresora en cada papel; al acabarse la lista, 0 (salió). 2 = sin papel. */
+    val codigos = java.util.concurrent.ConcurrentLinkedQueue<Int>()
     val renglones = mutableListOf<String>()
     val salioElPapel = CountDownLatch(1)
     val repo = mockk<ReportsRepository>()
@@ -99,7 +101,7 @@ private class NegocioDePrueba {
 
         val device = mockk<IPrinter>(relaxed = true)
         every { device.printStr(capture(renglones), any()) } answers { }
-        every { device.start() } answers { salioElPapel.countDown(); 0 }
+        every { device.start() } answers { salioElPapel.countDown(); codigos.poll() ?: 0 }
         val storage = mockk<SecureStorage>(relaxed = true)
         every { storage.getVenueId() } returns "venue"
         every { storage.getVenueName() } returns "Negocio de prueba"

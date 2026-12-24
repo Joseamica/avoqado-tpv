@@ -63,7 +63,7 @@ import com.jaac.avoqado_tpv.features.reports.domain.models.PaymentMethodBreakdow
 import com.jaac.avoqado_tpv.features.reports.domain.models.PeriodType
 import com.jaac.avoqado_tpv.features.reports.domain.models.ReportPeriod
 import com.jaac.avoqado_tpv.features.reports.domain.models.SalesSummary
-import com.jaac.avoqado_tpv.features.reports.presentation.components.ComparisonBadge
+import com.jaac.avoqado_tpv.features.reports.presentation.components.CambioDelPeriodo
 import com.jaac.avoqado_tpv.features.reports.presentation.components.ComparisonToggle
 import com.jaac.avoqado_tpv.features.reports.presentation.components.ComparisonTrend
 import com.jaac.avoqado_tpv.features.reports.presentation.components.DateRangePickerDialog
@@ -513,6 +513,7 @@ private fun ReportsScreenContent(
                                         shifts = state.shifts,
                                         comparison = state.comparison,
                                         period = state.period,
+                                        venueZoneId = venueZoneId,
                                         isComparisonEnabled = isComparisonEnabled,
                                         selectedStaffIds = selectedStaffIds,
                                         filteredSummary = filteredSummary,
@@ -571,6 +572,7 @@ private fun ReportsSuccessContent(
     shifts: List<Shift>,
     comparison: ComparisonMetrics?,
     period: ReportPeriod,
+    venueZoneId: java.time.ZoneId,
     isComparisonEnabled: Boolean,
     selectedStaffIds: Set<String> = emptySet(),
     filteredSummary: SalesSummary? = null,
@@ -613,6 +615,24 @@ private fun ReportsSuccessContent(
                 isEnabled = isComparisonEnabled,
                 onToggle = onComparisonToggle
             )
+            // Contra qué se compara y, sin porcentajes, por qué: un hueco se lee como «no cambió nada» (hz:3f3a16d1:D6).
+            val contraQue = if (isComparisonEnabled && !hayFiltro) period.contraQue(venueZoneId) else null
+            val hastaEsaHora = if (period.anteriorCortado) " hasta esa hora" else ""
+            val sinComparacion = when {
+                contraQue == null -> null
+                comparison == null -> "No se pudo comparar. Actualiza el reporte para intentarlo otra vez."
+                comparison.salesChange == null -> "El período anterior quedó en $0 o menos$hastaEsaHora: no hay con qué comparar."
+                comparison.ordersChange == null -> "El período anterior no tuvo órdenes que comparar$hastaEsaHora."
+                else -> null
+            }
+            listOfNotNull(contraQue, sinComparacion).forEach { renglon ->
+                Text(
+                    text = renglon,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = sizes.paddingScreen)
+                )
+            }
         }
 
         // Staff filter chips (only when there are staff members to filter)
@@ -1290,16 +1310,7 @@ private fun HistoricalPeriodCardWithCheckbox(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
-                if (period.salesChange != null) {
-                    ComparisonBadge(
-                        text = period.formatSalesChange(),
-                        trend = if (period.salesChange >= java.math.BigDecimal.ZERO) {
-                            ComparisonTrend.UP
-                        } else {
-                            ComparisonTrend.DOWN
-                        }
-                    )
-                }
+                CambioDelPeriodo(period)
             }
         }
     }

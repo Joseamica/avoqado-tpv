@@ -1056,7 +1056,6 @@ class PrinterManager @Inject constructor(
             if (comparisonText != null && comparisonText.isNotBlank()) {
                 printerInstance.printStr("--------------------------------\n", null)
                 printerInstance.printStr("COMPARACION\n", null)
-                printerInstance.printStr("(vs periodo anterior)\n\n", null)
                 printerInstance.printStr("$comparisonText\n\n", null)
             }
 

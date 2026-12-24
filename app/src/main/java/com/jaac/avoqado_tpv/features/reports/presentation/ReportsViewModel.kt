@@ -253,9 +253,14 @@ class ReportsViewModel @Inject constructor(
                     }
                 }
 
+                val summary = (summaryResult as Result.Success<SalesSummary>).data
+
+                // El anterior, hasta la misma hora en que se leyeron estas cifras: el %, la pantalla y el papel usan ésta (hz:3f3a16d1:D6).
+                val comparado = period.comparadoHasta(summary.leidoA ?: Instant.now(), venueZoneId)
+
                 // Fetch comparison metrics (if comparison mode enabled)
                 val comparison = if (period.previousPeriodStart != null) {
-                    val comparisonResult = reportsRepository.getComparisonMetrics(venueId, period)
+                    val comparisonResult = reportsRepository.getComparisonMetrics(venueId, comparado, summary)
                     when (comparisonResult) {
                         is Result.Success -> comparisonResult.data
                         is Result.Error -> {
@@ -268,7 +273,6 @@ class ReportsViewModel @Inject constructor(
                 }
 
                 // Success - update state and cache
-                val summary = (summaryResult as Result.Success<SalesSummary>).data
                 val breakdown = (breakdownResult as Result.Success<PaymentMethodBreakdown>).data
                 val shifts = (shiftsResult as Result.Success<List<Shift>>).data
 
@@ -277,7 +281,7 @@ class ReportsViewModel @Inject constructor(
                     paymentBreakdown = breakdown,
                     shifts = shifts,
                     comparison = comparison,
-                    period = period,
+                    period = comparado,
                     lastUpdated = Instant.now()
                 )
 
@@ -330,12 +334,12 @@ class ReportsViewModel @Inject constructor(
     private fun periodoAlDia(type: PeriodType = currentPeriod.type): ReportPeriod {
         val base = when (type) {
             PeriodType.TODAY -> ReportPeriod.today(venueZoneId)
-            PeriodType.LAST_7_DAYS -> ReportPeriod.last7Days()
-            PeriodType.LAST_30_DAYS -> ReportPeriod.last30Days()
-            PeriodType.LAST_90_DAYS -> ReportPeriod.last90Days()
+            PeriodType.LAST_7_DAYS -> ReportPeriod.last7Days(venueZoneId)
+            PeriodType.LAST_30_DAYS -> ReportPeriod.last30Days(venueZoneId)
+            PeriodType.LAST_90_DAYS -> ReportPeriod.last90Days(venueZoneId)
             PeriodType.CUSTOM -> currentPeriod.copy(previousPeriodStart = null, previousPeriodEnd = null)
         }
-        return if (_isComparisonEnabled.value) ReportPeriod.comparison(base.startDate, base.endDate, type) else base
+        return if (_isComparisonEnabled.value) ReportPeriod.comparison(base.startDate, base.endDate, type, venueZoneId) else base
     }
 
     /**
@@ -385,7 +389,8 @@ class ReportsViewModel @Inject constructor(
             ReportPeriod.comparison(
                 currentStart = basePeriod.startDate,
                 currentEnd = basePeriod.endDate,
-                periodType = PeriodType.CUSTOM
+                periodType = PeriodType.CUSTOM,
+                zoneId = venueZoneId
             )
         } else {
             basePeriod
@@ -713,18 +718,20 @@ class ReportsViewModel @Inject constructor(
                 val endDateFormatted = formatter.format(java.util.Date.from(currentState.period.endDate))
                 val dateRange = "$startDateFormatted - $endDateFormatted"
 
-                // Format comparison text (if enabled)
-                val comparisonText = if (filtrado == null && _isComparisonEnabled.value && currentState.comparison != null) {
-                    buildString {
-                        append("Ventas:   ")
-                        val salesChange = currentState.comparison.salesChange.setScale(1, java.math.RoundingMode.HALF_UP)
-                        if (salesChange >= BigDecimal.ZERO) append("+") else append("")
-                        append("$salesChange% ${if (salesChange >= BigDecimal.ZERO) "↑" else "↓"}\n")
+                // Format comparison text (if enabled). Renglones de 32 letras; si no hay %, el papel dice por qué.
+                val comparisonText = if (filtrado == null && _isComparisonEnabled.value && currentState.period.previousPeriodStart != null) {
+                    fun renglon(etiqueta: String, cambio: BigDecimal?): String? = cambio?.setScale(1, java.math.RoundingMode.HALF_UP)
+                        ?.let { if (it >= BigDecimal.ZERO) "$etiqueta+$it% ↑" else "$etiqueta$it% ↓" }
 
-                        append("Ordenes:  ")
-                        val ordersChange = currentState.comparison.ordersChange.setScale(1, java.math.RoundingMode.HALF_UP)
-                        if (ordersChange >= BigDecimal.ZERO) append("+") else append("")
-                        append("$ordersChange% ${if (ordersChange >= BigDecimal.ZERO) "↑" else "↓"}\n")
+                    // En un rango no cabe en un renglón: la hora va abajo.
+                    val contraQue = currentState.period.contraQue(venueZoneId).orEmpty()
+                        .let { if (it.length > 32) it.replace(" hasta ", "\nhasta ") else it }
+                    val comparacion = currentState.comparison
+                    contraQue + "\n\n" + if (comparacion == null) {
+                        "No se pudo comparar.\n"
+                    } else {
+                        (renglon("Ventas:   ", comparacion.salesChange) ?: "Ventas: antes $0 o menos") + "\n" +
+                            (renglon("Ordenes:  ", comparacion.ordersChange) ?: "Ordenes: antes ninguna") + "\n"
                     }
                 } else {
                     null
@@ -749,8 +756,10 @@ class ReportsViewModel @Inject constructor(
                     ReportPaymentBlock.linesFiltradas(filtrado.totalSales, filtrado.totalTips)
                 } else {
                     val venueId = secureStorage.getVenueId() ?: ""
+                    // Con comparación, hasta la hora en que se leyó la pantalla: un cobro de después saldría en la venta y no en su % (hz:3f3a16d1:D6).
+                    val leidoA = resumen.leidoA?.takeIf { comparisonText != null && it < currentState.period.endDate }
                     val tenderBreakdown = if (venueId.isNotEmpty()) {
-                        reportsRepository.getTenderBreakdown(venueId, currentState.period)
+                        reportsRepository.getTenderBreakdown(venueId, currentState.period.copy(endDate = leidoA ?: currentState.period.endDate))
                     } else {
                         Timber.w("⚠️ Sin venueId: el desglose con propina no se puede pedir")
                         com.jaac.avoqado_tpv.features.reports.domain.models.TenderBreakdownResult.Unavailable

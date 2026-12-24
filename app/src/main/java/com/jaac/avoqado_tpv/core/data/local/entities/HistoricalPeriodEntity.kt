@@ -152,7 +152,7 @@ data class HistoricalPeriodEntity(
             averageOrderValue = BigDecimal(averageOrderValue),
             salesChange = salesChange?.let { BigDecimal(it) },
             ordersChange = ordersChange?.let { BigDecimal(it) }
-        )
+        ).leidoA(Instant.ofEpochMilli(cachedAt))
     }
 
     /**

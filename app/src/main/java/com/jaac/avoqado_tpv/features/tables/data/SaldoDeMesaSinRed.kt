@@ -79,21 +79,23 @@ internal const val CALMA_DE_LA_COLA_MS = 500L
 
 /** D86: el saldo de una cuenta que esta terminal abrió (o, desde hz:14c40593:D5, separó) sin red. */
 sealed interface SaldoSinRed {
+    /** hz:14c40593:D5: es parte de una separación que no ha subido, no una mesa que se abrió sin internet. */
+    val separada: Boolean
+
     /**
      * [rondas] = lo que esta terminal le mandó (al precio al mandarlo), más lo que debía al separarse; [cobrado] = el efectivo que ya encoló
-     * (sin propina). [separada] = parte de lo que debía al separarse aquí (hz:14c40593:D5), no de lo que esta terminal le mandó. [version] = la de
-     * la lectura del SERVIDOR de la que parte; `null` si no hubo.
+     * (sin propina). [version] = la de la lectura del SERVIDOR de la que parte; `null` si no hubo.
      */
     data class Conocido(
         val rondas: BigDecimal,
         val cobrado: BigDecimal,
-        val separada: Boolean = false,
+        override val separada: Boolean = false,
         val version: Int? = null,
     ) : SaldoSinRed {
         val porPagar: BigDecimal get() = (rondas - cobrado).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP)
     }
 
-    data class EnGris(val motivo: String) : SaldoSinRed
+    data class EnGris(val motivo: String, override val separada: Boolean = false) : SaldoSinRed
 }
 
 /**
@@ -120,29 +122,30 @@ data class SaldoVisto(val saldo: BigDecimal, val version: Int?)
  * las que ya no están vivas ([cuentaSeparadaDe]).
  */
 internal fun saldoDeCuentaProvisional(cuenta: String, filas: List<SyncIntentEntity>): SaldoSinRed {
+    val separada = cuentaSeparadaDe(cuenta, filas)
+    fun enGris(motivo: String) = SaldoSinRed.EnGris(motivo, separada != null)
     val deLaCuenta = filas.filter { it.status == SyncIntentEntity.STATUS_PENDING || it.status == SyncIntentEntity.STATUS_REJECTED }
         .mapNotNull { fila -> parsear(fila.payloadJson)?.asJsonObject?.takeIf { nombra(it, cuenta) }?.let { fila to it } }
     if (deLaCuenta.any { (fila, _) -> fila.status == SyncIntentEntity.STATUS_REJECTED && fila.type == SyncIntentTypes.PAY_CASH }) {
-        return SaldoSinRed.EnGris(MESA_COBRO_POR_REVISAR)
+        return enGris(MESA_COBRO_POR_REVISAR)
     }
-    val separada = cuentaSeparadaDe(cuenta, filas)
-    if (separada != null && separada.centavos == null) return SaldoSinRed.EnGris(SEPARADA_SIN_IMPORTE)
+    if (separada != null && separada.centavos == null) return enGris(SEPARADA_SIN_IMPORTE)
     val (antes, despues) = deLaCuenta.partition { (fila, _) -> separada != null && fila.seq <= separada.desde }
     // hz:d5513640:D2: corregir sólo el nombre no mueve lo que se debe. Las personas sí pueden: el cargo por grupo del SERVIDOR.
     val permitidos = setOf(SyncIntentTypes.OPEN_TABLE, SyncIntentTypes.ADD_ITEMS, SyncIntentTypes.PAY_CASH)
     val seEntiende = deLaCuenta.all { (fila, _) -> fila.status == SyncIntentEntity.STATUS_PENDING } &&
         despues.all { (fila, datos) -> fila.type in permitidos || (fila.type == SyncIntentTypes.UPDATE_DETAILS && !datos.has("covers")) } && soloSeparan(antes)
-    if (!seEntiende) return SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR)
-    if (separada == null && despues.none { (fila, _) -> fila.type == SyncIntentTypes.OPEN_TABLE }) return SaldoSinRed.EnGris(SALDO_NO_RECUPERADO)
+    if (!seEntiende) return enGris(CAMBIOS_SIN_SINCRONIZAR)
+    if (separada == null && despues.none { (fila, _) -> fila.type == SyncIntentTypes.OPEN_TABLE }) return enGris(SALDO_NO_RECUPERADO)
     val enCola = despues.filter { (fila, _) -> fila.type == SyncIntentTypes.ADD_ITEMS }
-    if (enCola.isNotEmpty() && separada?.sinAjustes == false) return SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR)
+    if (enCola.isNotEmpty() && separada?.sinAjustes == false) return enGris(CAMBIOS_SIN_SINCRONIZAR)
     val rondas = enCola.map { (_, datos) ->
-        datos.numero(SyncOutbox.VALOR_LOCAL)?.takeIf { it.signum() >= 0 } ?: return SaldoSinRed.EnGris(SALDO_NO_RECUPERADO)
+        datos.numero(SyncOutbox.VALOR_LOCAL)?.takeIf { it.signum() >= 0 } ?: return enGris(SALDO_NO_RECUPERADO)
     }
     var cobradoCentavos = 0L
     for ((fila, datos) in despues) {
         if (fila.type != SyncIntentTypes.PAY_CASH) continue
-        cobradoCentavos = Math.addExact(cobradoCentavos, datos.centavos("amountCents") ?: return SaldoSinRed.EnGris(SALDO_NO_RECUPERADO))
+        cobradoCentavos = Math.addExact(cobradoCentavos, datos.centavos("amountCents") ?: return enGris(SALDO_NO_RECUPERADO))
     }
     return SaldoSinRed.Conocido(
         rondas = rondas.fold(BigDecimal.valueOf(separada?.centavos ?: 0L, 2)) { total, valor -> total + valor }.setScale(2, RoundingMode.HALF_UP),

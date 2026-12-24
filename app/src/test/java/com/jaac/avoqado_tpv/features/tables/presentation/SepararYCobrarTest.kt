@@ -709,6 +709,38 @@ class SepararYCobrarTest {
         assertThat(conCortesia.totalPorCambiar.value).isTrue()
     }
 
+    /** Lleva descuento: lo que valga lo pedido después lo dice el SERVIDOR. Decía «Abierta sin internet» y «Sin conexión» con internet. */
+    @Test
+    @Config(qualifiers = TAMANO_DE_LA_TERMINAL)
+    fun `«Ver cuenta» con internet y sin saber cuánto debe la separada no dice que falte conexión`() {
+        servidor.ademas = { add("orderDiscounts", JsonParser.parseString("""[{"id":"d-1","name":"10 %","amount":25}]""")) }
+        separadaSinConfirmar()
+        val nueva = mesa.session.current()!!
+        val ver = mesa.entrarAVerCuenta()
+        mesa.hasta("dice cuánto debe") { ver.debe() == "89.10" }
+        for (ronda in 1..2) {
+            mesa.pendingCart.ensureOrder(nueva.orderId)
+            mesa.pendingCart.addSimple("cafe", "Café", BigDecimal("45.00"))
+            ver.sendRound()
+            mesa.hasta("avisa de la ronda $ronda") { ver.notice.value != null }
+            assertThat(ver.notice.value).isEqualTo("Ronda guardada: sale en cuanto suba la separación.")
+            ver.consumeNotice(ver.notice.value!!)
+            mesa.hasta("ya no sabe cuánto debe") { ver.saldoSinRed.value is SaldoSinRed.EnGris }
+        }
+
+        val textos = nodos {
+            TableOrderScreenContent(
+                session = nueva, check = null, isLoadingCheck = false, checkLoadFailed = false, isSending = false, sendTakingLong = false,
+                pendingLines = emptyList(), queuedLines = emptyList(), porActualizar = false, totalPorCambiar = false, saldoSinRed = ver.saldoSinRed.value,
+                readOnly = false, readOnlyForPayment = false, lockOwnerName = null, snackbarHostState = SnackbarHostState(),
+                onNavigateBack = {}, onAddProducts = {}, onSendRound = {}, onRetryLoad = {}, onNavigateToCheckout = {},
+            )
+        }.textos()
+        assertThat(textos).contains("Por sincronizar")
+        assertThat(textos).doesNotContain("Abierta sin internet")
+        cerrarPantallas()
+    }
+
     /** El SERVIDOR todavía no sabe de ese efectivo y sí las juntaría: el abono se quedaría sin cuenta. */
     @Test
     fun `P1 con efectivo de esta terminal sin subir en cualquiera de las dos, «Juntar cuentas» no la ofrece ni la junta`() {

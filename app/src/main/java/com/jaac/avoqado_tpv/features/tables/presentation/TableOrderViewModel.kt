@@ -1007,7 +1007,7 @@ class TableOrderViewModel @Inject constructor(
             EnvioDeRondas.Desenlace.Encolada -> {
                 // La cola pudo confirmarla antes de que se viera aquí (hz:ad478f92:D1).
                 if (session.isProvisional) recalcularSaldoSinRed() else programarRelecturaDeLaMesa()
-                val esperaLaSeparacion = (_saldoSinRed.value as? SaldoSinRed.Conocido)?.separada == true && _isOnline.value && servidorContesta.value
+                val esperaLaSeparacion = _saldoSinRed.value?.separada == true && _isOnline.value && servidorContesta.value
                 _notice.value = if (esperaLaSeparacion) {
                     "Ronda guardada: sale en cuanto suba la separación."
                 } else {

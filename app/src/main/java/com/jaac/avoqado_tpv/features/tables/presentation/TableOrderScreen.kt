@@ -597,7 +597,7 @@ internal fun TableOrderScreenContent(
     val saldoProvisional = (saldoSinRed as? SaldoSinRed.Conocido)?.porPagar
     // hz:14c40593:D5: lo que debe lo dice la cola: se abrió sin red aquí, o es parte de una separación que no ha subido. De ésa sí se sabe qué trae.
     val sinSubir = session.isProvisional || saldoSinRed != null
-    val separada = (saldoSinRed as? SaldoSinRed.Conocido)?.separada == true
+    val separada = saldoSinRed?.separada == true
     val deLaCola = separable?.cuenta?.renglones.orEmpty().takeIf { check == null && sinSubir }.orEmpty()
     val regaladaCompleta = !sinSubir && check?.regaladaCompleta() == true
     // hz:403fe421:D5: la app se reinició con rondas en la cola: aquí ya no se pueden listar (la cola no trae nombres), pero se dice.

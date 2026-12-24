@@ -12,7 +12,7 @@ import retrofit2.http.Query
 import java.math.BigDecimal
 
 /**
- * Tienda híbrida: los folios («Pedidos por pagar») en la terminal. SOLO `tpv/…`; el SERVIDOR monta estas siete rutas en
+ * Tienda híbrida: los folios («Pedidos por pagar») en la terminal. SOLO `tpv/…`; el SERVIDOR monta estas rutas en
  * `routes/tpv/onlineOrders.tpv.routes.ts`. `orderId` es siempre la CUENTA, no el `onlineOrderId`.
  */
 interface OnlineOrdersApiService {
@@ -35,6 +35,8 @@ interface OnlineOrdersApiService {
         @Query("q") q: String? = null,
         // hz:a5bfc2b4:D1: «esta caja enseña y adelanta los pagados que esperan la salida de su clase»; en TODA lectura, como la de arriba.
         @Header("x-online-orders-salida") salida: String? = "1",
+        // hz:be9ff982:D1: «esta caja enseña y marca los que ya se pagaron en línea y esperan a la clienta»; en TODA lectura, como las otras.
+        @Header("x-online-orders-pagados-al-llegar") pagadosAlLlegar: String? = "1",
     ): Response<ToPayEnvelope>
 
     /** «Ya llegó»: convierte el guardado en una cuenta. 200 con `outcome` para TODO desenlace; 404/403/400 son errores HTTP. */
@@ -43,6 +45,14 @@ interface OnlineOrdersApiService {
         @Path("venueId") venueId: String,
         @Path("guardadoId") guardadoId: String,
         @Body body: YaLlegoBody,
+    ): Response<YaLlegoEnvelope>
+
+    /** hz:be9ff982:D1: «Ya llegó» de uno que la clienta ya pagó en línea: va por su cuenta y sólo lleva el PIN, si lo hay. */
+    @POST("tpv/venues/{venueId}/online-orders/{orderId}/ya-llego")
+    suspend fun yaLlegoPagado(
+        @Path("venueId") venueId: String,
+        @Path("orderId") orderId: String,
+        @Body body: Map<String, String> = emptyMap(),
     ): Response<YaLlegoEnvelope>
 
     @POST("tpv/venues/{venueId}/online-orders/guardados/{guardadoId}/cancel")
@@ -151,6 +161,9 @@ data class GuardadoDto(
     @SerializedName("desenlace") val desenlace: String?,
     // hz:a5bfc2b4:D1, opcional: `{ hora, clase }`. Llega crudo: uno raro queda como sin salida, nunca tumba la lista.
     @SerializedName("salida") val salida: JsonElement? = null,
+    // hz:be9ff982:D1, opcionales: uno ya pagado en línea trae su cuenta en vez de `guardadoId`. `pagado` llega crudo: uno raro es «todavía no».
+    @SerializedName("orderId") val orderId: String? = null,
+    @SerializedName("pagado") val pagado: JsonElement? = null,
 )
 
 /** Gson omite los null: sin cambio de total el cuerpo es `{}`. `totalAceptado` es el texto `ahora` tal como llegó. */

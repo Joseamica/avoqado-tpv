@@ -71,20 +71,27 @@ class FoliosRepository @Inject constructor(
         quitar: List<String>? = null,
         autorizacion: String? = null,
     ): ResultadoYaLlego =
-        llamar { api.yaLlego(venueId, guardadoId, YaLlegoBody(totalAceptado, quitar, autorizacion)) }.fold(
-            onSuccess = { it?.data?.aResultado() ?: ResultadoYaLlego.SinRespuesta },
-            onFailure = { e ->
-                val http = e as? BackendHttpException
-                when {
-                    http == null -> ResultadoYaLlego.SinRespuesta
-                    http.errorCode == AUTORIZACION_NO_SIRVE -> ResultadoYaLlego.NoSirveElPin(http.message)
-                    http.statusCode == 403 -> ResultadoYaLlego.SinPermiso
-                    http.statusCode == 404 && http.errorCode == "GUARDADO_NOT_FOUND" -> ResultadoYaLlego.YaNoEsta
-                    http.statusCode >= 500 -> ResultadoYaLlego.SinRespuesta
-                    else -> ResultadoYaLlego.Rechazo(http.message)
-                }
-            },
-        )
+        llamar { api.yaLlego(venueId, guardadoId, YaLlegoBody(totalAceptado, quitar, autorizacion)) }.aYaLlego { it.aResultado() }
+
+    /** hz:be9ff982:D1: «Ya llegó» de uno que la clienta ya pagó en línea. Nunca contesta [ResultadoYaLlego.Cobrar]. */
+    suspend fun yaLlegoPagado(venueId: String, orderId: String, autorizacion: String? = null): ResultadoYaLlego =
+        llamar { api.yaLlegoPagado(venueId, orderId, conAutorizacion(autorizacion)) }.aYaLlego { it.aResultadoDePagado() }
+
+    private fun Result<YaLlegoEnvelope?>.aYaLlego(leer: (YaLlegoDto) -> ResultadoYaLlego): ResultadoYaLlego = fold(
+        onSuccess = { it?.data?.let(leer) ?: ResultadoYaLlego.SinRespuesta },
+        onFailure = { e ->
+            val http = e as? BackendHttpException
+            when {
+                http == null -> ResultadoYaLlego.SinRespuesta
+                http.errorCode == AUTORIZACION_NO_SIRVE -> ResultadoYaLlego.NoSirveElPin(http.message)
+                http.statusCode == 403 -> ResultadoYaLlego.SinPermiso
+                http.statusCode == 404 && http.errorCode in setOf("GUARDADO_NOT_FOUND", "ORDER_NOT_FOUND") -> ResultadoYaLlego.YaNoEsta
+                http.errorCode == "PAYMENT_REQUIRED" -> ResultadoYaLlego.FaltaUnPago(http.message)
+                http.statusCode >= 500 -> ResultadoYaLlego.SinRespuesta
+                else -> ResultadoYaLlego.Rechazo(http.message)
+            }
+        },
+    )
 
     suspend fun cancelarGuardado(venueId: String, guardadoId: String, autorizacion: String? = null): ResultadoCancelarGuardado =
         llamar { api.cancelarGuardado(venueId, guardadoId, conAutorizacion(autorizacion)) }.fold(
@@ -268,9 +275,11 @@ private fun ToPayEnvelope?.aPagina(): PaginaDeFolios {
 /**
  * Un guardado sin id, sin folio, sin total legible o con un `desenlace` que esta versión no conoce se descarta (null) en vez de tumbar la
  * lista: sin id no se puede tocar «Ya llegó», y un desenlace nuevo no se debe pintar como si siguiera vivo.
+ * hz:be9ff982:D1: con `orderId` es uno ya pagado en línea y su id es ése; `pagado` nunca decide qué renglón es.
  */
 private fun GuardadoDto.aGuardado(): Guardado? {
-    val id = guardadoId?.takeIf { it.isNotBlank() } ?: return null
+    val cuenta = orderId?.takeIf { it.isNotBlank() }
+    val id = if (cuenta != null) null else guardadoId?.takeIf { it.isNotBlank() } ?: return null
     val numero = folio?.takeIf { it.isNotBlank() } ?: return null
     val importe = total.aPesos() ?: return null
     val resultado = when (desenlace) {
@@ -300,7 +309,28 @@ private fun GuardadoDto.aGuardado(): Guardado? {
         creadoEn = createdAt.aInstante(),
         desenlace = resultado,
         salida = salida.aSalida(),
+        orderId = cuenta,
+        pagado = cuenta != null && pagado.aTexto() == "true",
     )
+}
+
+/**
+ * hz:be9ff982:D1: la tabla de «Ya llegó» de uno ya pagado en línea, aparte para que NADA de lo que conteste el SERVIDOR abra el cobro.
+ * Sólo se manda a entregar con `pagado: true`; una cuenta por pagar, o algo que no se conoce, es [ResultadoYaLlego.Desconocido].
+ */
+private fun YaLlegoDto.aResultadoDePagado(): ResultadoYaLlego = when (outcome) {
+    "OK", "YA_LLEGO" -> when (estadoFolio) {
+        "POR_ENTREGAR" ->
+            if (pagado == true && !orderId.isNullOrBlank() && !folio.isNullOrBlank()) ResultadoYaLlego.Entregar(orderId, folio, enCero = false)
+            else ResultadoYaLlego.Desconocido
+        "ENTREGADO" -> ResultadoYaLlego.YaEntregado
+        "CANCELADO" -> ResultadoYaLlego.SeCancelo
+        else -> ResultadoYaLlego.Desconocido
+    }
+    "VENCIDO_PAGADO" -> ResultadoYaLlego.VencidoPagado
+    "CONFIRMANDO_PAGO" -> ResultadoYaLlego.ConfirmandoPago
+    "CANCELADO" -> ResultadoYaLlego.SeCancelo
+    else -> ResultadoYaLlego.Desconocido
 }
 
 /**

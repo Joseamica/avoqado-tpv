@@ -312,7 +312,7 @@ private fun Lista(
                             }
                         }
                     }
-                    items(ui.alLlegar, key = { "g-" + it.guardadoId }) { FilaAlLlegar(it, ui, ahora, zona, onYaLlego, onCancelarGuardado) }
+                    items(ui.alLlegar, key = { it.clave }) { FilaAlLlegar(it, ui, ahora, zona, onYaLlego, onCancelarGuardado) }
                     if (ui.hayMasAlLlegar) item(key = "mas-al-llegar") {
                         OutlinedButton(
                             onClick = onCargarMasAlLlegar,
@@ -430,6 +430,7 @@ private fun FilaPorPagar(
 /**
  * Un guardado: folio y nombre, total a la derecha, renglones en UNA línea («2 × Café, 1 × Pan»; la PAX/N86 es chica) y «Ya llegó».
  * «Venció» y «Cancelado» no traen botones. «Cancelar pedido» va en la misma tarjeta (sin pantalla aparte) y pregunta antes.
+ * hz:be9ff982:D1: uno ya pagado en línea dice «Pagado» o «Confirmando el pago» y sólo trae «Ya llegó»: ni se cobra ni se cancela aquí.
  */
 @Composable
 private fun FilaAlLlegar(
@@ -444,7 +445,7 @@ private fun FilaAlLlegar(
     val sinRed = ui.folios.sinConexion
     // Un «Ya llegó» en vuelo apaga los botones de TODAS las tarjetas (sólo la suya dice «Abriendo…»); un cancelar, sólo los de la suya.
     val ocupado = guardadoOcupado(g, ui)
-    var confirmar by remember(g.guardadoId) { mutableStateOf(false) }
+    var confirmar by remember(g.clave) { mutableStateOf(false) }
     Tarjeta(onClick = null) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
@@ -464,8 +465,12 @@ private fun FilaAlLlegar(
             overflow = TextOverflow.Ellipsis,
         )
         LineaDeSalida(g.salida, ahora, zona)
+        val enLinea = g.orderId != null
+        if (enLinea) MarcaListo(Modifier.padding(top = 6.dp), if (g.pagado) TextosPorPagar.PAGADO else TextosPorPagar.CONFIRMANDO_PAGO_EN_LINEA)
         when (g.desenlace) {
-            DesenlaceDeGuardado.VENCIDO -> MarcaListo(Modifier.padding(top = 6.dp), TextosPorPagar.VENCIO)
+            DesenlaceDeGuardado.VENCIDO ->
+                if (enLinea) Text(TextosPorPagar.VENCIO_PAGADO, Modifier.padding(top = 6.dp), fontSize = 14.sp, color = apagado)
+                else MarcaListo(Modifier.padding(top = 6.dp), TextosPorPagar.VENCIO)
             DesenlaceDeGuardado.CANCELADO -> MarcaListo(Modifier.padding(top = 6.dp), TextosPorPagar.CANCELADO)
             // Permisos 4d-2: se ven sin el permiso; al tocarlos, un gerente pone su PIN (el diálogo global de la app).
             null -> {
@@ -473,9 +478,11 @@ private fun FilaAlLlegar(
                     onClick = { onYaLlego(g) },
                     enabled = !ocupado && !sinRed,
                     shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.padding(top = 10.dp).fillMaxWidth().height(48.dp).testTag("ya-llego-${g.guardadoId}"),
+                    modifier = Modifier.padding(top = 10.dp).fillMaxWidth().height(48.dp).testTag("ya-llego-${g.guardadoId ?: g.orderId}"),
                 ) { Text(textoDeYaLlego(g, ui), fontWeight = FontWeight.Bold) }
-                TextButton(
+                if (enLinea) {
+                    if (sinRed) Text(TextosPorPagar.YA_LLEGO_SIN_CONEXION, Modifier.padding(top = 6.dp), fontSize = 13.sp, color = apagado)
+                } else TextButton(
                     onClick = { confirmar = true },
                     enabled = !ocupado && !sinRed,
                     modifier = Modifier.padding(top = 8.dp).fillMaxWidth().heightIn(min = 48.dp).testTag("cancelar-guardado-${g.guardadoId}"),
@@ -1213,6 +1220,27 @@ private fun PreviaPagadosEnLinea() {
                 TarjetaPorAbrir("t2", "W6H2J", "Luis", BigDecimal("89.00"), AHORA_PREVIA.minusSeconds(60), cobrando = true),
             ),
             porEntregar = base.porEntregar.map { it.copy(marca = MarcaDeCierre.DEVOLVIENDO) },
+        ),
+    )
+}
+
+/** hz:be9ff982:D1: los ya pagados en línea —pagado, confirmando el pago y vencido— junto a uno guardado, en la PAX (360×640). */
+@Preview(widthDp = 360, heightDp = 640)
+@Composable
+private fun PreviaPagadosAlLlegar() {
+    fun g(folio: String, nombre: String, orderId: String?, pagado: Boolean = false, d: DesenlaceDeGuardado? = null) = Guardado(
+        guardadoId = if (orderId == null) "g1" else null, folio = folio, nombre = nombre, total = BigDecimal("84.00"),
+        productos = listOf(FolioProducto("Café americano", 2, null, emptyList())),
+        valeHasta = null, abrimos = null, creadoEn = null, desenlace = d, orderId = orderId, pagado = pagado,
+    )
+    Previa(
+        uiDePrueba().copy(
+            alLlegar = listOf(
+                g("W4K7", "Ana", "o1", pagado = true), g("W5M2", "Leo", "o2"),
+                g("W6P3", "Sofía", "o3", pagado = true, d = DesenlaceDeGuardado.VENCIDO),
+                g("W8R4", "Eva", null),
+            ),
+            numeroAlLlegar = 4, seccionAlLlegar = true,
         ),
     )
 }

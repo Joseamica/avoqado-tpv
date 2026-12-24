@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.features.onlineorders.domain.ComandaPorImprimir
+import com.jaac.avoqado_tpv.features.onlineorders.domain.DesenlaceDeGuardado
 import com.jaac.avoqado_tpv.features.onlineorders.domain.EstadoDeFolios
 import com.jaac.avoqado_tpv.features.onlineorders.domain.Folio
 import com.jaac.avoqado_tpv.features.onlineorders.domain.FolioProducto
@@ -187,6 +188,56 @@ class PorPagarDeSalidaPantallaTest {
         assertThat(notas(guardado("W3G4D"))).containsExactly(deAntesDeAbrir)
         assertThat(notas(guardado("W3G4D", deManana))).containsExactly(paraSuSalida)
         assertThat(notas(guardado("W3G4D"), guardado("W4G5D", deManana))).containsExactly(deAntesDeAbrir, paraSuSalida)
+    }
+
+    /** hz:be9ff982:D1: el que la clienta ya pagó en línea y se prepara cuando llegue. */
+    private fun pagadoAlLlegar(folio: String, confirmado: Boolean = true, desenlace: DesenlaceDeGuardado? = null) =
+        guardado(folio).copy(guardadoId = null, orderId = "o$folio", pagado = confirmado, desenlace = desenlace)
+
+    /** Lo que se lee de la sección, de su encabezado al de «Por pagar» (la barra con el título se lee al final). */
+    private fun seccionAlLlegar(ui: PorPagarUi) =
+        textos(ui).dropWhile { !it.startsWith("Se prepara al llegar ·") }.takeWhile { !it.startsWith("Por pagar ·") && it != TextosPorPagar.TITULO }
+
+    @Test
+    fun `un pagado dice Pagado con su monto y no ofrece cancelarlo ni cobrarlo`() {
+        assertThat(seccionAlLlegar(lista(alLlegar = listOf(pagadoAlLlegar("W3G4D"))))).containsExactly(
+            "Se prepara al llegar · 1", "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue.",
+            "W3G4D", "Leo", "$84.00", "2 × Café", "Pagado", "Ya llegó",
+        ).inOrder()
+    }
+
+    @Test
+    fun `uno que el banco no confirma dice Confirmando el pago y nunca Pagado`() {
+        assertThat(seccionAlLlegar(lista(alLlegar = listOf(pagadoAlLlegar("W3G4D", confirmado = false))))).containsExactly(
+            "Se prepara al llegar · 1", "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue.",
+            "W3G4D", "Leo", "$84.00", "2 × Café", "Confirmando el pago", "Ya llegó",
+        ).inOrder()
+    }
+
+    @Test
+    fun `un pagado que vencio dice quien lo resuelve y no trae botones`() {
+        val vencido = pagadoAlLlegar("W3G4D", desenlace = DesenlaceDeGuardado.VENCIDO)
+        assertThat(seccionAlLlegar(lista(alLlegar = listOf(vencido)))).containsExactly(
+            "Se prepara al llegar · 1", "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue.",
+            "W3G4D", "Leo", "$84.00", "2 × Café", "Pagado", "Venció: el dueño lo devuelve o lo marca entregado desde el panel. No lo cobres.",
+        ).inOrder()
+    }
+
+    @Test
+    fun `sin red el pagado dice que Ya llego necesita internet y el guardado lo de hoy`() {
+        val ui = lista(alLlegar = listOf(pagadoAlLlegar("W3G4D"), guardado("W4G5D")))
+        val textos = seccionAlLlegar(ui.copy(folios = ui.folios.copy(sinConexion = true)))
+        assertThat(textos).containsAtLeast(
+            "W3G4D", "Pagado", "Ya llegó", "Sin conexión: «Ya llegó» necesita internet", "W4G5D", "Necesita conexión",
+        ).inOrder()
+        assertThat(textos.count { it == "Sin conexión: «Ya llegó» necesita internet" }).isEqualTo(1)
+    }
+
+    @Test
+    fun `un guardado y un pagado con el mismo folio salen los dos y solo el guardado se cancela`() {
+        val textos = seccionAlLlegar(lista(alLlegar = listOf(guardado("W3G4D"), pagadoAlLlegar("W3G4D"))))
+        assertThat(listOf("W3G4D", "Ya llegó", "Pagado", "Cancelar pedido").map { t -> textos.count { it == t } }).containsExactly(2, 2, 1, 1).inOrder()
+        assertThat(textos.filter { "los cobres" in it }).isEmpty()
     }
 
     @Test

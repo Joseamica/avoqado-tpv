@@ -738,6 +738,114 @@ class FoliosRepositoryTest {
 
     // endregion
 
+    // region hz:be9ff982:D1: en «Se prepara al llegar», los que la clienta ya pagó con tarjeta en línea
+
+    private fun pagadoJson(orderId: String, pagado: String, folio: String = "W4K7", desenlace: String = "null") =
+        """{"clave":"p:$orderId","guardadoId":null,"orderId":"$orderId","pagado":$pagado,"vencido":${desenlace != "null"},"folio":"$folio",
+           "customerName":"Ana","total":84,"lines":[{"name":"Latte","quantity":1}],"valeHasta":"2026-12-24T20:00:00.000Z","abrimos":null,
+           "createdAt":"2026-12-24T10:00:00.000Z","desenlace":$desenlace}"""
+
+    @Test
+    fun `un pagado trae su cuenta y uno que el banco no confirma nunca dice pagado`() = runTest {
+        val guardadoDeHoy = guardadoBueno.dropLast(1) + ""","clave":"g:g1","orderId":null,"pagado":false,"vencido":false}"""
+        server.enqueue(
+            json(
+                cuerpoConGuardados(
+                    listOf(
+                        guardadoDeHoy, pagadoJson("o1", "true"), pagadoJson("o2", "false"), pagadoJson("o3", "null"), pagadoJson("o4", """{"raro":1}"""),
+                        pagadoJson("o5", "true", desenlace = "\"VENCIDO\""),
+                    ).joinToString(",", "[", "]"),
+                ),
+            ),
+        )
+
+        val lista = repo.listar("v1", puedeCobrar = true).getOrThrow().alLlegar
+
+        // El mismo folio en varios renglones: cada uno sigue siendo el suyo por su clave.
+        assertThat(lista.map { it.clave }).containsExactly("g:g1", "p:o1", "p:o2", "p:o3", "p:o4", "p:o5").inOrder()
+        assertThat(lista.map { it.orderId }).containsExactly(null, "o1", "o2", "o3", "o4", "o5").inOrder()
+        assertThat(lista.map { it.guardadoId }).containsExactly("g1", null, null, null, null, null).inOrder()
+        assertThat(lista.map { it.pagado }).containsExactly(false, true, false, false, false, true).inOrder()
+        assertThat(lista.map { it.desenlace }).containsExactly(null, null, null, null, null, DesenlaceDeGuardado.VENCIDO).inOrder()
+        assertThat(lista[1].total).isEqualTo(BigDecimal("84.00"))
+        assertThat(lista[1].productos.map { it.nombre }).containsExactly("Latte")
+    }
+
+    @Test
+    fun `con un SERVIDOR viejo los guardados llegan como siempre`() = runTest {
+        server.enqueue(json(cuerpoConGuardados("[$guardadoBueno]")))
+        val g = repo.listar("v1", puedeCobrar = true).getOrThrow().alLlegar.single()
+        assertThat(listOf(g.clave, g.guardadoId, g.orderId, g.pagado)).containsExactly("g:g1", "g1", null, false).inOrder()
+    }
+
+    /** La fila de la tabla: lo que contesta el SERVIDOR y lo que hace la terminal. Ninguna deja cobrar. */
+    @Test
+    fun `Ya llego de un pagado nunca abre el cobro, conteste lo que conteste`() = runTest {
+        fun r(outcome: String, extra: String = "") = """{"outcome":"$outcome","orderId":"o1","folio":"W4K7"$extra}"""
+        fun ya(estado: String, pagado: Boolean = true) = r("YA_LLEGO", ""","pagado":$pagado,"estadoFolio":"$estado"""")
+        val entregar = ResultadoYaLlego.Entregar("o1", "W4K7", enCero = false)
+        val tabla = listOf(
+            r("OK", ""","pagado":true,"estadoFolio":"POR_ENTREGAR"""") to entregar,
+            r("OK", ""","pagado":true,"estadoFolio":"POR_ENTREGAR","aplicadoAqui":true""") to entregar,
+            ya("POR_ENTREGAR") to entregar,
+            ya("ENTREGADO") to ResultadoYaLlego.YaEntregado,
+            ya("CANCELADO") to ResultadoYaLlego.SeCancelo,
+            r("VENCIDO_PAGADO", ""","pagado":true""") to ResultadoYaLlego.VencidoPagado,
+            r("CONFIRMANDO_PAGO", ""","pagado":false""") to ResultadoYaLlego.ConfirmandoPago,
+            r("CANCELADO") to ResultadoYaLlego.SeCancelo,
+            // Lo que en un guardado abriría el cobro, aquí es «no sé cómo quedó».
+            ya("POR_PAGAR", pagado = false) to ResultadoYaLlego.Desconocido,
+            r("YA_LLEGO", ""","pagado":true,"estadoFolio":"POR_PAGAR","aplicadoAqui":true""") to ResultadoYaLlego.Desconocido,
+            r("OK") to ResultadoYaLlego.Desconocido,
+            r("OK", ""","pagado":false""") to ResultadoYaLlego.Desconocido,
+            // Sin el cargo confirmado no se manda a entregar.
+            ya("POR_ENTREGAR", pagado = false) to ResultadoYaLlego.Desconocido,
+            r("CAMBIO_DE_TOTAL", ""","antes":"84.00","ahora":"90.00"""") to ResultadoYaLlego.Desconocido,
+            r("OTRO") to ResultadoYaLlego.Desconocido,
+        )
+        for ((data, esperado) in tabla) {
+            server.enqueue(yaLlegoJson(data))
+            assertWithMessage(data).that(repo.yaLlegoPagado("v1", "o1")).isEqualTo(esperado)
+        }
+    }
+
+    @Test
+    fun `Ya llego de un pagado va por su cuenta y con el PIN si lo hay`() = runTest {
+        repeat(2) { server.enqueue(yaLlegoJson("""{"outcome":"CANCELADO"}""")) }
+
+        repo.yaLlegoPagado("v1", "o1")
+        repo.yaLlegoPagado("v1", "o1", autorizacion = "tok")
+
+        val (sinPin, conPin) = List(2) { server.takeRequest(1, java.util.concurrent.TimeUnit.SECONDS) }
+        assertThat(sinPin?.method).isEqualTo("POST")
+        assertThat(sinPin?.path).isEqualTo("/api/v1/tpv/venues/v1/online-orders/o1/ya-llego")
+        assertThat(sinPin?.body?.readUtf8()).isEqualTo("{}")
+        assertThat(conPin?.body?.readUtf8()).isEqualTo("""{"autorizacion":"tok"}""")
+    }
+
+    @Test
+    fun `Ya llego de un pagado que el SERVIDOR rechaza dice por que y sin respuesta no inventa nada`() = runTest {
+        fun error(codigo: Int, cuerpo: String) = MockResponse().setResponseCode(codigo).setHeader("Content-Type", "application/json").setBody(cuerpo)
+        val cambio = "La cuenta de este pedido cambió y le falta un pago. Pídele al gerente que la revise en el panel."
+        val tabla = listOf(
+            error(409, """{"success":false,"message":"$cambio","code":"PAYMENT_REQUIRED"}""") to ResultadoYaLlego.FaltaUnPago(cambio),
+            error(404, """{"success":false,"message":"No encontramos ese pedido.","code":"ORDER_NOT_FOUND"}""") to ResultadoYaLlego.YaNoEsta,
+            error(403, """{"error":"Forbidden","message":"Permission 'orders:update' required"}""") to ResultadoYaLlego.SinPermiso,
+            noSirve("La autorización ya no sirve para este pedido. Pide el PIN otra vez.") to
+                ResultadoYaLlego.NoSirveElPin("La autorización ya no sirve para este pedido. Pide el PIN otra vez."),
+            error(400, """{"success":false,"message":"Cuerpo inválido"}""") to ResultadoYaLlego.Rechazo("Cuerpo inválido"),
+            error(503, "bad gateway") to ResultadoYaLlego.SinRespuesta,
+            json("""{"success":true}""") to ResultadoYaLlego.SinRespuesta,
+            MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AT_START) to ResultadoYaLlego.SinRespuesta,
+        )
+        for ((respuesta, esperado) in tabla) {
+            server.enqueue(respuesta)
+            assertWithMessage(esperado.toString()).that(repo.yaLlegoPagado("v1", "o1")).isEqualTo(esperado)
+        }
+    }
+
+    // endregion
+
     // region Permisos 4d-2 (hz:a3cf9914:D28): el PIN del gerente atado al folio y la acción
 
     private fun noSirve(texto: String) = MockResponse().setResponseCode(403).setHeader("Content-Type", "application/json")
@@ -978,9 +1086,12 @@ class FoliosRepositoryTest {
         }
     }
 
-    /** Con ella la tienda empieza a ofrecer pedidos para la salida: va en TODA lectura de la lista y en nada más. */
+    /**
+     * Con ellas la tienda empieza a ofrecer pedidos para la salida y, con la caja apagada, pagar con tarjeta (hz:be9ff982:D1): van en TODA
+     * lectura de la lista y en nada más.
+     */
     @Test
-    fun `toda lectura de la lista dice que esta caja entiende los pedidos de salida`() = runTest {
+    fun `toda lectura de la lista dice que esta caja entiende los pedidos de salida y los pagados al llegar`() = runTest {
         repeat(4) { server.enqueue(json(respuesta)) }
         server.enqueue(json("""{"success":true,"data":${folioJson("")}}"""))
         server.enqueue(yaLlegoJson("""{"outcome":"VENCIDO"}"""))
@@ -996,9 +1107,10 @@ class FoliosRepositoryTest {
         repo.prepararYa("v1", "cord1")
 
         val peticiones = List(8) { server.takeRequest(1, java.util.concurrent.TimeUnit.SECONDS) }
-        assertThat(peticiones.map { it?.getHeader("x-online-orders-salida") }).containsExactly("1", "1", "1", "1", null, null, null, null).inOrder()
-        // Ésa es de otra función que esta versión todavía no sabe atender.
-        assertThat(peticiones.mapNotNull { it?.getHeader("x-online-orders-pagados-al-llegar") }).isEmpty()
+        for (cabecera in listOf("x-online-orders-salida", "x-online-orders-pagados-al-llegar")) {
+            assertWithMessage(cabecera).that(peticiones.map { it?.getHeader(cabecera) })
+                .containsExactly("1", "1", "1", "1", null, null, null, null).inOrder()
+        }
     }
 
     private val espera =

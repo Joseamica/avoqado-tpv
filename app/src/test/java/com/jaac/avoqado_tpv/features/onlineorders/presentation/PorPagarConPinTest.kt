@@ -440,6 +440,58 @@ class PorPagarConPinTest {
         pidioPin("Ya llegó el pedido W4K7 · hasta $84.00", "pedido-guardado:ya-llego:g1:t-:q-", "orders:update", veces = 1)
     }
 
+    /** hz:be9ff982:D1: el que ya pagó en línea. «Ya llegó» sólo pide `orders:update`: nadie va a cobrar nada. */
+    private val pagado = g.copy(guardadoId = null, orderId = "o1", pagado = true)
+    private val yaPagado = ResultadoYaLlego.Entregar("o1", "W4K7", enCero = false)
+
+    @Test
+    fun `Ya llego de un pagado no pide PIN a quien atiende pedidos y no puede cobrar`() = runTest {
+        cargado()
+        sinPermiso("payments:create")
+        coEvery { folios.yaLlegoPagado("v1", "o1", null) } returns yaPagado
+        val vm = vm()
+
+        vm.yaLlego(pagado)
+
+        coVerify(exactly = 1) { folios.yaLlegoPagado("v1", "o1", null) }
+        coVerify(exactly = 0) { autorizacion.paraPermiso(any(), any(), any(), any(), any(), any()) }
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Ya está pagado: entrégalo")
+    }
+
+    @Test
+    fun `Ya llego de un pagado sin atender pedidos pide el PIN por ese permiso y con su llave`() = runTest {
+        cargado()
+        sinPermiso("orders:update", "payments:create")
+        coEvery { folios.yaLlegoPagado("v1", "o1", "tok") } returnsMany listOf(ResultadoYaLlego.SinRespuesta, yaPagado)
+        val vm = vm()
+
+        vm.yaLlego(pagado)
+        vm.cerrarAviso()
+        // La respuesta se perdió: el siguiente toque manda el MISMO PIN, sin volver a pedirlo.
+        vm.yaLlego(pagado)
+
+        pidioPin("Ya llegó el pedido W4K7", "pedido-en-linea:ya-llego:o1", "orders:update")
+        coVerify(exactly = 1) { autorizacion.paraPermiso(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 2) { folios.yaLlegoPagado("v1", "o1", "tok") }
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Ya está pagado: entrégalo")
+    }
+
+    @Test
+    fun `Ya llego de un pagado que el SERVIDOR niega pide el PIN en el siguiente toque, tambien si puede cobrar`() = runTest {
+        cargado()
+        coEvery { folios.yaLlegoPagado("v1", "o1", null) } returns ResultadoYaLlego.SinPermiso
+        coEvery { folios.yaLlegoPagado("v1", "o1", "tok") } returns yaPagado
+        val vm = vm()
+
+        vm.yaLlego(pagado)
+        assertThat(vm.ui.value.aviso!!.cuerpo)
+            .isEqualTo("Tu puesto ya no puede recibir pedidos en línea: toca «Ya llegó» otra vez y un gerente pone su PIN")
+        vm.yaLlego(pagado)
+
+        pidioPin("Ya llegó el pedido W4K7", "pedido-en-linea:ya-llego:o1", "orders:update", forzar = true)
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Ya está pagado: entrégalo")
+    }
+
     /** Codex plan r3 nuevo #2: «Cancelar pedido» con PIN que llega tarde (otra caja ya lo convirtió) nunca abre un cobro. */
     @Test
     fun `Cancelar pedido con PIN que ya llego no abre ningun cobro`() = runTest {

@@ -470,8 +470,8 @@ class VigiaDeFolios internal constructor(
                 if (c != null) put(sec, c)
             }
         }
-        val guardados = pagina1AlLlegar.mapTo(HashSet()) { it.guardadoId }
-        val xAlLlegar = extrasAlLlegar.orEmpty().filter { guardados.add(it.guardadoId) }
+        val guardados = pagina1AlLlegar.mapTo(HashSet()) { it.clave }
+        val xAlLlegar = extrasAlLlegar.orEmpty().filter { guardados.add(it.clave) }
         return base.copy(
             porPagar = pagina1Pagar + xPagar, porEntregar = pagina1Entregar + xEntregar, nextCursors = cur,
             alLlegar = pagina1AlLlegar + xAlLlegar,

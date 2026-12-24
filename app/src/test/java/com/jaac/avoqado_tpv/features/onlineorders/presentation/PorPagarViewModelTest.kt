@@ -2,6 +2,7 @@ package com.jaac.avoqado_tpv.features.onlineorders.presentation
 
 import com.jaac.avoqado_tpv.soltarMain
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.local.dao.PendingPaymentDao
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
@@ -2240,6 +2241,150 @@ class PorPagarViewModelTest {
         assertThat(muestraSinResultados(PorPagarUi(buscando = true, alLlegar = listOf(guardado())))).isFalse()
         assertThat(muestraSinResultados(PorPagarUi(buscando = true))).isTrue()
         assertThat(muestraSinResultados(PorPagarUi(buscando = false))).isFalse()
+    }
+
+    // endregion
+    // region — hz:be9ff982:D1: en «Se prepara al llegar», los que la clienta ya pagó con tarjeta en línea. Ninguno llega al cobro.
+
+    private fun pagado(orderId: String = "o1", folio: String = "W4K7", confirmado: Boolean = true) =
+        guardado(folio = folio).copy(guardadoId = null, orderId = orderId, pagado = confirmado)
+
+    private val yaPagado = ResultadoYaLlego.Entregar("o1", "W4K7", enCero = false)
+
+    @Test
+    fun `Ya llego de un pagado manda a entregarlo sin abrir el cobro`() = runTest {
+        conGuardados(pagado())
+        coEvery { folios.yaLlegoPagado("v1", "o1", null) } returns yaPagado
+        val vm = vm()
+        var abrio = false
+
+        assertThat(vm.yaLlego(pagado()) { abrio = true; true }).isNull()
+
+        assertThat(vm.ui.value.aviso).isEqualTo(
+            AvisoDeFolio("Folio W4K7", "Ya está pagado: entrégalo", boton = "Ver en «Por entregar»", irAPorEntregar = true),
+        )
+        assertThat(abrio).isFalse()
+        assertThat(vm.ui.value.ocupados).isEmpty()
+        // Ni la relectura de «Cobrar» ni el «Ya llegó» de un guardado, que es el que puede abrir el cobro.
+        coVerify(exactly = 0) { folios.listar(any(), any()) }
+        coVerify(exactly = 0) { folios.yaLlego(any(), any(), any(), any(), any()) }
+        // Si su comanda no sale en esta terminal, se avisa aquí: se apunta ANTES de mandarlo (la respuesta se puede perder).
+        coVerifyOrder {
+            vigia.abiertoAqui("o1", "W4K7")
+            folios.yaLlegoPagado("v1", "o1", null)
+            vigia.sondearYa()
+        }
+    }
+
+    @Test
+    fun `cada desenlace de un pagado dice lo suyo y ninguno invita a cobrar`() = runTest {
+        val falta = "La cuenta de este pedido cambió y le falta un pago. Pídele al gerente que la revise en el panel."
+        val textos = mapOf(
+            ResultadoYaLlego.YaEntregado to "Este pedido ya se entregó",
+            ResultadoYaLlego.SeCancelo to "Este pedido se canceló",
+            ResultadoYaLlego.VencidoPagado to "Venció: el dueño lo devuelve o lo marca entregado desde el panel. No lo cobres.",
+            ResultadoYaLlego.ConfirmandoPago to "Confirmando el pago",
+            ResultadoYaLlego.FaltaUnPago(falta) to falta,
+            ResultadoYaLlego.YaNoEsta to "Este pedido ya no está en la lista",
+            ResultadoYaLlego.SinRespuesta to "No se pudo confirmar si ya llegó: vuelve a tocar «Ya llegó» o búscalo en «Por entregar»",
+            ResultadoYaLlego.NoSirveElPin("Pide el PIN a otro.") to "Pide el PIN a otro.",
+            ResultadoYaLlego.Rechazo("Cuerpo inválido") to "No se pudo abrir el pedido W4K7: intenta de nuevo",
+            ResultadoYaLlego.Desconocido to "No sé cómo quedó el pedido W4K7: no lo cobres y revisa con el gerente",
+            // Nunca debería llegar; si llega, tampoco se cobra.
+            cobrar to "No sé cómo quedó el pedido W4K7: no lo cobres y revisa con el gerente",
+        )
+        conGuardados(pagado())
+        val vm = vm()
+        for ((resultado, texto) in textos) {
+            coEvery { folios.yaLlegoPagado("v1", "o1", null) } returns resultado
+            var abrio = false
+            assertThat(vm.yaLlego(pagado()) { abrio = true; true }).isNull()
+            assertWithMessage(resultado.toString()).that(vm.ui.value.aviso).isEqualTo(AvisoDeFolio("Folio W4K7", texto))
+            assertThat(abrio).isFalse()
+            vm.cerrarAviso()
+        }
+        // Uno que no se pudo (confirmando el pago, sin respuesta) se puede volver a tocar: nada quedó tomado.
+        assertThat(vm.ui.value.ocupados).isEmpty()
+        coVerify(exactly = textos.size) { folios.yaLlegoPagado("v1", "o1", null) }
+        coVerify(exactly = 0) { folios.listar(any(), any()) }
+    }
+
+    @Test
+    fun `sin red Ya llego de un pagado no manda nada y dice que necesita internet`() = runTest {
+        conGuardados(pagado(), sinConexion = true)
+        val vm = vm()
+
+        assertThat(vm.yaLlego(pagado())).isNull()
+
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Sin conexión: «Ya llegó» necesita internet")
+        coVerify(exactly = 0) { folios.yaLlegoPagado(any(), any(), any()) }
+    }
+
+    @Test
+    fun `dos toques a Ya llego de un pagado mandan una sola peticion`() = runTest {
+        val otro = guardado("g2", folio = "W5M2")
+        conGuardados(pagado(), otro)
+        val respuesta = CompletableDeferred<ResultadoYaLlego>()
+        coEvery { folios.yaLlegoPagado("v1", "o1", null) } coAnswers { respuesta.await() }
+        val vm = vm()
+
+        val primero = launch(dispatcher) { vm.yaLlego(pagado()) }
+        assertThat(textoDeYaLlego(pagado(), vm.ui.value)).isEqualTo("Abriendo…")
+        assertThat(textoDeYaLlego(otro, vm.ui.value)).isEqualTo("Ya llegó")
+        assertThat(guardadoOcupado(otro, vm.ui.value)).isTrue()
+        vm.yaLlego(pagado())
+        vm.yaLlego(otro)
+        coVerify(exactly = 1) { folios.yaLlegoPagado(any(), any(), any()) }
+        coVerify(exactly = 0) { folios.yaLlego(any(), any(), any(), any(), any()) }
+
+        respuesta.complete(yaPagado)
+        primero.join()
+        assertThat(vm.ui.value.ocupados).isEmpty()
+        assertThat(textoDeYaLlego(pagado(), vm.ui.value)).isEqualTo("Ya llegó")
+    }
+
+    @Test
+    fun `un pagado no se cancela en caja`() = runTest {
+        conGuardados(pagado())
+        val vm = vm()
+        vm.cancelarGuardado(pagado())
+        coVerify(exactly = 0) { folios.cancelarGuardado(any(), any(), any()) }
+        assertThat(vm.ui.value.ocupados).isEmpty()
+    }
+
+    @Test
+    fun `dos renglones con el mismo folio no se tapan ni en la lista ni al buscar ni al cargar mas`() = runTest {
+        val guardado = guardado()
+        conGuardados(guardado, pagado("o1"))
+        coEvery { folios.cargarMasAlLlegar("v1", null, "W4K") } returns
+            Result.success(paginaAlLlegar(listOf(pagado("o1"), pagado("o2")), siguiente = "s2", coincidencias = 4))
+        coEvery { folios.cargarMasAlLlegar("v1", "s2", "W4K") } returns
+            Result.success(paginaAlLlegar(listOf(pagado("o2"), pagado("o3")), coincidencias = 4))
+        val vm = vm()
+        fun claves() = vm.ui.value.alLlegar.map { it.clave }
+        assertThat(claves()).containsExactly("g:g1", "p:o1").inOrder()
+
+        vm.buscar("W4K")
+        advanceTimeBy(301)
+        assertThat(claves()).containsExactly("g:g1", "p:o1", "p:o2").inOrder()
+        vm.cargarMasAlLlegar()
+        assertThat(claves()).containsExactly("g:g1", "p:o1", "p:o2", "p:o3").inOrder()
+
+        // La búsqueda que se repite y no contesta: de lo hallado sólo se queda lo que la lista buena todavía trae.
+        coEvery { folios.cargarMasAlLlegar("v1", null, "W4K") } returns Result.failure(java.io.IOException("sin respuesta"))
+        estado.value = estado.value.copy(actualizadoEnMs = 2_000L)
+        advanceTimeBy(301)
+        assertThat(claves()).containsExactly("g:g1", "p:o1").inOrder()
+    }
+
+    @Test
+    fun `el pagado que ya paso a Por entregar sale de la seccion por su cuenta y no por su folio`() = runTest {
+        // Otra cuenta con el mismo folio no lo esconde: seguiría pagado y nadie lo vería.
+        conGuardados(pagado("o1"), pagado("o2"))
+        estado.value = estado.value.copy(porEntregar = listOf(folio("o1", folio = "W4K7", falta = "0.00", estado = "ACCEPTED")))
+        val vm = vm()
+
+        assertThat(vm.ui.value.alLlegar.map { it.clave }).containsExactly("p:o2")
     }
 
     // endregion

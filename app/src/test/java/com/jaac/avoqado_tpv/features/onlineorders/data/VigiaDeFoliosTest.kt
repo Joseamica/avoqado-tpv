@@ -1390,6 +1390,18 @@ class VigiaDeFoliosTest {
         }
     }
 
+    /** hz:be9ff982:D1: un guardado y varios pagados con el MISMO folio: cada uno es su renglón, también en «Cargar más». */
+    @Test
+    fun cargarMasNoTapaDosRenglonesConElMismoFolio() = runTest {
+        fun pagado(orderId: String) = guardado("1").copy(guardadoId = null, orderId = orderId, pagado = true)
+        respuesta = { Result.success(conGuardados(listOf(guardado("1"), pagado("o1")), conteo = 3, siguiente = "c9")) }
+        conVigia { vigia ->
+            coEvery { folios.cargarMasAlLlegar("v1", "c9", null) } returns Result.success(conGuardados(listOf(pagado("o1"), pagado("o2"))))
+            assertThat(vigia.cargarMasAlLlegar()).isTrue()
+            assertThat(vigia.estado.value.alLlegar.map { it.clave }).containsExactly("g:1", "p:o1", "p:o2").inOrder()
+        }
+    }
+
     @Test
     fun marcaDelRecuadroSeEscribeSoloAlCambiar() = runTest {
         // M4: dos lecturas buenas con el mismo valor escriben una sola vez.

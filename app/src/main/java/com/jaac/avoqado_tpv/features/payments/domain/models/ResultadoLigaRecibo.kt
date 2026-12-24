@@ -9,7 +9,7 @@ package com.jaac.avoqado_tpv.features.payments.domain.models
  * Espejo de `ResultadoLigaRecibo` en avoqado-android y avoqado-ios.
  */
 sealed interface ResultadoLigaRecibo {
-    data class Obtenida(val receiptUrl: String, val autofacturaAvailable: Boolean, val accessKey: String = "") : ResultadoLigaRecibo
+    data class Obtenida(val receiptUrl: String, val autofacturaAvailable: Boolean) : ResultadoLigaRecibo
 
     /** No se pudo llegar al servidor (sin red, DNS, timeout). */
     data object SinRed : ResultadoLigaRecibo

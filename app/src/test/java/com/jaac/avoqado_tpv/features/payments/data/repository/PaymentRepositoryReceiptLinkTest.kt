@@ -55,7 +55,7 @@ class PaymentRepositoryReceiptLinkTest {
 
         val r = repo.getReceiptLink("venue_1", "pmt_1")
 
-        assertThat(r).isEqualTo(ResultadoLigaRecibo.Obtenida(url, autofacturaAvailable = true, accessKey = "llave-abc"))
+        assertThat(r).isEqualTo(ResultadoLigaRecibo.Obtenida(url, autofacturaAvailable = true))
     }
 
     @Test

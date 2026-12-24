@@ -65,11 +65,13 @@ public interface LibretaDao {
      * Task 7 (§8.2, corrección #6): los aprobados del motor de ESA sucursal que todavía no se registran en `/fast`, sin arriendo
      * vigente (reloj de PARED), los más viejos primero y de 25 en 25. Sin `COALESCE`: un aprobado heredado (`registro` NULL)
      * nunca es candidato, así que no ocupa el lote. Revisión final A3: sólo los folios; quien llama lee cada uno validado con
-     * `Libreta.buscar`, así una fila ilegible no tumba el lote.
+     * `Libreta.buscar`, así una fila ilegible no tumba el lote. hz:6e9bf65f:D8: también el aprobado que el SERVIDOR registró por su
+     * cuenta y todavía no trae el recibo del registro de la terminal (`Libreta.faltaSuRegistro`).
      */
     @Query(
         """SELECT attemptId FROM intentos WHERE venueId = :venueId AND operacion = 'VENTA'
-        AND (estado = 'APROBADO' OR servidorEvidencia = 'APROBADO') AND registro = 'PENDIENTE'
+        AND ((registro = 'PENDIENTE' AND (estado = 'APROBADO' OR servidorEvidencia = 'APROBADO'))
+            OR (registro = 'REGISTRADO' AND estado = 'APROBADO' AND servidorEvidencia = 'APROBADO' AND registroRecibo IS NULL))
         AND (registroArriendoHastaMs IS NULL OR registroArriendoHastaMs < :ahoraParedMs)
         ORDER BY creadoEnMs LIMIT 25""",
     )

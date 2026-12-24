@@ -7,7 +7,6 @@ import com.avoqado.cobropropio.libreta.Libreta
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
 import com.google.gson.Gson
 import io.mockk.coEvery
-import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CoroutineDispatcher
@@ -64,25 +63,18 @@ class RegistradorDelMotorTopeTest {
     }
 
     @Test fun `el registro que queda al tope no suma otra espera encima`() {
-        every { libreta.buscar(folio) } returns fila(EstadoDelRegistro.REGISTRADO)
+        every { libreta.buscar(folio) } returns fila(EstadoDelRegistro.REGISTRADO, DE_LA_FILA)
         coEvery { recovery.registrarFolio(libreta, folio, any()) } coAnswers { delay(10_000); null }
-        coEvery { recovery.reciboDelServidor(any()) } returns DEL_SERVIDOR
         val (r, ms) = medir { RegistradorDelMotor(libreta, recovery, tope = TOPE).registrarYa(folio) }
-        assertEquals("REGISTRADO sin recibo en la fila (la evidencia del SERVIDOR): se le pide", RegistroDelFolio("pago-1", DEL_SERVIDOR), r)
+        assertEquals(RegistroDelFolio(DE_LA_FILA.paymentId, DE_LA_FILA), r)
         assertTrue("esperó $ms ms con un tope de $TOPE", ms < TOPE + HOLGURA)
     }
 
-    /** hz:6e9bf65f:D8: sin el ticket no hay registro que pintar (antes, uno en ceros); con el recibo en la fila no se pide. */
-    @Test fun `registrado sin su ticket no se da por completo`() {
+    /** hz:6e9bf65f:D8: la registró la evidencia del SERVIDOR, sin su recibo: nada que pintar todavía (antes, «Total pagado $0.00»). */
+    @Test fun `registrado sin su recibo no se da por completo`() {
         every { libreta.buscar(folio) } returns fila(EstadoDelRegistro.REGISTRADO)
         coEvery { recovery.registrarFolio(libreta, folio, any()) } returns null
-        coEvery { recovery.reciboDelServidor(any()) } returns null
         assertNull(runBlocking { RegistradorDelMotor(libreta, recovery).registrarYa(folio) })
-        coVerify(exactly = 1) { recovery.reciboDelServidor(any()) }
-
-        every { libreta.buscar(folio) } returns fila(EstadoDelRegistro.REGISTRADO, DE_LA_FILA)
-        assertEquals(DE_LA_FILA, runBlocking { RegistradorDelMotor(libreta, recovery).registrarYa(folio) }?.recibo)
-        coVerify(exactly = 1) { recovery.reciboDelServidor(any()) }
     }
 
     /**
@@ -142,6 +134,5 @@ class RegistradorDelMotorTopeTest {
 
         val DEL_REGISTRO = PaymentReceipt("cpagodelaprueba0000000003", "https://recibos.ejemplo/r/b3-registro", "llave-r", BigDecimal.ONE, BigDecimal.ZERO)
         val DE_LA_FILA = PaymentReceipt("cpagodelaprueba0000000003", "https://recibos.ejemplo/r/b3-fila", "llave-f", BigDecimal.ONE, BigDecimal.ZERO)
-        val DEL_SERVIDOR = PaymentReceipt("pago-1", "https://recibos.ejemplo/r/del-servidor", "llave-s", BigDecimal.ONE, BigDecimal.ZERO)
     }
 }

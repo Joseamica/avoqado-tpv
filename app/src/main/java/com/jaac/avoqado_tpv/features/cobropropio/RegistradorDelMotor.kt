@@ -4,7 +4,6 @@ import com.avoqado.cobropropio.dominio.AttemptId
 import com.avoqado.cobropropio.libreta.EstadoDelRegistro
 import com.avoqado.cobropropio.libreta.FallaPasajera
 import com.avoqado.cobropropio.libreta.FilaIlegible
-import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt
@@ -35,20 +34,17 @@ class RegistradorDelMotor(
      *     y el recibo que se guardó en la misma escritura ([LedgerApprovalRecovery.reciboDeLaFila]); si no, null;
      *  3. sólo si esa lectura falla, no encuentra la fila o no contesta a tiempo, lo que trajo el paso 1 (puede ser null).
      * Arreglo r5 (R5.3): el recibo de la fila se arma DENTRO de la lectura acotada, no después.
-     * hz:6e9bf65f:D8: si la registró la evidencia del SERVIDOR, la fila no trae recibo y se le pide ([LedgerApprovalRecovery.reciboDelServidor]);
-     * mientras no lo dé, null: sin su ticket la pantalla no lo da por completo, y nunca lo pinta en ceros.
-     * Tarda a lo más [tope] + [TOPE_DE_LA_LECTURA_MS] (31 s con los de producción), más los 5 s de esa pregunta; ningún paso espera sin tope.
+     * hz:6e9bf65f:D8: una fila `REGISTRADO` sin recibo (la registró la evidencia del SERVIDOR) también es null: sin su ticket la pantalla no la da
+     * por completa, y nunca la pinta en ceros. El paso 1 manda ese registro otra vez, y con él llega el recibo.
+     * Tarda a lo más [tope] + [TOPE_DE_LA_LECTURA_MS] (31 s con los de producción); ningún paso espera una lectura sin tope.
      */
     suspend fun registrarYa(folio: AttemptId): RegistroDelFolio? {
         val delRegistro = withTimeoutOrNull(tope) { recovery.registrarFolio(libreta, folio, System.currentTimeMillis()) }
-        val leida = withTimeoutOrNull(TOPE_DE_LA_LECTURA_MS) { leer(folio) } ?: return delRegistro
-        val fila = leida.registrada ?: return null
-        val recibo = leida.recibo ?: recovery.reciboDelServidor(fila) ?: return null
-        return RegistroDelFolio(fila.servidorPagoId.orEmpty(), recibo)
+        return (withTimeoutOrNull(TOPE_DE_LA_LECTURA_MS) { leer(folio) } ?: return delRegistro).registro
     }
 
-    /** Lo que dijo la fila: ella misma si está `REGISTRADO` (si no, null) y el recibo que trae. */
-    private class Leida(val registrada: IntentoEntity?, val recibo: PaymentReceipt?)
+    /** Lo que dijo la fila: su registro, o null si no está `REGISTRADO` o no trae su recibo. */
+    private class Leida(val registro: RegistroDelFolio?)
 
     /**
      * Fuera del alcance de quien espera: una lectura que se cuelga (la base ocupada) no detiene el tope (C1 b). null si la fila no
@@ -57,8 +53,10 @@ class RegistradorDelMotor(
     private suspend fun leer(folio: AttemptId): Leida? = CoroutineScope(lectura).async {
         try {
             libreta.buscar(folio)?.let { f ->
-                val registrada = f.takeIf { it.registro == EstadoDelRegistro.REGISTRADO }
-                Leida(registrada, registrada?.let(LedgerApprovalRecovery::reciboDeLaFila))
+                Leida(
+                    f.takeIf { it.registro == EstadoDelRegistro.REGISTRADO }?.let(LedgerApprovalRecovery::reciboDeLaFila)
+                        ?.let { RegistroDelFolio(f.servidorPagoId.orEmpty(), it) },
+                )
             }
         } catch (e: FilaIlegible) {
             null
@@ -81,7 +79,6 @@ class RegistradorDelMotor(
 }
 
 /**
- * DP7: el pago que registró el SERVIDOR y el mismo [PaymentReceipt] que devuelve `FastPaymentRecorder` (arreglo r4: leído de la fila;
- * hz:6e9bf65f:D8: o pedido al SERVIDOR, si la registró su evidencia).
+ * DP7: el pago que registró el SERVIDOR y el mismo [PaymentReceipt] que devuelve `FastPaymentRecorder` (arreglo r4: leído de la fila).
  */
 data class RegistroDelFolio(val paymentId: String, val recibo: PaymentReceipt)

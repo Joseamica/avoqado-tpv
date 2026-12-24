@@ -23,8 +23,6 @@ import com.jaac.avoqado_tpv.features.payment.data.repository.OrderPaymentRecorde
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentContext
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt
 import com.jaac.avoqado_tpv.features.payment.domain.model.SplitType
-import com.jaac.avoqado_tpv.features.payments.domain.models.ResultadoLigaRecibo
-import com.jaac.avoqado_tpv.features.payments.domain.repository.PaymentRepository
 import com.jaac.avoqado_tpv.features.verification.data.ActionableSalesRepository
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -246,8 +244,14 @@ class RegistroDeCuentaTest {
             val ventas = mockk<ActionableSalesRepository>(relaxed = true)
             val bandeja = mockk<RemotePaymentInbox>()
             coEvery { bandeja.cerrarConCobro(any(), any(), any(), any(), any()) } returns "{}"
+            val api = apiDe(b)
+            val real = LedgerApprovalRecovery(
+                b.db.paymentAttemptDao(), FastPaymentRecorder(api), OrderPaymentRecorder(api),
+                mockk { every { isAuthenticated() } returns true }, mockk { every { isConnected() } returns true }, mockk(relaxed = true), b.db,
+                { mockk { every { libreta() } returns b.libreta } }, ventas, { bandeja },
+            )
 
-            runBlocking { RegistradorDelMotor(b.libreta, cableada(b, ventas, bandeja)).registrarYa(folio) }
+            runBlocking { RegistradorDelMotor(b.libreta, real).registrarYa(folio) }
 
             val pago = checkNotNull(b.fila(folio)!!.servidorPagoId)
             coVerify(exactly = if (solicitud != null) 1 else 0) { bandeja.cerrarConCobro("req-1", folio.valor, pago, any(), any()) }
@@ -256,17 +260,16 @@ class RegistroDeCuentaTest {
         }
     }
 
-    /** hz:6e9bf65f:D8, el cableado de la app: el ticket de un cobro que registró el SERVIDOR se pide con la consulta de la reimpresión. */
-    @Test(timeout = T) fun `el ticket de lo que registro el SERVIDOR se pide con la consulta de la reimpresion`() = banco { b ->
+    /** hz:6e9bf65f:D8: el SERVIDOR lo registró por su cuenta (el aviso de Blumon). La terminal manda igual su registro, a SU cuenta, y guarda el recibo. */
+    @Test(timeout = T) fun `el cobro de una cuenta que registro el SERVIDOR tambien se manda a su cuenta`() = banco { b ->
         val folio = ventaAprobada(b)
-        assertTrue(b.libreta.guardarEvidenciaDelServidor(folio, "pago-del-servidor"))
-        val pagos = mockk<PaymentRepository>()
-        coEvery { pagos.getReceiptLink(VENUE, "pago-del-servidor") } returns ResultadoLigaRecibo.Obtenida("https://recibos.ejemplo/r/1", false)
+        assertTrue(b.libreta.guardarEvidenciaDelServidor(folio, "pago-sim-1"))
 
-        val r = runBlocking { RegistradorDelMotor(b.libreta, cableada(b, pagos = pagos)).registrarYa(folio) }
+        assertEquals(1, pasada(b))
 
-        assertEquals("https://recibos.ejemplo/r/1", r?.recibo?.receiptUrl)
-        assertEquals("el cobro no se vuelve a mandar", 0, b.servidor.postsOrden.size)
+        assertEquals(listOf(PostOrden(VENUE, ORDEN, folio.valor, folio.valor)), b.servidor.postsOrden.toList())
+        assertNotNull("con su recibo", b.fila(folio)!!.registroRecibo)
+        assertEquals("y ya no se vuelve a mandar", 0, pasada(b))
     }
 
     /** El SERVIDOR exige un cuid en la ruta (`recordPaymentParamsSchema`): con otra cosa el cobro no se registraría nunca. */
@@ -296,19 +299,6 @@ class RegistroDeCuentaTest {
             b.db.paymentAttemptDao(), FastPaymentRecorder(api), OrderPaymentRecorder(api),
             libretaDelMotor = { b.libreta }, daoDelMotor = { b.db.libretaDao() }, relojDePared = { pared(b) },
             alRegistrar = alRegistrar,
-        )
-    }
-
-    /** Con el constructor que usa Hilt: lo que de verdad corre en la app. */
-    private fun cableada(
-        b: BancoSobreLaBase, ventas: ActionableSalesRepository = mockk(relaxed = true), bandeja: RemotePaymentInbox = mockk(relaxed = true),
-        pagos: PaymentRepository = mockk(),
-    ): LedgerApprovalRecovery {
-        val api = apiDe(b)
-        return LedgerApprovalRecovery(
-            b.db.paymentAttemptDao(), FastPaymentRecorder(api), OrderPaymentRecorder(api),
-            mockk { every { isAuthenticated() } returns true }, mockk { every { isConnected() } returns true }, mockk(relaxed = true), b.db,
-            { mockk { every { libreta() } returns b.libreta } }, ventas, { bandeja }, pagos,
         )
     }
 

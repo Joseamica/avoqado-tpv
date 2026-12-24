@@ -127,7 +127,6 @@ class PaymentRepositoryImpl @Inject constructor(
                         ResultadoLigaRecibo.Obtenida(
                             receiptUrl = liga!!.receiptUrl!!,
                             autofacturaAvailable = liga.autofacturaAvailable,
-                            accessKey = liga.accessKey.orEmpty(),
                         )
                     } else if (response.isSuccessful) {
                         // 200 con cuerpo inservible: el servidor SÍ respondió, no es falta de red.

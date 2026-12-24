@@ -23,8 +23,6 @@ import com.jaac.avoqado_tpv.features.payment.domain.sync.SyncOutcome
 import com.jaac.avoqado_tpv.features.payment.domain.sync.classifySyncFailure
 import com.jaac.avoqado_tpv.features.payment.domain.usecase.RecordPaymentUseCase
 import com.jaac.avoqado_tpv.features.payment.domain.usecase.recordarVentaConSim
-import com.jaac.avoqado_tpv.features.payments.domain.models.ResultadoLigaRecibo
-import com.jaac.avoqado_tpv.features.payments.domain.repository.PaymentRepository
 import com.jaac.avoqado_tpv.features.verification.data.ActionableSalesRepository
 import com.jaac.avoqado_tpv.features.shift.data.repository.ShiftMappingPendingException
 import com.jaac.avoqado_tpv.features.shift.domain.ShiftBelonging
@@ -78,8 +76,6 @@ class LedgerApprovalRecovery(
     @VisibleForTesting private val alUnirse: (folio: String) -> Unit = {},
     /** Hito 3: lo que sigue a un registro del motor recién hecho (la venta con SIM en «Pendientes», la solicitud de la tablet). Nunca cambia el registro. */
     private val alRegistrar: suspend (PaymentContext, PaymentReceipt) -> Unit = { _, _ -> },
-    /** hz:6e9bf65f:D8: la liga del ticket de un pago que el SERVIDOR ya tiene, la misma de la reimpresión. Sólo lee y nunca lanza. */
-    private val liga: suspend (venueId: String, pagoId: String) -> ResultadoLigaRecibo = { _, _ -> ResultadoLigaRecibo.SinRed },
 ) {
     /** Arreglo r2 (B.1): el registro en vuelo de cada folio; sale del mapa al terminar (bien, mal o con excepción). */
     private val enVuelo = ConcurrentHashMap<String, Deferred<Desenlace>>()
@@ -105,7 +101,6 @@ class LedgerApprovalRecovery(
         motor: dagger.Lazy<MotorDelProceso>,
         ventas: ActionableSalesRepository,
         bandeja: dagger.Lazy<com.jaac.avoqado_tpv.core.remotepayment.RemotePaymentInbox>,
-        pagos: PaymentRepository,
     ) : this(
         dao, fast, order, { secureStorage.isAuthenticated() && networkMonitor.isConnected() },
         { ledger.tokenDelProceso() }, { motor.get().libreta() }, { db.libretaDao() },
@@ -121,7 +116,6 @@ class LedgerApprovalRecovery(
                 }
             }
         },
-        liga = pagos::getReceiptLink,
     )
 
     /**
@@ -212,7 +206,8 @@ class LedgerApprovalRecovery(
 
     /**
      * Task 7 (§8.2): registra en `/fast` los aprobados del motor de [venueId] que la libreta tiene con registro `PENDIENTE` y sin
-     * arriendo vigente (`LibretaDao.candidatosAlRegistro`, de 25 en 25, los más viejos primero). Cada folio va con SU folio como
+     * arriendo vigente (`LibretaDao.candidatosAlRegistro`, de 25 en 25, los más viejos primero). hz:6e9bf65f:D8: también los que el
+     * SERVIDOR registró por su cuenta y no traen recibo: les falta lo que sólo sabe la terminal (la tarjeta). Cada folio va con SU folio como
      * llave de idempotencia y como `referenceNumber`: repetirlo (el proceso murió entre el 2xx y `REGISTRADO`) no crea otro pago.
      * [now] es la hora de PARED y decide qué arriendo venció. Sin sesión o sin red no toma ningún folio (no gasta intentos), y se
      * pregunta antes de cada uno, como [recover]. Ninguno se abandona: entre intentos va [pausaBlumon]. Regresa cuántos registró
@@ -286,19 +281,6 @@ class LedgerApprovalRecovery(
      */
     internal suspend fun registrarFolio(libreta: Libreta, folio: AttemptId, now: Long): RegistroDelFolio? =
         registroEnVuelo(libreta, folio, now).first.await().registro
-
-    /**
-     * hz:6e9bf65f:D8: el ticket de un folio que el SERVIDOR registró por su cuenta (con el aviso de Blumon): su evidencia deja el pago en la
-     * fila, pero no el recibo. Se le pide la liga de ESE pago y los importes salen de la fila; nunca vuelve a mandar el cobro. null = todavía
-     * no se pudo (sin sesión, sin red o con error): quien espera vuelve a preguntar.
-     */
-    internal suspend fun reciboDelServidor(f: IntentoEntity): PaymentReceipt? {
-        val pagoId = f.servidorPagoId ?: return null
-        val contexto = contextoDelMotor(f) ?: return null
-        if (!puedeRegistrar()) return null
-        val ticket = liga(f.venueId, pagoId) as? ResultadoLigaRecibo.Obtenida ?: return null
-        return PaymentReceipt(pagoId, ticket.receiptUrl, ticket.accessKey, contexto.amount, contexto.tip, ticket.autofacturaAvailable)
-    }
 
     /** El registro en vuelo de [folio] y si lo arrancó esta llamada (`true`) o ya estaba (`false`, y entonces [alUnirse]). */
     private fun registroEnVuelo(libreta: Libreta, folio: AttemptId, now: Long): Pair<Deferred<Desenlace>, Boolean> {

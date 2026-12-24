@@ -192,6 +192,7 @@ solicitud del POS mira las dos libretas: `payment_attempts` (SDK de Blumon y Ang
 | ¿Se anota otra venta de esa solicitud? | Sólo si sigue abierta y ningún otro folio suyo está vivo, cobrado o en duda (`admiteLaVentaDelMotor`, dentro de la transacción que anota). |
 | Quedó en duda | La tablet recibe `timeout` al momento, el SERVIDOR arranca sus 10 s y decide él; la terminal no ofrece «Reintentar». La duda la dice la **fila** (`quedoEnDuda`), no el texto de la pantalla. |
 | Se registró sin la pantalla | `RemotePaymentInbox.cerrarConCobro` cierra la solicitud con el `success`: la pasada de aprobados, S5 y la consulta al SERVIDOR al volver. |
+| Lo registró el SERVIDOR por su cuenta (S5, S6) | La fila queda `REGISTRADO` y ya no obliga a la Caja, pero la terminal manda igual su registro, con el mismo folio, hasta tener su recibo (`Libreta.faltaSuRegistro`, hz:6e9bf65f:D8). Sólo ella sabe la tarjeta: sin él, ese cobro se queda sin comisión ni fecha de depósito, y la pantalla sin su ticket. |
 
 - El folio se liga a la solicitud **antes** de pedir la tarjeta (`terminal:payment_attempt_opened`, S1). Con esa liga el SERVIDOR encuentra el aviso de Blumon aunque la
   terminal se quede muda. Sin conexión o con un SERVIDOR viejo se cobra sin la liga.

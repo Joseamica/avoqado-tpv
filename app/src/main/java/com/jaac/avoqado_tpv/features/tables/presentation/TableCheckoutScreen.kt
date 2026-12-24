@@ -189,7 +189,8 @@ fun TableCheckoutScreen(
     val isRemovingDiscount by viewModel.isRemovingDiscount.collectAsStateWithLifecycle()
     var showDiscountSheet by remember { mutableStateOf(false) }
     var discountTriggered by remember { mutableStateOf(false) }
-    LaunchedEffect(isApplyingDiscount) {
+    // También con `error`: si se negó sin esperar, Compose nunca ve el `true` y la hoja se quedaba tapando el aviso.
+    LaunchedEffect(isApplyingDiscount, state.error) {
         if (discountTriggered && !isApplyingDiscount) {
             showDiscountSheet = false
             discountTriggered = false
@@ -207,7 +208,7 @@ fun TableCheckoutScreen(
     val isRemovingServiceCharge by viewModel.isRemovingServiceCharge.collectAsStateWithLifecycle()
     var showServiceChargeSheet by remember { mutableStateOf(false) }
     var serviceChargeTriggered by remember { mutableStateOf(false) }
-    LaunchedEffect(isApplyingServiceCharge) {
+    LaunchedEffect(isApplyingServiceCharge, state.error) {
         if (serviceChargeTriggered && !isApplyingServiceCharge) {
             showServiceChargeSheet = false
             serviceChargeTriggered = false

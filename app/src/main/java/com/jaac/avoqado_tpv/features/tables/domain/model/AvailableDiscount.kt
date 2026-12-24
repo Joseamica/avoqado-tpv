@@ -1,7 +1,6 @@
 package com.jaac.avoqado_tpv.features.tables.domain.model
 
 import java.math.BigDecimal
-import java.math.RoundingMode
 
 /**
  * Un descuento elegible para la cuenta actual — espejo de
@@ -34,8 +33,8 @@ data class AvailableDiscount(
 
     val valueDisplay: String
         get() = when (type) {
-            "PERCENTAGE" -> "${value.setScale(0, RoundingMode.HALF_UP).toPlainString()}%"
+            "PERCENTAGE" -> "${value.stripTrailingZeros().toPlainString()}%"
             "COMP" -> "Cortesía"
-            else -> "$${value.setScale(2, RoundingMode.HALF_UP).toPlainString()}"
+            else -> pesos(value)
         }
 }

@@ -46,5 +46,8 @@ internal fun coloresDeMesa(status: TableDisplayStatus, nivel: NivelDeEspera, esq
 internal fun coloresDeMesa(status: TableDisplayStatus, nivel: NivelDeEspera?): ColoresDeMesa =
     coloresDeMesa(status, nivel ?: NivelDeEspera.NORMAL, MaterialTheme.colorScheme, MaterialTheme.avoqadoColors)
 
-/** La letra chica de una ficha del plano: en la más angosta caben 9 letras de 10 sp; un renglón más largo («$12,000.00») se achica, no se corta. */
-internal fun letraDeLaFicha(texto: String): TextUnit = (90f / texto.lines().maxOf { it.length }.coerceAtLeast(9)).sp
+/** La letra chica de una ficha del plano: en la más angosta caben 9 letras de 11 sp; un renglón más largo («$12,000.00») se achica, no se corta. */
+internal fun letraDeLaFicha(texto: String): TextUnit = (99f / texto.lines().maxOf { it.length }.coerceAtLeast(9)).sp
+
+/** El número de la mesa en su ficha: uno largo («Terraza 12») se achica hasta caber, como en el plano del DASHBOARD. */
+internal fun letraDelNumero(numero: String): TextUnit = (96f / numero.length.coerceAtLeast(6)).sp

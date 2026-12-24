@@ -66,7 +66,7 @@ class CalcularElCambioTest {
     fun la_hoja_se_cierra_si_cambia_lo_que_falta_o_el_efectivo_deja_de_poderse() {
         assertThat(laHojaDelCambioSigue(porCobrar, porCobrar.copy(check = porCobrar.check?.copy(version = 9)), cien)).isTrue()
         assertThat(laHojaDelCambioSigue(porCobrar, porCobrar.copy(remaining = pesos("60.00")), pesos("60.00"))).isFalse()
-        assertThat(laHojaDelCambioSigue(porCobrar, porCobrar.copy(tipAmount = pesos("5")), cien)).isFalse()
+        assertThat(laHojaDelCambioSigue(porCobrar, porCobrar.copy(tipInput = "5"), cien)).isFalse()
         assertThat(laHojaDelCambioSigue(porCobrar, porCobrar.copy(pendienteSinSubir = "Un cobro…"), cien)).isFalse()
     }
 
@@ -82,8 +82,8 @@ class CalcularElCambioTest {
             queued = true,
             isSettlingPayment = true,
         )
-        assertThat(lineaDelCambio(recibo)).isNull()
-        assertThat(lineaDelCambio(recibo.copy(recibido = pesos("100")))).isEqualTo("Recibió $100.00 · Cambio $18.50")
-        assertThat(lineaDelCambio(recibo.copy(recibido = pesos("81.50")))).isEqualTo("Recibió $81.50 · Sin cambio")
+        assertThat(recibidoYCambio(recibo)).isNull()
+        assertThat(recibidoYCambio(recibo.copy(recibido = pesos("100")))).isEqualTo("Recibió $100.00" to "Cambio $18.50")
+        assertThat(recibidoYCambio(recibo.copy(recibido = pesos("81.50")))).isEqualTo("Recibió $81.50" to "Sin cambio")
     }
 }

@@ -1508,4 +1508,63 @@ class CheckoutViewModelTest {
         assertTrue(viewModel.cartState.value.isEmpty)
         viewModel.viewModelScope.cancel()
     }
+
+    /** hz:d5513640:D1: el DUEÑO apaga «Desayunos»: ni su botón, ni sus productos, ni el buscador, ni el atajo. */
+    @Test
+    fun `D1 lo de una categoria desactivada no se ofrece en Cobrar`() = runTest {
+        coEvery { productRepository.getProducts("venue-1", any()) } returns Result.success(listOf(fakeProduct(), chilaquiles(encendida = false)))
+        coEvery { productRepository.getCategories("venue-1") } returns Result.success(
+            listOf(
+                ProductCategory(id = "cat-1", name = "Bebidas", displayOrder = 0, productCount = 1),
+                ProductCategory(id = "cat-2", name = "Desayunos", displayOrder = 1, productCount = 1, isActive = false),
+            ),
+        )
+        val viewModel = createViewModel()
+
+        assertEquals(listOf("p-1"), viewModel.products.value.map { it.id })
+        assertEquals(listOf("cat-1"), viewModel.categories.value.map { it.id })
+        assertNull(viewModel.productoVigente("p-chilaquiles"))
+        viewModel.searchResults.test {
+            viewModel.updateSearchQuery("chilaquiles")
+            assertTrue(expectMostRecentItem().isEmpty())
+            cancelAndIgnoreRemainingEvents()
+        }
+        val hoja = viewModel.addShortcutToCart(
+            MosaicShortcut(id = "s-1", venueId = "venue-1", productId = "p-chilaquiles", position = 0, label = "Chilaquiles"),
+        )
+        assertNull(hoja)
+        assertTrue(viewModel.cartState.value.isEmpty)
+        assertEquals("«Chilaquiles» no está a la venta: su categoría «Desayunos» está desactivada.", viewModel.aviso.value)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `D1 sin red tampoco se ofrece`() = runTest {
+        connectionStateManager.setInternetConnected(false)
+        coEvery { productDao.getAllProducts("venue-1") } returns guardados("venue-1", fakeProduct(), chilaquiles(encendida = false))
+        val viewModel = createViewModel()
+
+        assertEquals(listOf("p-1"), viewModel.products.value.map { it.id })
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `D1 lo que ya estaba en la venta se queda y se cobra aunque apaguen su categoria`() = runTest {
+        coEvery { productRepository.getProducts("venue-1", any()) } returns Result.success(listOf(chilaquiles(encendida = true)))
+        coEvery { orderRepository.createOrderWithItems(any(), any()) } returns Result.success(fakeOrder())
+        val viewModel = createViewModel()
+        viewModel.addProduct(viewModel.products.value.single())
+
+        coEvery { productRepository.getProducts("venue-1", any()) } returns Result.success(listOf(chilaquiles(encendida = false)))
+        viewModel.refreshProducts()
+
+        assertTrue(viewModel.products.value.isEmpty())
+        assertEquals(listOf("Chilaquiles"), viewModel.cartState.value.items.map { it.name })
+        assertTrue(viewModel.prepareForPayment().isSuccess)
+        coVerify { orderRepository.createOrderWithItems(any(), match { r -> r.items.map { it.productId } == listOf("p-chilaquiles") }) }
+        viewModel.viewModelScope.cancel()
+    }
+
+    private fun chilaquiles(encendida: Boolean) = fakeProduct(id = "p-chilaquiles", name = "Chilaquiles", priceCents = 12000)
+        .copy(categoryId = "cat-2", categoryName = "Desayunos", categoryIsActive = encendida)
 }

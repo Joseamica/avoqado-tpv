@@ -4,12 +4,14 @@ import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
+import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.data.api.TablesApiService
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.SyncIntentAck
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.SyncIntentInput
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.SyncIntentsRequest
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentDao
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
+import com.jaac.avoqado_tpv.features.tables.domain.model.pesos
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -18,6 +20,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
+import java.math.BigDecimal
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -79,6 +82,8 @@ class SyncOutbox @Inject constructor(
     private val shiftReplayGate: com.jaac.avoqado_tpv.features.shift.data.repository.ShiftReplayGate? = null,
     /** hz:80ad6cb1:D2 (paso C): [enqueue] cuenta su escritura y [persistTerminalAck] marca lo que sale ([RelojDeLaCola]). */
     val reloj: RelojDeLaCola = RelojDeLaCola(),
+    /** Ver [deQueCuenta]. */
+    private val tableSession: TableSession? = null,
 ) {
     private val replayMutex = Mutex()
     private val gson = Gson()
@@ -126,7 +131,12 @@ class SyncOutbox @Inject constructor(
             venueId = venueId,
             seq = 0, // reemplazado dentro de insertWithSeq, dentro de la misma transacción
             type = type,
-            payloadJson = gson.toJson(payload.deepCopy().apply { addProperty(FIRMA_LOCAL, secureStorage.getFirmaDeAutor()) }),
+            payloadJson = gson.toJson(
+                payload.deepCopy().apply {
+                    addProperty(FIRMA_LOCAL, secureStorage.getFirmaDeAutor())
+                    if (!has(DESCRIPCION_LOCAL)) deQueCuenta(payload)?.let { addProperty(DESCRIPCION_LOCAL, it) }
+                },
+            ),
         )
         // hz:80ad6cb1:D2 (paso C, Codex c-r3 #1): quien va a cobrar espera a que termine esta escritura antes de revisar la cola.
         val seq = reloj.escribiendo(cuentasDe(payload)) {
@@ -141,6 +151,17 @@ class SyncOutbox @Inject constructor(
         }
         Timber.i("📥 [Tables] Encolado %s seq=%d id=%s venue=%s", type, seq, id, venueId)
         return id
+    }
+
+    /**
+     * hz:9a3fa1e1:D4: «Mesa 8 · Terraza» y, si es efectivo, cuánto. En «Acciones rechazadas» sólo la ronda lo decía: con una cortesía o un
+     * cobro, el gerente no sabía a qué mesa ir. `null` si no es la cuenta que está abierta en la terminal.
+     */
+    private fun deQueCuenta(payload: JsonObject): String? {
+        val cuentas = cuentasDe(payload) ?: return null
+        val sesion = tableSession?.current()?.takeIf { it.orderId in cuentas || it.localOrderId in cuentas } ?: return null
+        fun importe(campo: String) = payload.get(campo)?.asLong?.takeIf { it > 0 }?.let { pesos(BigDecimal.valueOf(it, 2)) }
+        return listOfNotNull(sesion.label, importe("amountCents"), importe("tipCents")?.let { "propina $it" }).joinToString(" · ")
     }
 
     /** hz:80ad6cb1:D2 (Codex c-plan-b #6): las cuentas que nombra una intención (`orderId`/`localOrderId`); `null` si ninguna. */
@@ -646,6 +667,7 @@ class SyncOutbox @Inject constructor(
             type = type,
             payload = payload,
             createdAtLocal = createdAt,
+            edadMs = if (type == SyncIntentTypes.OPEN_TABLE) System.currentTimeMillis() - createdAt else null,
             firmaDeAutor = firma?.takeIf { it.isJsonPrimitive }?.asString,
         )
     }
@@ -660,7 +682,7 @@ class SyncOutbox @Inject constructor(
         private const val BATCH_SIZE = 50
         const val ESPERA_DE_LA_COLA_MS = 10_000L
 
-        /** hz:403fe421:D6: campo del payload que se queda en la terminal (no viaja, ver [toWire]); dice de qué mesa y productos era. */
+        /** hz:403fe421:D6: campo del payload que se queda en la terminal (no viaja, ver [toWire]); dice de qué mesa era y, en una ronda, qué productos. */
         const val DESCRIPCION_LOCAL = "descripcionLocal"
 
         /**

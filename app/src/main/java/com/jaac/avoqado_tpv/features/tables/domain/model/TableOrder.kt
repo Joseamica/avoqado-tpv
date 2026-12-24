@@ -1,7 +1,6 @@
 package com.jaac.avoqado_tpv.features.tables.domain.model
 
 import java.math.BigDecimal
-import java.math.RoundingMode
 
 /**
  * La cuenta "principal" de una mesa (`Table.currentOrder`) tal como la manda
@@ -24,7 +23,7 @@ data class TableOrder(
     val waiter: TableWaiter? = null,
     val createdAt: String? = null,
 ) {
-    val totalDisplay: String get() = "$${total.setScale(2, RoundingMode.HALF_UP).toPlainString()}"
+    val totalDisplay: String get() = pesos(total)
 }
 
 data class TableOrderItem(

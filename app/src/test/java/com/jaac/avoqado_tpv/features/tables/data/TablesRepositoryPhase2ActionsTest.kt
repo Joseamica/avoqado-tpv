@@ -3,6 +3,8 @@ package com.jaac.avoqado_tpv.features.tables.data
 import com.google.common.truth.Truth.assertThat
 import com.google.gson.JsonObject
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
+import com.jaac.avoqado_tpv.core.data.network.PermisoRequeridoException
+import com.jaac.avoqado_tpv.core.data.network.SIN_ESTE_PERMISO
 import com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository
 import com.jaac.avoqado_tpv.features.tables.data.api.TablesApiService
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.ActiveStaffEntryDto
@@ -124,6 +126,8 @@ class TablesRepositoryPhase2ActionsTest {
         assertThat(result.getOrThrow().queued).isTrue()
         assertThat(payloadSlot.captured["orderId"].asString).isEqualTo(orderId)
         assertThat(payloadSlot.captured["sourceOrderId"].asString).isEqualTo("order-2")
+        // hz:9a3fa1e1:D4: sin esto el SERVIDOR rechaza juntar una cuenta sin mesa (409 TAB_SLOT_MERGE_NEEDS_UPDATE).
+        assertThat(payloadSlot.captured["porCuenta"].asBoolean).isTrue()
     }
 
     /** 🔴 hz:b7db38c8:D1: si se pierde la respuesta, la cola repite la unión con la llave del POST y el SERVIDOR contesta lo mismo. */
@@ -140,6 +144,7 @@ class TablesRepositoryPhase2ActionsTest {
         assertThat(cuerpos.map { it.httpOperation!!.id }).isEqualTo(ids)
         assertThat(ids.toSet()).hasSize(2) // una llave por toque
         assertThat(cuerpos[0].httpOperation!!.deviceId).isEqualTo("7d444840-9dc0-11d1-b245-5ffdce74fad2")
+        assertThat(cuerpos.map { it.porCuenta }).containsExactly(true, true)
     }
 
     @Test
@@ -152,6 +157,38 @@ class TablesRepositoryPhase2ActionsTest {
         assertThat(result.isFailure).isTrue()
         assertThat(result.exceptionOrNull()).isInstanceOf(BackendHttpException::class.java)
         assertThat(result.exceptionOrNull()?.message).contains("ya está cerrada")
+        coVerify(exactly = 0) { outbox.enqueue(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun D4_juntar_sin_permiso_sale_como_PermisoRequerido_y_en_espanol() = runTest {
+        coEvery { api.mergeOrders(venueId, orderId, any()) } returns errorResponse<MergeOrdersResponse>(
+            403, """{"error":"Forbidden","message":"Permission 'orders:merge' required","required":"orders:merge","overridable":true}""",
+        )
+
+        val e = repo.mergeOrders(venueId, orderId, "order-2").exceptionOrNull() as PermisoRequeridoException
+
+        assertThat(e.required).isEqualTo("orders:merge")
+        assertThat(e).hasMessageThat().isEqualTo(SIN_ESTE_PERMISO)
+        coVerify(exactly = 0) { outbox.enqueue(any(), any(), any(), any()) }
+    }
+
+    /** El PIN del gerente vale UNA vez y no viaja en la cola: encolada, la unión se rechazaría sola más tarde. */
+    @Test
+    fun D4_juntar_con_el_PIN_de_un_gerente_nunca_se_encola() = runTest {
+        coEvery { api.mergeOrders(venueId, orderId, any(), "tok-1") } throws IOException("se perdió la respuesta")
+        coEvery { api.mergeOrders(venueId, orderId, any(), "tok-3") } returns
+            errorResponse<MergeOrdersResponse>(400, "{\"message\":\"La cuenta origen ya está cerrada\"}")
+
+        val perdida = repo.mergeOrders(venueId, orderId, "order-2", overrideToken = "tok-1").exceptionOrNull()
+        val detras = repo.mergeOrders(venueId, orderId, "order-2", detrasDeLaCola = true, overrideToken = "tok-2").exceptionOrNull()
+        val rechazada = repo.mergeOrders(venueId, orderId, "order-2", overrideToken = "tok-3").exceptionOrNull()
+
+        assertThat(perdida).isInstanceOf(TablesRepository.NoConfirmadaException::class.java)
+        assertThat(perdida).hasMessageThat().isEqualTo(TablesRepository.JUNTAR_SIN_CONFIRMAR)
+        assertThat(detras).hasMessageThat().isEqualTo(TablesRepository.JUNTAR_FALTA_SUBIR)
+        assertThat(rechazada).hasMessageThat().isEqualTo("La cuenta origen ya está cerrada")
+        coVerify(exactly = 0) { api.mergeOrders(any(), any(), any(), "tok-2") }
         coVerify(exactly = 0) { outbox.enqueue(any(), any(), any(), any()) }
     }
 

@@ -1,15 +1,15 @@
 package com.jaac.avoqado_tpv.features.payment.presentation
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -18,6 +18,7 @@ import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoButton
 import com.jaac.avoqado_tpv.core.presentation.components.LocalResponsiveSizes
 import com.jaac.avoqado_tpv.core.presentation.components.ResponsiveScaffold
 import com.jaac.avoqado_tpv.core.presentation.components.TipInputBottomSheet
+import com.jaac.avoqado_tpv.core.util.CurrencyFormatter
 import java.math.BigDecimal
 import java.math.RoundingMode
 
@@ -132,6 +133,12 @@ fun TipScreen(
                 verticalArrangement = Arrangement.spacedBy(sizes.spacingMedium),
                 modifier = Modifier.fillMaxWidth()
             ) {
+                LoQuePagaElCliente(
+                    cuenta = subtotal.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                    propina = (customTipAmount ?: selectedTipPercentage?.let { calculateTipAmount(subtotal, it) })
+                        ?.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                )
+
                 // Quick tip percentage buttons (dynamic from settings)
                 // 🎯 No auto-advance: Selection updates ViewModel, user must press "Continuar"
                 Row(
@@ -161,42 +168,15 @@ fun TipScreen(
                 }
 
                 // Custom amount button
-                val isCustomSelected = customTipAmount != null
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(64.dp)
-                        .shadow(
-                            elevation = if (isCustomSelected) 4.dp else 1.dp,
-                            shape = RoundedCornerShape(12.dp)
-                        )
-                        .clickable { showCustomTipModal = true }
-                        .background(
-                            color = if (isCustomSelected)
-                                MaterialTheme.colorScheme.primaryContainer
-                            else
-                                MaterialTheme.colorScheme.surface,
-                            shape = RoundedCornerShape(12.dp)
-                        )
-                        .border(
-                            width = if (isCustomSelected) 2.dp else 1.dp,
-                            color = if (isCustomSelected)
-                                MaterialTheme.colorScheme.primary
-                            else
-                                MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
-                            shape = RoundedCornerShape(12.dp)
-                        ),
-                    contentAlignment = Alignment.Center
+                OpcionDePropina(
+                    elegida = customTipAmount != null,
+                    onClick = { showCustomTipModal = true },
+                    modifier = Modifier.fillMaxWidth().height(64.dp),
                 ) {
                     Text(
-                        text = if (isCustomSelected) {
-                            "Monto personalizado: $$customTipAmount"
-                        } else {
-                            "Monto personalizado"
-                        },
+                        text = customTipAmount?.let { "Otra cantidad: ${CurrencyFormatter.format(it.toBigDecimalOrNull() ?: BigDecimal.ZERO)}" } ?: "Otra cantidad",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = if (isCustomSelected) FontWeight.Bold else FontWeight.Normal,
-                        color = MaterialTheme.colorScheme.onSurface
+                        fontWeight = if (customTipAmount != null) FontWeight.Bold else FontWeight.Normal,
                     )
                 }
             }
@@ -210,15 +190,14 @@ fun TipScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 // "Sin propina" text link - positioned above Continuar button
-                Text(
-                    text = "Sin propina",
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier
-                        .clickable { onSkipTip() }
-                        .padding(vertical = sizes.spacingSmall)
-                )
+                TextButton(onClick = onSkipTip, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(
+                        text = "Sin propina",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(sizes.spacingSmall))
 
@@ -256,9 +235,54 @@ fun TipScreen(
 }
 
 /**
+ * Lo que va a pagar el CLIENTE, que es quien tiene la terminal en la mano: la PAX sólo lo decía en chico en el encabezado y la Nexgo no lo
+ * decía (hz:9a3fa1e1:D4). El tercer renglón siempre ocupa su lugar: elegir una propina no mueve los botones.
+ */
+@Composable
+private fun LoQuePagaElCliente(cuenta: BigDecimal, propina: BigDecimal) {
+    val hayPropina = propina.signum() > 0
+    Column(
+        modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = if (hayPropina) "Total" else "Tu cuenta",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = CurrencyFormatter.format(cuenta + propina),
+            style = MaterialTheme.typography.headlineLarge,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            text = if (hayPropina) "${CurrencyFormatter.format(cuenta)} + ${CurrencyFormatter.format(propina)} de propina" else "",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+/** Un porcentaje u «Otra cantidad». Elegida: fondo y borde, con la letra que se lee sobre ese fondo en los dos temas. */
+@Composable
+private fun OpcionDePropina(elegida: Boolean, onClick: () -> Unit, modifier: Modifier, contenido: @Composable ColumnScope.() -> Unit) {
+    val colores = MaterialTheme.colorScheme
+    Surface(
+        selected = elegida,
+        onClick = onClick,
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        color = if (elegida) colores.primaryContainer else colores.surface,
+        contentColor = if (elegida) colores.onPrimaryContainer else colores.onSurface,
+        border = BorderStroke(if (elegida) 2.dp else 1.dp, if (elegida) colores.primary else colores.outline)
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center, content = contenido)
+    }
+}
+
+/**
  * TipPercentageCard - Card for quick percentage selection
- *
- * Design similar to AvoqadoPOS RatingOption
  */
 @Composable
 private fun TipPercentageCard(
@@ -268,56 +292,12 @@ private fun TipPercentageCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Box(
-        modifier = modifier
-            .height(110.dp)
-            .shadow(
-                elevation = if (isSelected) 4.dp else 1.dp,
-                shape = RoundedCornerShape(12.dp)
-            )
-            .clickable { onClick() }
-            .background(
-                color = if (isSelected)
-                    MaterialTheme.colorScheme.primaryContainer
-                else
-                    MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(12.dp)
-            )
-            .border(
-                width = if (isSelected) 2.dp else 1.dp,
-                color = if (isSelected)
-                    MaterialTheme.colorScheme.primary
-                else
-                    MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
-                shape = RoundedCornerShape(12.dp)
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            // Percentage
-            Text(
-                text = "$percentage%",
-                fontSize = 28.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (isSelected)
-                    MaterialTheme.colorScheme.primary
-                else
-                    MaterialTheme.colorScheme.onSurface
-            )
+    OpcionDePropina(elegida = isSelected, onClick = onClick, modifier = modifier.height(110.dp)) {
+        Text(text = "$percentage%", fontSize = 28.sp, fontWeight = FontWeight.Bold)
 
-            Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(4.dp))
 
-            // Amount
-            Text(
-                text = "$$amount",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+        Text(text = CurrencyFormatter.format(amount.toBigDecimalOrNull() ?: BigDecimal.ZERO), fontSize = 14.sp, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -385,14 +365,14 @@ private fun TipScreenDefaultExistsPreview() {
     }
 }
 
-@Preview(name = "Custom Tip Selected", showBackground = true, backgroundColor = 0xFF1C1C1C)
+@Preview(name = "Custom Tip Selected", showBackground = true, backgroundColor = 0xFF1C1C1C, widthDp = 360, heightDp = 640)
 @Composable
 private fun TipScreenCustomPreview() {
     com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme {
         TipScreen(
-            subtotal = "150.00",
+            subtotal = "12540.00",
             selectedTipPercentage = null,
-            customTipAmount = "25.00",
+            customTipAmount = "1250.5",
             tipSuggestions = listOf(15, 18, 20),
             defaultTipPercentage = 25,
             onTipPercentageSelected = {},

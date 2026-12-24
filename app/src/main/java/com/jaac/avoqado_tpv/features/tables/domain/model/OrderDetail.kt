@@ -108,6 +108,8 @@ data class OrderDetail(
     val tarjeta: TarjetaDeLaCuenta? = null,
     /** La hora exacta, al milisegundo, en que un aparato abrió esta cuenta sin red (ISO). Con ella se reconoce aunque la muevan de mesa. */
     val clientCreatedAt: String? = null,
+    /** La cuenta con la que se juntó ésta: quedó cancelada y sus productos se cobran allá. */
+    val mergedIntoOrderId: String? = null,
 )
 
 /** hz:80ad6cb1:D2: espejo de `TarjetaDeLaCuenta` del SERVIDOR. Pesos; `estado` = ABIERTA · SALDADA · ANULADA. */
@@ -198,7 +200,22 @@ data class OrderDetailItem(
     val createdAt: String? = null,
     /** Timestamp de la RONDA (compartido por todas las filas de un mismo "Enviar"). */
     val sentToKitchenAt: String? = null,
+    /** La llave con que salió de una terminal o tablet: `sync:<ronda>:<n>`. Ver [rondasQueTrae]. */
+    val externalId: String? = null,
 )
+
+/** hz:9a3fa1e1:D4: el id con que salió su ronda, si la mandó una terminal o una tablet. */
+internal val OrderDetailItem.ronda: String?
+    get() = externalId?.takeIf { it.startsWith("sync:") }?.split(':')?.getOrNull(1)
+
+/** Las rondas que ya vienen en esta cuenta. El SERVIDOR guarda cada una entera. */
+internal val OrderDetail.rondasQueTrae: Set<String>
+    get() = items.mapNotNullTo(mutableSetOf()) { it.ronda }
+
+/** Como se lee en la cuenta y en el papel; lo que se vendió por peso lleva sus kilos («Queso · 0.35 kg»). */
+internal val OrderDetailItem.nombre: String
+    get() = (productName ?: "Producto") +
+        weightQuantity?.let { " · ${BigDecimal.valueOf(it).stripTrailingZeros().toPlainString()} kg" }.orEmpty()
 
 data class OrderDetailModifier(
     /**

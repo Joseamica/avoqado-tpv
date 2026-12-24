@@ -24,6 +24,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -346,6 +347,74 @@ class DeviceHealthViewModelTest {
         viewModel.viewModelScope.cancel()
     }
 
+    // hz:9a3fa1e1:D4: al volver, la franja se queda 2 s en verde; quitándose de golpe, lo de abajo subía bajo el dedo.
+
+    @Test
+    fun `al volver la conexión dice Conectado 2 s y se quita`() = runTest(testDispatcher) {
+        fakeConnectionState.value = com.jaac.avoqado_tpv.core.util.ConnectionState(hasInternet = false, hasServer = false)
+        val viewModel = createViewModel()
+
+        fakeConnectionState.value = com.jaac.avoqado_tpv.core.util.ConnectionState()
+
+        assertThat(viewModel.activeAlerts.value).containsExactly(DeviceAlert.Conectado)
+        advanceTimeBy(CONECTADO_MS - 1)
+        assertThat(viewModel.activeAlerts.value).containsExactly(DeviceAlert.Conectado)
+        advanceTimeBy(2)
+        assertThat(viewModel.activeAlerts.value).isEmpty()
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `si se vuelve a caer antes de los 2 s no dice Conectado, y al volver cuenta otros 2 s`() = runTest(testDispatcher) {
+        val sinRed = com.jaac.avoqado_tpv.core.util.ConnectionState(hasInternet = false, hasServer = false)
+        fakeConnectionState.value = sinRed
+        val viewModel = createViewModel()
+        fakeConnectionState.value = com.jaac.avoqado_tpv.core.util.ConnectionState()
+        advanceTimeBy(1_500)
+
+        fakeConnectionState.value = sinRed
+        assertThat(viewModel.activeAlerts.value).containsExactly(DeviceAlert.NoInternet)
+        fakeConnectionState.value = com.jaac.avoqado_tpv.core.util.ConnectionState()
+        advanceTimeBy(1_500) // la primera vuelta ya cumplió sus 2 s: no quita la segunda
+
+        assertThat(viewModel.activeAlerts.value).containsExactly(DeviceAlert.Conectado)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `con la terminal siempre conectada nunca sale Conectado`() = runTest(testDispatcher) {
+        paymentQueueStateManager.refreshPaymentCounts(pendingCount = 1, failedCount = 0)
+        val viewModel = createViewModel()
+
+        paymentQueueStateManager.refreshPaymentCounts(pendingCount = 0, failedCount = 0)
+
+        assertThat(viewModel.activeAlerts.value).isEmpty()
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `sin internet se dice antes que la versión nueva, que sin internet no se puede bajar`() = runTest(testDispatcher) {
+        fakePendingUpdate.value = AvoqadoUpdateInfo(
+            id = "update-1",
+            versionName = "2.0.0",
+            versionCode = 200,
+            downloadUrl = "https://example.com/update.apk",
+            fileSize = "50000000",
+            checksum = "abc123",
+            releaseNotes = "New features",
+            updateMode = UpdateMode.BANNER,
+            minAndroidSdk = 28,
+            publishedAt = "2025-01-01T00:00:00Z"
+        )
+        fakeConnectionState.value = com.jaac.avoqado_tpv.core.util.ConnectionState(hasInternet = false, hasServer = false)
+
+        val viewModel = createViewModel()
+
+        assertThat(viewModel.activeAlerts.value.map { it.type })
+            .containsExactly(DeviceAlertType.NO_INTERNET, DeviceAlertType.UPDATE_AVAILABLE).inOrder()
+        viewModel.viewModelScope.cancel()
+    }
+
     // ========================================
     // SLOW CONNECTION ALERT TESTS
     // ========================================
@@ -472,7 +541,21 @@ class DeviceHealthViewModelTest {
         val paymentAlert = alerts.first { it is DeviceAlert.PendingPayments } as DeviceAlert.PendingPayments
         assertThat(paymentAlert.failedCount).isEqualTo(2)
         assertThat(paymentAlert.message).isEqualTo("2 pagos fallidos")
-        assertThat(paymentAlert.description).isEqualTo("Toca para reintentar sincronización")
+        assertThat(paymentAlert.description).isEqualTo("Todavía no llegan a Avoqado")
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `sin conexión, los pagos que esperan no suman otro aviso - los fallidos sí`() = runTest(testDispatcher) {
+        fakeConnectionState.value = com.jaac.avoqado_tpv.core.util.ConnectionState(hasInternet = false, hasServer = false)
+        paymentQueueStateManager.refreshPaymentCounts(pendingCount = 3, failedCount = 0)
+        val viewModel = createViewModel()
+        assertThat(viewModel.activeAlerts.value).containsExactly(DeviceAlert.NoInternet)
+
+        paymentQueueStateManager.refreshPaymentCounts(pendingCount = 3, failedCount = 1)
+
+        assertThat(viewModel.activeAlerts.value.map { it.type })
+            .containsExactly(DeviceAlertType.NO_INTERNET, DeviceAlertType.PENDING_PAYMENTS).inOrder()
         viewModel.viewModelScope.cancel()
     }
 
@@ -508,7 +591,7 @@ class DeviceHealthViewModelTest {
     // the automatic reconnect path uses, which (correctly) excludes permanent=true rows.
     // If every FAILED row happened to be permanent, the human tap reset 0 rows, the
     // `if (count > 0)` guard skipped everything (no refresh, no feedback), and the
-    // "Toca para reintentar sincronización" banner kept inviting a tap that did nothing.
+    // «Reintentar» banner kept inviting a tap that did nothing.
     // Forever. These tests pin the fix: the human path calls the INCLUDING-permanent
     // method, always refreshes, and always reports its real result to the caller.
 

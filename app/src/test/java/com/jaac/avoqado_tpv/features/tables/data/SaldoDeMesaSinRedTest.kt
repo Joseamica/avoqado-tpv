@@ -77,6 +77,16 @@ class SaldoDeMesaSinRedTest {
         assertThat(saldo).isEqualTo(SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR))
     }
 
+    /** N86 sin internet, 23-dic: corregir «Ana» por «Pedro» dejaba la cuenta sin poder cobrarse en efectivo. Las personas sí pueden mover el total. */
+    @Test
+    fun D2_cambiar_solo_el_nombre_no_impide_cobrar() {
+        fun con(cambio: String) = saldoDeCuentaProvisional(
+            cuenta, listOf(apertura(), ronda("r1"), fila(SyncIntentTypes.UPDATE_DETAILS, """{"localOrderId":"$cuenta",$cambio}""")), mapOf("r1" to BigDecimal("45.00")),
+        )
+        assertThat((con("\"name\":\"Pedro\"") as SaldoSinRed.Conocido).porPagar).isEqualTo(BigDecimal("45.00"))
+        assertThat(con("\"name\":\"Pedro\",\"covers\":8")).isEqualTo(SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR))
+    }
+
     @Test
     fun un_rechazo_de_la_cuenta_queda_en_gris() {
         val rechazada = fila(SyncIntentTypes.ADD_ITEMS, """{"localOrderId":"$cuenta","items":[]}""", estado = SyncIntentEntity.STATUS_REJECTED, id = "r9")
@@ -225,6 +235,46 @@ class SaldoDeMesaSinRedTest {
             listOf(fila(SyncIntentTypes.PAY_CASH, """{"orderId":"original","amountCents":999}"""))
         assertThat(saldo.tieneAlgoSinSubir("v", cuenta)).isFalse()
         assertThat(saldo.tieneAlgoSinSubir("v", cuenta, aparteDe = "original")).isTrue()
+    }
+
+    /** N86 sin internet, 23-dic: tras guardar una cortesía, la cuenta seguía diciendo «Cobrar $107.10» como si nada. */
+    @Test
+    fun D4_lo_que_espera_en_la_cola_y_cambia_el_total_de_la_cuenta() = runTest {
+        val outbox = mockk<SyncOutbox>()
+        coEvery { outbox.aperturasConfirmadasConResultado("v", "orden-1") } returns emptyList()
+        suspend fun cambiaCon(tipo: String, estado: String = SyncIntentEntity.STATUS_PENDING): Boolean {
+            coEvery { outbox.vivasQueMencionan("v", "orden-1") } returns listOf(fila(tipo, """{"orderId":"orden-1"}""", estado))
+            return SaldoDeMesaSinRed(outbox).totalPorCambiar("v", "orden-1", emptyList())
+        }
+
+        // Ni la ronda ni el efectivo: ésos ya se dicen aparte.
+        assertThat(SyncIntentTypes.ALL.filter { cambiaCon(it) }).containsExactly(
+            SyncIntentTypes.COMP_ORDER, SyncIntentTypes.APPLY_DISCOUNT, SyncIntentTypes.APPLY_SERVICE_CHARGE, SyncIntentTypes.SPLIT_ORDER,
+            SyncIntentTypes.SPLIT_BY_SEAT, SyncIntentTypes.MERGE_ORDERS, SyncIntentTypes.CANCEL_ORDER,
+        )
+        assertThat(cambiaCon(SyncIntentTypes.COMP_ORDER, SyncIntentEntity.STATUS_REJECTED)).isFalse()
+    }
+
+    @Test
+    fun D4_las_cuentas_con_algo_sin_subir_que_cambia_su_importe_van_por_su_id_real() = runTest {
+        val outbox = mockk<SyncOutbox>()
+        val pagos = mockk<PendingPaymentDao>()
+        coEvery { outbox.porSubir("v") } returns listOf(
+            fila(SyncIntentTypes.ADD_ITEMS, """{"orderId":"ronda"}"""),
+            fila(SyncIntentTypes.PAY_CASH, """{"orderId":"efectivo"}"""),
+            fila(SyncIntentTypes.APPLY_DISCOUNT, """{"orderId":"descuento"}"""),
+            fila(SyncIntentTypes.MOVE_ORDER, """{"orderId":"movida"}"""),
+            fila(SyncIntentTypes.ASSIGN_ORDER, """{"orderId":"reasignada"}"""),
+            fila(SyncIntentTypes.ADD_ITEMS, """{"localOrderId":"$cuenta"}"""),
+            fila(SyncIntentTypes.ADD_ITEMS, """{"localOrderId":"sin-subir"}"""),
+        )
+        coEvery { outbox.aperturasConfirmadasQueMencionan("v", cuenta) } returns
+            listOf(apertura().copy(status = SyncIntentEntity.STATUS_ACKED, resultJson = """{"orderId":"abierta-sin-red"}"""))
+        coEvery { outbox.aperturasConfirmadasQueMencionan("v", "sin-subir") } returns emptyList()
+        coEvery { pagos.cuentasConCobroSinSubir("v") } returns listOf("tarjeta")
+
+        assertThat(SaldoDeMesaSinRed(outbox, pagos).cuentasPorSincronizar("v"))
+            .containsExactly("ronda", "efectivo", "descuento", "abierta-sin-red", "tarjeta")
     }
 
     /** hz:d9cc7052:D2 (Codex código r3 #3): quien ya consultó la cola antes de escucharla necesita también la primera foto. */

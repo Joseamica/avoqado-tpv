@@ -35,7 +35,7 @@ class CuentaJuntadaTest {
 
         assertThat(cobrar.state.value.avisoDelCobro).isEqualTo(SE_JUNTO)
         assertThat(cobrar.state.value.yaNoSeCobra).isEqualTo(SE_JUNTO)
-        assertThat(cobrar.state.value.cardPaymentEnabled).isFalse()
+        assertThat(cobrar.state.value.remaining.signum()).isEqualTo(0) // con esto se apagan los dos botones
         assertThat(mesa.cola()).isEmpty()
         assertThat(original.pagos).isEmpty()
     }

@@ -366,7 +366,7 @@ class SaldoDeCuentaSeparadaTest {
 
     @Test
     fun `de la cuenta leída salen los productos con su parte y sus combos`() = runBlocking<Unit> {
-        assertThat(paraSeparar(LEIDA)).isEqualTo(MESA_4)
+        assertThat(paraSeparar(LEIDA)).isEqualTo(MESA_4.copy(version = 7))
         assertThat(paraSeparar(null)).isNull() // sin leerla y sin separaciones no hay nada que ofrecer
     }
 
@@ -392,7 +392,7 @@ class SaldoDeCuentaSeparadaTest {
         assertThat(paraSeparar(LEIDA)).isNull()
 
         val sinPozole = json(LEIDA_JSON).asJsonObject.getAsJsonArray("items").apply { remove(2) }
-        assertThat(paraSeparar(leida("version" to 8, "total" to 158.40, "items" to sinPozole), sello = saldos.sello())).isEqualTo(MESA_4.sin(POZOLE))
+        assertThat(paraSeparar(leida("version" to 8, "total" to 158.40, "items" to sinPozole), sello = saldos.sello())).isEqualTo(MESA_4.sin(POZOLE).copy(version = 8))
     }
 
     @Test
@@ -407,14 +407,14 @@ class SaldoDeCuentaSeparadaTest {
 
         val alReleer = saldos.sello()
         repo.updateOrderDetails(VENUE, "otra-cuenta", isProvisional = false, name = null, covers = 4).getOrThrow()
-        assertThat(paraSeparar(LEIDA, sello = alReleer)).isEqualTo(MESA_4)
+        assertThat(paraSeparar(LEIDA, sello = alReleer)).isEqualTo(MESA_4.copy(version = 7))
     }
 
     @Test
     fun `P1 una lectura de antes de lo último que se supo de la cuenta no cuenta como leída`() = runBlocking<Unit> {
         // Una ronda dejó la cuenta en la 8, y eso sí lo sabe la sesión: la lectura 7 ya no dice qué productos hay.
         assertThat(paraSeparar(LEIDA, version = 8)).isNull()
-        assertThat(paraSeparar(leida("version" to 8), version = 8)).isEqualTo(MESA_4)
+        assertThat(paraSeparar(leida("version" to 8), version = 8)).isEqualTo(MESA_4.copy(version = 8))
     }
 
     @Test

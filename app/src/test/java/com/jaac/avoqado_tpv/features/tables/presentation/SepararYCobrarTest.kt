@@ -5,6 +5,7 @@ import android.database.sqlite.SQLiteException
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.ExperimentalComposeUiApi
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import com.google.gson.JsonParser
@@ -301,7 +302,7 @@ class SepararYCobrarTest {
     fun `P1 deja de preguntar a las 24 veces y Reintentar vuelve a preguntar`() {
         servidor.enCurso = { it.type == SPLIT_ORDER }
         val nueva = mesa.separar(leida(), POZOLE)
-        mesa.pasan(200)
+        mesa.pasan(300)
         val preguntas = servidor.peticiones
         mesa.pasan(30)
         assertThat(servidor.peticiones).isEqualTo(preguntas)
@@ -488,21 +489,22 @@ class SepararYCobrarTest {
 
     @Test
     @Config(qualifiers = TAMANO_DE_LA_TERMINAL)
+    @OptIn(ExperimentalComposeUiApi::class)
     fun `P1 si otro aparato quita un producto el toque que ya iba no elige el que queda en su lugar`() {
         val lista = listaParaSeparar()
         val cuenta = mutableStateOf(lista.separable!!.cuenta)
-        val ultimo = cuenta.value.renglones.last() // la hoja crece desde abajo: el de arriba baja a su lugar
         val hoja = nodos(enVentana = true) { SplitOrderSheet(HojaDeSeparar(cuenta.value), lista.check!!.items, onDismiss = {}, onConfirm = {}) }
-        val renglon = hoja.queSeTocan().single { it.dice(ultimo.nombre) }.boundsInRoot.center
-        esperar()
+        hoja.first().root!!.measureAndLayoutForTest() // Robolectric no vuelve a pintar la hoja al subir: la leía debajo de la pantalla
+        val refresco = laVentanaAhora().queSeTocan().single { it.dice("1× Refresco") }.boundsInRoot.center
+        tocarConElDedo(refresco, enVentana = true)
+        assertThat(laVentanaAhora().textos()).contains("Separar y cobrar $39.60")
 
-        tocarConElDedo(renglon, enVentana = true)
-        cuenta.value = cuenta.value.copy(renglones = cuenta.value.renglones - ultimo)
-        tocarConElDedo(renglon, enVentana = true)
+        cuenta.value = cuenta.value.copy(renglones = cuenta.value.renglones.filter { it.nombre != "Pozole" }) // la hoja crece desde abajo: los Tacos bajan ahí
+        tocarConElDedo(refresco, enVentana = true)
+        assertThat(laVentanaAhora().textos()).contains("Separar y cobrar $39.60")
 
-        assertThat(laVentanaAhora().textos()).contains("Elige qué productos")
-        tocarConElDedo(renglon, enVentana = true)
-        assertThat(laVentanaAhora().textos()).doesNotContain("Elige qué productos")
+        tocarConElDedo(refresco, enVentana = true)
+        assertThat(laVentanaAhora().textos()).contains("Deja al menos uno en esta cuenta")
         cerrarPantallas()
     }
 

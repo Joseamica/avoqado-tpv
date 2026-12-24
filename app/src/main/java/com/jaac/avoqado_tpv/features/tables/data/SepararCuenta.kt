@@ -118,8 +118,11 @@ class SepararCuenta @Inject constructor(
         return Desenlace.Abierta
     }
 
-    /** «Deshacer separación» de la cuenta de [sesion]; `null` = no salió de otra, o no se sabe de cuál. [leida] = su última lectura. */
-    suspend fun paraDeshacer(venueId: String, sesion: TableSession.Active, leida: OrderDetail?): ParaDeshacer? {
+    /**
+     * «Deshacer separación» de la cuenta de [sesion]; `null` = no salió de otra, o no se sabe de cuál. [leida] = su última lectura. [alJuntar] = se
+     * van a juntar con los importes de ahora: que el SERVIDOR ya no la deshaga no lo impide.
+     */
+    suspend fun paraDeshacer(venueId: String, sesion: TableSession.Active, leida: OrderDetail?, alJuntar: Boolean = false): ParaDeshacer? {
         val de = try {
             saldos.deDondeSeSeparo(venueId, sesion, leida) ?: return null
         } catch (e: CancellationException) {
@@ -138,7 +141,7 @@ class SepararCuenta @Inject constructor(
             conCobro = conAbono(leida) || conTarjetaPorSubir(venueId, ids),
             rondaEnCamino = ids.any(pendingCart::vaEnCamino),
             sinEnviar = pendingCart.tieneSinEnviar(sesion.orderId),
-            delServidor = leida?.separadaDe?.noSePuedeDeshacer,
+            delServidor = leida?.separadaDe?.noSePuedeDeshacer.takeUnless { alJuntar },
         )
         return ParaDeshacer(original, motivo, sinSubir = de?.separacion != null)
     }
@@ -168,8 +171,7 @@ class SepararCuenta @Inject constructor(
      */
     suspend fun juntarConLaOriginal(venueId: String, sesion: TableSession.Active, epoca: Long, leida: OrderDetail?): Desenlace? {
         var negado: String? = null
-        val sinSuNo = leida?.copy(separadaDe = leida.separadaDe?.copy(noSePuedeDeshacer = null))
-        return regresar(venueId, sesion, epoca, sinSuNo, "Las cuentas se juntaron", "No se pudieron juntar las cuentas") { para ->
+        return regresar(venueId, sesion, epoca, leida, "Las cuentas se juntaron", "No se pudieron juntar las cuentas", alJuntar = true) { para ->
             conGerente(
                 permiso = PERMISO_DE_JUNTAR,
                 sinConfirmar = TablesRepository.NoConfirmadaException(TablesRepository.JUNTAR_SIN_CONFIRMAR),
@@ -195,9 +197,10 @@ class SepararCuenta @Inject constructor(
         leida: OrderDetail?,
         hecho: String,
         alFallar: String,
+        alJuntar: Boolean = false,
         pedir: suspend (ParaDeshacer) -> Result<TablesRepository.MergeOutcome>?,
     ): Desenlace? {
-        val para = paraDeshacer(venueId, sesion, leida)
+        val para = paraDeshacer(venueId, sesion, leida, alJuntar)
         if (para == null || para.motivo != null) return Desenlace.NoSePudo(para?.motivo ?: CUENTA_SE_ACTUALIZA)
         val quedo = (pedir(para) ?: return null).getOrElse { e ->
             if (e is CancellationException) throw e

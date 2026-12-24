@@ -192,6 +192,7 @@ class DeshacerSeparacionTest {
     fun `P1 si la cuenta cambió dice que no, se queda donde estaba y ofrece juntarlas con los importes de ahora`() {
         servidor.noJunta = { deshacer -> CAMBIO.takeIf { deshacer } }
         val nueva = separada()
+        servidor.ademas = { getAsJsonObject("separadaDe")?.addProperty("noSePuedeDeshacer", CAMBIO.second) }
         nueva.deshacer()
         mesa.hasta("contesta que no") { nueva.state.value.noSePudoDeshacer != null }
 
@@ -201,6 +202,7 @@ class DeshacerSeparacionTest {
         assertThat(mesa.session.current()?.orderId).isEqualTo("cuenta-nueva-1")
         assertThat(mesa.tiposEnLaCola()).containsExactly(SPLIT_ORDER)
         mesa.hasta("se puede seguir cobrando la de siempre") { nueva.state.value.cardPaymentEnabled && nueva.debe() == "89.10" }
+        mesa.hasta("ya no se puede deshacer") { nueva.state.value.motivoParaNoDeshacer == CAMBIO.second }
 
         nueva.juntarConLaOriginal()
         mesa.hasta("se juntan") { nueva.state.value.cuentaNueva }
@@ -480,7 +482,7 @@ class DeshacerSeparacionTest {
     private fun separadaSinConfirmar(): TableCheckoutViewModel {
         servidor.enCurso = { it.type == SPLIT_ORDER }
         val nueva = mesa.separar(leida(), POZOLE)
-        mesa.hasta("se sabe cuánto debe") { nueva.debe() == "89.10" }
+        mesa.hasta("se sabe cuánto debe") { nueva.debe() == "89.10" && nueva.state.value.deshacer != null }
         return nueva
     }
 

@@ -50,7 +50,7 @@ class VersionVistaRoomTest {
     fun cerrar() = db.close()
 
     @Test
-    fun `P1 el registro lleva la versión que se vio, también al reintentarlo con la app recién abierta`() = runBlocking {
+    fun `P1 el registro lleva la versión que se vio, también al reintentarlo con la app recién abierta`() = runBlocking<Unit> {
         libreta.anotarCuentaVista("cuenta-1", 8)
         assertThat(abrir("a1", "cuenta-1")).isTrue()
 
@@ -65,7 +65,7 @@ class VersionVistaRoomTest {
     }
 
     @Test
-    fun `P1 sólo la lleva el intento de esa cuenta, y una sola vez`() = runBlocking {
+    fun `P1 sólo la lleva el intento de esa cuenta, y una sola vez`() = runBlocking<Unit> {
         libreta.anotarCuentaVista("cuenta-1", 8)
         assertThat(abrir("de-otra", "cuenta-2")).isTrue()
         soltar("de-otra")
@@ -79,7 +79,7 @@ class VersionVistaRoomTest {
 
     /** Lo que la tablet le manda cobrar a la terminal no pasó por «Cobrar» de Mesas. */
     @Test
-    fun `P1 un cobro que manda la tablet no la lleva`() = runBlocking {
+    fun `P1 un cobro que manda la tablet no la lleva`() = runBlocking<Unit> {
         libreta.anotarCuentaVista("cuenta-1", 8)
         assertThat(abrir("a1", "cuenta-1", solicitud = "solicitud-1")).isTrue()
 
@@ -88,7 +88,7 @@ class VersionVistaRoomTest {
     }
 
     @Test
-    fun `P1 sin poder leer la libreta el cobro se registra igual, sin ella`() = runBlocking {
+    fun `P1 sin poder leer la libreta el cobro se registra igual, sin ella`() = runBlocking<Unit> {
         val dao = mockk<PaymentAttemptDao>()
         coEvery { dao.getById(any()) } throws IllegalStateException("disco lleno")
         registrar(PaymentAttemptLedger(dao, mockk(relaxed = true)), "a1")

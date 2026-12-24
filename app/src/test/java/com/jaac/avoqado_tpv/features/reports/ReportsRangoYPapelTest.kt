@@ -77,10 +77,13 @@ class ReportsRangoYPapelTest {
         totalProducts = 0, averageOrderValue = BigDecimal("102.83"), salesChange = null, ordersChange = null,
     )
 
-    private fun historialElegido(vararg periodos: HistoricalPeriod): ReportsViewModel {
-        val vm = negocio.viewModel()
+    private fun historialContesta(vararg periodos: HistoricalPeriod) =
         coEvery { negocio.repo.getHistoricalSummaries(any(), any(), any(), any(), any(), any()) } returns
             Result.Success(PaginatedHistoricalData(periodos.toList(), nextCursor = null, hasMore = false))
+
+    private fun historialElegido(vararg periodos: HistoricalPeriod): ReportsViewModel {
+        val vm = negocio.viewModel()
+        historialContesta(*periodos)
         vm.loadHistoricalSummaries()
         vm.toggleHistoricalPrintMode(true)
         periodos.forEach(vm::togglePeriodSelection)
@@ -144,7 +147,7 @@ class ReportsRangoYPapelTest {
 
     @Test
     fun `sin papel el resumen y el historial dicen que revise la impresora`() {
-        val sinPapel = "Revisa que la impresora tenga papel y que la tapa esté bien cerrada."
+        val sinPapel = "No salió el ticket. Revisa que la impresora tenga papel y que la tapa esté bien cerrada."
         val vm = historialElegido(periodo(1), periodo(2))
         negocio.codigos += listOf(2, 2)
 
@@ -170,6 +173,55 @@ class ReportsRangoYPapelTest {
         val papel = negocio.renglones.joinToString("")
         assertTrue(papel, papel.contains("2 Diciembre") && !papel.contains("3 Diciembre"))
         assertEquals(setOf(periodo(2), periodo(3)).map { it.getUniqueKey() }.toSet(), vm.selectedPeriodsForPrint.value)
-        assertFalse(vm.showHistoricalPrintDialog.value)
+    }
+
+    @Test
+    fun `imprimir el historial con la lista caida o cargando lo dice y conserva lo elegido`() {
+        val vm = historialElegido(periodo(1))
+        coEvery { negocio.repo.getHistoricalSummaries(any(), any(), any(), any(), any(), any()) } returns
+            Result.Error(ApiException.NetworkError(Exception("sin red")))
+        vm.loadHistoricalSummaries()
+        vm.printHistoricalReports()
+        assertEquals("El reporte no se pudo cargar. Actualízalo para imprimir.", vm.avisoDeImpresion.value)
+
+        val respuesta = CompletableDeferred<Result<PaginatedHistoricalData>>()
+        coEvery { negocio.repo.getHistoricalSummaries(any(), any(), any(), any(), any(), any()) } coAnswers { respuesta.await() }
+        vm.loadHistoricalSummaries()
+        vm.printHistoricalReports()
+        assertEquals("El reporte se está actualizando. Intenta imprimir otra vez.", vm.avisoDeImpresion.value)
+        assertEquals(1, vm.selectedPeriodsForPrint.value.size)
+        respuesta.cancel()
+    }
+
+    @Test
+    fun `si un cobro cambia un periodo elegido, avisa antes de imprimir y deja los que siguen`() {
+        val vm = historialElegido(periodo(1), periodo(2))
+        historialContesta(periodo(1), periodo(2).copy(totalSales = BigDecimal("9999.00")))
+        vm.loadHistoricalSummaries()
+
+        vm.printHistoricalReports()
+
+        assertEquals(
+            "La lista cambió y algunos períodos que elegiste ya no están. Revisa tu selección e imprime otra vez.",
+            vm.avisoDeImpresion.value,
+        )
+        assertTrue(negocio.renglones.isEmpty())
+        assertEquals(setOf(periodo(1).getUniqueKey()), vm.selectedPeriodsForPrint.value)
+    }
+
+    @Test
+    fun `cambiar de dia a semana quita lo elegido`() {
+        val vm = historialElegido(periodo(1))
+        vm.changeHistoricalGrouping(HistoricalGrouping.WEEKLY)
+        assertTrue(vm.selectedPeriodsForPrint.value.isEmpty())
+    }
+
+    @Test
+    fun `el resumen del historial cabe en 32 letras con fechas largas`() {
+        fun largo(n: Int) = periodo(n).copy(label = "2$n de septiembre de 2026")
+        historialElegido(largo(1), largo(2)).printHistoricalReports(printMode = HistoricalPrintMode.BATCH)
+        negocio.papel()
+        val renglones = negocio.renglones.joinToString("").lines()
+        assertEquals(emptyList<String>(), renglones.filter { it.length > 32 })
     }
 }

@@ -650,6 +650,7 @@ class ReportsViewModel @Inject constructor(
     fun changeHistoricalGrouping(grouping: HistoricalGrouping) {
         Timber.d("📊 Changing historical grouping to: $grouping")
         _historicalGrouping.value = grouping
+        clearPeriodSelection()   // lo elegido eran tarjetas de la otra agrupación: ya no están en la lista
 
         // Reload data with new grouping (reset pagination)
         loadHistoricalSummaries(resetPagination = true)
@@ -712,11 +713,7 @@ class ReportsViewModel @Inject constructor(
 
         if (currentState !is ReportsState.Success) {
             Timber.w("⚠️ Cannot print - reports not loaded yet")
-            _avisoDeImpresion.value = if (currentState is ReportsState.Error) {
-                "El reporte no se pudo cargar. Actualízalo para imprimir."
-            } else {
-                "El reporte se está actualizando. Intenta imprimir otra vez."
-            }
+            avisarSinReporte(noCargo = currentState is ReportsState.Error)
             return
         }
 
@@ -977,6 +974,15 @@ class ReportsViewModel @Inject constructor(
         _showHistoricalPrintDialog.value = false
     }
 
+    /** «Imprimir» sin un reporte en pantalla: antes no pasaba nada y nadie sabía por qué (hz:3f3a16d1:D5). */
+    private fun avisarSinReporte(noCargo: Boolean) {
+        _avisoDeImpresion.value = if (noCargo) {
+            "El reporte no se pudo cargar. Actualízalo para imprimir."
+        } else {
+            "El reporte se está actualizando. Intenta imprimir otra vez."
+        }
+    }
+
     /**
      * Print selected historical periods
      *
@@ -1000,6 +1006,7 @@ class ReportsViewModel @Inject constructor(
         val currentState = _historicalState.value
         if (currentState !is HistoricalReportsState.Success) {
             Timber.w("⚠️ Cannot print - historical data not loaded")
+            avisarSinReporte(noCargo = currentState is HistoricalReportsState.Error)
             return
         }
 
@@ -1007,9 +1014,6 @@ class ReportsViewModel @Inject constructor(
             Timber.w("⚠️ No periods selected for printing")
             return
         }
-
-        // Se cierra al tocar, como en el Resumen: abierta, un segundo toque imprimía todo otra vez.
-        _showHistoricalPrintDialog.value = false
 
         viewModelScope.launch {
             try {
@@ -1020,6 +1024,17 @@ class ReportsViewModel @Inject constructor(
                 }
 
                 Timber.d("🖨️ Printing ${selectedPeriods.size} historical periods (mode=$printMode, comparisons=$includeComparisons)")
+
+                // La lista cambió con periodos ya elegidos (un cobro de otra terminal la recarga): se dice antes de imprimir.
+                if (selectedPeriods.size < selectedKeys.size) {
+                    _selectedPeriodsForPrint.value = selectedPeriods.map { it.getUniqueKey() }.toSet()
+                    _avisoDeImpresion.value = if (selectedPeriods.isEmpty()) {
+                        "Los períodos que elegiste ya no están en la lista. Elígelos otra vez."
+                    } else {
+                        "La lista cambió y algunos períodos que elegiste ya no están. Revisa tu selección e imprime otra vez."
+                    }
+                    return@launch
+                }
 
                 // Get venue info
                 val venueId = secureStorage.getVenueId() ?: ""
@@ -1068,9 +1083,12 @@ class ReportsViewModel @Inject constructor(
                     }
                 }
 
-                // Exit print mode after successful print
+                // Close dialog and exit print mode after successful print
+                _showHistoricalPrintDialog.value = false
                 toggleHistoricalPrintMode(false)
 
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Timber.e(e, "❌ Failed to print historical reports")
                 _avisoDeImpresion.value = "No se pudo imprimir el reporte."

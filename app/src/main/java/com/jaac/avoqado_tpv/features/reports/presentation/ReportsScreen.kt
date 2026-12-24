@@ -1282,7 +1282,7 @@ private fun HistoricalPeriodCardWithCheckbox(
             // Sales amount
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = "$${period.formatTotalSales()}",
+                    text = period.formatTotalSales(),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )

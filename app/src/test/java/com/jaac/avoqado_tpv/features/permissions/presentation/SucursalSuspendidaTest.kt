@@ -146,6 +146,18 @@ class SucursalSuspendidaTest {
             .contains("motivoSinTarjeta = motivoSinPermiso ?: currentState.motivoSinTarjeta")
     }
 
+    /** Codex código r1 #1: ya abiertas, cobraban aunque detrás todo saliera en gris. */
+    @Test
+    fun `las ventanas de meses sin intereses se cierran si la tarjeta se apaga con ellas abiertas`() {
+        val fuente = File("$base/features/payment/presentation/MerchantSelectionContent.kt").readText()
+        val alApagarse = fuente.substringAfter("LaunchedEffect(motivoSinTarjeta) {", missingDelimiterValue = "").substringBefore("\n    }")
+        assertThat(alApagarse).contains("motivoSinTarjeta != null")
+        // Toda ventana que puede arrancar la tarjeta está en la lista: una nueva sin cerrar aquí pone esto en rojo.
+        val ventanas = Regex("if \\((show\\w+)\\) \\{\\s+AlertDialog\\(").findAll(fuente).map { it.groupValues[1] }.toList()
+        assertThat(ventanas).containsAtLeast("showPromotionDialog", "showMsiDialog")
+        for (ventana in ventanas - "showCryptoMinAmountDialog") assertThat(alApagarse).contains("$ventana = false")
+    }
+
     @Test
     fun `soltar la puerta quita la pregunta del efectivo y tira la revision, sin registrar nada`() {
         var registrados = 0

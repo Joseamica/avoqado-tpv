@@ -78,7 +78,7 @@ class ShiftViewModel @Inject constructor(
     private val permissionsRepository: PermissionsRepository,
     /** 💸 La cola durable de REEMBOLSOS: lo que impide cerrar la caja (Fase 2, Task 9). */
     private val refundQueueRepository: RefundQueueRepository,
-    /** El MISMO estado que pinta el aviso rojo («Sin conexión al servidor»): lo escribe el latido (D13). */
+    /** El MISMO estado que pinta la franja («Sin conexión con Avoqado»): lo escribe el latido (D13). */
     private val connectionStateManager: ConnectionStateManager,
     /** D24: sin `tpv-shifts:create`, abrir o usar la caja pide el PIN de un cajero o gerente (el diálogo lo pinta AppNavigation). */
     private val autorizacionDeGerente: AutorizacionDeGerente,

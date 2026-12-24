@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jaac.avoqado_tpv.core.util.importeConDosDecimales
 import kotlinx.coroutines.delay
 import kotlin.math.cos
 import kotlin.math.sin
@@ -147,7 +148,7 @@ fun PaymentApprovedScreen(
 
             // Amount with peso sign
             Text(
-                text = amount.takeIf { it.startsWith("$") } ?: "${'$'}$amount",
+                text = amount.takeIf { it.startsWith("$") } ?: "$${importeConDosDecimales(amount)}",
                 style = MaterialTheme.typography.headlineMedium.copy(
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 28.sp

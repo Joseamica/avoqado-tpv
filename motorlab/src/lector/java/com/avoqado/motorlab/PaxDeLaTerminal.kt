@@ -23,6 +23,7 @@ import com.paxsz.module.emv.process.contactless.IContactlessCallback
 import com.paxsz.module.emv.process.entity.IssuerRspData
 import com.paxsz.module.emv.process.entity.OnlineResultWrapper
 import com.paxsz.module.emv.xmlparam.entity.common.Config
+import com.paxsz.module.emv.xmlparam.entity.contact.EmvAid
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -132,7 +133,7 @@ internal class PaxDeLaTerminal(private val contexto: Context) : Pax {
         val config = p.getConfigParam(CountryConstants.MEX)
         return EmvProcess.getInstance().preTransProcess(
             EmvProcessParam.Builder(transaccion(importeCentavos, config, Operacion.VENTA), config, p.getCapkParams())
-                .setEmvAidList(p.getEmvAidList(CountryConstants.MEX))
+                .setEmvAidList(sinNipEnLinea(p.getEmvAidList(CountryConstants.MEX)))
                 .create(),
         ).also { EMVCallback.EMVSetPCIModeParam(1, "4,5,6,7,8,9,10,11,12".toByteArray(), 60_000) }
     }
@@ -221,4 +222,15 @@ internal class PaxDeLaTerminal(private val contexto: Context) : Pax {
             override fun onDetect2ndTap() = Unit
         }
     }
+}
+
+/**
+ * Lo que el contacto le declara al kernel, igual con el AAR de producción que con el de pruebas: sin NIP en línea (el 0x40 del segundo
+ * byte) y sin saltarse el NIP. El de producción trae las dos cosas, y el motor sólo sabe el NIP que revisa la tarjeta: con una Visa de NIP
+ * bloqueado el kernel pasaba al NIP en línea y el cobro salía cancelado, sin motivo. La lista se lee del asset en cada venta: es sólo suya.
+ */
+internal fun sinNipEnLinea(aids: ArrayList<EmvAid>): ArrayList<EmvAid> = aids.onEach {
+    it.terminalCapability = it.terminalCapability.copyOf().also { c -> c[1] = (c[1].toInt() and 0x40.inv()).toByte() }
+    it.bypassPINEntry = 0
+    it.subsequentBypassPINEntry = 0
 }

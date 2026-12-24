@@ -154,7 +154,7 @@ class ConnectionStateManager @Inject constructor() {
     }
 
     /**
-     * ¿Hay internet pero el SERVIDOR no contesta? Es la franja roja «Sin conexión al servidor» (2 latidos fallidos). Ahí una
+     * ¿Hay internet pero el SERVIDOR no contesta? Es la franja «Sin conexión con Avoqado» (2 latidos fallidos). Ahí una
      * petición al servidor sólo espera su plazo: el efectivo va directo a la cola (encargo 97042c). Sin internet NO cuenta:
      * esa petición falla al instante y conserva su camino de siempre.
      */

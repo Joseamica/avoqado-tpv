@@ -9,6 +9,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.jaac.avoqado_tpv.core.presentation.systemui.ImmersiveSystemUiEffect
 import com.jaac.avoqado_tpv.core.util.importeConDosDecimales
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -73,6 +74,7 @@ fun TipInputBottomSheet(
         sheetState = sheetState,
         modifier = modifier
     ) {
+        ImmersiveSystemUiEffect()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -129,7 +131,7 @@ fun TipInputBottomSheet(
                 if (isPercentageMode && input.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "= $$displayAmount",
+                        text = "= $${importeConDosDecimales(displayAmount)}",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

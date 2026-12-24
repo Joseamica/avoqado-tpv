@@ -26,7 +26,7 @@ data class QuarantineItem(
     val resolutionHint: String,
     val message: String?,
     val createdAt: Long,
-    /** De qué mesa y productos era; sólo las rondas la traen. */
+    /** De qué mesa era, con los productos si es una ronda y el importe si es efectivo. */
     val descripcion: String? = null,
 )
 
@@ -181,14 +181,14 @@ fun labelFor(type: String): String = when (type) {
     SyncIntentTypes.APPLY_DISCOUNT -> "Aplicar descuento"
     SyncIntentTypes.APPLY_SERVICE_CHARGE -> "Cargo por servicio"
     SyncIntentTypes.COMP_ORDER -> "Cortesía de cuenta"
-    SyncIntentTypes.UPDATE_DETAILS -> "Editar detalles"
+    SyncIntentTypes.UPDATE_DETAILS -> "Nombre y personas"
     SyncIntentTypes.CANCEL_ORDER -> "Cancelar cuenta"
-    SyncIntentTypes.MOVE_ORDER -> "Mover mesa"
-    SyncIntentTypes.ASSIGN_ORDER -> "Asignar mesero"
+    SyncIntentTypes.MOVE_ORDER -> "Mover a otra mesa"
+    SyncIntentTypes.ASSIGN_ORDER -> "Cambiar mesero"
     SyncIntentTypes.CLEAR_TABLE -> "Liberar mesa"
-    SyncIntentTypes.SPLIT_ORDER -> "Dividir cuenta"
-    SyncIntentTypes.SPLIT_BY_SEAT -> "Dividir por puesto"
-    SyncIntentTypes.MERGE_ORDERS -> "Fusionar cuentas"
+    SyncIntentTypes.SPLIT_ORDER -> "Separar cuenta"
+    SyncIntentTypes.SPLIT_BY_SEAT -> "Separar por asiento"
+    SyncIntentTypes.MERGE_ORDERS -> "Juntar cuentas"
     else -> "Acción sin reconocer ($type)"
 }
 
@@ -223,6 +223,11 @@ private const val RECHAZO_POR_AMBITO = "Solo descuentos de orden aplican a la cu
  * se traduce por tipo y texto, como `describeMessage` de ANDROID. Lo demás pasa igual.
  */
 fun describirMotivo(type: String, message: String?): String? {
+    if (type == SyncIntentTypes.ADD_ITEMS) return when {
+        message == "Cannot add items to a paid order" -> CUENTA_YA_COBRADA
+        message?.startsWith("Products not found") == true -> "Un producto de esta ronda ya no está en el menú."
+        else -> message
+    }
     if (type == SyncIntentTypes.APPLY_DISCOUNT && message == RECHAZO_POR_AMBITO) {
         return "El descuento no estaba en la cuenta cuando la terminal intentó sincronizarlo. Revisa la cuenta antes de darlo otra vez."
     }
@@ -241,7 +246,7 @@ fun resolutionHintFor(errorCode: String?, type: String): String = when (errorCod
         // hz:403fe421:D6: el cliente sigue esperando esos productos; «no requiere ninguna acción» los dejaba sin pedir.
         if (type == SyncIntentTypes.ADD_ITEMS) RONDA_RECHAZADA
         else "La cuenta ya no existe (probablemente ya se cerró). No requiere ninguna acción."
-    "ITEMS_NOT_RESOLVED" -> "No se pudieron ubicar todos los productos al dividir la cuenta. Revisa el cheque dividido a mano."
+    "ITEMS_NOT_RESOLVED" -> "No se encontraron todos los productos al separar la cuenta. Revisa las dos cuentas."
     "INVALID_PAYLOAD" -> "Faltó información para completar la acción. Repítela desde la terminal."
     "FEATURE_LOCKED" -> "El plan de esta sucursal no tiene esta función activa. Contacta a administración."
     "OUTCOME_UNKNOWN" -> "El servidor no confirmó si se aplicó. Revisa la cuenta y la caja antes de repetir la acción."

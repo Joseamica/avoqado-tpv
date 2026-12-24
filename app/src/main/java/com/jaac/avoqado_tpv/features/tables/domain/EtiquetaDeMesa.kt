@@ -2,6 +2,7 @@ package com.jaac.avoqado_tpv.features.tables.domain
 
 private val PALABRA_MESA = Regex("^(mesa|table)(?!\\p{L})[\\s#:.\\-–]*", RegexOption.IGNORE_CASE)
 private val DOS_LETRAS = Regex("\\p{L}{2}")
+private val CIFRAS = Regex("\\d+")
 
 /**
  * Cómo se nombra una mesa en pantalla, comanda y ticket (hz:3a60856a:D4, 27-nov).
@@ -13,3 +14,6 @@ fun etiquetaDeMesa(numero: String): String {
     val sinPalabra = PALABRA_MESA.replace(n, "").ifBlank { n }
     return if (DOS_LETRAS.containsMatchIn(sinPalabra)) sinPalabra else "Mesa $sinPalabra"
 }
+
+/** hz:9a3fa1e1:D4: el orden en que una persona cuenta las mesas: M2 va antes que M10 (el del texto las pone al revés). */
+internal val ordenDeMesas: Comparator<String> = compareBy { numero -> CIFRAS.replace(numero.trim().lowercase()) { it.value.padStart(9, '0') } }

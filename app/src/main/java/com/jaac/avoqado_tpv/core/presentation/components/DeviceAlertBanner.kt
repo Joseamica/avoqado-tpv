@@ -2,6 +2,7 @@ package com.jaac.avoqado_tpv.core.presentation.components
 
 import androidx.compose.animation.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -10,15 +11,28 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
-import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
+import com.jaac.avoqado_tpv.core.presentation.theme.FranjaAmarilla
+import com.jaac.avoqado_tpv.core.presentation.theme.FranjaAzul
+import com.jaac.avoqado_tpv.core.presentation.theme.FranjaNaranja
+import com.jaac.avoqado_tpv.core.presentation.theme.FranjaRoja
+import com.jaac.avoqado_tpv.core.presentation.theme.FranjaVerde
 import com.jaac.avoqado_tpv.core.presentation.viewmodels.AlertColor
 import com.jaac.avoqado_tpv.core.presentation.viewmodels.ConnectionRetryState
 import com.jaac.avoqado_tpv.core.presentation.viewmodels.DeviceAlert
@@ -64,50 +78,38 @@ fun DeviceAlertBanner(
     retryState: ConnectionRetryState = ConnectionRetryState.Idle,
     modifier: Modifier = Modifier
 ) {
-    // Don't show if no alerts
-    if (alerts.isEmpty()) return
-
-    val topAlert = alerts.first()
-    val additionalCount = alerts.size - 1
+    // Al quitarse se encoge con lo último que decía: desapareciendo de golpe, lo de abajo saltaba.
+    val ultimas = remember { arrayOf(alerts) }
+    if (alerts.isNotEmpty()) ultimas[0] = alerts
+    // «Conectado» mide lo mismo que el aviso que reemplaza, también con la letra grande.
+    val densidad = LocalDensity.current
+    var altoDelAviso by remember { mutableStateOf(ALTO_DE_LA_FRANJA) }
 
     AnimatedVisibility(
         visible = alerts.isNotEmpty(),
-        enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
-        exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
+        enter = expandVertically() + fadeIn(),
+        exit = shrinkVertically() + fadeOut(),
         modifier = modifier
     ) {
-        Column {
-            // Main banner (always visible when there are alerts)
-            AlertBannerRow(
-                alert = topAlert,
-                additionalCount = additionalCount,
-                isExpanded = isExpanded,
-                onToggleExpand = onToggleExpand,
-                onDismiss = if (topAlert.priority > 2) {{ onDismiss(topAlert) }} else null,
-                onRetry = if (topAlert.isRetryable) {{ onRetry(topAlert) }} else null,
-                onUpdate = if (topAlert is DeviceAlert.UpdateAvailable) onUpdate else null,
-                retryState = retryState
-            )
-
-            // Expanded list of additional alerts
-            AnimatedVisibility(
-                visible = isExpanded && additionalCount > 0,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut()
-            ) {
-                Column {
-                    alerts.drop(1).forEach { alert ->
-                        AlertBannerRow(
-                            alert = alert,
-                            additionalCount = 0,
-                            isExpanded = false,
-                            onToggleExpand = {},
-                            onDismiss = if (alert.priority > 2) {{ onDismiss(alert) }} else null,
-                            onRetry = if (alert.isRetryable) {{ onRetry(alert) }} else null,
-                            onUpdate = if (alert is DeviceAlert.UpdateAvailable) onUpdate else null,
-                            isSecondary = true
-                        )
-                    }
+        val visibles = ultimas[0]
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            visibles.forEachIndexed { i, alert ->
+                if (i == 0 || isExpanded) {
+                    AlertBannerRow(
+                        modifier = when {
+                            alert is DeviceAlert.Conectado -> Modifier.heightIn(min = altoDelAviso)
+                            i == 0 -> Modifier.onSizeChanged { altoDelAviso = with(densidad) { it.height.toDp() } }
+                            else -> Modifier
+                        },
+                        alert = alert,
+                        additionalCount = if (i == 0) visibles.size - 1 else 0,
+                        isExpanded = isExpanded,
+                        onToggleExpand = onToggleExpand,
+                        onDismiss = if (alert.priority > 2) {{ onDismiss(alert) }} else null,
+                        onRetry = if (alert.isRetryable) {{ onRetry(alert) }} else null,
+                        onUpdate = if (alert is DeviceAlert.UpdateAvailable) onUpdate else null,
+                        retryState = retryState
+                    )
                 }
             }
         }
@@ -126,6 +128,7 @@ internal fun textoDelBanner(alert: DeviceAlert, retryState: ConnectionRetryState
     val base = when (alert) {
         is DeviceAlert.UpdateAvailable -> alert.message to alert.description
         is DeviceAlert.NoInternet -> alert.message to alert.description
+        is DeviceAlert.Conectado -> alert.message to ""
         is DeviceAlert.BatteryCritical -> alert.message to alert.description
         is DeviceAlert.ServerDown -> alert.message to alert.description
         is DeviceAlert.WifiSinSalida -> alert.message to alert.description
@@ -136,20 +139,33 @@ internal fun textoDelBanner(alert: DeviceAlert, retryState: ConnectionRetryState
         is DeviceAlert.WeakWifi -> alert.message to alert.description
         is DeviceAlert.MemoryLow -> alert.message to alert.description
     }
-    val esDeConexion = alert is DeviceAlert.NoInternet || alert is DeviceAlert.ServerDown
+    // Sólo cambia el título: lo de abajo (qué pasa con lo cobrado) sigue siendo cierto y la franja no cambia de alto.
     return when {
-        retryState is ConnectionRetryState.Retrying && esDeConexion -> "Reconectando..." to "Verificando la conexión con el servidor"
-        // Lo YA cobrado no se pierde: la cola lo guarda. No dice «los cobros»: con tarjeta no se puede cobrar sin conexión (hz:e3330e43:D23).
-        retryState is ConnectionRetryState.Failed && esDeConexion -> "No se pudo conectar" to "Lo cobrado se guarda y se envía al reconectar"
+        alert !is DeviceAlert.NoInternet && alert !is DeviceAlert.ServerDown -> base
+        retryState is ConnectionRetryState.Retrying -> "Reconectando…" to base.second
+        retryState is ConnectionRetryState.Failed -> "No se pudo conectar" to base.second
         else -> base
     }
 }
+
+/** Fondo y letra de la franja, iguales en los dos temas: la letra se tiene que leer (4.5:1 o más) sobre su color. */
+internal fun coloresDeLaFranja(color: AlertColor): Pair<Color, Color> = when (color) {
+    AlertColor.UPDATE -> FranjaAzul to Color.White
+    AlertColor.OK -> FranjaVerde to Color.White
+    AlertColor.CRITICAL -> FranjaRoja to Color.White
+    AlertColor.WARNING -> FranjaNaranja to Color.White
+    AlertColor.CAUTION -> FranjaAmarilla to Color(0xFF1C1C1C)
+}
+
+/** El mínimo para tocar «Reintentar», y lo justo para los dos renglones (20 + 16 + 8). */
+private val ALTO_DE_LA_FRANJA = 44.dp
 
 /**
  * Single alert banner row
  */
 @Composable
 private fun AlertBannerRow(
+    modifier: Modifier,
     alert: DeviceAlert,
     additionalCount: Int,
     isExpanded: Boolean,
@@ -157,20 +173,14 @@ private fun AlertBannerRow(
     onDismiss: (() -> Unit)?,
     onRetry: (() -> Unit)? = null, // For connection alerts
     onUpdate: (() -> Unit)? = null, // For update alerts
-    isSecondary: Boolean = false,
     retryState: ConnectionRetryState = ConnectionRetryState.Idle
 ) {
-    val avoqadoColors = MaterialTheme.avoqadoColors
-    val backgroundColor = when (alert.getAlertColor()) {
-        AlertColor.UPDATE -> avoqadoColors.statusInfo
-        AlertColor.CRITICAL -> avoqadoColors.statusCritical
-        AlertColor.WARNING -> avoqadoColors.offlineOrange
-        AlertColor.CAUTION -> avoqadoColors.statusWarning
-    }
+    val (fondo, letra) = coloresDeLaFranja(alert.getAlertColor())
 
     val icon = when (alert) {
         is DeviceAlert.UpdateAvailable -> Icons.Default.SystemUpdate
         is DeviceAlert.NoInternet -> Icons.Default.WifiOff
+        is DeviceAlert.Conectado -> Icons.Default.CheckCircle
         is DeviceAlert.BatteryCritical -> Icons.Default.BatteryAlert
         is DeviceAlert.ServerDown -> Icons.Default.CloudOff
         is DeviceAlert.WifiSinSalida -> Icons.Default.SignalWifiStatusbarConnectedNoInternet4
@@ -182,168 +192,87 @@ private fun AlertBannerRow(
         is DeviceAlert.MemoryLow -> Icons.Default.Memory
     }
 
-    // Spinner del botón: sólo en las alertas de CONEXIÓN (ver textoDelBanner).
+    // Ruedita: sólo en las alertas de CONEXIÓN (ver textoDelBanner).
     val isRetrying = retryState is ConnectionRetryState.Retrying &&
         (alert is DeviceAlert.NoInternet || alert is DeviceAlert.ServerDown)
     val (message, description) = textoDelBanner(alert, retryState)
 
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .background(if (isSecondary) backgroundColor.copy(alpha = 0.85f) else backgroundColor)
-            .then(if (!isSecondary) Modifier.statusBarsPadding() else Modifier)
-            .clickable(enabled = additionalCount > 0) { onToggleExpand() }
-            .padding(horizontal = 12.dp, vertical = if (isSecondary) 4.dp else 6.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+            .background(fondo)
+            .then(if (additionalCount > 0) Modifier.clickable(onClick = onToggleExpand) else Modifier)
+            .heightIn(min = ALTO_DE_LA_FRANJA)
+            .padding(start = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Left: Icon + Message
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.weight(1f)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(if (isSecondary) 14.dp else 16.dp)
-            )
+        if (isRetrying) {
+            CircularProgressIndicator(color = letra, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+        } else {
+            Icon(imageVector = icon, contentDescription = null, tint = letra, modifier = Modifier.size(18.dp))
+        }
+        // TalkBack lee el aviso cuando cambia, sin cortar lo que está leyendo.
+        Column(modifier = Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 4.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
+            Text(text = message, style = MaterialTheme.typography.labelLarge, color = letra, fontWeight = FontWeight.SemiBold)
+            if (description.isNotEmpty()) {
+                Text(text = description, style = MaterialTheme.typography.labelSmall, color = letra)
+            }
+        }
 
-            Spacer(modifier = Modifier.width(8.dp))
-
-            Column {
+        // Cuántos avisos más hay; tocar la franja los abre.
+        if (additionalCount > 0) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(end = 8.dp)
+            ) {
                 Text(
-                    text = message,
-                    style = if (isSecondary) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
-                    color = Color.White,
-                    fontWeight = FontWeight.Medium
+                    text = "+$additionalCount",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = letra,
+                    fontWeight = FontWeight.Bold
                 )
-                if (!isSecondary) {
-                    Text(
-                        text = description,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.8f)
-                    )
-                }
+                Icon(
+                    imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = if (isExpanded) "Ver menos avisos" else "Ver más avisos",
+                    tint = letra,
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
 
-        // Right: Badge + Expand/Dismiss buttons
-        Row(
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // Additional alerts badge
-            if (additionalCount > 0 && !isSecondary) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = Color.White.copy(alpha = 0.2f),
-                    modifier = Modifier.padding(end = 8.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = "+$additionalCount",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Icon(
-                            imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                            contentDescription = if (isExpanded) "Colapsar" else "Expandir",
-                            tint = Color.White,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
-                }
-            }
+        // enabled=false mientras sondea: sin esto, cada toque arranca otro
+        // ciclo y el ultimo gana — el mismo doble-toque que ya nos costo un bug.
+        if (onRetry != null) BotonDeLaFranja("Reintentar", letra, onRetry, enabled = !isRetrying)
+        if (onUpdate != null) BotonDeLaFranja("Actualizar", letra, onUpdate)
 
-            // Retry button (for connection alerts)
-            if (onRetry != null) {
-                Surface(
-                    // enabled=false mientras sondea: sin esto, cada toque arranca otro
-                    // ciclo y el ultimo gana — el mismo doble-toque que ya nos costo un bug.
-                    enabled = !isRetrying,
-                    onClick = onRetry,
-                    shape = RoundedCornerShape(12.dp),
-                    color = Color.White.copy(alpha = 0.2f),
-                    modifier = Modifier.padding(end = 8.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        if (isRetrying) {
-                            CircularProgressIndicator(
-                                color = Color.White,
-                                strokeWidth = 1.5.dp,
-                                modifier = Modifier.size(12.dp)
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = "Reintentar",
-                                tint = Color.White,
-                                modifier = Modifier.size(12.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = if (isRetrying) "Reconectando" else "Reintentar",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                }
-            }
-
-            // Update button (for update alerts)
-            if (onUpdate != null) {
-                Surface(
-                    onClick = onUpdate,
-                    shape = RoundedCornerShape(12.dp),
-                    color = Color.White.copy(alpha = 0.25f),
-                    modifier = Modifier.padding(end = 8.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.SystemUpdate,
-                            contentDescription = "Actualizar",
-                            tint = Color.White,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "Actualizar",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
-
-            // Dismiss button (only for non-critical alerts)
-            if (onDismiss != null) {
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.size(24.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Descartar",
-                        tint = Color.White.copy(alpha = 0.7f),
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
+        // Dismiss button (only for non-critical alerts)
+        if (onDismiss != null) {
+            IconButton(onClick = onDismiss, modifier = Modifier.size(ALTO_DE_LA_FRANJA)) {
+                Icon(imageVector = Icons.Default.Close, contentDescription = "Descartar", tint = letra, modifier = Modifier.size(18.dp))
             }
         }
+    }
+}
+
+/** Se toca en todo el alto de la franja; lo que se ve es la pastilla. Con contorno y no rellena: así la letra se lee igual que en la franja. */
+@Composable
+private fun BotonDeLaFranja(texto: String, letra: Color, onClick: () -> Unit, enabled: Boolean = true) {
+    val tinta = letra.copy(alpha = if (enabled) 1f else 0.5f)
+    Box(
+        modifier = Modifier
+            .heightIn(min = ALTO_DE_LA_FRANJA)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = texto,
+            style = MaterialTheme.typography.labelMedium,
+            color = tinta,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            modifier = Modifier.border(1.dp, tinta, RoundedCornerShape(14.dp)).padding(horizontal = 10.dp, vertical = 6.dp)
+        )
     }
 }
 
@@ -418,6 +347,22 @@ private fun DeviceAlertBannerStoragePreview() {
         DeviceAlertBanner(
             alerts = listOf(DeviceAlert.StorageLow(0.3f))
         )
+    }
+}
+
+// Lo que más se ve en el turno: sin internet, reintentando, sin poder, y al volver. Las cuatro miden lo mismo.
+@Preview(showBackground = true, widthDp = 360, heightDp = 640)
+@Composable
+private fun DeviceAlertBannerSinInternetPreview() {
+    AvoqadoTheme {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            DeviceAlertBanner(alerts = listOf(DeviceAlert.NoInternet))
+            DeviceAlertBanner(alerts = listOf(DeviceAlert.NoInternet), retryState = ConnectionRetryState.Retrying)
+            DeviceAlertBanner(alerts = listOf(DeviceAlert.ServerDown), retryState = ConnectionRetryState.Failed)
+            DeviceAlertBanner(alerts = listOf(DeviceAlert.Conectado))
+            DeviceAlertBanner(alerts = listOf(DeviceAlert.ServerDown, DeviceAlert.PendingPayments(1, 0)), isExpanded = true)
+            DeviceAlertBanner(alerts = listOf(DeviceAlert.SlowConnection(6_000)))
+        }
     }
 }
 

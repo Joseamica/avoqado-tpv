@@ -37,14 +37,15 @@ class CatalogoGuardado @Inject constructor(
     private val candado = Mutex()
 
     /**
-     * D86: lo que se puede vender del catálogo guardado de [venueId], sin red — `available` (activo y con existencia: lo
-     * guardado no separa las dos) y de una categoría activa —, en una forma neutral que no obliga a nadie a depender de
+     * D86: lo que se puede vender del catálogo guardado de [venueId], sin red — lo activo, tenga o no existencia
+     * ([ProductDao.getAvailableProducts]), de una categoría activa —, en una forma neutral que no obliga a nadie a depender de
      * `features.ordering` (Mesas no puede, por regla). Nunca lanza por una fila rara: el mapeo de extras ya es tolerante.
      */
-    suspend fun disponibles(venueId: String): List<ProductoGuardado> =
+    suspend fun disponibles(venueId: String): List<ProductoGuardado> = withContext(Dispatchers.IO) {
+        // Fuera del hilo principal: Mesas lo lee cada vez que abre el menú, y armar los extras de cada producto tarda.
         productDao.getAvailableProducts(venueId)
             .map { it.toDomain() }
-            .filter { it.available && it.categoryIsActive }
+            .filter { it.categoryIsActive }
             .map { p ->
                 ProductoGuardado(
                     id = p.id,
@@ -70,11 +71,14 @@ class CatalogoGuardado @Inject constructor(
                     familia = p.familia,
                 )
             }
+    }
 
     suspend fun refrescar(venueId: String): Result<List<Product>> = candado.withLock {
         val cachedAt = System.currentTimeMillis()
         productRepository.getProducts(venueId).onSuccess { productos ->
-            withContext(Dispatchers.IO) { productDao.reemplazarCatalogo(venueId, productos.toEntities(venueId, cachedAt)) }
+            // En el orden del menú, que es como los lee `getAvailableProducts`: al llegar el del SERVIDOR ningún botón cambia de lugar.
+            val enOrden = productos.sortedWith(compareBy({ it.categoryDisplayOrder }, { it.categoryId }))
+            withContext(Dispatchers.IO) { productDao.reemplazarCatalogo(venueId, enOrden.toEntities(venueId, cachedAt)) }
         }
     }
 }

@@ -39,14 +39,15 @@ sealed class TablesSyncOutcome {
 /**
  * Códigos HTTP que significan "infraestructura transitoria, no es tu culpa" — nunca
  * "el server dijo que no". 502/503/504 = gateway/servicio caído; 408/429 = timeout o
- * rate-limit (nuestra propia ráfaga de intents al reconectar puede provocar el 429).
+ * rate-limit (nuestra propia ráfaga de intents al reconectar puede provocar el 429);
+ * 520 a 526 = el intermediario de internet (Cloudflare) perdió al server: pudo aplicarse.
  *
  * A propósito NO incluye 500: un 500 puede ser un bug real del server, y un mesero
  * viendo el error y reintentando a mano es más seguro que encolarlo como si fuera
  * solo tráfico. Tampoco incluye 401/403: el usuario debe verlos, no que se disfracen
  * de "guardado offline".
  */
-private val QUEUEABLE_HTTP_CODES = setOf(502, 503, 504, 408, 429)
+private val QUEUEABLE_HTTP_CODES = setOf(502, 503, 504, 408, 429) + (520..526)
 
 /**
  * Clasifica un fallo de un intent de Mesas **por código HTTP, nunca por texto del

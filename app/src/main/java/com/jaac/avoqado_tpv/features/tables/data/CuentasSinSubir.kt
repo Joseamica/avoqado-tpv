@@ -10,6 +10,9 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
 import java.math.BigDecimal
 import java.time.Instant
 
+/** Cómo se llama en el plano la que no tiene nombre. */
+internal const val ABIERTA_SIN_INTERNET = "Abierta sin internet"
+
 /** hz:403fe421:D5: una cuenta que esta terminal abrió sin red, con la mesa donde está. */
 data class CuentaSinSubir(val tableId: String, val cuenta: OpenCheckSummary)
 
@@ -40,8 +43,10 @@ internal fun cuentasSinSubir(
             tableId = mesa,
             cuenta = OpenCheckSummary(
                 id = id,
-                name = "Abierta sin internet",
-                covers = datos.get("covers")?.takeIf { it.isJsonPrimitive }?.let { runCatching { it.asInt }.getOrNull() },
+                // El último que le pusieron: el de «Nombre y personas» también espera en la cola.
+                name = suyas.mapNotNull { (fila, p) -> p.texto(if (fila.type == SyncIntentTypes.UPDATE_DETAILS) "name" else "customerName") }
+                    .lastOrNull()?.ifBlank { null } ?: ABIERTA_SIN_INTERNET,
+                covers = suyas.mapNotNull { (_, p) -> p.get("covers")?.takeIf { it.isJsonPrimitive }?.let { runCatching { it.asInt }.getOrNull() } }.lastOrNull(),
                 total = saldo?.porPagar ?: BigDecimal.ZERO,
                 itemCount = suyas.filter { (fila, _) -> fila.type == SyncIntentTypes.ADD_ITEMS }.sumOf { (_, p) ->
                     p.get("items")?.takeIf { it.isJsonArray }?.asJsonArray?.sumOf { runCatching { it.asJsonObject.get("quantity").asInt }.getOrDefault(1) } ?: 0
@@ -72,12 +77,17 @@ internal fun List<DiningTable>.conCuentasSinSubir(
         val delSalon = mesa.openOrders.mapNotNull { cuenta ->
             if (!cuenta.sinSubir) return@mapNotNull cuenta
             confirmadas[cuenta.id]?.takeIf { it.orderId !in yaEstan }?.let {
-                cuenta.copy(id = it.orderId, orderNumber = it.orderNumber.orEmpty(), version = it.version ?: 1, name = null, sinSubir = false, importeDesconocido = true)
+                cuenta.copy(id = it.orderId, orderNumber = it.orderNumber.orEmpty(), version = it.version ?: 1, name = cuenta.name.takeIf { n -> n != ABIERTA_SIN_INTERNET }, sinSubir = false, importeDesconocido = true)
             }
         }
         mesa.copy(openOrders = (delSalon + suyas).distinctBy { it.id })
     }
 }
+
+/** hz:9a3fa1e1:D4: marca las [cuentas] a las que les falta subir algo de esta terminal: con «$0.00» parecía que la ronda se perdió. */
+internal fun List<DiningTable>.conLoQueFaltaSubir(cuentas: Set<String>): List<DiningTable> =
+    if (cuentas.isEmpty()) this
+    else map { mesa -> mesa.copy(openOrders = mesa.openOrders.map { if (it.id in cuentas) it.copy(faltaSubir = true) else it }) }
 
 /**
  * hz:ad478f92:D3 (recorrido en la PAX, 17-dic): el plano con las cuentas que esta terminal abrió CON red después de pedirlo ([abiertas]:

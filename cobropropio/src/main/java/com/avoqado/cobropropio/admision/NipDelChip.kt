@@ -13,7 +13,8 @@ public enum class VeredictoDelNip { VERIFICADO, FALLIDO, NO_TECLEADO, EN_LINEA, 
  * - Con NIP fuera de línea: 0x08 ⇒ NO_TECLEADO; resultado (cvm[2]) 02 sin 0x80, 0x20 ni 0x10 ⇒ VERIFICADO; resultado 01 o
  *   alguna de esas marcas ⇒ FALLIDO (si el resultado dice «bien» pero el 95 trae una falla, gana la falla); si no, DESCONOCIDO.
  * - Con otro método: el 9F34 guarda el ÚLTIMO CVM que se intentó, así que si la tarjeta pidió el NIP y el kernel pasó a firma o a
- *   «sin CVM», sólo lo dice el 95: 0x08 ⇒ NO_TECLEADO; 0x20 o 0x10 ⇒ FALLIDO; si no, SIN_NIP.
+ *   «sin CVM», sólo lo dice el 95: 0x08 ⇒ NO_TECLEADO; 0x20 ⇒ FALLIDO; 0x10 ⇒ DESCONOCIDO (la tarjeta exige un NIP que esta terminal
+ *   no ofrece, el de en línea: nadie lo falló); si no, SIN_NIP.
  * - [nipPedido] = la tarjeta pidió un NIP fuera de línea en esta medición (aunque la medición no lo haya pedido en el teclado): lo
  *   que sería SIN_NIP sale DESCONOCIDO.
  */
@@ -25,8 +26,8 @@ public fun veredictoDelNip(cvm: ByteArray?, tvr: ByteArray?, nipPedido: Boolean 
     if (metodo !in NIP_FUERA_DE_LINEA) {
         return when {
             (marcas and NO_TECLEADO) != 0 -> VeredictoDelNip.NO_TECLEADO
-            (marcas and (INTENTOS_AGOTADOS or SIN_TECLADO)) != 0 -> VeredictoDelNip.FALLIDO
-            else -> if (nipPedido) VeredictoDelNip.DESCONOCIDO else VeredictoDelNip.SIN_NIP
+            (marcas and INTENTOS_AGOTADOS) != 0 -> VeredictoDelNip.FALLIDO
+            else -> if (nipPedido || (marcas and SIN_TECLADO) != 0) VeredictoDelNip.DESCONOCIDO else VeredictoDelNip.SIN_NIP
         }
     }
     val resultado = cvm[2].toInt()

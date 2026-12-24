@@ -7,6 +7,8 @@ import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPaySdk
 import com.jaac.avoqado_tpv.features.payments.domain.models.Payment
 import com.jaac.avoqado_tpv.features.payments.domain.models.PaymentMethod
 import com.jaac.avoqado_tpv.features.payments.domain.models.PaymentStatus
+import com.jaac.avoqado_tpv.features.reports.domain.models.HistoricalGrouping
+import com.jaac.avoqado_tpv.features.reports.domain.models.HistoricalPeriod
 import com.nexgo.oaf.apiv3.SdkResult
 import com.nexgo.oaf.apiv3.device.printer.Printer
 import io.mockk.every
@@ -43,6 +45,12 @@ class ImprimirPagosSinPapelTest {
         createdAt = Instant.parse("2026-10-24T18:32:12Z"), status = PaymentStatus.COMPLETED, tableName = null,
     )
 
+    private val periodo = HistoricalPeriod(
+        periodStart = pago.createdAt, periodEnd = pago.createdAt, grouping = HistoricalGrouping.DAILY, label = "24 de octubre de 2026",
+        subtitle = "Sábado", totalSales = BigDecimal("90"), totalOrders = 1, totalProducts = 0, averageOrderValue = BigDecimal("90"),
+        salesChange = null, ordersChange = null,
+    )
+
     @Before fun setup() {
         mockkObject(AngelPaySDK)
         every { AngelPaySDK.getDeviceInfo() } returns null
@@ -61,16 +69,20 @@ class ImprimirPagosSinPapelTest {
         return manager
     }
 
-    private fun PrinterManager.losDos() = listOf(
+    private fun PrinterManager.todos() = listOf(
         { printPaymentHistoryReceipt(pago) },
         { printPaymentsSummary(listOf(pago), "Últimos 7 días") },
+        // hz:3f3a16d1:D5: los reportes, por el mismo camino.
+        { printReport(periodLabel = "Hoy", dateRange = "23 dic", totalOrders = 1, avgOrderValue = "90.00", bloqueDePagos = emptyList()) },
+        { printHistoricalPeriod(periodo, venueId = "v1") },
+        { printHistoricalReport(listOf(periodo), venueId = "v1") },
     )
 
     private fun Result<Unit>.aviso() = exceptionOrNull()?.message
 
     @Test fun `Nexgo sin papel no manda el ticket y dice la causa`() {
         estado = SdkResult.Printer_PaperLack
-        manager().losDos().forEach { assertEquals(sinPapel, it().aviso()) }
+        manager().todos().forEach { assertEquals(sinPapel, it().aviso()) }
         verify(exactly = 0) { AngelPaySDK.printTicket(any()) }
     }
 
@@ -80,16 +92,16 @@ class ImprimirPagosSinPapelTest {
             estado = SdkResult.Printer_PaperLack
             Result.success(Unit)
         }
-        manager().losDos().forEach {
+        manager().todos().forEach {
             estado = SdkResult.Success
             assertEquals(sinPapel, it().aviso())
         }
-        verify(exactly = 2) { AngelPaySDK.printTicket(any()) }
+        verify(exactly = 5) { AngelPaySDK.printTicket(any()) }
     }
 
     @Test fun `Nexgo espera a que la impresora termine antes de decir que salio`() {
         every { AngelPaySDK.printTicket(any()) } answers { ocupada = 3; Result.success(Unit) }
-        manager().losDos().forEach {
+        manager().todos().forEach {
             assertTrue(it().isSuccess)
             assertEquals("contestó antes de que terminara", 0, ocupada)
         }
@@ -108,7 +120,7 @@ class ImprimirPagosSinPapelTest {
             CallResult("C219", "ERROR", "CONFIG", "La reimpresión de tickets está deshabilitada para este comercio"),
         )
         every { AngelPaySDK.printTicket(any()) } returns Result.failure<Unit>(negativa)
-        manager().losDos().forEach {
+        manager().todos().forEach {
             assertEquals("No salió el ticket. La reimpresión de tickets está deshabilitada para este comercio.", it().aviso())
         }
         verify(exactly = 0) { nexgo.startPrint(any(), any()) }
@@ -122,7 +134,7 @@ class ImprimirPagosSinPapelTest {
             -4 to "No se pudo imprimir. Intenta de nuevo.",
         )) {
             every { pax.start() } returns codigo
-            manager(pax).losDos().forEach { assertEquals(aviso, it().aviso()) }
+            manager(pax).todos().forEach { assertEquals(aviso, it().aviso()) }
         }
         verify(exactly = 0) { AngelPaySDK.printTicket(any()) }
     }

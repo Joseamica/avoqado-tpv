@@ -408,7 +408,7 @@ fun AngelPayPaymentScreen(
             val formattedTotal = remember(successState?.amount, successState?.tipAmount) {
                 val subtotal = successState?.amount?.toBigDecimalOrNull() ?: java.math.BigDecimal.ZERO
                 val tip = successState?.tipAmount?.toBigDecimalOrNull() ?: java.math.BigDecimal.ZERO
-                "$${String.format(java.util.Locale.US, "%.2f", subtotal.add(tip))}"
+                "$${String.format(java.util.Locale.US, "%,.2f", subtotal.add(tip))}"
             }
 
             PaymentApprovedScreen(

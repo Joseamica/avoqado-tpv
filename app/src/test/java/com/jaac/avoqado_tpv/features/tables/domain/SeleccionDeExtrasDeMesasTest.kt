@@ -15,6 +15,19 @@ import java.math.BigDecimal
  */
 class SeleccionDeExtrasDeMesasTest {
 
+    /** Auditoría r4 #3: el menú del SERVIDOR llega con la hoja abierta; «Roja» ya no está y «Verde» subió. */
+    @Test
+    fun D4_con_el_menu_nuevo_la_opcion_que_ya_no_esta_no_cuenta_y_las_demas_llevan_su_precio() {
+        val antes = emptyList<ExtraElegido>().mas(salsas(verde, roja), verde, 1).mas(salsas(verde, roja), roja, 1)
+        val nuevo = salsas(verde.copy(price = BigDecimal("12.00")))
+
+        val ahora = conElMenuDeAhora(listOf(nuevo), antes)
+
+        assertThat(ahora.map { it.extra.name to it.extra.price }).containsExactly("Verde" to BigDecimal("12.00"))
+        assertThat(faltaElegir(nuevo, ahora)).isTrue()
+        assertThat(conElMenuDeAhora(emptyList(), antes)).isEmpty()
+    }
+
     private val verde = MenuModifier(id = "m-verde", name = "Verde", price = BigDecimal("10.00"))
     private val roja = MenuModifier(id = "m-roja", name = "Roja", price = BigDecimal.ZERO)
 

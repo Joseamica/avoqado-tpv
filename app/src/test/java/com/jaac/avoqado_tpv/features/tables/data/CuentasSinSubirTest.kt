@@ -38,6 +38,32 @@ class CuentasSinSubirTest {
         assertThat(cuenta.cuenta.createdAt).isEqualTo("1970-01-01T00:08:00Z") // 2 min antes de la hora del plano
     }
 
+    /** hz:d5513640:D2: «Juan» se lee en el plano desde que se abre sin internet, y no se pierde mientras llega el plano nuevo. */
+    @Test
+    fun D2_la_cuenta_con_nombre_lo_conserva_antes_y_despues_de_subir() {
+        val juan = leer(listOf(fila(SyncIntentTypes.OPEN_TABLE, """{"tableId":"m1","covers":2,"localOrderId":"local-1","customerName":"Juan"}""")))
+        val sinNombre = leer(listOf(abrir))
+        assertThat(juan.single().cuenta.name).isEqualTo("Juan")
+        assertThat(sinNombre.single().cuenta.name).isEqualTo("Abierta sin internet")
+
+        fun yaSubio(cuentas: List<CuentaSinSubir>) = listOf(DiningTable(id = "m1", number = "1")).conCuentasSinSubir(cuentas)
+            .conCuentasSinSubir(emptyList(), mapOf("local-1" to AperturaConfirmada("orden-1", "ORD-1", 1))).single().openOrders.single().name
+        assertThat(yaSubio(juan)).isEqualTo("Juan")
+        assertThat(yaSubio(sinNombre)).isNull()
+    }
+
+    /** El plano decía «Juan» después de cambiarlo a «Pedro» en «Nombre y personas», y al volver a entrar se guardaba otra vez «Juan». */
+    @Test
+    fun D2_manda_el_ultimo_nombre_que_le_pusieron_sin_internet() {
+        val abrirJuan = fila(SyncIntentTypes.OPEN_TABLE, """{"tableId":"m1","covers":2,"localOrderId":"local-1","customerName":"Juan"}""")
+        fun cambia(nombre: String) = fila(SyncIntentTypes.UPDATE_DETAILS, """{"localOrderId":"local-1","name":"$nombre","covers":2}""")
+
+        assertThat(leer(listOf(abrirJuan, ronda(), cambia("Pedro"), ronda())).single().cuenta.name).isEqualTo("Pedro")
+        assertThat(leer(listOf(abrirJuan, cambia(""))).single().cuenta.name).isEqualTo("Abierta sin internet")
+        val yaSonCinco = fila(SyncIntentTypes.UPDATE_DETAILS, """{"localOrderId":"local-1","covers":5}""")
+        assertThat(leer(listOf(abrirJuan, ronda(), yaSonCinco, ronda())).single().cuenta.covers).isEqualTo(5)
+    }
+
     @Test
     fun si_la_app_se_reinicio_no_inventa_un_importe() {
         val cuenta = leer(listOf(abrir, ronda())).single().cuenta

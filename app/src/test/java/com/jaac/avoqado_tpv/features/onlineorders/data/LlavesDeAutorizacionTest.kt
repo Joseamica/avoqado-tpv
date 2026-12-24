@@ -16,6 +16,7 @@ class LlavesDeAutorizacionTest {
         assertEquals("pedido-en-linea:listo:$orden", LlavesDeAutorizacion.deFolio(AccionDeFolio.LISTO, orden))
         assertEquals("pedido-en-linea:entregado:$orden", LlavesDeAutorizacion.deFolio(AccionDeFolio.ENTREGADO, orden))
         assertEquals("pedido-en-linea:cancelar:$orden", LlavesDeAutorizacion.deFolio(AccionDeFolio.CANCELAR, orden))
+        assertEquals("pedido-en-linea:preparar:$orden", LlavesDeAutorizacion.deFolio(AccionDeFolio.PREPARAR, orden))
     }
 
     @Test

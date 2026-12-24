@@ -131,9 +131,9 @@ class AtrasTrasUnCobroTest {
         // animación se enciende en un efecto) y en la espera tras el botón principal (Idle con la bandera de éxito puesta).
         val antesDeLosOverlays = cuerpoDe(pantallaNexgo, "fun AngelPayPaymentScreen(", "// ── Full-screen overlays (no scaffold)")
         assertTrue(
-            "AngelPayPaymentScreen debe ignorar el «atrás» del sistema en Success, Queued, la animación y la espera tras el botón.",
+            "AngelPayPaymentScreen debe ignorar el «atrás» del sistema en Success, Queued, la animación, la espera tras el botón y mientras abre el lector.",
             Regex(
-                """BackHandler\(\s*enabled = state is AngelPayPaymentState\.Success \|\| state is AngelPayPaymentState\.Queued \|\|\s*state is AngelPayPaymentState\.RecordingPayment \|\| state is AngelPayPaymentState\.ProcessingCash \|\|\s*showApprovedAnimation \|\| showSuccessContent \|\| huboExito,\s*\) \{""",
+                """BackHandler\(\s*enabled = state is AngelPayPaymentState\.Success \|\| state is AngelPayPaymentState\.Queued \|\|\s*state is AngelPayPaymentState\.RecordingPayment \|\| state is AngelPayPaymentState\.ProcessingCash \|\|\s*state is AngelPayPaymentState\.LaunchingAngelPaySdk \|\|\s*showApprovedAnimation \|\| showSuccessContent \|\| huboExito,\s*\) \{""",
             ).containsMatchIn(antesDeLosOverlays),
         )
         assertTrue(

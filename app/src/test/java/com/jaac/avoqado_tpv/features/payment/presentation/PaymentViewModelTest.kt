@@ -5569,6 +5569,54 @@ class PaymentViewModelTest {
         return impresora
     }
 
+    /** hz:a5bfc2b4:D1: el recibo espera a la comanda que va saliendo; «Nuevo Pago», «Inicio» o «atrás» matan la pantalla antes. */
+    @Test
+    fun `D1 el recibo que espera su turno sale con los datos de su venta aunque la cajera deje la pantalla`() = runTest {
+        val recibos = java.util.concurrent.atomic.AtomicInteger()
+        val candado = java.util.concurrent.CountDownLatch(1)
+        val impresora = impresoraQueCuenta(recibos) {
+            candado.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            com.jaac.avoqado_tpv.core.printer.PrinterStatusResult(0, true, true, message = "Impresora lista")
+        }
+        val viewModel = createViewModel(printerManager = impresora)
+        try {
+            forzarEstado(viewModel, PaymentState.Success(authCode = "A1", amount = "85.00"))
+            @Suppress("UNCHECKED_CAST")
+            (PaymentViewModel::class.java.getDeclaredField("_isSerializedInventoryActive").apply { isAccessible = true }
+                .get(viewModel) as kotlinx.coroutines.flow.MutableStateFlow<Boolean>).value = true
+            viewModel.setIsPortabilidad(true)
+            viewModel.setSerializedItemInfo("SERIE-1", "Categoría 1")
+
+            viewModel.printReceipt()
+            viewModel.resetPayment()
+            viewModel.viewModelScope.cancel()
+            candado.countDown()
+            esperar { recibos.get() == 1 }
+
+            verify(exactly = 1) { impresora.printReceipt(
+                receiptUrl = any(), amount = "85.00", authCode = "A1", tipAmount = any(), cardDetails = any(), referenceNumber = any(),
+                venueName = any(), venueLogoUrl = any(), venueLegalName = any(), venueRfc = any(), venueRegimenFiscal = any(), venueAddress = any(), venueCity = any(),
+                venueState = any(), venueZipCode = any(), staffName = any(), orderNumber = any(), orderItems = any(), discountAmount = any(),
+                isRefund = any(), isPortabilidad = true, serialNumber = "SERIE-1", categoryName = "Categoría 1", autofacturaAvailable = any(),
+                serviceChargeAmount = any(), ventaGuardadaSinConexion = any(), textosDelPie = any(),
+            ) }
+        } finally {
+            candado.countDown()
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
+    /** Las pruebas sólo alcanzan la variante sandbox: el «Imprimir» de producción tiene que ser el mismo, letra por letra. */
+    @Test
+    fun `D1 el Imprimir de produccion es el mismo que el de sandbox`() {
+        val (sandbox, produccion) = listOf("sandbox", "production").map {
+            java.io.File("src/$it/java/com/jaac/avoqado_tpv/features/payment/presentation/PaymentViewModel.kt").readText()
+                .substringAfter("    fun printReceipt() {").substringBefore("    fun dismissPrintError() {")
+        }
+        assertThat(sandbox).contains("printerManager.printReceipt(")
+        assertThat(produccion).isEqualTo(sandbox)
+    }
+
     @Test
     fun `D19 con la tapa abierta el aviso dice lo que contesta la impresora y ofrece reintentar el recibo`() = runTest {
         val recibos = java.util.concurrent.atomic.AtomicInteger()

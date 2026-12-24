@@ -338,11 +338,18 @@ class CheckoutViewModel @Inject constructor(
     private val _referralValidation = MutableStateFlow<ReferralCaptureUiState>(ReferralCaptureUiState.Idle)
     val referralValidation: StateFlow<ReferralCaptureUiState> = _referralValidation.asStateFlow()
 
+    /** El catálogo COMPLETO: con él se arma la venta, así que lo que ya estaba en ella se cobra aunque apaguen su categoría. */
     private val _products = MutableStateFlow<List<Product>>(emptyList())
-    val products: StateFlow<List<Product>> = _products.asStateFlow()
+
+    /** Lo que se ofrece: sin lo de una categoría desactivada en el panel (hz:d5513640:D1), igual que Mesas y la tienda en línea. */
+    val products: StateFlow<List<Product>> = _products
+        .map { todos -> todos.filter { it.categoryIsActive } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _categories = MutableStateFlow<List<ProductCategory>>(emptyList())
-    val categories: StateFlow<List<ProductCategory>> = _categories.asStateFlow()
+    val categories: StateFlow<List<ProductCategory>> = _categories
+        .map { todas -> todas.filter { it.isActive } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _errorCatalogo = MutableStateFlow<String?>(null)
     val errorCatalogo: StateFlow<String?> = _errorCatalogo.asStateFlow()
@@ -358,7 +365,7 @@ class CheckoutViewModel @Inject constructor(
      * agotado se pinta y al tocarlo avisa), por `groupId`. Se recalculan SOLO cuando cambia [products], no con cada letra de la
      * búsqueda. Cobro rápido pinta primero el catálogo guardado del negocio y luego el de la red: sin red salen de lo guardado.
      */
-    val familias: StateFlow<Map<String, Familia<Product>>> = _products
+    val familias: StateFlow<Map<String, Familia<Product>>> = products
         .map { reglasDeCobro.familiasDe(it) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
@@ -369,7 +376,7 @@ class CheckoutViewModel @Inject constructor(
      * lista todos los productos; con familias, la familia sale en UNA fila y no cada talla suelta), como la cuadrícula.
      */
     val searchResults: StateFlow<List<EntradaDeCatalogo<Product>>> =
-        combine(_products, familias, _searchQuery) { all, grupos, query -> reglasDeCobro.entradasParaMostrar(all, grupos, query) }
+        combine(products, familias, _searchQuery) { all, grupos, query -> reglasDeCobro.entradasParaMostrar(all, grupos, query) }
             .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
     val savedCarts: StateFlow<List<SavedCart>> = savedCartsRepository.observeAll()
@@ -1110,7 +1117,7 @@ class CheckoutViewModel @Inject constructor(
      * abrió; antes de actuar se vuelve a leer aquí, para que un refresco con la hoja abierta (extras nuevos, talla agotada) cuente.
      * A diferencia de Órdenes, una talla agotada SÍ se devuelve: Cobro rápido la muestra y al elegirla avisa que no está disponible.
      */
-    fun productoVigente(id: String): Product? = _products.value.firstOrNull { it.id == id }
+    fun productoVigente(id: String): Product? = _products.value.firstOrNull { it.id == id && it.categoryIsActive }
 
     /**
      * Busca un código escaneado. Con red pregunta al servidor (el producto trae `catalogAt` de la raíz de la respuesta); sin red, o si
@@ -1223,6 +1230,10 @@ class CheckoutViewModel @Inject constructor(
         if (candado.rechaza("agregar un atajo")) return null
         val product = _products.value.firstOrNull { it.id == shortcut.productId } ?: run {
             Timber.w("🛒 Shortcut ${shortcut.id} references missing product ${shortcut.productId}")
+            return null
+        }
+        if (!product.categoryIsActive) {
+            _aviso.value = avisoDeCategoriaDesactivada(product)
             return null
         }
         if (product.modifierGroups.any { it.effectiveMinSelections > 0 }) return product

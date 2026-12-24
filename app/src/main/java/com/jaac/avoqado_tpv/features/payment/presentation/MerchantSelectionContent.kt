@@ -762,11 +762,14 @@ private fun MerchantCard(
                 color = if (isSelected) MaterialTheme.colorScheme.onSurface
                        else MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Text(
-                text = "SN: ${merchant.serialNumber}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-            )
+            // Las cuentas de la Nexgo no traen serie: salía «SN:» sin nada (N86, 23-dic).
+            if (merchant.serialNumber.isNotBlank()) {
+                Text(
+                    text = "SN: ${merchant.serialNumber}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                )
+            }
         }
 
         // Selection indicator

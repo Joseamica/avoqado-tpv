@@ -48,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.jaac.avoqado_tpv.core.presentation.components.rememberQrBitmapPainter
@@ -83,7 +84,7 @@ fun AngelPaySuccessContent(
     showReceiptScreen: Boolean,
     showPrintButton: Boolean = true,
     onPrintReceipt: () -> Unit,
-    /** hz:7a1c7b0b:D2: el ticket sigue en camino (espera la cuenta o la impresora). */
+    /** hz:7a1c7b0b:D2: el ticket sigue en camino (espera la cuenta o la impresora): el botón dice «Imprimiendo…» y no se puede tocar. */
     isPrinting: Boolean = false,
     onSendReceiptEmail: (String) -> Unit = {},
     onSendReceiptWhatsApp: (String) -> Unit = {},
@@ -445,7 +446,7 @@ fun AngelPaySuccessContent(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = "$${String.format(Locale.US, "%.2f", totalAmount)}",
+                        text = "$${String.format(Locale.US, "%,.2f", totalAmount)}",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
@@ -472,7 +473,7 @@ fun AngelPaySuccessContent(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = "$${String.format(Locale.US, "%.2f", subtotalAmount)}",
+                        text = "$${String.format(Locale.US, "%,.2f", subtotalAmount)}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -489,7 +490,7 @@ fun AngelPaySuccessContent(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = "$${String.format(Locale.US, "%.2f", tipAmount)}",
+                        text = "$${String.format(Locale.US, "%,.2f", tipAmount)}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -602,7 +603,9 @@ fun AngelPaySuccessContent(
                             }
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = if (isPrinting) "..." else "Imprimir",
+                                text = if (isPrinting) "Imprimiendo…" else "Imprimir",
+                                maxLines = 1, // con letra grande no cabe entera: se corta, no se parte en dos renglones
+                                overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )

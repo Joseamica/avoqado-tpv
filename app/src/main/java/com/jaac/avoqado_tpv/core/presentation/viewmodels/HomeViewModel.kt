@@ -37,6 +37,7 @@ import com.jaac.avoqado_tpv.core.data.network.ApiService
 import com.jaac.avoqado_tpv.core.domain.repository.TerminalConfigRepository
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPayAuthRepository
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPaySdkGateway
+import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.ImpresionNoEmpezada
 import com.jaac.avoqado_tpv.core.util.ConnectionEventManager
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.core.util.PaymentQueueStateManager
@@ -140,6 +141,8 @@ class HomeViewModel @Inject constructor(
     // 📸 La tarjeta «Pendientes» de Inicio: la lista guardada en la terminal (también sin señal) y su refresco
     private val actionableSales: com.jaac.avoqado_tpv.features.verification.data.ActionableSalesRepository,
     private val modulesRepository: com.jaac.avoqado_tpv.features.modules.domain.repository.ModulesRepository,
+    // 🖨️ ¿Un cobro tiene ahora el lector? (el recibo que pide un POS espera a que lo suelte)
+    private val paymentAttemptLedger: com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptLedger,
 ) : ViewModel() {
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -169,6 +172,13 @@ class HomeViewModel @Inject constructor(
     private companion object {
         const val BLUMON_INIT_MAX_ATTEMPTS = 4
         const val BLUMON_INIT_SETTLE_DELAY_MS = 2_000L
+
+        /** Lo más que un recibo pedido desde un POS espera para ARRANCAR. A los 30 s el SERVIDOR deja de esperar: quedan 8 s para el papel. */
+        const val TOPE_PARA_ARRANCAR_EL_RECIBO_MS = 22_000L
+
+        /** Lo más que ese recibo espera a que un cobro suelte el lector: poco, para que la cajera lea la respuesta antes de pasar a otra venta. */
+        const val ESPERA_DEL_LECTOR_MS = 5_000L
+        const val PAUSA_DEL_LECTOR_MS = 500L
     }
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -1274,6 +1284,13 @@ class HomeViewModel @Inject constructor(
     @VisibleForTesting
     internal var usaPaxParaReciboRemoto: Boolean = BuildConfig.ENABLE_PAX_SDK
 
+    /** Reloj monótono que también cuenta con la terminal dormida: de él sale hasta cuándo puede arrancar un recibo pedido desde un POS. */
+    @VisibleForTesting
+    internal var relojDelReciboRemoto: () -> Long = android.os.SystemClock::elapsedRealtime
+
+    /** Nexgo: los cobros cuyo recibo, pedido desde un POS, va en camino a la impresora. */
+    private val recibosRemotosEnCamino: MutableSet<Any> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     private val remoteAngelPayTicketBuilder by lazy {
         com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPayTicketBuilder()
     }
@@ -1282,7 +1299,41 @@ class HomeViewModel @Inject constructor(
     private fun reciboEsDeEsteNegocio(nombreDelRecibo: String?): Boolean =
         nombreDelRecibo == null || nombreDelRecibo.trim().equals(secureStorage.getVenueName()?.trim(), ignoreCase = true)
 
+    /**
+     * 🔴 hz:16b4e757:D8: en la N86 el lector y la impresora usan el mismo chip: imprimir con un cobro esperando la tarjeta lo congela ~33 s.
+     * El recibo espera [ESPERA_DEL_LECTOR_MS] a que el cobro suelte el lector y sólo arranca antes de [TOPE_PARA_ARRANCAR_EL_RECIBO_MS]
+     * (la fila de la impresora también cuenta): después el POS ya leyó que no salió.
+     */
+    private suspend fun imprimirSinEstorbarAlLector(
+        ticket: com.angelpay.angelpaysdk.models.PrintTicketRequest,
+        pedidoEn: Long,
+    ): kotlin.Result<Unit> {
+        fun lleva() = relojDelReciboRemoto() - pedidoEn
+        fun aTiempo() = lleva() < TOPE_PARA_ARRANCAR_EL_RECIBO_MS
+        while (aTiempo()) {
+            if (paymentAttemptLedger.hayVentaConElLector()) {
+                if (lleva() >= ESPERA_DEL_LECTOR_MS) break
+                delay(PAUSA_DEL_LECTOR_MS)
+                continue
+            }
+            val papel = angelPaySdkGatewayProvider.get().printTicket(ticket) { aTiempo() && !paymentAttemptLedger.hayVentaConElLector() }
+            if (papel.exceptionOrNull() !is ImpresionNoEmpezada) return papel
+        }
+        return kotlin.Result.failure(
+            IllegalStateException(
+                if (paymentAttemptLedger.hayVentaConElLector()) {
+                    "El ticket no salió: la terminal está cobrando con tarjeta. Inténtalo otra vez cuando termine."
+                } else {
+                    "La impresora está ocupada"
+                }
+            )
+        )
+    }
+
     private fun printRemoteReceipt(event: SocketEvent.TerminalReceiptPrintRequest) {
+        // El socket reentrega su último evento a cada Inicio nuevo: un recibo ya atendido no sale otra vez (como en la devolución).
+        if (!remotePaymentCoordinator.esDevolucionNueva(event.requestId)) return
+        val pedidoEn = relojDelReciboRemoto()
         viewModelScope.launch {
             val result: kotlin.Result<Unit> = withContext(kotlinx.coroutines.Dispatchers.IO) {
                 try {
@@ -1422,8 +1473,17 @@ class HomeViewModel @Inject constructor(
                             isCash = paymentMethod.equals("CASH", ignoreCase = true) ||
                                 paymentMethod.equals("Efectivo", ignoreCase = true),
                         )
+                        // El mismo recibo pedido otra vez mientras sale no hace fila: contesta como siempre (hz:a5bfc2b4:D1).
+                        val cobro: Any = receipt.stringValue("paymentId") ?: receipt
+                        if (!recibosRemotosEnCamino.add(cobro)) {
+                            return@withContext kotlin.Result.failure(IllegalStateException("La impresora está ocupada"))
+                        }
                         // Gateway lazy sólo en Nexgo: el ACK espera el callback público final.
-                        angelPaySdkGatewayProvider.get().printTicket(ticket)
+                        try {
+                            imprimirSinEstorbarAlLector(ticket, pedidoEn)
+                        } finally {
+                            recibosRemotosEnCamino.remove(cobro)
+                        }
                     }
                 } catch (e: Exception) {
                     kotlin.Result.failure(e)

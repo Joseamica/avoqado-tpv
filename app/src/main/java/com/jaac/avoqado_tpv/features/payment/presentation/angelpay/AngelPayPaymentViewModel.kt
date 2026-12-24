@@ -2710,6 +2710,7 @@ class AngelPayPaymentViewModel @Inject constructor(
      */
     suspend fun confirmarLanzamientoDelSdk(): Boolean {
         val intento = currentPaymentAttemptId ?: return true
+        sdkGateway.esperarElPapel() // antes de la última palabra: esperar también es tiempo en que la solicitud se pudo cerrar
         if (paymentAttemptLedger.relanzaConElLector(intento)) return true
         Timber.w("🔐 [AngelPay SDK] el lector del intento %s venció o su solicitud se cerró antes de lanzar: NO se lanza", intento)
         if (cerrarIntentoQueNoSeLanzo(intento, causa = "lector_vencido")) {
@@ -5498,7 +5499,7 @@ class AngelPayPaymentViewModel @Inject constructor(
     private val _isSendingReceipt = MutableStateFlow(false)
     val isSendingReceipt: StateFlow<Boolean> = _isSendingReceipt.asStateFlow()
 
-    /** hz:7a1c7b0b:D2: hay un ticket esperando la cuenta o saliendo de la impresora (el botón «Imprimir» queda en «...»). */
+    /** hz:7a1c7b0b:D2: hay un ticket esperando la cuenta o saliendo de la impresora (el botón dice «Imprimiendo…»). */
     private val _isPrinting = MutableStateFlow(false)
     val isPrinting: StateFlow<Boolean> = _isPrinting.asStateFlow()
 
@@ -5603,7 +5604,8 @@ class AngelPayPaymentViewModel @Inject constructor(
         }
         // 🔴 D2 (Codex r3): sin el contexto del intento no se sabe cuánto se intentó: la línea se omite, nunca «$0.00».
         val importe = pendingAmount.takeUnless { contextoDelIntentoDesconocido }
-        viewModelScope.launch(Dispatchers.IO) {
+        // Como el recibo: sale aunque la cajera deje la pantalla mientras espera la impresora (hz:a5bfc2b4:D1).
+        viewModelScope.launch { withContext(NonCancellable + Dispatchers.IO) {
             runCatching {
                 val venueZone = com.jaac.avoqado_tpv.core.util.VenueTimeZone.get(secureStorage)
                 val ticket = angelPayTicketBuilder.buildDeclineTicket(
@@ -5624,7 +5626,7 @@ class AngelPayPaymentViewModel @Inject constructor(
             }.onSuccess {
                 Timber.i("🖨️ [AngelPay] Ticket de rechazo impreso")
             }
-        }
+        } }
     }
 
     /**

@@ -18,6 +18,7 @@ import com.jaac.avoqado_tpv.features.shift.domain.Shift
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import timber.log.Timber
+import java.time.Instant
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -48,6 +49,13 @@ class ReportsRepositoryImpl @Inject constructor(
 ) : ReportsRepository {
 
     /**
+     * La hora del SERVIDOR al contestar: el reloj de la terminal puede ir corrido (hz:3f3a16d1:D6). `Date` no trae fracción; se toma el
+     * final de ese segundo para no dejar fuera un cobro que sí viene en la respuesta.
+     */
+    private fun retrofit2.Response<*>.leidoA(): Instant =
+        headers().getDate("Date")?.toInstant()?.plusMillis(999) ?: Instant.now()
+
+    /**
      * Get sales summary for a specific period
      *
      * Uses backend shifts-summary endpoint which aggregates both
@@ -63,11 +71,13 @@ class ReportsRepositoryImpl @Inject constructor(
             val response = apiService.getShiftsSummary(
                 venueId = venueId,
                 startTime = period.startDate.toString(),
-                endTime = period.endDate.toString()
+                endTime = period.endDate.toString(),
+                // Igual que el anterior al compararse: los dos lados cuentan las órdenes con la misma regla.
+                soloCompletadasAlCorte = true.takeIf { period.vaALaMitad(Instant.now()) }
             )
 
             if (response.isSuccessful && response.body() != null) {
-                val summary = response.body()!!.data.toSalesSummary()
+                val summary = response.body()!!.data.toSalesSummary().copy(leidoA = response.leidoA())
                 Timber.i("✅ Sales summary: ${summary.totalSales}, ${summary.totalOrders} orders")
                 Result.Success(summary)
             } else {
@@ -207,6 +217,7 @@ class ReportsRepositoryImpl @Inject constructor(
      *
      * 🔴 Los dos lados salen de `shifts-summary`: [actual] es lo que ya se ve y aquí sólo se pide el período anterior. Antes salían de los
      * cortes de caja y el % no era el de las ventas en pantalla (hz:3f3a16d1:D6). Si no contesta no hay respaldo con cortes: sería otra cuenta.
+     * Si el anterior va cortado a una hora se piden sólo las órdenes ya terminadas a esa hora; un SERVIDOR viejo cuenta también las de después.
      */
     override suspend fun getComparisonMetrics(
         venueId: String,
@@ -222,7 +233,8 @@ class ReportsRepositoryImpl @Inject constructor(
             val response = apiService.getShiftsSummary(
                 venueId = venueId,
                 startTime = period.previousPeriodStart.toString(),
-                endTime = period.previousPeriodEnd.toString()
+                endTime = period.previousPeriodEnd.toString(),
+                soloCompletadasAlCorte = true.takeIf { period.anteriorCortado }
             )
             val body = response.body()
             if (!response.isSuccessful || body == null) {
@@ -271,7 +283,7 @@ class ReportsRepositoryImpl @Inject constructor(
 
                     if (response.isSuccessful && response.body() != null) {
                         val body = response.body()!!
-                        val domainData = body.toDomain()
+                        val domainData = body.toDomain(response.leidoA())
 
                         Timber.i(
                             "✅ [Network Success] Fetched ${domainData.periods.size} periods, " +

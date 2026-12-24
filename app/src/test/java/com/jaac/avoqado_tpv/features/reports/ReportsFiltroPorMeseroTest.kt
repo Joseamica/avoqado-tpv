@@ -6,6 +6,8 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsNode
@@ -17,11 +19,13 @@ import com.jaac.avoqado_tpv.core.data.realtime.SocketManager
 import com.jaac.avoqado_tpv.core.data.realtime.events.SocketEvent
 import com.jaac.avoqado_tpv.core.domain.models.ApiException
 import com.jaac.avoqado_tpv.core.domain.models.Result
-import com.jaac.avoqado_tpv.core.printer.ImpresoraPax
-import androidx.compose.material3.MaterialTheme
 import com.jaac.avoqado_tpv.core.presentation.components.ResponsiveScaffold
+import com.jaac.avoqado_tpv.core.printer.ImpresoraPax
 import com.jaac.avoqado_tpv.core.printer.PrinterManager
+import com.jaac.avoqado_tpv.core.util.VenueTimeZone
 import com.jaac.avoqado_tpv.features.reports.domain.models.ComparisonMetrics
+import com.jaac.avoqado_tpv.features.reports.domain.models.HistoricalGrouping
+import com.jaac.avoqado_tpv.features.reports.domain.models.HistoricalPeriod
 import com.jaac.avoqado_tpv.features.reports.domain.models.PaymentMethodBreakdown
 import com.jaac.avoqado_tpv.features.reports.domain.models.PeriodType
 import com.jaac.avoqado_tpv.features.reports.domain.models.SalesSummary
@@ -33,6 +37,7 @@ import com.jaac.avoqado_tpv.features.reports.domain.repository.ReportsRepository
 import com.jaac.avoqado_tpv.features.reports.presentation.ReportsScreen
 import com.jaac.avoqado_tpv.features.reports.presentation.ReportsState
 import com.jaac.avoqado_tpv.features.reports.presentation.ReportsViewModel
+import com.jaac.avoqado_tpv.features.reports.presentation.components.HistoricalPeriodCard
 import com.pax.dal.IPrinter
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -52,6 +57,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.math.BigDecimal
+import java.time.Instant
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -76,6 +85,8 @@ internal class NegocioDePrueba {
             StaffSales("ana", "Ana Ruiz", d("600.00"), 4, d("60.00")),
             StaffSales("beto", "Beto Paz", d("400.00"), 6, d("30.00")),
         ),
+        // Leído hoy a mediodía.
+        leidoA = LocalDate.now(VenueTimeZone.MEXICO).atTime(12, 0).atZone(VenueTimeZone.MEXICO).toInstant(),
     )
 
     fun viewModel(): ReportsViewModel {
@@ -268,9 +279,34 @@ class ReportsFiltroPorMeseroTest {
         assertTrue(vm.imprimirTodo().comparaSolo("Ventas: antes $0 o menos\nOrdenes: antes ninguna\n"))
     }
 
-    /** Lo que sigue a «COMPARACION» es sólo [renglones], sin ningún %. */
+    @Test
+    fun `el papel de un rango que llega a hoy dice contra que fechas y hasta que hora, sin pasar de 32 letras`() {
+        val vm = viewModel()
+        vm.toggleComparison(true)
+        val hoy = LocalDate.now(VenueTimeZone.MEXICO)
+        fun fecha(haceDias: Long) = DateTimeFormatter.ofPattern("dd MMM", Locale("es", "ES")).format(hoy.minusDays(haceDias))
+        vm.loadCustomDateRange(
+            hoy.minusDays(2).atStartOfDay(VenueTimeZone.MEXICO).toInstant(), hoy.atTime(23, 59, 59).atZone(VenueTimeZone.MEXICO).toInstant()
+        )
+
+        val papel = vm.imprimirTodo()
+
+        assertTrue(papel, papel.contains("COMPARACION\nvs. ${fecha(5)} - ${fecha(3)}\nhasta las 12:00 p. m.\n\nVentas: +140.0% ↑\n"))
+        val comparacion = negocio.renglones.joinToString("").substringAfter("COMPARACION\n").substringBefore("---").lines()
+        assertTrue("$comparacion", comparacion.all { it.length <= 32 })
+    }
+
+    @Test
+    fun `con comparacion la venta del papel es la que se leyo en pantalla y no la de despues`() {
+        val vm = viewModel()
+        vm.toggleComparison(true)
+        vm.imprimirTodo()
+        coVerify(exactly = 1) { negocio.repo.getTenderBreakdown(any(), match { it.endDate == negocio.deTodos.leidoA }) }
+    }
+
+    /** Lo que sigue a «COMPARACION» es contra qué y sólo [renglones], sin ningún %. */
     private fun String.comparaSolo(renglones: String): Boolean =
-        substringAfter("COMPARACION\n").substringBefore("---").trim() == "(vs periodo anterior)\n\n$renglones".trim()
+        substringAfter("COMPARACION\n").substringBefore("---").trim() == "vs. ayer hasta las 12:00 p. m.\n\n$renglones".trim()
 }
 
 /**
@@ -281,10 +317,12 @@ class ReportsFiltroPorMeseroTest {
 @Config(manifest = Config.NONE, application = Application::class, sdk = [28], qualifiers = "w360dp-h2400dp-xhdpi")
 class ReportsPantallaConFiltroTest {
 
-    private fun textos(vm: ReportsViewModel): List<String> {
+    private fun textos(vm: ReportsViewModel): List<String> = textos { ReportsScreen(viewModel = vm) }
+
+    private fun textos(pantalla: @Composable () -> Unit): List<String> {
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
         // Sin AvoqadoTheme: su letra es un recurso y las pruebas de JVM no los traen.
-        activity.setContent { MaterialTheme { ResponsiveScaffold { ReportsScreen(viewModel = vm) } } }
+        activity.setContent { MaterialTheme { ResponsiveScaffold { pantalla() } } }
         shadowOf(Looper.getMainLooper()).idle()
         fun compose(view: View): View? = when (view) {
             is ViewRootForTest -> view
@@ -311,7 +349,7 @@ class ReportsPantallaConFiltroTest {
 
         assertTrue("$textos", textos.containsAll(listOf("$600.00", "4", "$150.00", "1")))
         assertTrue("$textos", textos.any { it.endsWith("Quita el filtro para verlos.") })
-        assertFalse("$textos", textos.any { it in deTodoElNegocio || it.contains("%") })
+        assertFalse("$textos", textos.any { it in deTodoElNegocio || it.contains("%") || it.startsWith("vs. ") })
     }
 
     @Test
@@ -323,6 +361,7 @@ class ReportsPantallaConFiltroTest {
 
         assertTrue("$textos", textos.containsAll(deTodoElNegocio))
         assertEquals("cada % va en su tarjeta", listOf("+140.00%", "+20.00%", "+0.00%"), cambios(textos))
+        assertTrue("$textos", "vs. ayer hasta las 12:00 p. m." in textos)
         assertFalse("$textos", textos.any { it.contains("Quita el filtro") || it.contains("compar") && it != "Comparar con período anterior" })
     }
 
@@ -330,8 +369,8 @@ class ReportsPantallaConFiltroTest {
     fun sin_porcentajes_la_pantalla_dice_por_que() {
         listOf(
             null to "No se pudo comparar. Actualiza el reporte para intentarlo otra vez.",
-            SalesSummary.empty() to "El período anterior quedó en $0 o menos: no hay con qué comparar.",
-            SalesSummary.empty().copy(totalSales = d("-1400.00"), totalOrders = 0) to "El período anterior quedó en $0 o menos: no hay con qué comparar.",
+            SalesSummary.empty() to "El período anterior quedó en $0 o menos hasta esa hora: no hay con qué comparar.",
+            SalesSummary.empty().copy(totalSales = d("-1400.00"), totalOrders = 0) to "El período anterior quedó en $0 o menos hasta esa hora: no hay con qué comparar.",
         ).forEach { (anterior, aviso) ->
             val negocio = NegocioDePrueba()
             val vm = negocio.viewModel()
@@ -340,7 +379,7 @@ class ReportsPantallaConFiltroTest {
 
             val textos = textos(vm)
 
-            assertTrue("$textos", textos.containsAll(listOf(aviso, "$1,200.00")))
+            assertTrue("$textos", textos.containsAll(listOf("vs. ayer hasta las 12:00 p. m.", aviso, "$1,200.00")))
             assertEquals(emptyList<String>(), cambios(textos))
         }
     }
@@ -354,7 +393,19 @@ class ReportsPantallaConFiltroTest {
 
         val textos = textos(vm)
 
-        assertTrue("$textos", "El período anterior no tuvo órdenes que comparar." in textos)
+        assertTrue("$textos", "El período anterior no tuvo órdenes que comparar hasta esa hora." in textos)
         assertEquals(listOf("+140.00%"), cambios(textos))
+    }
+
+    @Test
+    fun en_historial_lo_que_va_a_la_mitad_dice_en_curso() {
+        val terminado = HistoricalPeriod(
+            periodStart = Instant.EPOCH, periodEnd = Instant.EPOCH, grouping = HistoricalGrouping.DAILY, label = "Un día", subtitle = "",
+            totalSales = d("100.00"), totalOrders = 1, totalProducts = 0, averageOrderValue = d("100.00"), salesChange = d("5"), ordersChange = d("5"),
+        )
+        val enCurso = textos { HistoricalPeriodCard(period = terminado.copy(enCurso = true, salesChange = null, ordersChange = null), onClick = {}) }
+        assertTrue("$enCurso", "En curso" in enCurso && enCurso.none { it.contains("%") })
+        val completo = textos { HistoricalPeriodCard(period = terminado, onClick = {}) }
+        assertTrue("$completo", "En curso" !in completo && completo.any { it.contains("%") })
     }
 }

@@ -7,6 +7,7 @@ import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.domain.model.CuentaSaliendo
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
+import com.jaac.avoqado_tpv.features.tables.domain.model.SaldoDeLaCuenta
 import java.math.BigDecimal
 import java.time.Instant
 
@@ -47,6 +48,7 @@ internal fun cuentasSinSubir(
                     .lastOrNull()?.ifBlank { null } ?: ABIERTA_SIN_INTERNET,
                 covers = suyas.mapNotNull { (_, p) -> p.get("covers")?.takeIf { it.isJsonPrimitive }?.let { runCatching { it.asInt }.getOrNull() } }.lastOrNull(),
                 total = saldo?.porPagar ?: BigDecimal.ZERO,
+                saldo = saldo?.let { SaldoDeLaCuenta(total = it.rondas, pagado = it.cobrado, restante = it.porPagar) },
                 itemCount = suyas.filter { (fila, _) -> fila.type == SyncIntentTypes.ADD_ITEMS }.sumOf { (_, p) ->
                     p.get("items")?.takeIf { it.isJsonArray }?.asJsonArray?.sumOf { runCatching { it.asJsonObject.get("quantity").asInt }.getOrDefault(1) } ?: 0
                 },
@@ -76,7 +78,7 @@ internal fun List<DiningTable>.conCuentasSinSubir(
         val delSalon = mesa.openOrders.mapNotNull { cuenta ->
             if (!cuenta.sinSubir) return@mapNotNull cuenta
             confirmadas[cuenta.id]?.takeIf { it.orderId !in yaEstan }?.let {
-                cuenta.copy(id = it.orderId, orderNumber = it.orderNumber.orEmpty(), version = it.version ?: 1, name = cuenta.name.takeIf { n -> n != ABIERTA_SIN_INTERNET }, sinSubir = false, importeDesconocido = true)
+                cuenta.copy(id = it.orderId, orderNumber = it.orderNumber.orEmpty(), version = it.version ?: 1, name = cuenta.name.takeIf { n -> n != ABIERTA_SIN_INTERNET }, saldo = null, sinSubir = false, importeDesconocido = true)
             }
         }
         mesa.copy(openOrders = (delSalon + suyas).distinctBy { it.id })

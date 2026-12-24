@@ -6,6 +6,7 @@ import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.domain.model.CuentaSaliendo
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
+import com.jaac.avoqado_tpv.features.tables.domain.model.SaldoDeLaCuenta
 import com.jaac.avoqado_tpv.features.tables.domain.model.TableOrder
 import com.jaac.avoqado_tpv.features.tables.presentation.TableDisplayStatus
 import com.jaac.avoqado_tpv.features.tables.presentation.displayStatus
@@ -64,6 +65,23 @@ class CuentasSinSubirTest {
         assertThat(leer(listOf(abrirJuan, cambia(""))).single().cuenta.name).isEqualTo("Abierta sin internet")
         val yaSonCinco = fila(SyncIntentTypes.UPDATE_DETAILS, """{"localOrderId":"local-1","covers":5}""")
         assertThat(leer(listOf(abrirJuan, ronda(), yaSonCinco, ronda())).single().cuenta.covers).isEqualTo(5)
+    }
+
+    /** Decía «Total $382.00» en una cuenta de $582.00 con $200.00 cobrados (PAX, 23-dic). */
+    @Test
+    fun D9_con_un_abono_dice_total_pagado_y_restante_y_al_subir_no_arrastra_ese_saldo() {
+        val conAbono = leer(listOf(abrir, ronda(), fila(SyncIntentTypes.PAY_CASH, """{"localOrderId":"local-1","amountCents":2500}""")))
+        val cuenta = conAbono.single().cuenta
+
+        assertThat(cuenta.diceRestante).isTrue()
+        assertThat(cuenta.saldo).isEqualTo(SaldoDeLaCuenta(total = BigDecimal("85.00"), pagado = BigDecimal("25.00"), restante = BigDecimal("60.00")))
+        assertThat(cuenta.porCobrarDisplay).isEqualTo("$60.00")
+        assertThat(leer(listOf(abrir, ronda())).single().cuenta.diceRestante).isFalse()
+
+        val yaSubio = listOf(DiningTable(id = "m1", number = "1")).conCuentasSinSubir(conAbono)
+            .conCuentasSinSubir(emptyList(), mapOf("local-1" to AperturaConfirmada("orden-1", "ORD-1", 1))).single().openOrders.single()
+        assertThat(yaSubio.diceRestante).isFalse()
+        assertThat(yaSubio.porCobrarDisplay).isEqualTo("Actualizando…")
     }
 
     @Test

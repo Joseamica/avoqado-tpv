@@ -169,7 +169,9 @@ class SepararCuenta @Inject constructor(
      */
     suspend fun cobroPorSubir(venueId: String, sesion: TableSession.Active, leida: OrderDetail?): String? = try {
         val efectivo = saldos.pendienteDeSubir(
-            venueId, sesion.orderId, listOfNotNull(sesion.localOrderId), saldos.origenesDelServidor(leida?.tarjeta), sesion.tableId, leida?.clientCreatedAt,
+            venueId, sesion.orderId, listOfNotNull(sesion.localOrderId), saldos.origenesDelServidor(leida?.tarjeta),
+            // La que se abrió sin red ya se busca por su llave: con la mesa encontraba el cobro de la cuenta anterior de esa mesa.
+            sesion.tableId.takeUnless { sesion.isProvisional }, leida?.clientCreatedAt,
         )?.takeIf { it in EFECTIVO_POR_SUBIR }
         when (efectivo ?: dineroDeTarjeta.motivo(venueId, sesion.orderId)) {
             null -> null

@@ -73,20 +73,23 @@ class CambiosConCobroPorSubirTest {
     /** Salía detrás del cobro, el SERVIDOR la rechazaba al volver, ya sin nadie enfrente, y un gerente tenía que revisarla. */
     @Test
     fun `cancelar la cuenta espera a que suba el cobro, en efectivo o con tarjeta`() {
-        for (caso in listOf(EN_ESPERA, TARJETA)) {
+        for (caso in listOf(EN_ESPERA, TARJETA, ILEGIBLE)) {
             val m = otraMesa()
             m.servidor.enCurso = { true }
             m.tocarEnElPlano()
             val ver = m.entrarAVerCuenta()
             m.hasta("lee la cuenta") { ver.check.value != null }
             m.yaCobro(caso)
-            ver.cancelOrder("Se fueron")
-            m.hasta("con $caso contesta") { ver.error.value != null || ver.cancelled.value }
-
-            assertWithMessage("con $caso: lo que lee la CAJERA").that(ver.error.value).isEqualTo(ESPERA)
-            assertWithMessage("con $caso: sigue en la cuenta").that(ver.cancelled.value || ver.isCancelling.value).isFalse()
-            assertWithMessage("con $caso: no se guarda").that(m.tiposEnLaCola()).doesNotContain(SyncIntentTypes.CANCEL_ORDER)
+            noCancela(m, ver, caso, COBROS.getValue(caso))
         }
+    }
+
+    private fun noCancela(m: MesaDePrueba, ver: TableOrderViewModel, caso: String, dice: String) {
+        ver.cancelOrder("Se fueron")
+        m.hasta("con $caso contesta") { ver.error.value != null || ver.cancelled.value }
+        assertWithMessage("con $caso: lo que lee la CAJERA").that(ver.error.value).isEqualTo(dice)
+        assertWithMessage("con $caso: sigue en la cuenta").that(ver.cancelled.value || ver.isCancelling.value).isFalse()
+        assertWithMessage("con $caso: no se guarda").that(m.tiposEnLaCola()).doesNotContain(SyncIntentTypes.CANCEL_ORDER)
     }
 
     // ── Lo que sí ───────────────────────────────────────────────────────────
@@ -115,15 +118,50 @@ class CambiosConCobroPorSubirTest {
             SyncIntentTypes.ASSIGN_ORDER to { assignOrder(ActiveStaffMember("staff-2", "Luis")) },
             SyncIntentTypes.CANCEL_ORDER to { cancelOrder("Se fueron") },
         )
-        for ((tipo, hacer) in acciones) {
+        for ((tipo, hacer) in acciones) for (caso in listOf(POR_REVISAR, TARJETA_POR_REVISAR)) {
             val m = otraMesa()
             m.tocarEnElPlano()
             val ver = m.entrarAVerCuenta()
             m.hasta("lee la cuenta") { ver.check.value != null }
             m.servidor.enCurso = { true }
-            m.yaCobro(POR_REVISAR)
+            m.yaCobro(caso)
             ver.hacer()
-            m.hasta("$tipo queda en la cola") { tipo in m.tiposEnLaCola() }
+            m.hasta("$tipo con $caso queda en la cola") { tipo in m.tiposEnLaCola() }
+        }
+    }
+
+    /** Sin internet la mesa se cobra, se ve libre y se vuelve a abrir: el cobro es de la cuenta de antes, no de la nueva. */
+    @Test
+    fun `sin internet, la cuenta nueva de una mesa ya cobrada sí se cancela, y la cobrada no`() {
+        for (cuenta in listOf("local-2", "local-1")) {
+            val m = otraMesa()
+            m.servidor.enCurso = { true }
+            m.ponerInternet(false)
+            m.encolar(OPEN_TABLE, """{"tableId":"$MESA","localOrderId":"local-1"}""")
+            m.encolar(PAY_CASH, """{"localOrderId":"local-1","amountCents":5000}""")
+            m.encolar(OPEN_TABLE, """{"tableId":"$MESA","localOrderId":"local-2"}""")
+            m.encolar(ADD_ITEMS, """{"localOrderId":"local-2","items":[]}""")
+            m.tocarEnElPlano(cuenta)
+            val ver = m.entrarAVerCuenta()
+            if (cuenta == "local-1") { noCancela(m, ver, "su propio cobro", ESPERA); continue }
+            ver.cancelOrder("Se fueron")
+            m.hasta("la cancelación queda en la cola: ${ver.error.value}") { SyncIntentTypes.CANCEL_ORDER in m.tiposEnLaCola() }
+            assertThat(ver.error.value).isNull()
+        }
+    }
+
+    /** Ni una ronda por subir ni el cobro de otra cuenta la detienen. */
+    @Test
+    fun `sin un cobro suyo, cancelar sale igual que antes`() {
+        for ((tipo, payload) in listOf(ADD_ITEMS to """{"orderId":"$ORIGINAL","items":[]}""", PAY_CASH to """{"orderId":"cuenta-de-al-lado","amountCents":5000}""")) {
+            val m = otraMesa()
+            m.servidor.enCurso = { true }
+            m.tocarEnElPlano()
+            val ver = m.entrarAVerCuenta()
+            m.hasta("lee la cuenta") { ver.check.value != null }
+            m.encolar(tipo, payload)
+            ver.cancelOrder("Se fueron")
+            m.hasta("con $tipo la cancelación queda en la cola") { SyncIntentTypes.CANCEL_ORDER in m.tiposEnLaCola() }
         }
     }
 

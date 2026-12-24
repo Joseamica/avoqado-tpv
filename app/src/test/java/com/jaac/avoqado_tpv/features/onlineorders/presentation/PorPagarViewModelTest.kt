@@ -2321,26 +2321,50 @@ class PorPagarViewModelTest {
     }
 
     @Test
-    fun `dos toques a Ya llego de un pagado mandan una sola peticion`() = runTest {
+    fun `un pagado en vuelo solo ocupa su renglon y dos toques mandan una sola peticion`() = runTest {
         val otro = guardado("g2", folio = "W5M2")
-        conGuardados(pagado(), otro)
+        val ana = folio("o2", folio = "X9P2", nombre = null, total = "50.00")
+        conGuardados(pagado(), otro, porPagar = listOf(ana))
         val respuesta = CompletableDeferred<ResultadoYaLlego>()
         coEvery { folios.yaLlegoPagado("v1", "o1", null) } coAnswers { respuesta.await() }
+        coEvery { folios.listar("v1", false) } returns Result.success(pagina(porPagar = listOf(ana)))
         val vm = vm()
 
-        val primero = launch(dispatcher) { vm.yaLlego(pagado()) }
+        val pantalla = launch(dispatcher) { vm.yaLlego(pagado()) }
         assertThat(textoDeYaLlego(pagado(), vm.ui.value)).isEqualTo("Abriendo…")
-        assertThat(textoDeYaLlego(otro, vm.ui.value)).isEqualTo("Ya llegó")
-        assertThat(guardadoOcupado(otro, vm.ui.value)).isTrue()
+        assertThat(guardadoOcupado(pagado(), vm.ui.value)).isTrue()
         vm.yaLlego(pagado())
-        vm.yaLlego(otro)
         coVerify(exactly = 1) { folios.yaLlegoPagado(any(), any(), any()) }
-        coVerify(exactly = 0) { folios.yaLlego(any(), any(), any(), any(), any()) }
 
+        // Lo demás sigue: aquí no nace nada por cobrar.
+        assertThat(guardadoOcupado(otro, vm.ui.value)).isFalse()
+        assertThat(folioOcupado(ana, vm.ui.value)).isFalse()
+        assertThat(vm.cobrar(ana)!!.orderId).isEqualTo("o2")
+
+        // Abrir ese cobro quita la pantalla: la petición del pagado no se corta y su aviso queda para cuando se vuelva.
+        pantalla.cancel()
         respuesta.complete(yaPagado)
-        primero.join()
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Ya está pagado: entrégalo")
         assertThat(vm.ui.value.ocupados).isEmpty()
         assertThat(textoDeYaLlego(pagado(), vm.ui.value)).isEqualTo("Ya llegó")
+    }
+
+    @Test
+    fun `mientras sale el Ya llego de un guardado el de un pagado espera`() = runTest {
+        val g = guardado()
+        conGuardados(g, pagado("o2", folio = "W5M2"))
+        val respuesta = CompletableDeferred<ResultadoYaLlego>()
+        coEvery { folios.yaLlego("v1", "g1", null, null) } coAnswers { respuesta.await() }
+        val vm = vm()
+
+        val primero = launch(dispatcher) { vm.yaLlego(g) }
+        assertThat(guardadoOcupado(pagado("o2"), vm.ui.value)).isTrue()
+        vm.yaLlego(pagado("o2"))
+        coVerify(exactly = 0) { folios.yaLlegoPagado(any(), any(), any()) }
+
+        respuesta.complete(ResultadoYaLlego.SinRespuesta)
+        primero.join()
+        assertThat(guardadoOcupado(pagado("o2"), vm.ui.value)).isFalse()
     }
 
     @Test

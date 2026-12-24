@@ -477,6 +477,33 @@ class PorPagarConPinTest {
     }
 
     @Test
+    fun `Confirmando el pago conserva el PIN y si ya no sirve se vuelve a pedir`() = runTest {
+        cargado()
+        sinPermiso("orders:update")
+        coEvery { autorizacion.paraPermiso(any(), any(), any(), any(), any(), any()) } returnsMany
+            listOf(Autorizacion.ConPin("tok"), Autorizacion.ConPin("tok2"))
+        val vencio = "La autorización ya venció. Pide el PIN otra vez."
+        coEvery { folios.yaLlegoPagado("v1", "o1", "tok") } returnsMany
+            listOf(ResultadoYaLlego.ConfirmandoPago, ResultadoYaLlego.NoSirveElPin(vencio))
+        coEvery { folios.yaLlegoPagado("v1", "o1", "tok2") } returns yaPagado
+        val vm = vm()
+        fun pidio(veces: Int) = pidioPin("Ya llegó el pedido W4K7", "pedido-en-linea:ya-llego:o1", "orders:update", veces = veces)
+
+        vm.yaLlego(pagado)
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Confirmando el pago")
+        // El SERVIDOR no gastó el PIN: el siguiente toque manda el mismo.
+        vm.yaLlego(pagado)
+        pidio(veces = 1)
+        coVerify(exactly = 2) { folios.yaLlegoPagado("v1", "o1", "tok") }
+
+        // Mientras contestaba el banco, el PIN caducó.
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo(vencio)
+        vm.yaLlego(pagado)
+        pidio(veces = 2)
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Ya está pagado: entrégalo")
+    }
+
+    @Test
     fun `Ya llego de un pagado que el SERVIDOR niega pide el PIN en el siguiente toque, tambien si puede cobrar`() = runTest {
         cargado()
         coEvery { folios.yaLlegoPagado("v1", "o1", null) } returns ResultadoYaLlego.SinPermiso

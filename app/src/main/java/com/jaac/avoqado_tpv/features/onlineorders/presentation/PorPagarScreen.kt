@@ -468,9 +468,10 @@ private fun FilaAlLlegar(
         val enLinea = g.orderId != null
         if (enLinea) MarcaListo(Modifier.padding(top = 6.dp), if (g.pagado) TextosPorPagar.PAGADO else TextosPorPagar.CONFIRMANDO_PAGO_EN_LINEA)
         when (g.desenlace) {
+            // Vencido y sin confirmar, manda «Confirmando el pago»: quién lo resuelve se dice cuando el banco conteste.
             DesenlaceDeGuardado.VENCIDO ->
-                if (enLinea) Text(TextosPorPagar.VENCIO_PAGADO, Modifier.padding(top = 6.dp), fontSize = 14.sp, color = apagado)
-                else MarcaListo(Modifier.padding(top = 6.dp), TextosPorPagar.VENCIO)
+                if (!enLinea) MarcaListo(Modifier.padding(top = 6.dp), TextosPorPagar.VENCIO)
+                else if (g.pagado) Text(TextosPorPagar.VENCIO_PAGADO, Modifier.padding(top = 6.dp), fontSize = 14.sp, color = apagado)
             DesenlaceDeGuardado.CANCELADO -> MarcaListo(Modifier.padding(top = 6.dp), TextosPorPagar.CANCELADO)
             // Permisos 4d-2: se ven sin el permiso; al tocarlos, un gerente pone su PIN (el diálogo global de la app).
             null -> {
@@ -1224,7 +1225,7 @@ private fun PreviaPagadosEnLinea() {
     )
 }
 
-/** hz:be9ff982:D1: los ya pagados en línea —pagado, confirmando el pago y vencido— junto a uno guardado, en la PAX (360×640). */
+/** hz:be9ff982:D1: los ya pagados en línea (pagado, sin confirmar, vencido y vencido sin confirmar) y uno guardado, en la PAX (360×640). */
 @Preview(widthDp = 360, heightDp = 640)
 @Composable
 private fun PreviaPagadosAlLlegar() {
@@ -1238,9 +1239,9 @@ private fun PreviaPagadosAlLlegar() {
             alLlegar = listOf(
                 g("W4K7", "Ana", "o1", pagado = true), g("W5M2", "Leo", "o2"),
                 g("W6P3", "Sofía", "o3", pagado = true, d = DesenlaceDeGuardado.VENCIDO),
-                g("W8R4", "Eva", null),
+                g("W7Q9", "Luz", "o4", d = DesenlaceDeGuardado.VENCIDO), g("W8R4", "Eva", null),
             ),
-            numeroAlLlegar = 4, seccionAlLlegar = true,
+            numeroAlLlegar = 5, seccionAlLlegar = true,
         ),
     )
 }

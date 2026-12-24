@@ -224,6 +224,15 @@ class PorPagarDeSalidaPantallaTest {
     }
 
     @Test
+    fun `uno que vencio sin que el banco confirme solo dice Confirmando el pago`() {
+        val vencido = pagadoAlLlegar("W3G4D", confirmado = false, desenlace = DesenlaceDeGuardado.VENCIDO)
+        assertThat(seccionAlLlegar(lista(alLlegar = listOf(vencido)))).containsExactly(
+            "Se prepara al llegar · 1", "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue.",
+            "W3G4D", "Leo", "$84.00", "2 × Café", "Confirmando el pago",
+        ).inOrder()
+    }
+
+    @Test
     fun `sin red el pagado dice que Ya llego necesita internet y el guardado lo de hoy`() {
         val ui = lista(alLlegar = listOf(pagadoAlLlegar("W3G4D"), guardado("W4G5D")))
         val textos = seccionAlLlegar(ui.copy(folios = ui.folios.copy(sinConexion = true)))

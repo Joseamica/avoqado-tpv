@@ -277,7 +277,7 @@ object TextosPorPagar {
     // «Se prepara al llegar» (pedir sin caja prendida): la tabla «Textos fijos», igual que en ANDROID. iOS los copia igual.
     fun seccionAlLlegar(n: Int) = "Se prepara al llegar · $n"
     const val NOTA_AL_LLEGAR = "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue y los cobres."
-    /** hz:be9ff982:D1: con alguno ya pagado en línea a la vista: a ésos no se les cobra. Igual en ANDROID. */
+    /** hz:be9ff982:D1: con alguno ya pagado en línea a la vista: a ésos no se les cobra. */
     const val NOTA_AL_LLEGAR_CON_PAGADOS = "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue."
     const val PAGADO = "Pagado"
     const val CONFIRMANDO_PAGO_EN_LINEA = "Confirmando el pago"
@@ -754,7 +754,10 @@ class PorPagarViewModel @Inject constructor(
      * [TOPE_RELECTURA_MS]. Uno ya pagado en línea va por [yaLlegoPagado] y nunca abre el cobro.
      */
     suspend fun yaLlego(g: Guardado, abrir: suspend (AperturaDeCobro) -> Boolean = { true }): AperturaDeCobro? {
-        if (g.orderId != null) return yaLlegoPagado(g, g.orderId)
+        if (g.orderId != null) {
+            yaLlegoPagado(g, g.orderId)
+            return null
+        }
         val id = g.guardadoId ?: return null
         totalesConfirmados[id]?.takeIf { it.persona == storage.getStaffId() }?.let { c ->
             local.update { it.copy(cambioDeTotal = CambioPendiente(g, c.cambio)) }
@@ -834,41 +837,44 @@ class PorPagarViewModel @Inject constructor(
                 }
             }
         } finally {
-            soltarYaLlego()
+            local.update { it.copy(ocupados = it.ocupados - LLAVE_YA_LLEGO, yaLlegoDe = null) }
+            // Pase lo que pase: la página 1 y, si hay búsqueda, otra vez el SERVIDOR (un guardado hallado sólo así no se queda vivo).
+            vigia.sondearYa()
+            buscarAlLlegar(local.value.busqueda)
         }
-    }
-
-    private fun soltarYaLlego() {
-        local.update { it.copy(ocupados = it.ocupados - LLAVE_YA_LLEGO, yaLlegoDe = null) }
-        // Pase lo que pase: la página 1 y, si hay búsqueda, otra vez el SERVIDOR (un guardado hallado sólo así no se queda vivo).
-        vigia.sondearYa()
-        buscarAlLlegar(local.value.busqueda)
     }
 
     /**
-     * hz:be9ff982:D1: «Ya llegó» de uno que la clienta ya pagó en línea. Sólo con internet (no se encola) y con el mismo turno que los demás
-     * ([LLAVE_YA_LLEGO]). Pide sólo `orders:update`: nadie va a cobrar. Contesta siempre null: aquí no hay cobro que abrir.
+     * hz:be9ff982:D1: «Ya llegó» de uno que la clienta ya pagó en línea. Sólo con internet (no se encola) y pide sólo `orders:update`. Aquí no
+     * nace nada por cobrar: ocupa sólo SU renglón y no regresa ninguna apertura. Corre en el ViewModel, como [abrirYCobrar]: abrir el cobro de
+     * otro folio quita la pantalla, y desde ella esta petición se cortaría sin aviso.
      */
-    private suspend fun yaLlegoPagado(g: Guardado, orderId: String): AperturaDeCobro? {
+    private fun yaLlegoPagado(g: Guardado, orderId: String) {
         if (vigia.estado.value.sinConexion) {
-            return avisar(AvisoDeFolio(TextosPorPagar.tituloFolio(g.folio), TextosPorPagar.YA_LLEGO_SIN_CONEXION))
+            avisar(AvisoDeFolio(TextosPorPagar.tituloFolio(g.folio), TextosPorPagar.YA_LLEGO_SIN_CONEXION))
+            return
         }
-        val venueId = storage.getVenueId()?.takeIf { it.isNotBlank() } ?: return null
-        if (!ocupar(LLAVE_YA_LLEGO)) return null
-        local.update { it.copy(yaLlegoDe = g.clave) }
-        try {
-            val llave = LlavesDeAutorizacion.deFolio(AccionDeFolio.YA_LLEGO, orderId)
-            val motivo = TextosPorPagar.motivoYaLlegoPagado(g.folio)
-            val envio = autorizar(venueId, llave, listOf(PERMISO_ENTREGAR), motivo, g.folio) ?: return null
-            // Ruling 69, como «Preparar ya»: ANTES de mandarlo (la respuesta se puede perder). Si su papel no sale aquí, se avisa.
-            vigia.abiertoAqui(orderId, g.folio)
-            val r = folios.yaLlegoPagado(venueId, orderId, envio.token)
-            // Sin respuesta, el PIN se queda para el siguiente toque; cualquier otra respuesta es definitiva y lo olvida.
-            if (r != ResultadoYaLlego.SinRespuesta) pines.remove(llave)
-            if (r == ResultadoYaLlego.SinPermiso) local.update { it.copy(negados = it.negados + PERMISO_ENTREGAR) }
-            return avisar(avisoDeYaLlegoPagado(r, g.folio))
-        } finally {
-            soltarYaLlego()
+        val venueId = storage.getVenueId()?.takeIf { it.isNotBlank() } ?: return
+        // El «Ya llegó» de un guardado va solo en la pantalla: éste lo espera.
+        if (LLAVE_YA_LLEGO in local.value.ocupados || !ocupar(orderId)) return
+        viewModelScope.launch {
+            try {
+                val llave = LlavesDeAutorizacion.deFolio(AccionDeFolio.YA_LLEGO, orderId)
+                val motivo = TextosPorPagar.motivoYaLlegoPagado(g.folio)
+                val envio = autorizar(venueId, llave, listOf(PERMISO_ENTREGAR), motivo, g.folio) ?: return@launch
+                // Ruling 69, como «Preparar ya»: ANTES de mandarlo (la respuesta se puede perder). Si su papel no sale aquí, se avisa.
+                vigia.abiertoAqui(orderId, g.folio)
+                val r = folios.yaLlegoPagado(venueId, orderId, envio.token)
+                // Sin respuesta o con el banco sin contestar (el SERVIDOR no lo gastó), el PIN se queda para el siguiente toque; cualquier otra
+                // respuesta es definitiva y lo olvida.
+                if (r != ResultadoYaLlego.SinRespuesta && r != ResultadoYaLlego.ConfirmandoPago) pines.remove(llave)
+                if (r == ResultadoYaLlego.SinPermiso) local.update { it.copy(negados = it.negados + PERMISO_ENTREGAR) }
+                avisar(avisoDeYaLlegoPagado(r, g.folio))
+            } finally {
+                local.update { it.copy(ocupados = it.ocupados - orderId) }
+                vigia.sondearYa()
+                buscarAlLlegar(local.value.busqueda)
+            }
         }
     }
 
@@ -1821,8 +1827,11 @@ fun yaLlegoEnVuelo(ui: PorPagarUi): Boolean = LLAVE_YA_LLEGO in ui.ocupados
 /** La llave de «Cancelar pedido» de un guardado: sólo ocupa ESE guardado (nunca el «Cobrar» de otro folio). */
 fun llaveDeGuardado(clave: String) = "guardado:$clave"
 
-/** Los botones de una tarjeta de guardado van en gris: sale un «Ya llegó» o se está cancelando ESE guardado. */
-fun guardadoOcupado(g: Guardado, ui: PorPagarUi): Boolean = yaLlegoEnVuelo(ui) || llaveDeGuardado(g.clave) in ui.ocupados
+/**
+ * Los botones de una tarjeta de guardado van en gris: sale el «Ya llegó» de un guardado o se está cancelando ESE. El de uno ya pagado en
+ * línea ocupa sólo el suyo, por su cuenta (hz:be9ff982:D1).
+ */
+fun guardadoOcupado(g: Guardado, ui: PorPagarUi): Boolean = yaLlegoEnVuelo(ui) || (g.orderId ?: llaveDeGuardado(g.clave)) in ui.ocupados
 
 /** «No encontramos «…»»: buscando y sin nada en ninguna sección. */
 fun muestraSinResultados(ui: PorPagarUi): Boolean = ui.buscando && ui.porPagar.isEmpty() && ui.porEntregar.isEmpty() && ui.alLlegar.isEmpty()
@@ -1849,7 +1858,7 @@ fun textoDeCambioDeTotal(c: ResultadoYaLlego.CambioDeTotal): String {
  * línea dice sin red por qué en su propio renglón ([TextosPorPagar.YA_LLEGO_SIN_CONEXION]).
  */
 fun textoDeYaLlego(g: Guardado, ui: PorPagarUi): String = when {
-    ui.yaLlegoDe == g.clave -> TextosPorPagar.ABRIENDO
+    (if (g.orderId != null) g.orderId in ui.ocupados else ui.yaLlegoDe == g.clave) -> TextosPorPagar.ABRIENDO
     ui.folios.sinConexion && g.orderId == null -> TextosPorPagar.NECESITA_CONEXION
     else -> TextosPorPagar.YA_LLEGO
 }

@@ -110,7 +110,7 @@ class ReportsViewModel @Inject constructor(
     private var currentPeriod: ReportPeriod = ReportPeriod.today(VenueTimeZone.get(secureStorage))  // ← Default: Today's sales
 
     // Cache: Store reports by period type to avoid re-fetching
-    // Note: Cache keys don't include comparison flag - cache is only for non-comparison periods
+    // Note: always stored without the comparison, so turning it off can reuse the figures on screen
     private val reportsCache = mutableMapOf<PeriodType, ReportsState.Success>()
 
     // Staff filter for per-staff sales breakdown
@@ -342,7 +342,7 @@ class ReportsViewModel @Inject constructor(
      * Toggle comparison mode on/off
      *
      * When enabled, reloads current period with comparison vs previous period.
-     * When disabled, reloads current period without comparison.
+     * When disabled, keeps the figures on screen, without the percentages.
      *
      * **Example:**
      * - User viewing "Last 7 days" (Nov 12-19)
@@ -1125,7 +1125,8 @@ class ReportsViewModel @Inject constructor(
      */
     private fun refreshIfViewingCurrentPeriod() {
         // Un cobro cambia todos los periodos que incluyen hoy, no sólo el que se está viendo (hz:3813e5ba:D2).
-        reportsCache.clear()
+        // Lo de «Personalizado» se queda: si el rango incluye hoy y se está viendo, refresh() vacía todo.
+        reportsCache.keys.retainAll(setOf(PeriodType.CUSTOM))
         if (periodoAlDia().includesCurrentTime()) {
             Timber.d("🔄 Refreshing reports (viewing current period)")
             refresh()

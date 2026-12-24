@@ -100,6 +100,10 @@ class ReportsRangoYPapelTest {
         )
     )
 
+    private fun seCaeLaRed() {
+        coEvery { negocio.repo.getSalesSummary(any(), any()) } returns Result.Error(ApiException.NetworkError(Exception("sin red")))
+    }
+
     private fun pedidos(): List<ReportPeriod> {
         val pedidos = mutableListOf<ReportPeriod>()
         coVerify { negocio.repo.getSalesSummary(any(), capture(pedidos)) }
@@ -233,10 +237,26 @@ class ReportsRangoYPapelTest {
             Result.Success(negocio.deTodos.copy(totalSales = BigDecimal("950.00")))
         vm.toggleComparison(true)
         assertEquals(BigDecimal("950.00"), ventasEnPantalla(vm))
+        seCaeLaRed()
 
         vm.toggleComparison(false)
 
         assertEquals(BigDecimal("950.00"), ventasEnPantalla(vm))
+        assertNull((vm.state.value as ReportsState.Success).comparison)
+    }
+
+    @Test
+    fun `tras un cobro, apagar la comparacion de un rango ya terminado conserva la cifra aun sin red`() {
+        val vm = negocio.viewModel()
+        vm.loadCustomDateRange(dia("2026-11-01"), dia("2026-11-15"))
+        vm.toggleComparison(true)
+        val ventas = ventasEnPantalla(vm)
+        llegaUnCobro()
+        seCaeLaRed()
+
+        vm.toggleComparison(false)
+
+        assertEquals(ventas, ventasEnPantalla(vm))
         assertNull((vm.state.value as ReportsState.Success).comparison)
     }
 

@@ -273,10 +273,12 @@ class SepararPorLaColaTest {
         servidor { pedido -> pedido.intents.map { separada(it.id) } }
         coEvery { api.getOrder(VENUE, ORIGINAL) } returns Response.success(OrderDetailResponse(data = OrderDetail(id = ORIGINAL, version = 9)))
 
-        val cuenta = repo.addItems(VENUE, ORIGINAL, listOf(AddOrderItemRequest(productId = "café", quantity = 1)), version = 7).getOrThrow()
+        val cafe = listOf(AddOrderItemRequest(productId = "café", quantity = 1))
+        val cuenta = repo.addItems(VENUE, ORIGINAL, cafe, version = 7, soloAqui = json("valorLocal" to 45.00)).getOrThrow()
 
         assertThat(cuenta.version).isEqualTo(9)
         assertThat(enviados.single().intents.map { it.type }).containsExactly(SyncIntentTypes.SPLIT_ORDER, SyncIntentTypes.ADD_ITEMS).inOrder()
+        assertThat(enviados.single().intents.last().payload.keySet()).containsExactly("orderId", "items") // lo que vale no viaja
     }
 
     @Test

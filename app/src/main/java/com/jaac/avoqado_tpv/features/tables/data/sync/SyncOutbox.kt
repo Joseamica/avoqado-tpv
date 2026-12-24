@@ -701,7 +701,7 @@ class SyncOutbox @Inject constructor(
         const val DESCRIPCION_LOCAL = "descripcionLocal"
 
         /**
-         * hz:d5513640:D9: cuánto vale una ronda al precio con que se mandó. Va en su fila para que una mesa abierta sin red se pueda cobrar
+         * hz:d5513640:D9: cuánto vale una ronda al precio con que se mandó. Va en su fila para que una mesa abierta o separada sin red se pueda cobrar
          * aunque la app se reinicie (ver `saldoDeCuentaProvisional`); tampoco viaja ([toWire]): el importe de la cuenta lo pone el SERVIDOR.
          */
         const val VALOR_LOCAL = "valorLocal"

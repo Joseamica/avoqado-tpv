@@ -518,6 +518,8 @@ class TablesRepository @Inject constructor(
      * esta función. Fusionarlo con el estado real del cheque es
      * responsabilidad de quien tiene esa vista completa (`TableSession` /
      * `TableOrderViewModel`, Tasks 5 y 7).
+     *
+     * [soloAqui]: lo que la fila guarda para esta terminal y no viaja (ver `SyncOutbox.toWire`).
      */
     suspend fun addItems(
         venueId: String,
@@ -525,13 +527,13 @@ class TablesRepository @Inject constructor(
         items: List<AddOrderItemRequest>,
         version: Int,
         intentId: String = UUID.randomUUID().toString(),
-        descripcion: String? = null,
+        soloAqui: JsonObject? = null,
     ): Result<OrderDetail> {
         val itemsWithKey = items.mapIndexed { index, item ->
             item.copy(externalId = item.externalId ?: "sync:$intentId:$index")
         }
         val payload = gson.toJsonTree(AddItemsIntentPayload(orderId = orderId, items = itemsWithKey)).asJsonObject
-        descripcion?.let { payload.addProperty(SyncOutbox.DESCRIPCION_LOCAL, it) }
+        soloAqui?.entrySet()?.forEach { (campo, valor) -> payload.add(campo, valor) }
 
         // Write-ahead: el intent existe ANTES de que exista ningún intento
         // online — ver KDoc arriba para el bug exacto que esto cierra.

@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.tables.data
 
+import com.google.gson.JsonObject
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
 import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeMesa
@@ -82,8 +83,7 @@ class EnvioDeRondas @Inject constructor(
         intentId: String,
     ): Desenlace {
         val payload = tableSession.buildAddItemsPayload(ronda.items, sesion)
-        payload.addProperty(SyncOutbox.DESCRIPCION_LOCAL, describir(sesion, ronda))
-        payload.addProperty(SyncOutbox.VALOR_LOCAL, ronda.lineas.fold(BigDecimal.ZERO) { total, line -> total + line.lineTotal })
+        soloAqui(sesion, ronda).entrySet().forEach { (campo, valor) -> payload.add(campo, valor) }
         val enCola = try {
             syncOutbox.enqueue(venueId, SyncIntentTypes.ADD_ITEMS, payload, intentId)
         } catch (e: CancellationException) {
@@ -101,7 +101,7 @@ class EnvioDeRondas @Inject constructor(
         ronda: PendingRoundCart.RondaEnCamino,
         intentId: String,
     ): Desenlace {
-        val resultado = repository.addItems(venueId, sesion.orderId, ronda.items, sesion.version, intentId, describir(sesion, ronda))
+        val resultado = repository.addItems(venueId, sesion.orderId, ronda.items, sesion.version, intentId, soloAqui(sesion, ronda))
         val detalle = resultado.getOrElse { error ->
             if (error is RondaNoGuardadaException) return devolver(ronda, error)
             // El rechazo ya está guardado en «Acciones rechazadas». Sólo sale de ahí si el mesero lo tiene enfrente, en «Por enviar».
@@ -131,6 +131,15 @@ class EnvioDeRondas @Inject constructor(
     private fun devolver(ronda: PendingRoundCart.RondaEnCamino, error: Throwable): Desenlace {
         pendingCart.devolver(ronda)
         return Desenlace.Devuelta(error)
+    }
+
+    /**
+     * Lo que la fila de la ronda guarda sólo para esta terminal: cómo se reconoce y cuánto valía al mandarla. Con eso se cobra una mesa abierta
+     * sin red (hz:d5513640:D9) y una cuenta del SERVIDOR que se separó sin red (hz:14c40593:D5), aunque la app se reinicie.
+     */
+    private fun soloAqui(sesion: TableSession.Active, ronda: PendingRoundCart.RondaEnCamino) = JsonObject().apply {
+        addProperty(SyncOutbox.DESCRIPCION_LOCAL, describir(sesion, ronda))
+        addProperty(SyncOutbox.VALOR_LOCAL, ronda.lineas.fold(BigDecimal.ZERO) { total, line -> total + line.lineTotal })
     }
 
     /** «Mesa 5 · 2× Café, 1× Té»: con esto se reconoce en «Acciones rechazadas» aunque el mesero ya esté en otra mesa. */

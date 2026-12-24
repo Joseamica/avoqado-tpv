@@ -22,8 +22,6 @@ import com.jaac.avoqado_tpv.features.tables.data.api.dto.OrderDetailResponse
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.ProductsCatalogResponse
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.SimpleSuccessResponse
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.SplitOrderBySeatResponse
-import com.jaac.avoqado_tpv.features.tables.data.api.dto.SplitOrderRequest
-import com.jaac.avoqado_tpv.features.tables.data.api.dto.SplitOrderResponse
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.SyncIntentsRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.SyncIntentsResponse
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.TablesResponse
@@ -124,19 +122,6 @@ interface TablesApiService {
         @Path("orderId") orderId: String,
         @Body body: AddItemsRequest,
     ): Response<OrderDetailResponse>
-
-    /**
-     * `POST /tpv/venues/{venueId}/orders/{orderId}/split` → `orderTableController.splitOrder`
-     * (`tpv.routes.ts:3749`, `checkFeatureAccess('TABLE_SERVICE')` +
-     * `checkPermission('orders:update')`). "Separar cuenta": mueve los items
-     * seleccionados a una cuenta NUEVA en la misma mesa.
-     */
-    @POST("tpv/venues/{venueId}/orders/{orderId}/split")
-    suspend fun splitOrder(
-        @Path("venueId") venueId: String,
-        @Path("orderId") orderId: String,
-        @Body body: SplitOrderRequest,
-    ): Response<SplitOrderResponse>
 
     /**
      * `POST /tpv/venues/{venueId}/orders/{orderId}/split-by-seat` →

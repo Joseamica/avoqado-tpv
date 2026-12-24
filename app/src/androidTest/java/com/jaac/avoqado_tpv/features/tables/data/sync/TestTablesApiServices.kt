@@ -16,8 +16,6 @@ import com.jaac.avoqado_tpv.features.tables.data.api.dto.OpenTableResponse
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.OrderDetailResponse
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.SimpleSuccessResponse
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.SplitOrderBySeatResponse
-import com.jaac.avoqado_tpv.features.tables.data.api.dto.SplitOrderRequest
-import com.jaac.avoqado_tpv.features.tables.data.api.dto.SplitOrderResponse
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.SyncIntentsRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.SyncIntentsResponse
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.TablesResponse
@@ -55,7 +53,6 @@ object UnimplementedTablesApiService : TablesApiService {
     override suspend fun clearTable(venueId: String, tableId: String): Response<SimpleSuccessResponse> = boom()
     override suspend fun getOrder(venueId: String, orderId: String): Response<OrderDetailResponse> = boom()
     override suspend fun addItems(venueId: String, orderId: String, body: AddItemsRequest): Response<OrderDetailResponse> = boom()
-    override suspend fun splitOrder(venueId: String, orderId: String, body: SplitOrderRequest): Response<SplitOrderResponse> = boom()
     override suspend fun splitOrderBySeat(venueId: String, orderId: String): Response<SplitOrderBySeatResponse> = boom()
     override suspend fun mergeOrders(venueId: String, orderId: String, body: MergeOrdersRequest, overrideToken: String?): Response<MergeOrdersResponse> = boom()
     override suspend fun cancelOrder(venueId: String, orderId: String, body: CancelOrderRequest): Response<CancelOrderResponse> = boom()

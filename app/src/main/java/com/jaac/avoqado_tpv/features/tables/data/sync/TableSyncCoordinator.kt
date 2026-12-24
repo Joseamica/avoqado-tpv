@@ -1,10 +1,14 @@
 package com.jaac.avoqado_tpv.features.tables.data.sync
 
-import com.google.gson.JsonObject
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.SyncIntentAck
+import com.jaac.avoqado_tpv.features.tables.data.cuentaNacidaDe
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
+import com.jaac.avoqado_tpv.features.tables.data.noSeSeparo
+import com.jaac.avoqado_tpv.features.tables.data.numero
+import com.jaac.avoqado_tpv.features.tables.data.parsear
+import com.jaac.avoqado_tpv.features.tables.data.texto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import timber.log.Timber
@@ -22,7 +26,7 @@ import javax.inject.Singleton
  * en hardware); este coordinador NUNCA reimplementa esa lógica — solo
  * reacciona DESPUÉS de que ya se persistió, para:
  *
- * - Ack de OPEN_TABLE (`ACKED`, `result` con `localOrderId`+`orderId`):
+ * - Ack con el que nace una cuenta (OPEN_TABLE, o SPLIT_ORDER desde hz:14c40593:D5; ver [cuentaNacidaDe]):
  *   promover la sesión provisional (UUID local → id real del server).
  * - Ack de cualquier otro intent (`ACKED`, `result.orderId` == la sesión
  *   activa): refrescar la `version` (CAS) para que la siguiente ronda no
@@ -82,25 +86,55 @@ class TableSyncCoordinator @Inject constructor(
 
     private fun handleAcked(intent: SyncIntentEntity, ack: SyncIntentAck) {
         val result = ack.result ?: return
-        onAck(
-            intentType = intent.type,
-            localOrderId = result.stringOrNull("localOrderId"),
-            serverOrderId = result.stringOrNull("orderId"),
-            orderNumber = result.stringOrNull("orderNumber"),
-            version = result.intOrNull("version"),
-        )
+        cuentaNacidaDe(intent.type, parsear(intent.payloadJson)?.asJsonObject, result)?.let { (local, cuenta) ->
+            onAck(intent.type, local, cuenta.orderId, cuenta.orderNumber, cuenta.version)
+        }
+        // Al separar, `orderId` es la original y su versión nueva viene en `sourceVersion`.
+        onAck(intent.type, localOrderId = null, result.texto("orderId"), version = (result.numero("sourceVersion") ?: result.numero("version"))?.toInt())
     }
+
+    /**
+     * hz:14c40593:D5 (r2·6): si la separación que iba a crear la cuenta [nueva] no procedió ([noSeSeparo]), esa cuenta no existe: lo
+     * capturado en ella y sin enviar pasa a la original, igual que el SERVIDOR hace con sus rondas, y la sesión también. Se lee de la
+     * cola, así que da igual quién recibió el rechazo; repetirla no hace nada.
+     *
+     * @return la separación que no se hizo, o `null` si sigue en la cola, ya entró o no hay ninguna.
+     */
+    suspend fun regresarSiNoSeSeparo(venueId: String, nueva: String): SeparacionQueNoSeHizo? {
+        val noSeHizo = outbox.separacionesQueMencionan(venueId, nueva)
+            .filter { it.noSeSeparo }
+            .firstNotNullOfOrNull { fila ->
+                parsear(fila.payloadJson)?.asJsonObject?.takeIf { it.texto("newLocalOrderId") == nueva }?.texto("orderId")
+                    ?.let {
+                        SeparacionQueNoSeHizo(
+                            it, porResolver = fila.status == SyncIntentEntity.STATUS_REJECTED, motivo = fila.message,
+                            conCobro = outbox.hayCobroQueMenciona(venueId, nueva),
+                        )
+                    }
+            }
+            ?: return null
+        withContext(Dispatchers.Main.immediate) {
+            // El carrito antes que la sesión, como en [onAck].
+            pendingCart.promote(nueva, noSeHizo.original)
+            tableSession.regresarALaOriginal(nueva, noSeHizo.original)
+        }
+        return noSeHizo
+    }
+
+    /** [original] = la cuenta donde siguen los productos. [porResolver] = está en «Acciones rechazadas». [motivo] = el texto del SERVIDOR. [conCobro] = en
+     *  la nueva se cobró en efectivo: el SERVIDOR pone ese dinero en la [original]. */
+    data class SeparacionQueNoSeHizo(val original: String, val porResolver: Boolean, val motivo: String?, val conCobro: Boolean)
 
     /**
      * Reconciliación pública — testeable sin levantar Room/Retrofit (ver
      * `TableSyncCoordinatorTest`). Es el único punto que muta [TableSession]
      * en reacción a un ack:
      *
-     * - `localOrderId` + `serverOrderId` presentes (OPEN_TABLE ACKED):
-     *   [TableSession.promoteProvisional]. `intentType` se exige
-     *   [SyncIntentTypes.OPEN_TABLE] a propósito — defensa extra para que
-     *   ningún otro tipo de intent (que por accidente trajera ambos campos
-     *   en su `result`) dispare una promoción que no le corresponde.
+     * - `localOrderId` + `serverOrderId` presentes (OPEN_TABLE o SPLIT_ORDER
+     *   ACKED): [TableSession.promoteProvisional]. `intentType` se exige a
+     *   propósito — defensa extra para que ningún otro tipo de intent (que
+     *   por accidente trajera ambos campos en su `result`) dispare una
+     *   promoción que no le corresponde.
      * - Solo `serverOrderId`, y coincide con la sesión activa: refresca la
      *   `version`. Una orden distinta (otra mesa, otro dispositivo) nunca
      *   toca la sesión activa.
@@ -113,7 +147,8 @@ class TableSyncCoordinator @Inject constructor(
         version: Int? = null,
     ) {
         when {
-            intentType == SyncIntentTypes.OPEN_TABLE && localOrderId != null && serverOrderId != null -> {
+            (intentType == SyncIntentTypes.OPEN_TABLE || intentType == SyncIntentTypes.SPLIT_ORDER) &&
+                localOrderId != null && serverOrderId != null -> {
                 // Antes que la sesión: quien ya vea el id real encuentra el carrito sin enviar de esa misma cuenta.
                 pendingCart.promote(localOrderId, serverOrderId)
                 tableSession.promoteProvisional(localOrderId, serverOrderId, orderNumber, version ?: 1)
@@ -123,10 +158,4 @@ class TableSyncCoordinator @Inject constructor(
                 version?.let { tableSession.updateVersion(it) }
         }
     }
-
-    private fun JsonObject.stringOrNull(key: String): String? =
-        get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
-
-    private fun JsonObject.intOrNull(key: String): Int? =
-        get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt
 }

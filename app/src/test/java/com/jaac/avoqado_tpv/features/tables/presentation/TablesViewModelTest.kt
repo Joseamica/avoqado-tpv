@@ -125,6 +125,7 @@ class TablesViewModelTest {
         every { deviceInfoManager.getVenueId() } returns venueId
         every { socketManager.events } returns socketEvents
         coEvery { coordinator.replay(any()) } returns Unit
+        coEvery { coordinator.regresarSiNoSeSeparo(any(), any()) } returns null
         // Sin rechazos por default (Task 9) — los tests dedicados al badge lo sobre-escriben.
         coEvery { syncOutbox.rejectedIntents(any()) } returns emptyList()
     }
@@ -1421,6 +1422,25 @@ class TablesViewModelTest {
         assertThat(session?.version).isEqualTo(4)
     }
 
+    /** hz:14c40593:D5: al deshacer desde el plano (otra terminal, o ésta al volver a entrar), la segunda cuenta salía como «Mesa 4» y sin su nombre. */
+    @Test
+    fun D5_la_cuenta_original_regresa_con_su_lugar_y_su_nombre_aunque_se_entre_del_plano() {
+        val vm = createViewModel()
+        fun alRegresar(de: OpenCheckSummary, a: String): String? {
+            val mesa = table(id = "m4", number = "4", areaName = null).copy(
+                openOrders = listOf(OpenCheckSummary(id = "a"), OpenCheckSummary(id = "b"), OpenCheckSummary(id = "c", name = "Ana"), de),
+            )
+            vm.viewExistingCheck(mesa, de) {}
+            tableSession.regresarALaOriginal(de.id, a)
+            return tableSession.current()?.label
+        }
+
+        for (nueva in listOf(OpenCheckSummary(id = "nueva"), OpenCheckSummary(id = "nueva", sinSubir = true))) {
+            assertThat(listOf("a", "b", "c", "en-otra-mesa").map { alRegresar(nueva, it) })
+                .containsExactly("Mesa 4", "Mesa 4 - 2", "Mesa 4 · Ana", "Mesa 4").inOrder()
+        }
+    }
+
     @Test
     fun D85_ver_cuenta_con_una_cuenta_que_ya_no_esta_en_la_mesa_no_hace_nada() {
         // La hoja quedó abierta con una lista vieja y el plano se refrescó sin esa cuenta: no se arranca una sesión sobre
@@ -1526,11 +1546,13 @@ class TablesViewModelTest {
         val sinNombre = conAbono.copy(name = null)
         val mesa = table(id = "m12").copy(openOrders = listOf(sinNombre, sinNombre.copy(id = "orden-13", orderNumber = "ORD-13")))
 
-        vm.viewExistingCheck(mesa, sinNombre) {}
-        assertThat(tableSession.current()?.titulo(null)).endsWith(" · ${sinNombre.etiqueta}")
+        vm.viewExistingCheck(mesa, mesa.openOrders.last()) {}
+        assertThat(tableSession.current()?.titulo(null)).startsWith("Mesa 1 - 2")
+        assertThat(tableSession.current()?.cuentas).isEqualTo(2)
 
-        vm.viewExistingCheck(mesa.copy(openOrders = listOf(sinNombre)), sinNombre) {}
-        assertThat(tableSession.current()?.cuenta).isNull()
+        vm.viewExistingCheck(mesa, sinNombre) {}
+        assertThat(tableSession.current()?.titulo(null)).startsWith("Mesa 1")
+        assertThat(tableSession.current()?.titulo(null)).doesNotContain(" - ")
     }
 
     @Test
@@ -1947,6 +1969,23 @@ class TablesViewModelTest {
         assertThat(vm.uiState.value.tables.single().primaryCheck!!.id).isEqualTo("orden-1")
         vm.viewExistingCheck(vm.uiState.value.tables.single()) {}
         assertThat(tableSession.current()!!.isProvisional).isFalse()
+    }
+
+    /** hz:14c40593:D5: el café capturado en la cuenta nueva se quedaba guardado bajo una cuenta que ya no existe. */
+    @Test
+    fun D5_si_no_se_pudo_separar_lo_capturado_en_la_nueva_pasa_a_la_original_desde_el_plano() = runTest {
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table()))
+        coEvery { saldoDeMesaSinRed.cuentasSinSubir(venueId, any()) } returns listOf(sinSubir)
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.CompactPortrait)
+        coVerify(exactly = 0) { coordinator.regresarSiNoSeSeparo(any(), any()) }
+
+        coEvery { saldoDeMesaSinRed.cuentasSinSubir(venueId, any()) } returns emptyList()
+        cambiosDeLaCola.emit(Unit)
+
+        coVerify { coordinator.regresarSiNoSeSeparo(venueId, "local-1") }
+        assertThat(vm.uiState.value.tables.single().isAvailable).isTrue()
     }
 
     @Test

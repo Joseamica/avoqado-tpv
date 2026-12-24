@@ -63,6 +63,8 @@ class TableCheckoutSesionNoQuedaPegadaTest {
         every { networkMonitor.networkStateFlow } returns emptyFlow()
         coEvery { tableSyncCoordinator.replay(any()) } returns Unit
         coEvery { syncOutbox.vivasQueMencionan(any(), any()) } returns emptyList()
+        coEvery { syncOutbox.separacionesQueMencionan(any(), any()) } returns emptyList()
+        coEvery { repository.esperaSuSeparacion(any(), any()) } returns false
         coEvery { syncOutbox.aperturasConfirmadasQueMencionan(any(), any()) } returns emptyList()
         coEvery { syncOutbox.aperturasConfirmadasConResultado(any(), any()) } returns emptyList()
         every { syncOutbox.observarCambios(any()) } returns MutableStateFlow(0)
@@ -87,6 +89,7 @@ class TableCheckoutSesionNoQuedaPegadaTest {
         dineroDeTarjeta = dineroDeTarjeta,
         shiftRepository = caja,
         socketManager = mockk { every { events } returns kotlinx.coroutines.flow.MutableSharedFlow() },
+        separarCuenta = sinSeparar(),
     )
 
     private val porCobrar = Result.success(OrderDetail(id = "b", total = BigDecimal("20.00"), amountLeft = BigDecimal("20.00")))

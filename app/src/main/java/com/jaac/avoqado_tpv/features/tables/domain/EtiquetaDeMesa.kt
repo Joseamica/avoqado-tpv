@@ -15,5 +15,11 @@ fun etiquetaDeMesa(numero: String): String {
     return if (DOS_LETRAS.containsMatchIn(sinPalabra)) sinPalabra else "Mesa $sinPalabra"
 }
 
+/**
+ * hz:14c40593:D5: con varias cuentas en una mesa, la primera es «Mesa 4» y las demás «Mesa 4 - 2», «Mesa 4 - 3»… según su [lugar] en la lista
+ * del SERVIDOR, igual que en el POS. Si la cuenta tiene nombre, manda su nombre: eso lo ve quien llama.
+ */
+fun etiquetaDeCuenta(numero: String, lugar: Int): String = etiquetaDeMesa(numero) + if (lugar > 1) " - $lugar" else ""
+
 /** hz:9a3fa1e1:D4: el orden en que una persona cuenta las mesas: M2 va antes que M10 (el del texto las pone al revés). */
 internal val ordenDeMesas: Comparator<String> = compareBy { numero -> CIFRAS.replace(numero.trim().lowercase()) { it.value.padStart(9, '0') } }

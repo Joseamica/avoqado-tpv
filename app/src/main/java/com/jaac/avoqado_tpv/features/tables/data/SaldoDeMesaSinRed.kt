@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.tables.data
 
 import com.google.gson.JsonElement
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.jaac.avoqado_tpv.core.data.local.dao.PendingPaymentDao
 import com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity
@@ -53,27 +54,55 @@ internal const val MESA_COBRO_SIN_SINCRONIZAR = "Esta mesa tiene un cobro sin si
 internal const val MESA_COBRO_POR_REVISAR =
     "Esta mesa tiene un cobro por revisar: un gerente lo resuelve en «Acciones rechazadas» antes de cobrarla otra vez."
 
+/**
+ * hz:14c40593:D5: se separó y no se sabe cuánto debe (la cuenta no estaba al día, el SERVIDOR no la repartió o una separación de antes no
+ * procedió).
+ */
+internal const val SEPARADA_SIN_IMPORTE =
+    "Esta cuenta se separó sin internet y falta confirmar su importe: cóbrala cuando vuelva la conexión."
+
 /** D86: aviso de «Cobrar» en una mesa que esta terminal abrió sin red. */
 internal const val COBRO_CON_LO_DE_ESTA_TERMINAL =
     "Sin conexión: se cobra con lo que esta terminal le mandó a la mesa; se sube solo al volver la conexión."
 
+/** hz:14c40593:D5: el mismo aviso en una cuenta que se separó aquí: sin conexión, y con ella mientras el SERVIDOR no la confirma. */
+internal const val SEPARADA_SIN_RED = "Sin conexión: se cobra en efectivo y se sube sola al volver la conexión."
+internal const val SEPARADA_POR_CONFIRMAR = "Falta confirmar la separación: mientras, se cobra en efectivo."
+
 /** Lo que esta terminal puede tener sin subir y no mueve lo que debe la cuenta. */
-private val NO_CAMBIAN_EL_IMPORTE = setOf(
+internal val NO_CAMBIAN_EL_IMPORTE = setOf(
     SyncIntentTypes.OPEN_TABLE, SyncIntentTypes.MOVE_ORDER, SyncIntentTypes.ASSIGN_ORDER, SyncIntentTypes.UPDATE_DETAILS, SyncIntentTypes.CLEAR_TABLE,
 )
 
 /** D86: cuánta calma espera el aviso de la cola antes de que las pantallas recalculen (un replay escribe muchas filas). */
 internal const val CALMA_DE_LA_COLA_MS = 500L
 
-/** D86: el saldo de una cuenta que esta terminal abrió sin red. */
+/** D86: el saldo de una cuenta que esta terminal abrió (o, desde hz:14c40593:D5, separó) sin red. */
 sealed interface SaldoSinRed {
-    /** [rondas] = lo que esta terminal le mandó (al precio al mandarlo); [cobrado] = el efectivo que ya encoló (sin propina). */
-    data class Conocido(val rondas: BigDecimal, val cobrado: BigDecimal) : SaldoSinRed {
+    /** hz:14c40593:D5: es parte de una separación que no ha subido, no una mesa que se abrió sin internet. */
+    val separada: Boolean
+
+    /**
+     * [rondas] = lo que esta terminal le mandó (al precio al mandarlo), más lo que debía al separarse; [cobrado] = el efectivo que ya encoló
+     * (sin propina). [version] = la de la lectura del SERVIDOR de la que parte; `null` si no hubo.
+     */
+    data class Conocido(
+        val rondas: BigDecimal,
+        val cobrado: BigDecimal,
+        override val separada: Boolean = false,
+        val version: Int? = null,
+    ) : SaldoSinRed {
         val porPagar: BigDecimal get() = (rondas - cobrado).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP)
     }
 
-    data class EnGris(val motivo: String) : SaldoSinRed
+    data class EnGris(val motivo: String, override val separada: Boolean = false) : SaldoSinRed
 }
+
+/**
+ * hz:14c40593:D5: lo que debía la cuenta para quien la cobra y la [version] de la lectura del SERVIDOR de la que PARTE ese [saldo], aunque encima
+ * lleve cosas de la cola: con ella el SERVIDOR sabe si ya había visto que la cuenta se separó o se juntó. `null` = no hubo lectura.
+ */
+data class SaldoVisto(val saldo: BigDecimal, val version: Int?)
 
 /**
  * D86 (encargo 3af794, como el B2a de ANDROID, `SaldoSinRed.kt`): el saldo de una cuenta que ESTA terminal abrió sin red,
@@ -86,38 +115,47 @@ sealed interface SaldoSinRed {
  * - un ADD_ITEMS sin su valor (lo encoló una versión anterior a hz:d5513640:D9) o con uno ilegible: nunca cuenta como $0;
  * - un PAY_CASH con un importe ilegible.
  *
- * [filas]: las vivas de la cola que mencionan la cuenta (filtro grueso); aquí se queda sólo con las que la NOMBRAN.
+ * hz:14c40593:D5: también el de las dos cuentas de una separación que sigue en la cola: en vez de la apertura, parten de lo que debían al
+ * separarse ([cuentaSeparadaDe]) y sólo cuenta lo que va detrás. Con descuentos o cargos, lo que vale lo pedido después lo dice el SERVIDOR.
+ *
+ * [filas]: las vivas de la cola que mencionan la cuenta (filtro grueso); aquí se queda sólo con las que la NOMBRAN. De sus separaciones, también
+ * las que ya no están vivas ([cuentaSeparadaDe]).
  */
 internal fun saldoDeCuentaProvisional(cuenta: String, filas: List<SyncIntentEntity>): SaldoSinRed {
-    val deLaCuenta = filas.mapNotNull { fila -> parsear(fila.payloadJson)?.takeIf { nombra(it, cuenta) }?.let { fila to it } }
-    val enCamino = deLaCuenta.filter { (fila, _) -> fila.status == SyncIntentEntity.STATUS_PENDING }
-    val permitidos = setOf(SyncIntentTypes.OPEN_TABLE, SyncIntentTypes.ADD_ITEMS, SyncIntentTypes.PAY_CASH)
+    val separada = cuentaSeparadaDe(cuenta, filas)
+    fun enGris(motivo: String) = SaldoSinRed.EnGris(motivo, separada != null)
+    val deLaCuenta = filas.filter { it.status == SyncIntentEntity.STATUS_PENDING || it.status == SyncIntentEntity.STATUS_REJECTED }
+        .mapNotNull { fila -> parsear(fila.payloadJson)?.asJsonObject?.takeIf { nombra(it, cuenta) }?.let { fila to it } }
     if (deLaCuenta.any { (fila, _) -> fila.status == SyncIntentEntity.STATUS_REJECTED && fila.type == SyncIntentTypes.PAY_CASH }) {
-        return SaldoSinRed.EnGris(MESA_COBRO_POR_REVISAR)
+        return enGris(MESA_COBRO_POR_REVISAR)
     }
+    if (separada != null && separada.centavos == null) return enGris(SEPARADA_SIN_IMPORTE)
+    val (antes, despues) = deLaCuenta.partition { (fila, _) -> separada != null && fila.seq <= separada.desde }
     // hz:d5513640:D2: corregir sólo el nombre no mueve lo que se debe. Las personas sí pueden: el cargo por grupo del SERVIDOR.
-    fun sinMoverElImporte(fila: SyncIntentEntity, payload: com.google.gson.JsonElement) =
-        fila.type in permitidos || (fila.type == SyncIntentTypes.UPDATE_DETAILS && !payload.asJsonObject.has("covers"))
-    if (deLaCuenta.any { (fila, payload) -> fila.status != SyncIntentEntity.STATUS_PENDING || !sinMoverElImporte(fila, payload) }) {
-        return SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR)
-    }
-    if (enCamino.none { (fila, _) -> fila.type == SyncIntentTypes.OPEN_TABLE }) return SaldoSinRed.EnGris(SALDO_NO_RECUPERADO)
-    val rondas = enCamino.filter { (fila, _) -> fila.type == SyncIntentTypes.ADD_ITEMS }.map { (_, payload) ->
-        payload.asJsonObject.numero(SyncOutbox.VALOR_LOCAL)?.takeIf { it.signum() >= 0 } ?: return SaldoSinRed.EnGris(SALDO_NO_RECUPERADO)
+    val permitidos = setOf(SyncIntentTypes.OPEN_TABLE, SyncIntentTypes.ADD_ITEMS, SyncIntentTypes.PAY_CASH)
+    fun enEspera(fila: SyncIntentEntity) = fila.status == SyncIntentEntity.STATUS_PENDING
+    // hz:14c40593:D5: un rechazo de antes de separarla no va a llegar, y la cuenta con que se separó no lo traía. Un «Deshacer» sí estorba: esa
+    // cuenta pudo contar de regreso productos que no regresaron.
+    val seEntiende = despues.all { (fila, datos) ->
+        enEspera(fila) && (fila.type in permitidos || (fila.type == SyncIntentTypes.UPDATE_DETAILS && !datos.has("covers")))
+    } && soloSeparan(antes.filter { (fila, _) -> enEspera(fila) }) && antes.none { (fila, datos) -> !enEspera(fila) && deshaceUnaSeparacion(fila, datos) }
+    if (!seEntiende) return enGris(CAMBIOS_SIN_SINCRONIZAR)
+    if (separada == null && despues.none { (fila, _) -> fila.type == SyncIntentTypes.OPEN_TABLE }) return enGris(SALDO_NO_RECUPERADO)
+    val enCola = despues.filter { (fila, _) -> fila.type == SyncIntentTypes.ADD_ITEMS }
+    if (enCola.isNotEmpty() && separada?.sinAjustes == false) return enGris(CAMBIOS_SIN_SINCRONIZAR)
+    val rondas = enCola.map { (_, datos) ->
+        datos.numero(SyncOutbox.VALOR_LOCAL)?.takeIf { it.signum() >= 0 } ?: return enGris(SALDO_NO_RECUPERADO)
     }
     var cobradoCentavos = 0L
-    for ((fila, payload) in enCamino) {
+    for ((fila, datos) in despues) {
         if (fila.type != SyncIntentTypes.PAY_CASH) continue
-        val importe = payload.asJsonObject.get("amountCents")
-            ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }
-            ?.let { runCatching { it.asBigDecimal.longValueExact() }.getOrNull() }
-            ?.takeIf { it >= 0 }
-            ?: return SaldoSinRed.EnGris(SALDO_NO_RECUPERADO)
-        cobradoCentavos = Math.addExact(cobradoCentavos, importe)
+        cobradoCentavos = Math.addExact(cobradoCentavos, datos.centavos("amountCents") ?: return enGris(SALDO_NO_RECUPERADO))
     }
     return SaldoSinRed.Conocido(
-        rondas = rondas.fold(BigDecimal.ZERO) { total, valor -> total + valor }.setScale(2, RoundingMode.HALF_UP),
+        rondas = rondas.fold(BigDecimal.valueOf(separada?.centavos ?: 0L, 2)) { total, valor -> total + valor }.setScale(2, RoundingMode.HALF_UP),
         cobrado = BigDecimal.valueOf(cobradoCentavos, 2),
+        separada = separada != null,
+        version = separada?.version,
     )
 }
 
@@ -139,36 +177,44 @@ internal fun pendienteDeSubirEn(cuentas: Collection<String>, filas: List<SyncInt
     }
 }
 
-/**
- * D86 (Codex r1 #2): los ids locales con que ESTA terminal abrió sin red la cuenta [orderId], leídos de las aperturas
- * confirmadas de la cola (payload `localOrderId`, resultado `orderId`). No dependen de la sesión en memoria.
- */
-internal fun idsLocalesDe(orderId: String, filas: List<SyncIntentEntity>): List<String> =
-    filas.asSequence()
-        .filter { it.type == SyncIntentTypes.OPEN_TABLE && it.status == SyncIntentEntity.STATUS_ACKED }
-        .filter { fila -> fila.resultJson?.let(::parsear)?.asJsonObject?.get("orderId")?.takeIf { it.isJsonPrimitive }?.asString == orderId }
-        .mapNotNull { fila -> parsear(fila.payloadJson)?.asJsonObject?.get("localOrderId")?.takeIf { it.isJsonPrimitive }?.asString }
-        .distinct()
-        .toList()
-
-/** D86: la apertura sin red de una cuenta ya confirmada por el SERVIDOR (lo que trae su ACK). */
+/** D86: una cuenta que nació sin red en esta terminal, ya confirmada por el SERVIDOR (lo que trae su ACK). */
 data class AperturaConfirmada(val orderId: String, val orderNumber: String?, val version: Int?)
 
-/** D86: de las filas ACKED de OPEN_TABLE, la de [cuenta] con su id real (del `result` del ACK); `null` si no hay. */
+/**
+ * hz:14c40593:D5: la cuenta que nació con este [acuse]: su id local y cómo quedó en el SERVIDOR; `null` si no nació ninguna. Nacen al
+ * abrir la mesa (`localOrderId` → `orderId`) y al separar (`newLocalOrderId` → `createdOrderId`; ahí `orderId` es la original).
+ */
+internal fun cuentaNacidaDe(tipo: String, datos: JsonObject?, acuse: JsonObject): Pair<String, AperturaConfirmada>? {
+    val (local, id, folio, version) = when (tipo) {
+        SyncIntentTypes.OPEN_TABLE -> listOf("localOrderId", "orderId", "orderNumber", "version")
+        SyncIntentTypes.SPLIT_ORDER -> listOf("newLocalOrderId", "createdOrderId", "createdOrderNumber", "createdVersion")
+        else -> return null
+    }
+    val llave = datos?.texto(local) ?: acuse.texto(local) ?: return null
+    val real = acuse.texto(id)?.takeIf { it.isNotBlank() } ?: return null
+    return llave to AperturaConfirmada(real, orderNumber = acuse.texto(folio), version = acuse.numero(version)?.toInt())
+}
+
+private fun cuentasNacidas(filas: List<SyncIntentEntity>): List<Pair<String, AperturaConfirmada>> =
+    filas.filter { it.status == SyncIntentEntity.STATUS_ACKED }.mapNotNull { fila ->
+        val acuse = fila.resultJson?.let(::parsear)?.asJsonObject ?: return@mapNotNull null
+        cuentaNacidaDe(fila.type, parsear(fila.payloadJson)?.asJsonObject, acuse)
+    }
+
+/**
+ * D86 (Codex r1 #2): los ids locales con que nació sin red en ESTA terminal la cuenta [orderId], leídos de las confirmadas de la cola. No
+ * dependen de la sesión en memoria. hz:14c40593:D5: y los de las que se quisieron separar de ella y no se pudo ([noSeSeparo]): el SERVIDOR
+ * pone lo que se cobró ahí donde siguen sus productos, casi siempre en ella.
+ */
+internal fun idsLocalesDe(orderId: String, filas: List<SyncIntentEntity>): List<String> {
+    val noSeSepararon = filas.filter { it.noSeSeparo }
+        .mapNotNull { fila -> parsear(fila.payloadJson)?.asJsonObject?.takeIf { it.texto("orderId") == orderId }?.texto("newLocalOrderId") }
+    return (cuentasNacidas(filas).mapNotNull { (local, cuenta) -> local.takeIf { cuenta.orderId == orderId } } + noSeSepararon).distinct()
+}
+
+/** D86: de las confirmadas, la de [cuenta] (su id local) con su id real; `null` si no hay. */
 internal fun aperturaConfirmadaDe(cuenta: String, filas: List<SyncIntentEntity>): AperturaConfirmada? =
-    filas.asSequence()
-        .filter { it.type == SyncIntentTypes.OPEN_TABLE && it.status == SyncIntentEntity.STATUS_ACKED }
-        .filter { fila -> parsear(fila.payloadJson)?.asJsonObject?.get("localOrderId")?.takeIf { it.isJsonPrimitive }?.asString == cuenta }
-        .mapNotNull { fila ->
-            val result = fila.resultJson?.let(::parsear)?.asJsonObject ?: return@mapNotNull null
-            val orderId = result.get("orderId")?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            AperturaConfirmada(
-                orderId = orderId,
-                orderNumber = result.get("orderNumber")?.takeIf { it.isJsonPrimitive }?.asString,
-                version = result.get("version")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt,
-            )
-        }
-        .firstOrNull()
+    cuentasNacidas(filas).firstOrNull { (local, _) -> local == cuenta }?.second
 
 /**
  * D16: la cuenta aparte en la que el SERVIDOR puso una ronda que esta terminal mandó a [orderId] cuando otra caja ya la había
@@ -176,10 +222,10 @@ internal fun aperturaConfirmadaDe(cuenta: String, filas: List<SyncIntentEntity>)
  */
 data class CuentaAparte(val orderId: String, val orderNumber: String?, val version: Int?, val total: BigDecimal?)
 
-/** D16: de las rondas ACKED, la cuenta aparte del ACK más nuevo (`seq`) que nombra [orderId]; `null` si no hay. */
-internal fun cuentaAparteDe(orderId: String, filas: List<SyncIntentEntity>): CuentaAparte? =
+/** D16: de las rondas ACKED (o los cobros, con [tipo]), la cuenta aparte del ACK más nuevo (`seq`) que nombra [orderId]; `null` si no hay. */
+internal fun cuentaAparteDe(orderId: String, filas: List<SyncIntentEntity>, tipo: String = SyncIntentTypes.ADD_ITEMS): CuentaAparte? =
     filas.asSequence()
-        .filter { it.type == SyncIntentTypes.ADD_ITEMS && it.status == SyncIntentEntity.STATUS_ACKED }
+        .filter { it.type == tipo && it.status == SyncIntentEntity.STATUS_ACKED }
         .sortedByDescending { it.seq }
         .mapNotNull { fila ->
             val result = fila.resultJson?.let(::parsear)?.asJsonObject ?: return@mapNotNull null
@@ -305,16 +351,20 @@ private fun destinoAparte(fila: SyncIntentEntity): String? =
     else fila.resultJson?.let(::parsear)?.takeIf { it.isJsonObject }?.asJsonObject?.get("cuentaAparte")
         ?.takeIf { it.isJsonObject }?.asJsonObject?.texto("orderId")
 
-private fun com.google.gson.JsonObject.texto(clave: String): String? =
+internal fun JsonObject.texto(clave: String): String? =
     get(clave)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
 
-private fun com.google.gson.JsonObject.numero(clave: String): BigDecimal? =
+internal fun JsonObject.numero(clave: String): BigDecimal? =
     get(clave)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asBigDecimal
 
-private fun parsear(json: String): JsonElement? = runCatching { JsonParser.parseString(json) }.getOrNull()?.takeIf { it.isJsonObject }
+/** Un importe de la cola: centavos enteros, nunca negativos; `null` si no viene o no se entiende. */
+internal fun JsonObject.centavos(clave: String): Long? =
+    numero(clave)?.let { runCatching { it.longValueExact() }.getOrNull() }?.takeIf { it >= 0 }
+
+internal fun parsear(json: String): JsonElement? = runCatching { JsonParser.parseString(json) }.getOrNull()?.takeIf { it.isJsonObject }
 
 /** ¿Algún texto del payload (a cualquier profundidad) es exactamente [cuenta]? */
-private fun nombra(elemento: JsonElement, cuenta: String): Boolean = when {
+internal fun nombra(elemento: JsonElement, cuenta: String): Boolean = when {
     elemento.isJsonPrimitive -> elemento.asJsonPrimitive.isString && elemento.asString == cuenta
     elemento.isJsonObject -> elemento.asJsonObject.entrySet().any { nombra(it.value, cuenta) }
     elemento.isJsonArray -> elemento.asJsonArray.any { nombra(it, cuenta) }
@@ -322,8 +372,8 @@ private fun nombra(elemento: JsonElement, cuenta: String): Boolean = when {
 }
 
 /**
- * D86: dueño del saldo sin red de una cuenta que esta terminal abrió sin red. Se recalcula de la cola cada vez,
- * nunca se acumula ni se guarda en memoria: sobrevive a que la app se reinicie (hz:d5513640:D9).
+ * D86: dueño del saldo sin red de una cuenta que esta terminal abrió (o, desde hz:14c40593:D5, separó) sin red. Se recalcula de la cola cada
+ * vez, nunca se acumula ni se guarda en memoria: sobrevive a que la app se reinicie (hz:d5513640:D9).
  */
 @Singleton
 class SaldoDeMesaSinRed @Inject constructor(
@@ -347,10 +397,12 @@ class SaldoDeMesaSinRed @Inject constructor(
             colaDePagos?.observarCambios(venueId)?.drop(if (conLaDeAhora) 0 else 1)?.map { } ?: emptyFlow(),
         ).debounce(CALMA_DE_LA_COLA_MS)
 
-    /** hz:403fe421:D5: las cuentas abiertas sin red que el plano tiene que enseñar. [horaMs] = la hora con que se pinta el plano. */
+    /** hz:403fe421:D5: las cuentas abiertas o separadas sin red que el plano tiene que enseñar. [horaMs] = la hora con que se pinta el plano. */
     suspend fun cuentasSinSubir(venueId: String, horaMs: Long): List<CuentaSinSubir> =
         withContext(Dispatchers.Default) {
-            cuentasSinSubir(syncOutbox.porSubir(venueId), haceMs = { System.currentTimeMillis() - it }, horaMs = horaMs)
+            val filas = syncOutbox.porSubir(venueId)
+            val separadas = filas.filter { it.type == SyncIntentTypes.SPLIT_ORDER }.mapNotNull { parsear(it.payloadJson)?.asJsonObject?.texto("orderId") }
+            cuentasSinSubir(conSeparacionesDe(venueId, separadas, filas), haceMs = { System.currentTimeMillis() - it }, horaMs = horaMs)
         }
 
     /**
@@ -362,7 +414,7 @@ class SaldoDeMesaSinRed @Inject constructor(
         val idReal = idsReales(venueId, filas)
         val enCola = filas.mapNotNull { fila ->
             parsear(fila.payloadJson)?.asJsonObject?.let { it.texto("orderId") ?: idReal[it.texto("localOrderId")] }
-        }
+        }.filter { cuentaSeparadaDe(it, filas) == null } // hz:14c40593:D5: ésa ya sale con lo que le quedó (ver [cuentasSinSubir])
         return (enCola + colaDePagos?.cuentasConCobroSinSubir(venueId).orEmpty()).toSet()
     }
 
@@ -416,7 +468,81 @@ class SaldoDeMesaSinRed @Inject constructor(
     suspend fun aperturasSubidas(venueId: String): Int = syncOutbox.aperturasConfirmadas(venueId)
 
     suspend fun saldo(venueId: String, cuenta: String): SaldoSinRed =
-        saldoDeCuentaProvisional(cuenta, syncOutbox.vivasQueMencionan(venueId, cuenta))
+        saldoDeCuentaProvisional(cuenta, conSusSeparadas(venueId, cuenta))
+
+    /**
+     * hz:14c40593:D5: la cuenta de [sesion] como está AHORA, para la hoja «Separar cuenta»; `null` si no se sabe qué productos tiene (falta
+     * leerla, [leida] —la que salió con ese [sello]— es de antes de lo último que se supo de ella, o una separación de antes no procedió). Con una
+     * separación en la cola manda la foto de esa separación: [leida] todavía trae lo que ya se fue. Sólo es [CuentaParaSeparar.cobrable] si no
+     * debe nada por subir ni tiene abonos y las partes suman su total.
+     * Lanza si la cola no se puede leer: quien llama no separa.
+     */
+    suspend fun paraSeparar(venueId: String, sesion: TableSession.Active, leida: OrderDetail?, sello: Long): CuentaParaSeparar? {
+        val cuenta = sesion.orderId
+        val filas = conSusSeparadas(venueId, cuenta)
+        cuentaSeparadaDe(cuenta, filas)?.let { separada ->
+            val saldo = saldoDeCuentaProvisional(cuenta, filas) as? SaldoSinRed.Conocido
+            val cobrable = saldo != null && saldo.cobrado.signum() == 0 && sumanJusto(separada.renglones, saldo.rondas)
+            return CuentaParaSeparar(separada.renglones, separada.sinAjustes, cobrable, separada.version).takeIf { separada.renglones.isNotEmpty() }
+        }
+        // Lo suyo pudo subir sin avisarle a la sesión: el acuse de otro cambio reproduce toda la cola (codex-cola r2 #4).
+        if (leida == null || leida.version < sesion.version || salioAlgoDe(venueId, cuenta, sesion.localOrderId, sello)) return null
+        val abonado = leida.tarjeta?.let { it.pagado + it.enCurso } ?: leida.paidAmount
+        val nadaPorSubir = pendienteDeSubir(
+            venueId, cuenta, listOfNotNull(sesion.localOrderId), origenesDelServidor(leida.tarjeta), sesion.tableId, leida.clientCreatedAt,
+        ) == null
+        val leidaAhora = leida.paraSeparar(cobrable = nadaPorSubir && abonado.signum() == 0)
+        return leidaAhora.copy(cobrable = leidaAhora.cobrable && sumanJusto(leidaAhora.renglones, leida.tarjeta?.total ?: leida.total))
+    }
+
+    /** hz:14c40593:D5: para [motivoParaNoSeparar]: los ids de la cuenta de [sesion] y lo que la cola trae de ella. Lanza si no se puede leer. */
+    suspend fun filasParaSeparar(venueId: String, sesion: TableSession.Active, leida: OrderDetail?): Pair<List<String>, List<SyncIntentEntity>> {
+        val ids = cuentasDe(venueId, sesion.orderId, listOfNotNull(sesion.localOrderId), origenesDelServidor(leida?.tarjeta))
+        return ids to (conSusSeparadas(venueId, sesion.orderId) + vivasDe(venueId, ids)).distinctBy { it.id }.sortedBy { it.seq }
+    }
+
+    /** hz:14c40593:D5: la separación que va a crear la cuenta [nueva], si todavía no sube. */
+    suspend fun separacionEnEspera(venueId: String, nueva: String): SyncIntentEntity? =
+        syncOutbox.vivasQueMencionan(venueId, nueva).firstOrNull {
+            it.type == SyncIntentTypes.SPLIT_ORDER && it.status == SyncIntentEntity.STATUS_PENDING &&
+                parsear(it.payloadJson)?.asJsonObject?.texto("newLocalOrderId") == nueva
+        }
+
+    /** hz:14c40593:D5: de qué cuenta se separó una, para [motivoParaNoDeshacer]. [separacion] = su lugar en la cola; `null` si ya subió. */
+    class DeDondeSeSeparo(val original: String, val separacion: Long?, val ids: List<String>, val filas: List<SyncIntentEntity>)
+
+    /** `null` = la cuenta de [sesion] no salió de otra: la separación no está en la cola ni la trae [leida]. Lanza si la cola no se puede leer. */
+    suspend fun deDondeSeSeparo(venueId: String, sesion: TableSession.Active, leida: OrderDetail?): DeDondeSeSeparo? {
+        val separacion = separacionEnEspera(venueId, sesion.orderId)
+        val original = separacion?.let { parsear(it.payloadJson)?.asJsonObject?.texto("orderId") } ?: leida?.separadaDe?.orderId ?: return null
+        val suyos = listOfNotNull(sesion.localOrderId, leida?.separadaDe?.newLocalOrderId)
+        val ids = cuentasDe(venueId, sesion.orderId, suyos, origenesDelServidor(leida?.tarjeta)) + cuentasDe(venueId, original, emptyList(), emptyList())
+        return DeDondeSeSeparo(original, separacion?.seq, ids, vivasDe(venueId, ids))
+    }
+
+    /** ¿Salió de las colas algo de la cuenta [orderId] desde el [sello]? Un cobro de la pantalla de tarjeta no dice de cuál es: cuenta como suyo. */
+    private suspend fun salioAlgoDe(venueId: String, orderId: String, local: String?, sello: Long): Boolean {
+        val salieron = salidasDesde(sello).ifEmpty { return false }
+        val ids = idsDe(venueId, orderId, listOfNotNull(local))
+        return salieron.any { salida ->
+            val datos = syncOutbox.leer(venueId, salida)?.payloadJson?.let(::parsear) ?: return@any true
+            ids.any { nombra(datos, it) }
+        }
+    }
+
+    private fun sumanJusto(renglones: List<RenglonDeCuenta>, total: BigDecimal): Boolean =
+        renglones.all { it.parteCents != null } && BigDecimal.valueOf(renglones.sumOf { it.parteCents ?: 0L }, 2).compareTo(total) == 0
+
+    /** Lo vivo de la cola que menciona [cuenta] y, si se separó sin red, lo de las cuentas que salieron de ella: con un cobro ahí ya no se deshace. */
+    private suspend fun conSusSeparadas(venueId: String, cuenta: String): List<SyncIntentEntity> {
+        val suyas = syncOutbox.vivasQueMencionan(venueId, cuenta)
+        val nuevas = separacionesPorSubir(cuenta, suyas).mapNotNull { (_, datos) -> datos.texto("newLocalOrderId") }
+        return if (nuevas.isEmpty()) suyas else conSeparacionesDe(venueId, listOf(cuenta), suyas + vivasDe(venueId, nuevas))
+    }
+
+    /** [filas] con todas las separaciones de [cuentas], también las que ya no están vivas: [cuentaSeparadaDe] ve si alguna no procedió. */
+    private suspend fun conSeparacionesDe(venueId: String, cuentas: List<String>, filas: List<SyncIntentEntity>): List<SyncIntentEntity> =
+        (filas + cuentas.distinct().flatMap { syncOutbox.separacionesQueMencionan(venueId, it) }).distinctBy { it.id }.sortedBy { it.seq }
 
     /**
      * D86 (Codex r0 #2): el ACK de la apertura pudo llegar por un camino que no avisa a la sesión (el cobro en efectivo, mover,
@@ -433,6 +559,10 @@ class SaldoDeMesaSinRed @Inject constructor(
     /** D16: ¿una ronda de esta terminal para [orderId] cayó en una cuenta aparte? Se lee de la cola en disco. */
     suspend fun cuentaAparte(venueId: String, orderId: String): CuentaAparte? =
         cuentaAparteDe(orderId, syncOutbox.confirmadasConCuentaAparte(venueId, orderId))
+
+    /** hz:14c40593:D5 (H41): lo mismo de un efectivo de esta terminal: la cuenta se juntó con otra antes de que llegara, y el cobro sí quedó. */
+    suspend fun cobroEnOtraCuenta(venueId: String, orderId: String): CuentaAparte? =
+        cuentaAparteDe(orderId, syncOutbox.confirmadasConCuentaAparte(venueId, orderId, SyncIntentTypes.PAY_CASH), SyncIntentTypes.PAY_CASH)
 
     /**
      * hz:80ad6cb1:D2 (Codex c-plan-b #1, c-r4 #5): las cuentas de las que nació la cuenta de [tarjeta] según el SERVIDOR, sólo si la
@@ -456,34 +586,39 @@ class SaldoDeMesaSinRed @Inject constructor(
         mesa: String? = null,
         abiertaEn: String? = null,
     ): String? {
-        val sinAcuse = mesa != null && faltaConfirmarSuApertura(venueId, mesa, abiertaEn)
-        val cuentas = cuentasDe(venueId, orderId, otrosIds, origenes)
-        return pendienteDeSubirEn(cuentas, vivasDe(venueId, cuentas)) ?: CAMBIOS_SIN_SINCRONIZAR.takeIf { sinAcuse }
+        val sinAcuse = mesa?.let { aperturasSinAcuse(venueId, it, abiertaEn) }.orEmpty()
+        val cuentas = cuentasDe(venueId, orderId, otrosIds + sinAcuse, origenes)
+        return pendienteDeSubirEn(cuentas, vivasDe(venueId, cuentas)) ?: CAMBIOS_SIN_SINCRONIZAR.takeIf { sinAcuse.isNotEmpty() }
     }
 
-    /** Se pregunta ANTES de buscar los ids: si el acuse llega en medio, los ids ya traen el local; al revés no la ve nadie (Codex r14 #1). */
-    private suspend fun faltaConfirmarSuApertura(venueId: String, mesa: String, abiertaEn: String?): Boolean {
+    /**
+     * Los ids locales de las aperturas que pueden ser la suya. Se pregunta ANTES de buscar los demás ids: si el acuse llega en medio, los ids ya
+     * traen el local; al revés no la ve nadie (Codex r14 #1).
+     */
+    private suspend fun aperturasSinAcuse(venueId: String, mesa: String, abiertaEn: String?): List<String> {
         val naceEn = abiertaEn?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
         val sinRed = syncOutbox.vivasQueMencionan(venueId, "localOrderId").filter { it.status == SyncIntentEntity.STATUS_PENDING }
             .mapNotNull { fila -> parsear(fila.payloadJson)?.asJsonObject?.let { fila to it } }
-        return sinRed.any { (apertura, datos) ->
-            apertura.type == SyncIntentTypes.OPEN_TABLE && (apertura.createdAt == naceEn || nombra(datos, mesa)) &&
-                // Una apertura de la que no cuelga nada no le quita nada a nadie.
-                datos.texto("localOrderId")?.let { local -> sinRed.any { (fila, suyo) -> fila.id != apertura.id && nombra(suyo, local) } } == true
+        return sinRed.filter { (apertura, datos) ->
+            apertura.type == SyncIntentTypes.OPEN_TABLE && (apertura.createdAt == naceEn || nombra(datos, mesa))
+        }.mapNotNull { (apertura, datos) ->
+            // Una apertura de la que no cuelga nada no le quita nada a nadie.
+            datos.texto("localOrderId")?.takeIf { local -> sinRed.any { (fila, suyo) -> fila.id != apertura.id && nombra(suyo, local) } }
         }
     }
 
     /**
-     * ¿Cancelar o fusionar [cuentas] le ganaría a algo sin subir? Las rondas y aperturas cuentan sean de la mesa que sean: sin el acuse
-     * no se sabe de qué cuenta son (Codex r9 #1). Lo demás (un abono), sólo si es de ellas: el de otra mesa, detenido por su caja, no
-     * debe frenar a ésta (r10 #1, r11 #2).
+     * ¿Cancelar o fusionar [cuentas] le ganaría a algo sin subir? Las rondas, aperturas y separaciones cuentan sean de la mesa que sean:
+     * sin el acuse no se sabe de qué cuenta son (Codex r9 #1). Lo demás (un abono), sólo si es de ellas: el de otra mesa, detenido por su
+     * caja, no debe frenar a ésta (r10 #1, r11 #2).
      */
     suspend fun faltaSubirAlgo(venueId: String, cuentas: List<String>): Boolean {
         // Primero la cola y luego los ids: si la apertura se confirma en medio, todavía sale en la cola (Codex r12 #1).
         val porSubir = syncOutbox.porSubir(venueId)
         val ids = cuentas.flatMap { idsDe(venueId, it, emptyList()) }
         return porSubir.any { fila ->
-            fila.type == SyncIntentTypes.ADD_ITEMS || fila.type == SyncIntentTypes.OPEN_TABLE || ids.any { it in fila.payloadJson }
+            fila.type == SyncIntentTypes.ADD_ITEMS || fila.type == SyncIntentTypes.OPEN_TABLE || fila.type == SyncIntentTypes.SPLIT_ORDER ||
+                ids.any { it in fila.payloadJson }
         }
     }
 
@@ -500,7 +635,7 @@ class SaldoDeMesaSinRed @Inject constructor(
         abiertaEn: String?,
         yaVienen: Set<String> = emptySet(),
     ): Boolean =
-        faltaConfirmarSuApertura(venueId, mesa, abiertaEn) ||
+        aperturasSinAcuse(venueId, mesa, abiertaEn).isNotEmpty() ||
             vivasDe(venueId, idsDe(venueId, orderId, otrosIds))
                 .any { it.type == SyncIntentTypes.ADD_ITEMS && it.status == SyncIntentEntity.STATUS_PENDING && it.id !in yaVienen }
 
@@ -607,9 +742,11 @@ class SaldoDeMesaSinRed @Inject constructor(
     private suspend fun cuentasDe(venueId: String, orderId: String, otrosIds: List<String>, origenes: List<String>): List<String> =
         (idsDe(venueId, orderId, otrosIds) + origenesDe(venueId, orderId, origenes)).distinct()
 
-    /** Los ids de la cuenta [orderId] en las colas: el real, [otrosIds] y los locales de su apertura sin red. */
-    private suspend fun idsDe(venueId: String, orderId: String, otrosIds: List<String>): List<String> =
-        (listOf(orderId) + otrosIds + idsLocalesDe(orderId, syncOutbox.aperturasConfirmadasConResultado(venueId, orderId))).distinct()
+    /** Los ids de la cuenta [orderId] en las colas: el real, [otrosIds], la llave que dice su lectura ([RelojDeLaCola.nacioCon]) y los de [idsLocalesDe]. */
+    private suspend fun idsDe(venueId: String, orderId: String, otrosIds: List<String>): List<String> = (
+        listOf(orderId) + otrosIds + listOfNotNull(syncOutbox.reloj.llaveDe(orderId)) +
+            idsLocalesDe(orderId, syncOutbox.aperturasConfirmadasConResultado(venueId, orderId))
+    ).distinct()
 
     /**
      * hz:80ad6cb1:D2 (Codex c-r3 #4, c-plan-b #1, c-r5 #3): las cuentas de las que [orderId] salió como cuenta aparte, con sus ids locales:

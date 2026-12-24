@@ -22,7 +22,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoButton
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
-import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeMesa
+import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeCuenta
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
 import com.jaac.avoqado_tpv.features.tables.domain.ordenDeMesas
@@ -32,28 +32,35 @@ import java.math.BigDecimal
  * Una cuenta abierta que se puede juntar con la de esta pantalla. Una mesa con dos cuentas son DOS renglones, como en el POS de ANDROID:
  * antes salía un renglón por mesa, se juntaba sólo la primera y nada decía que había otra (hz:9a3fa1e1:D4).
  */
-data class CuentaParaJuntar(val mesa: DiningTable, val cuenta: OpenCheckSummary) {
-    /** Por qué el SERVIDOR no la juntaría; `null` = se puede. */
+data class CuentaParaJuntar(val mesa: DiningTable, val cuenta: OpenCheckSummary, val sinEnviar: Boolean = false, val conCobro: Boolean = false) {
+    /**
+     * Por qué el SERVIDOR no la juntaría, o qué se perdería; `null` = se puede. [sinEnviar] = esta terminal le capturó algo que no ha enviado.
+     * [conCobro] = le cobró y el SERVIDOR todavía no lo sabe (hz:14c40593:D5).
+     */
     val motivo: String?
         get() = when {
-            (cuenta.saldo?.pagado ?: BigDecimal.ZERO).signum() > 0 -> "Ya tiene un pago"
+            conCobro || (cuenta.saldo?.pagado ?: BigDecimal.ZERO).signum() > 0 -> "Ya tiene un pago"
+            sinEnviar -> "Envía o quita los productos pendientes antes de juntar"
             cuenta.itemCount == 0 -> "No tiene productos"
             else -> null
         }
 
-    /** «Cumpleaños de Ana · 3 productos · María G.». El nombre de la cuenta (o su folio) sólo si hace falta para distinguirla. */
+    /** «Mesa 6 - 2»: cuál de las cuentas de la mesa es. */
+    val mesaYLugar: String get() = etiquetaDeCuenta(mesa.number, mesa.lugarDe(cuenta.id))
+
+    /** «Cumpleaños de Ana · 3 productos · María G.». */
     val detalle: String
         get() = listOfNotNull(
-            cuenta.etiqueta.takeIf { mesa.openChecks.size > 1 || !cuenta.name.isNullOrBlank() },
+            cuenta.name?.trim()?.ifBlank { null },
             motivo ?: cuenta.productosDisplay,
             cuenta.waiterName?.trim()?.ifBlank { null }?.let(::nombreCorto),
         ).joinToString(" · ")
 }
 
 /** Todas las cuentas abiertas menos [laDeAqui], también la otra cuenta de esta misma mesa. */
-internal fun cuentasParaJuntar(mesas: List<DiningTable>, laDeAqui: String?): List<CuentaParaJuntar> =
+internal fun cuentasParaJuntar(mesas: List<DiningTable>, laDeAqui: String?, sinEnviar: (String) -> Boolean): List<CuentaParaJuntar> =
     mesas.sortedWith(compareBy(ordenDeMesas) { it.number })
-        .flatMap { mesa -> mesa.openChecks.map { CuentaParaJuntar(mesa, it) } }
+        .flatMap { mesa -> mesa.openChecks.map { CuentaParaJuntar(mesa, it, sinEnviar(it.id)) } }
         .filter { it.cuenta.id != laDeAqui }
 
 /**
@@ -85,7 +92,7 @@ fun MergeOrdersSheet(
         boton = if (cuentas.isEmpty()) null else {
             {
                 AvoqadoButton(
-                    text = origen?.let { "Juntar con ${etiquetaDeMesa(it.mesa.number)} · ${it.cuenta.porCobrarDisplay}" } ?: "Elige una cuenta",
+                    text = origen?.let { "Juntar con ${it.mesaYLugar} · ${it.cuenta.porCobrarDisplay}" } ?: "Elige una cuenta",
                     onClick = { origen?.let(onSelect) },
                     enabled = origen != null,
                     loading = isMerging,
@@ -125,7 +132,7 @@ private fun RenglonParaJuntar(opcion: CuentaParaJuntar, elegida: Boolean, enable
             val color = LocalContentColor.current.copy(alpha = if (opcion.motivo == null) 1f else 0.6f)
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = etiquetaDeMesa(opcion.mesa.number),
+                    text = opcion.mesaYLugar,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = color,

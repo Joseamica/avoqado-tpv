@@ -160,9 +160,10 @@ object PaymentModule {
     @Singleton
     fun provideOrderPaymentRecorder(
         apiService: PaymentApiService,
-        shiftReplayGate: com.jaac.avoqado_tpv.features.shift.data.repository.ShiftReplayGate
+        shiftReplayGate: com.jaac.avoqado_tpv.features.shift.data.repository.ShiftReplayGate,
+        libreta: com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptLedger
     ): OrderPaymentRecorder {
-        return OrderPaymentRecorder(apiService, shiftReplayGate)
+        return OrderPaymentRecorder(apiService, shiftReplayGate, libreta)
     }
 
     /**
@@ -187,6 +188,7 @@ object PaymentModule {
         // hz:80ad6cb1:D2 (Codex c-r4 #1): el MISMO reloj que la cola de Mesas: el efectivo de «Método de Pago» de una mesa cuenta como
         // escritura en curso de su cuenta hasta que termina su transacción (la «Tarjeta» de Mesas espera).
         reloj: com.jaac.avoqado_tpv.features.tables.data.sync.RelojDeLaCola,
+        libreta: com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptLedger,
     ): RecordPaymentUseCase {
         return RecordPaymentUseCase(
             fastPaymentRecorder = fastPaymentRecorder,
@@ -196,6 +198,7 @@ object PaymentModule {
             actionableSales = actionableSales,
             conexion = conexion,
             reloj = reloj,
+            libreta = libreta,
         )
     }
 

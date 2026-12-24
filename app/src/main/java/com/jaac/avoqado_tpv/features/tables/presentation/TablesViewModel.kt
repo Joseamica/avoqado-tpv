@@ -394,6 +394,8 @@ class TablesViewModel @Inject constructor(
         val yaNoEstan = sinTraslados.sinSubir() - cuentas.map { it.cuenta.id }.toSet()
         // Las que ya subieron se quedan con su id real hasta que llegue un plano que las traiga.
         val confirmadas = try {
+            // hz:14c40593:D5: de la que no se pudo separar, lo capturado y sin enviar pasa a la original.
+            yaNoEstan.forEach { tableSyncCoordinator.regresarSiNoSeSeparo(venueId, it) }
             yaNoEstan.mapNotNull { id -> saldoDeMesaSinRed.aperturaConfirmada(venueId, id)?.let { id to it } }.toMap()
         } catch (e: CancellationException) {
             throw e
@@ -897,11 +899,13 @@ class TablesViewModel @Inject constructor(
             vigente.openChecks.firstOrNull { it.id == check.id }
         } ?: return
         val sinBorrador = nadaCapturado(vigente.id, order.id)
+        val rotulos = vigente.openChecks.associate { it.id to TableSession.Rotulo(vigente.lugarDe(it.id), it.name) }
         if (order.sinSubir) {
             // hz:403fe421:D5: la misma cuenta que abrió sin red, no otra.
             tableSession.open(
                 tableId = vigente.id, localOrderId = order.id, tableNumber = vigente.number, areaName = vigente.areaName,
                 sinBorradorAlEntrar = sinBorrador, nombre = order.name.takeIf { it != ABIERTA_SIN_INTERNET }, personas = order.covers,
+                lugar = vigente.lugarDe(order.id), cuentas = vigente.openChecks.size, rotulos = rotulos,
             )
             onReady()
             return
@@ -919,7 +923,9 @@ class TablesViewModel @Inject constructor(
                 sinBorradorAlEntrar = sinBorrador,
                 nombre = order.name,
                 personas = order.covers,
-                cuenta = order.etiqueta.takeIf { order.name.isNullOrBlank() && vigente.openChecks.size > 1 },
+                lugar = vigente.lugarDe(order.id),
+                cuentas = vigente.openChecks.size,
+                rotulos = rotulos,
                 meseroId = order.waiterId,
                 mesero = order.waiterName,
             ),

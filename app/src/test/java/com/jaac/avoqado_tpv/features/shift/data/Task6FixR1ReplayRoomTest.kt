@@ -154,7 +154,10 @@ class Task6FixR1ReplayRoomTest {
         return db.localShiftSessionDao().leer(venue, aId!!)!!
     }
     private suspend fun pay(amount: String = "10.00", provisional: Boolean = false): SyncIntentEntity {
-        val result = tables.payCash(venue, if (provisional) localOrder else order, provisional, BigDecimal(amount), BigDecimal("1.25")).getOrThrow()
+        // hz:14c40593:D5: con el reloj de verdad; el virtual de runTest se salta los 10 s que «Efectivo» espera al SERVIDOR.
+        val result = withContext(Dispatchers.Default) {
+            tables.payCash(venue, if (provisional) localOrder else order, provisional, BigDecimal(amount), BigDecimal("1.25"))
+        }.getOrThrow()
         assertThat(result.queued).isTrue()
         return db.syncIntentDao().allForVenue(venue).last { it.type == "PAY_CASH" }
     }

@@ -3,8 +3,13 @@ package com.jaac.avoqado_tpv.features.onlineorders.data
 import java.math.BigDecimal
 import java.math.RoundingMode
 
-/** Las cuatro acciones de un folio de «Por pagar» que puede autorizar un gerente con su PIN. */
-enum class AccionDeFolio(val texto: String) { LISTO("listo"), ENTREGADO("entregado"), CANCELAR("cancelar"), PREPARAR("preparar") }
+/**
+ * Las acciones de un folio de «Por pagar» que puede autorizar un gerente con su PIN. [YA_LLEGO] es la de uno ya pagado en línea
+ * (hz:be9ff982:D1); la de un guardado es [LlavesDeAutorizacion.deYaLlego].
+ */
+enum class AccionDeFolio(val texto: String) {
+    LISTO("listo"), ENTREGADO("entregado"), CANCELAR("cancelar"), PREPARAR("preparar"), YA_LLEGO("ya-llego")
+}
 
 /**
  * Permisos 4d-2 (hz:a3cf9914:D28): la llave que ata el PIN del gerente a ESE folio (o guardado) y ESA acción; la de «Ya llegó», además, al

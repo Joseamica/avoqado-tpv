@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.onlineorders.presentation
 
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -57,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -171,7 +173,8 @@ internal fun PorPagarContenido(
     onEntregado: (Folio) -> Unit,
     onCargarMas: (SeccionDeFolios) -> Unit,
     onReintentar: () -> Unit,
-    onCerrarAviso: () -> Unit,
+    /** `true` = el botón principal del aviso; `false` = sólo cerrarlo. */
+    onCerrarAviso: (Boolean) -> Unit,
     onToastMostrado: () -> Unit,
     /** D661: «Abrir y cobrar» un pagado en línea (lo cobra el SERVIDOR). Sin default: una acción de dinero no se pierde en silencio. */
     onAbrirYCobrar: (TarjetaPorAbrir) -> Unit,
@@ -221,13 +224,21 @@ internal fun PorPagarContenido(
     }
 
     ui.aviso?.let { aviso ->
+        // Los de pagados salen uno tras otro con los botones en el mismo lugar: un toque doble cerraba el segundo sin que se leyera.
+        val tocar = sinToqueRepetido(aviso)
+        val cerrar = { ver: Boolean -> if (ui.avisoDePagado) tocar { onCerrarAviso(ver) } else onCerrarAviso(ver) }
         AlertDialog(
-            onDismissRequest = onCerrarAviso,
+            // El de un pagado llega cuando el SERVIDOR contesta: con toques seguidos, uno fuera lo cerraba sin que se leyera.
+            onDismissRequest = { if (!ui.avisoDePagado) onCerrarAviso(true) },
             title = { Text(aviso.titulo) },
             text = { Text(aviso.cuerpo) },
+            // «Ver en «Por entregar»» deja la lista en ese folio: con más gente llegando, «Entendido» la deja donde iba.
+            dismissButton = if (!ui.avisoDePagado || !aviso.irAPorEntregar) null else {
+                { TextButton(onClick = { cerrar(false) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(TextosPorPagar.ENTENDIDO) } }
+            },
             confirmButton = {
-                // Un solo botón para todos, también «No se pudo confirmar si ya llegó…» (Rumbo A: sin «Revisar»).
-                TextButton(onClick = onCerrarAviso, modifier = Modifier.heightIn(min = 48.dp)) { Text(aviso.boton) }
+                // Un solo botón para los demás, también «No se pudo confirmar si ya llegó…» (Rumbo A: sin «Revisar»).
+                TextButton(onClick = { cerrar(true) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(aviso.boton) }
             },
         )
     }
@@ -279,6 +290,8 @@ private fun Lista(
     onCargarMasAlLlegar: () -> Unit,
 ) {
     val e = ui.folios
+    // hz:24d26862:D4: otro cada vez que algo mueve los botones de la lista: lo que se pinta arriba de ellos o la lista misma.
+    val lugar = remember(ui.busqueda, e.sinConexion, e.desactualizado, ui.alLlegar, ui.tarjetasPorAbrir, ui.porPagar, ui.porEntregar) { Any() }
     Column(Modifier.fillMaxSize()) {
         when {
             e.sinConexion -> AvisoSinConexion(cuerpoSinConexion(ui))
@@ -312,7 +325,7 @@ private fun Lista(
                             }
                         }
                     }
-                    items(ui.alLlegar, key = { "g-" + it.guardadoId }) { FilaAlLlegar(it, ui, ahora, zona, onYaLlego, onCancelarGuardado) }
+                    items(ui.alLlegar, key = { it.clave }) { FilaAlLlegar(it, ui, ahora, zona, lugar, onYaLlego, onCancelarGuardado) }
                     if (ui.hayMasAlLlegar) item(key = "mas-al-llegar") {
                         OutlinedButton(
                             onClick = onCargarMasAlLlegar,
@@ -325,7 +338,7 @@ private fun Lista(
                 if (ui.tarjetasPorAbrir.isNotEmpty()) {
                     item { Encabezado(TextosPorPagar.SECCION_PAGADOS_EN_LINEA) }
                     item { TextoDeSeccion(TextosPorPagar.PAGADO_EN_LINEA_AYUDA) }
-                    items(ui.tarjetasPorAbrir, key = { "t-" + it.orderId }) { FilaPagadoEnLinea(it, ui, zona, onAbrirYCobrar) }
+                    items(ui.tarjetasPorAbrir, key = { "t-" + it.orderId }) { FilaPagadoEnLinea(it, ui, zona, lugar, onAbrirYCobrar) }
                 }
                 val filaPorPagar: @Composable (Folio) -> Unit = {
                     FilaPorPagar(
@@ -334,7 +347,7 @@ private fun Lista(
                     )
                 }
                 val filaPorEntregar: @Composable (Folio) -> Unit = {
-                    FilaPorEntregar(it, ui, ahora, zona, onAbrir, onListo, onEntregado, onPrepararYa)
+                    FilaPorEntregar(it, ui, ahora, zona, lugar, onAbrir, onListo, onEntregado, onPrepararYa)
                 }
                 // hz:a5bfc2b4:D1: los pagados que esperan la hora de su salida no son trabajo pendiente: van aparte y abajo.
                 fun salenSolos(n: Int) {
@@ -430,6 +443,7 @@ private fun FilaPorPagar(
 /**
  * Un guardado: folio y nombre, total a la derecha, renglones en UNA línea («2 × Café, 1 × Pan»; la PAX/N86 es chica) y «Ya llegó».
  * «Venció» y «Cancelado» no traen botones. «Cancelar pedido» va en la misma tarjeta (sin pantalla aparte) y pregunta antes.
+ * hz:be9ff982:D1: uno ya pagado en línea dice «Pagado» o «Confirmando el pago» y sólo trae «Ya llegó»: ni se cobra ni se cancela aquí.
  */
 @Composable
 private fun FilaAlLlegar(
@@ -437,14 +451,16 @@ private fun FilaAlLlegar(
     ui: PorPagarUi,
     ahora: Instant,
     zona: ZoneId,
+    lugar: Any,
     onYaLlego: (Guardado) -> Unit,
     onCancelarGuardado: (Guardado) -> Unit,
 ) {
     val apagado = MaterialTheme.colorScheme.onSurfaceVariant
     val sinRed = ui.folios.sinConexion
-    // Un «Ya llegó» en vuelo apaga los botones de TODAS las tarjetas (sólo la suya dice «Abriendo…»); un cancelar, sólo los de la suya.
+    // El «Ya llegó» de un guardado en vuelo apaga los botones de TODAS las tarjetas (sólo la suya dice «Abriendo…»); el de uno pagado y un
+    // cancelar, sólo los de la suya.
     val ocupado = guardadoOcupado(g, ui)
-    var confirmar by remember(g.guardadoId) { mutableStateOf(false) }
+    var confirmar by remember(g.clave) { mutableStateOf(false) }
     Tarjeta(onClick = null) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
@@ -464,18 +480,26 @@ private fun FilaAlLlegar(
             overflow = TextOverflow.Ellipsis,
         )
         LineaDeSalida(g.salida, ahora, zona)
+        val enLinea = g.orderId != null
+        if (enLinea) MarcaListo(Modifier.padding(top = 6.dp), if (g.pagado) TextosPorPagar.PAGADO else TextosPorPagar.CONFIRMANDO_PAGO_EN_LINEA)
         when (g.desenlace) {
-            DesenlaceDeGuardado.VENCIDO -> MarcaListo(Modifier.padding(top = 6.dp), TextosPorPagar.VENCIO)
+            // Vencido y sin confirmar, manda «Confirmando el pago»: quién lo resuelve se dice cuando el banco conteste.
+            DesenlaceDeGuardado.VENCIDO ->
+                if (!enLinea) MarcaListo(Modifier.padding(top = 6.dp), TextosPorPagar.VENCIO)
+                else if (g.pagado) Text(TextosPorPagar.VENCIO_PAGADO, Modifier.padding(top = 6.dp), fontSize = 14.sp, color = apagado)
             DesenlaceDeGuardado.CANCELADO -> MarcaListo(Modifier.padding(top = 6.dp), TextosPorPagar.CANCELADO)
             // Permisos 4d-2: se ven sin el permiso; al tocarlos, un gerente pone su PIN (el diálogo global de la app).
             null -> {
+                val tocar = sinToqueRepetido(lugar)
                 Button(
-                    onClick = { onYaLlego(g) },
+                    onClick = { tocar { onYaLlego(g) } },
                     enabled = !ocupado && !sinRed,
                     shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.padding(top = 10.dp).fillMaxWidth().height(48.dp).testTag("ya-llego-${g.guardadoId}"),
+                    modifier = Modifier.padding(top = 10.dp).fillMaxWidth().height(48.dp).testTag("ya-llego-${g.guardadoId ?: g.orderId}"),
                 ) { Text(textoDeYaLlego(g, ui), fontWeight = FontWeight.Bold) }
-                TextButton(
+                if (enLinea) {
+                    if (sinRed) Text(TextosPorPagar.YA_LLEGO_SIN_CONEXION, Modifier.padding(top = 6.dp), fontSize = 13.sp, color = apagado)
+                } else TextButton(
                     onClick = { confirmar = true },
                     enabled = !ocupado && !sinRed,
                     modifier = Modifier.padding(top = 8.dp).fillMaxWidth().heightIn(min = 48.dp).testTag("cancelar-guardado-${g.guardadoId}"),
@@ -521,6 +545,7 @@ private fun FilaPorEntregar(
     ui: PorPagarUi,
     ahora: Instant,
     zona: ZoneId,
+    lugar: Any,
     onAbrir: (Folio) -> Unit,
     onListo: (Folio) -> Unit,
     onEntregado: (Folio) -> Unit,
@@ -544,7 +569,7 @@ private fun FilaPorEntregar(
         if (folio.esperaSuHora) folio.nota?.let {
             Text("${TextosPorPagar.NOTA} $it", Modifier.padding(top = 4.dp), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        AccionesDeEntrega(folio, ui, ahora, zona, onListo, onEntregado, onPrepararYa, Modifier.padding(top = 12.dp))
+        AccionesDeEntrega(folio, ui, ahora, zona, lugar, onListo, onEntregado, onPrepararYa, Modifier.padding(top = 12.dp))
     }
 }
 
@@ -553,7 +578,7 @@ private fun FilaPorEntregar(
  * permiso o si otra caja lo está cobrando, lo dice en vez de cobrar.
  */
 @Composable
-private fun FilaPagadoEnLinea(t: TarjetaPorAbrir, ui: PorPagarUi, zona: ZoneId, onAbrirYCobrar: (TarjetaPorAbrir) -> Unit) {
+private fun FilaPagadoEnLinea(t: TarjetaPorAbrir, ui: PorPagarUi, zona: ZoneId, lugar: Any, onAbrirYCobrar: (TarjetaPorAbrir) -> Unit) {
     val apagado = MaterialTheme.colorScheme.onSurfaceVariant
     Column(
         Modifier
@@ -576,8 +601,9 @@ private fun FilaPagadoEnLinea(t: TarjetaPorAbrir, ui: PorPagarUi, zona: ZoneId, 
         if (boton == null) {
             Text(TextosPorPagar.PAGADOS_EN_LINEA_SIN_PERMISO, Modifier.padding(top = 10.dp), fontSize = 14.sp, color = apagado)
         } else {
+            val tocar = sinToqueRepetido(lugar)
             Button(
-                onClick = { onAbrirYCobrar(t) },
+                onClick = { tocar { onAbrirYCobrar(t) } },
                 enabled = boton.activo,
                 shape = RoundedCornerShape(8.dp),
                 modifier = Modifier.padding(top = 10.dp).fillMaxWidth().height(48.dp),
@@ -603,7 +629,7 @@ private fun MarcaListo(modifier: Modifier = Modifier, texto: String = TextosPorP
 
 /**
  * «Listo» con borde y «Entregado» relleno, en ese orden; un folio que ya está «Listo» (READY, P6) sólo trae «Entregado». Sin red,
- * el aviso de que vuelven con la conexión.
+ * el aviso de que vuelven con la conexión. [lugar]: lo que los mueve o los cambia ([sinToqueRepetido]).
  */
 @Composable
 private fun AccionesDeEntrega(
@@ -611,6 +637,7 @@ private fun AccionesDeEntrega(
     ui: PorPagarUi,
     ahora: Instant,
     zona: ZoneId,
+    lugar: Any,
     onListo: (Folio) -> Unit,
     onEntregado: (Folio) -> Unit,
     onPrepararYa: (Folio) -> Unit,
@@ -625,7 +652,7 @@ private fun AccionesDeEntrega(
     // hz:a5bfc2b4:D1: uno pagado que espera su hora tampoco: sólo se puede adelantar.
     if (!sePuedeEntregar(folio)) {
         val marca = folio.marca
-        if (marca != null) MarcaListo(modifier, texto = marca.texto) else BotonPrepararYa(folio, ui, ahora, zona, onPrepararYa, modifier)
+        if (marca != null) MarcaListo(modifier, texto = marca.texto) else BotonPrepararYa(folio, ui, ahora, zona, lugar, onPrepararYa, modifier)
         return
     }
     val sinConexion = ui.folios.sinConexion
@@ -633,15 +660,16 @@ private fun AccionesDeEntrega(
         // Permisos 4d-2: sin `orders:update` también se ven; el toque pide el PIN de un gerente.
         muestraListoYEntregado(sinConexion) -> {
             val ocupado = folio.orderId in ui.ocupados
+            val tocar = sinToqueRepetido(lugar)
             Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (muestraBotonListo(folio, sinConexion)) OutlinedButton(
-                    onClick = { onListo(folio) },
+                    onClick = { tocar { onListo(folio) } },
                     enabled = !ocupado,
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.weight(1f).height(48.dp),
                 ) { Text(TextosPorPagar.LISTO, fontWeight = FontWeight.Bold) }
                 Button(
-                    onClick = { onEntregado(folio) },
+                    onClick = { tocar { onEntregado(folio) } },
                     enabled = !ocupado,
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.weight(1f).height(48.dp),
@@ -668,7 +696,9 @@ private fun EstadoDeLaEspera(sale: Instant, e: EstadoDeFolios, ahora: Instant, z
 
 /** hz:a5bfc2b4:D1: «Preparar ya» pregunta antes de mandarlo. Sin red no se ofrece y lo dice (salvo que ya diga que es su hora). */
 @Composable
-private fun BotonPrepararYa(folio: Folio, ui: PorPagarUi, ahora: Instant, zona: ZoneId, onPrepararYa: (Folio) -> Unit, modifier: Modifier) {
+private fun BotonPrepararYa(
+    folio: Folio, ui: PorPagarUi, ahora: Instant, zona: ZoneId, lugar: Any, onPrepararYa: (Folio) -> Unit, modifier: Modifier,
+) {
     val salida = folio.salida ?: return
     val sale = salida.sale ?: return
     if (ui.folios.sinConexion) {
@@ -678,8 +708,10 @@ private fun BotonPrepararYa(folio: Folio, ui: PorPagarUi, ahora: Instant, zona: 
         return
     }
     var confirmar by remember(folio.orderId) { mutableStateOf(false) }
+    // El segundo toque de «Preparar ya» tampoco contesta la pregunta que acaba de salir.
+    val tocar = sinToqueRepetido(confirmar to lugar)
     OutlinedButton(
-        onClick = { confirmar = true },
+        onClick = { tocar { confirmar = true } },
         enabled = folio.orderId !in ui.ocupados,
         shape = RoundedCornerShape(8.dp),
         modifier = modifier.fillMaxWidth().height(48.dp).testTag("preparar-ya-${folio.orderId}"),
@@ -695,8 +727,10 @@ private fun BotonPrepararYa(folio: Folio, ui: PorPagarUi, ahora: Instant, zona: 
             confirmButton = {
                 TextButton(
                     onClick = {
-                        confirmar = false
-                        onPrepararYa(folio)
+                        tocar {
+                            confirmar = false
+                            onPrepararYa(folio)
+                        }
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) { Text(TextosPorPagar.SI_PREPARAR) }
@@ -732,6 +766,8 @@ private fun FolioDetalle(
     val saldoIlegible = saldoEnDuda && folio.orderId !in ui.saldoSinConfirmar
     val ocupado = folioOcupado(folio, ui) || comprobando
     val apagado = MaterialTheme.colorScheme.onSurfaceVariant
+    // Dos toques en su renglón: el segundo cae aquí abajo, en «Cobrar» o en «Listo».
+    val tocar = sinToqueRepetido(folio)
     var confirmarCancelar by remember(folio.orderId) { mutableStateOf(false) }
     // D12 r4: si el folio queda en duda con el diálogo abierto (volvió de segundo plano, se comprobó), el diálogo se cierra.
     LaunchedEffect(saldoEnDuda) { if (saldoEnDuda) confirmarCancelar = false }
@@ -828,7 +864,7 @@ private fun FolioDetalle(
                 )
             }
             when {
-                pagado -> AccionesDeEntrega(folio, ui, ahora, zona, onListo, onEntregado, onPrepararYa, Modifier)
+                pagado -> AccionesDeEntrega(folio, ui, ahora, zona, lugar = folio, onListo, onEntregado, onPrepararYa, Modifier)
                 // Sin red se ve lo que pidió para cobrarlo en «Cobrar», pero no hay botón de cobrar el folio.
                 sinConexion -> {
                     Text(
@@ -843,7 +879,7 @@ private fun FolioDetalle(
                 }
                 else -> {
                     Button(
-                        onClick = { onCobrar(folio) },
+                        onClick = { tocar { onCobrar(folio) } },
                         enabled = !ocupado,
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.fillMaxWidth().height(56.dp),
@@ -855,12 +891,12 @@ private fun FolioDetalle(
                         }
                     }
                     // Parte 2 (P2): «Saldo o tarjeta de regalo», con `giftCards:redeem`.
-                    saldo?.let { BotonDeSaldoDelFolio(it, ocupado = ocupado, onClick = { onUsarSaldo(folio) }) }
+                    saldo?.let { BotonDeSaldoDelFolio(it, ocupado = ocupado, onClick = { tocar { onUsarSaldo(folio) } }) }
                     // Lejos de «Cobrar» (20 dp) y siempre pregunta; no existe en un folio con dinero ni con un saldo sin confirmar.
                     if (muestraCancelarFolio(folio, sinConexion, saldoEnDuda = saldoEnDuda)) {
                         Spacer(Modifier.height(20.dp))
                         TextButton(
-                            onClick = { confirmarCancelar = true },
+                            onClick = { tocar { confirmarCancelar = true } },
                             enabled = !ocupado,
                             modifier = Modifier.fillMaxWidth().height(48.dp),
                         ) {
@@ -911,6 +947,20 @@ private fun Renglon(p: FolioProducto) {
 // endregion
 
 // region — piezas
+
+/**
+ * hz:24d26862:D4: quien repite un toque no acciona lo que quedó debajo de su dedo. La acción sale tras medio segundo sin toques desde que el botón SE VE
+ * así: [seVeAsi] es lo que lo cambia o lo mueve; también cuenta desde que se quita la ventana que lo tapaba, y un toque ignorado lo reinicia (hay quien
+ * toca en ráfaga). El botón no se apaga: parpadearía. Uso: `val tocar = sinToqueRepetido(…)` y `onClick = { tocar { … } }`.
+ */
+@Composable
+private fun sinToqueRepetido(seVeAsi: Any): (accion: () -> Unit) -> Unit {
+    val desde = remember(seVeAsi, LocalWindowInfo.current.isWindowFocused) { longArrayOf(SystemClock.uptimeMillis()) }
+    return { accion ->
+        val ahora = SystemClock.uptimeMillis()
+        if (ahora - desde[0] >= 500) accion() else desde[0] = ahora
+    }
+}
 
 /** Parte 2 (P2): el segundo botón del folio; sin red, en gris y con «Necesita conexión» debajo. */
 @Composable
@@ -1213,6 +1263,27 @@ private fun PreviaPagadosEnLinea() {
                 TarjetaPorAbrir("t2", "W6H2J", "Luis", BigDecimal("89.00"), AHORA_PREVIA.minusSeconds(60), cobrando = true),
             ),
             porEntregar = base.porEntregar.map { it.copy(marca = MarcaDeCierre.DEVOLVIENDO) },
+        ),
+    )
+}
+
+/** hz:be9ff982:D1: los ya pagados en línea (pagado, sin confirmar, vencido y vencido sin confirmar) y uno guardado, en la PAX (360×640). */
+@Preview(widthDp = 360, heightDp = 640)
+@Composable
+private fun PreviaPagadosAlLlegar() {
+    fun g(folio: String, nombre: String, orderId: String?, pagado: Boolean = false, d: DesenlaceDeGuardado? = null) = Guardado(
+        guardadoId = if (orderId == null) "g1" else null, folio = folio, nombre = nombre, total = BigDecimal("84.00"),
+        productos = listOf(FolioProducto("Café americano", 2, null, emptyList())),
+        valeHasta = null, abrimos = null, creadoEn = null, desenlace = d, orderId = orderId, pagado = pagado,
+    )
+    Previa(
+        uiDePrueba().copy(
+            alLlegar = listOf(
+                g("W4K7", "Ana", "o1", pagado = true), g("W5M2", "Leo", "o2"),
+                g("W6P3", "Sofía", "o3", pagado = true, d = DesenlaceDeGuardado.VENCIDO),
+                g("W7Q9", "Luz", "o4", d = DesenlaceDeGuardado.VENCIDO), g("W8R4", "Eva", null),
+            ),
+            numeroAlLlegar = 5, seccionAlLlegar = true,
         ),
     )
 }

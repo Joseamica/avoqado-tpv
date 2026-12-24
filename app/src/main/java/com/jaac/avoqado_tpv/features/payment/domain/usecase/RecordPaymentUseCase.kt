@@ -104,6 +104,8 @@ class RecordPaymentUseCase @Inject constructor(
     private val conexion: com.jaac.avoqado_tpv.core.util.ConnectionStateManager? = null,
     /** hz:80ad6cb1:D2 (Codex c-plan-b #2): cuenta el alta del efectivo como escritura en curso hasta que su transacción termina. */
     private val reloj: com.jaac.avoqado_tpv.features.tables.data.sync.RelojDeLaCola? = null,
+    /** hz:14c40593:D5: el efectivo de una mesa sube con la versión de la cuenta que se vio al cobrarla. */
+    private val libreta: com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptLedger? = null,
 ) {
     private suspend fun revisionDeDueno(context: PaymentContext, reference: String, cause: Throwable? = null): CashOwnerReviewRequiredException {
         val compatible = runCatching { shiftRepository.contratoDelPagoGuardadoCoincide(context, reference) }.getOrDefault(false)
@@ -249,6 +251,9 @@ class RecordPaymentUseCase @Inject constructor(
             if (owned) return Result.failure(revisionDeDueno(context, referenceNumber))
             // hz:80ad6cb1:D2 (Codex c-plan-b #2): la fila se ve hasta que la transacción termina; Mesas espera hasta entonces.
             val cuentaDelCobro = (context as? PaymentContext.OrderPayment)?.orderId ?: (context as? PaymentContext.AngelPayPayment)?.orderId
+            // hz:14c40593:D5: lo que manda la tablet no lo leyó esta terminal.
+            val llave = context.idempotencyKey
+            if (cuentaDelCobro != null && llave != null && context.terminalPaymentRequestId == null) libreta?.efectivoDeLaCuentaVista(llave, cuentaDelCobro)
             val guardando: suspend (suspend () -> QueuedPayment) -> QueuedPayment = { alta ->
                 reloj?.escribiendo(setOfNotNull(cuentaDelCobro?.takeIf(String::isNotBlank)), alta) ?: alta()
             }

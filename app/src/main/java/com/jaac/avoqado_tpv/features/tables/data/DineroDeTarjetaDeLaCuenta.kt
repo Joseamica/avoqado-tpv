@@ -50,8 +50,8 @@ class DineroDeTarjetaDeLaCuenta @Inject constructor(
             else -> TARJETA_REGISTRANDOSE // 'LIBRETA' (o algo que no se conoce: falla cerrado)
         }
 
-    /** hz:14c40593:D5: se va a pasar la tarjeta por [orderId] como la dejó esa [version]: el registro de este cobro la lleva. */
-    fun anotarCuentaVista(orderId: String, version: Int) = libreta.anotarCuentaVista(orderId, version)
+    /** hz:14c40593:D5: se va a cobrar [orderId] (tarjeta o efectivo de «Método de Pago») como la dejó esa [version]: su registro la lleva. */
+    fun anotarCuentaVista(orderId: String, version: Int?) = libreta.anotarCuentaVista(orderId, version)
 
     /** hz:14c40593:D5 (H41): ¿una tarjeta de aquí, cobrada a nombre de esta cuenta, ya quedó en el SERVIDOR? Un fallo SE LANZA. */
     suspend fun yaSeRegistro(orderId: String): Boolean = libreta.intentosDeLaVenta(orderId).any { it.estado == STATE_REGISTRADO }

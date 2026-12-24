@@ -4208,6 +4208,24 @@ class TableCheckoutViewModelTest {
     }
 
     /**
+     * El efectivo sigue sin poder releer: se anota la versión de la cuenta que se ve. Sin eso se quedaba la de una revisión anterior, y el SERVIDOR
+     * juntaría una separación que la CAJERA sí vio.
+     */
+    @Test
+    fun hz14c40593_D5_el_efectivo_sin_respuesta_anota_la_version_de_la_cuenta_que_se_ve() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        var cuenta = Result.success(cuentaD2().getOrThrow().copy(version = 7))
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { cuenta }
+        val viewModel = entregada()
+
+        cuenta = Result.failure(IOException("colgado"))
+        assertThat(viewModel.revisarAntesDelLector(yaSeIntentoCobrar = false, efectivo = true)).isEqualTo(RevisionDelLector.Sigue)
+        verify(exactly = 1) { dineroDeTarjeta.anotarCuentaVista("orden-1", 7) }
+        viewModel.viewModelScope.cancel()
+    }
+
+    /**
      * El CLIENTE elige propina y, en ese rato, otra caja abona $50: el lector no se abre con $115. «Cobrar mesa» vuelve con lo que falta,
      * su aviso y la propina escrita; el saldo sigue por confirmar (Codex plan-r1 #6) y el siguiente toque sale con $65.
      */

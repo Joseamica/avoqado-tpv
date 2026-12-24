@@ -1663,7 +1663,7 @@ class TableCheckoutViewModel @Inject constructor(
         }
         if (termino == null) return RevisionDelLector.SinConfirmar(if (efectivo) CUENTA_SE_ACTUALIZA else TARJETA_SIN_CONFIRMAR)
         val motivo = noSale?.texto ?: return RevisionDelLector.Sigue.also {
-            lecturaAlCobrar?.let { dineroDeTarjeta.anotarCuentaVista(session.orderId, it.version) }
+            dineroDeTarjeta.anotarCuentaVista(session.orderId, versionVista())
         }
         return if (motivo == TARJETA_SIN_CONFIRMAR) RevisionDelLector.SinConfirmar(motivo) else regresar(motivo)
     }

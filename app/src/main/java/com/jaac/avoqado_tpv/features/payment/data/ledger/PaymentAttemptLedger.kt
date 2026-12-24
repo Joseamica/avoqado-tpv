@@ -45,14 +45,27 @@ class PaymentAttemptLedger(
         pila: PilaDePantallasDeAndroid,
     ) : this(dao, settingsRepository, pila as PilaDePantallas)
 
-    /** hz:14c40593:D5: la cuenta que se acaba de releer para pasarle la tarjeta, con su versión. Se la queda el siguiente intento de ESA cuenta. */
+    /** hz:14c40593:D5: la cuenta que se acaba de revisar para cobrarla, con su versión. Se la queda el siguiente cobro de ESA cuenta. */
     @Volatile private var cuentaVista: Pair<String, Int>? = null
 
-    /** Justo antes del lector: la versión de [orderId] con que se cobra. Se guarda con el intento, para que también la lleve su reintento. */
-    fun anotarCuentaVista(orderId: String, version: Int) { cuentaVista = orderId to version }
+    /**
+     * El efectivo de «Método de Pago» no abre intento: la suya se queda aquí con su llave, para sus reintentos y para cuando lo suba la cola.
+     * ponytail: en memoria. Si la app muere antes de que suba, sube sin ella (el SERVIDOR lo registra igual); guardarla pide una columna.
+     */
+    private val vistaDelEfectivo = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    /** Justo antes de cobrar: la versión de [orderId] que se vio. `null` = no se sabe cuál, y la de una revisión anterior ya no vale. */
+    fun anotarCuentaVista(orderId: String, version: Int?) { cuentaVista = version?.let { orderId to it } }
+
+    /** El efectivo [attemptId] de [orderId] ya se va a guardar: se queda con la versión que se acaba de revisar, si es de esa cuenta. */
+    fun efectivoDeLaCuentaVista(attemptId: String, orderId: String) {
+        val vista = cuentaVista?.takeIf { it.first == orderId } ?: return
+        cuentaVista = null
+        vistaDelEfectivo[attemptId] = vista.second
+    }
 
     /** La versión que se vio al cobrar con [attemptId]; `null` si no era de una mesa o no se pudo leer: nunca frena un registro. */
-    suspend fun versionVista(attemptId: String): Int? = try {
+    suspend fun versionVista(attemptId: String): Int? = vistaDelEfectivo[attemptId] ?: try {
         withContext(Dispatchers.IO) {
             dao.getById(attemptId)?.let { com.google.gson.JsonParser.parseString(it.paymentContextJson).asJsonObject.get(VERSION_VISTA)?.asInt }
         }

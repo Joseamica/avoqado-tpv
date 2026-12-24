@@ -10,14 +10,18 @@ import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.features.payment.data.api.PaymentApiService
 import com.jaac.avoqado_tpv.features.payment.data.dto.OrderPaymentRequest
 import com.jaac.avoqado_tpv.features.payment.data.repository.OrderPaymentRecorder
+import com.jaac.avoqado_tpv.features.payment.data.repository.PaymentQueueRepositoryImpl
 import com.jaac.avoqado_tpv.features.payment.domain.model.CardBrand
 import com.jaac.avoqado_tpv.features.payment.domain.model.CardDetails
 import com.jaac.avoqado_tpv.features.payment.domain.model.CardEntryMode
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentContext
 import com.jaac.avoqado_tpv.features.payment.domain.model.SplitType
+import com.jaac.avoqado_tpv.features.payment.domain.usecase.RecordPaymentUseCase
+import com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -87,6 +91,54 @@ class VersionVistaRoomTest {
         assertThat(registrados.single().versionVista).isNull()
     }
 
+    /** El efectivo de «Método de Pago» no abre intento: subía sin ella, y con el importe de antes el SERVIDOR no sabía que otro aparato separó. */
+    @Test
+    fun `P1 el efectivo de una mesa lleva la versión que se vio, en cada intento y cuando lo sube la cola`() = runTest {
+        libreta.anotarCuentaVista("cuenta-1", 8)
+        cobrarEnEfectivo("e1", "cuenta-1")
+        libreta.anotarCuentaVista("cuenta-2", 3) // la CAJERA ya va en otra mesa
+        val enVivo = registrados.size
+        cobrarEnEfectivo("e1", "cuenta-1", desdeLaCola = true)
+
+        assertThat(enVivo).isGreaterThan(1)
+        assertThat(registrados.size).isGreaterThan(enVivo)
+        assertThat(versiones()).containsExactly("e1", setOf(8))
+    }
+
+    @Test
+    fun `P1 no la lleva el efectivo de otra cuenta, el que manda la tablet ni el siguiente`() = runTest {
+        libreta.anotarCuentaVista("cuenta-1", 8)
+        cobrarEnEfectivo("de-otra", "cuenta-2")
+        cobrarEnEfectivo("de-la-tablet", "cuenta-1", solicitud = "solicitud-1")
+        cobrarEnEfectivo("e1", "cuenta-1")
+        cobrarEnEfectivo("e2", "cuenta-1")
+
+        assertThat(versiones()).containsExactly("de-otra", setOf(null), "de-la-tablet", setOf(null), "e1", setOf(8), "e2", setOf(null))
+    }
+
+    /** «Cobrar en Efectivo» tras una tarjeta que no pasó puede ir con la misma llave: la cuenta se revisó otra vez antes de cobrarlo. */
+    @Test
+    fun `P1 la tarjeta lleva la de su intento, y el efectivo que le sigue la de su revisión`() = runTest {
+        libreta.anotarCuentaVista("cuenta-1", 8)
+        assertThat(abrir("a1", "cuenta-1")).isTrue()
+        libreta.anotarCuentaVista("cuenta-1", 9)
+        registrar(libreta, "a1")
+        assertThat(versiones()).containsExactly("a1", setOf(8))
+
+        registrados.clear()
+        cobrarEnEfectivo("a1", "cuenta-1")
+        assertThat(versiones()).containsExactly("a1", setOf(9))
+    }
+
+    /** No se sabe cuál vio: mejor ninguna que la de una revisión de antes. */
+    @Test
+    fun `P1 una revisión sin versión borra la que había`() = runTest {
+        libreta.anotarCuentaVista("cuenta-1", 8)
+        libreta.anotarCuentaVista("cuenta-1", null)
+        cobrarEnEfectivo("e1", "cuenta-1")
+        assertThat(versiones()).containsExactly("e1", setOf(null))
+    }
+
     @Test
     fun `P1 sin poder leer la libreta el cobro se registra igual, sin ella`() = runBlocking<Unit> {
         val dao = mockk<PaymentAttemptDao>()
@@ -109,6 +161,17 @@ class VersionVistaRoomTest {
     )
 
     private suspend fun soltar(intento: String) = assertThat(libreta.markDiscardedBeforeCharge(intento, "prueba")).isTrue()
+
+    /** Como sale de «Método de Pago»: guardado en su cola antes del primer intento. [desdeLaCola], como lo sube después el worker. */
+    private suspend fun cobrarEnEfectivo(llave: String, cuenta: String, solicitud: String? = null, desdeLaCola: Boolean = false) {
+        val registro = RecordPaymentUseCase(
+            mockk(relaxed = true), OrderPaymentRecorder(api, libreta = libreta), PaymentQueueRepositoryImpl(db.pendingPaymentDao()),
+            legacyShiftBoundaryFixture(), libreta = libreta,
+        )
+        assertThat(registro(contexto(llave, cuenta, solicitud), CardDetails.CASH, "EFECTIVO", "CASH-$llave", desdeLaCola).isFailure).isTrue()
+    }
+
+    private fun versiones() = registrados.groupBy({ it.idempotencyKey!! }, { it.versionVista }).mapValues { it.value.toSet() }
 
     private suspend fun registrar(con: PaymentAttemptLedger?, intento: String) {
         OrderPaymentRecorder(api, libreta = con).recordPayment(

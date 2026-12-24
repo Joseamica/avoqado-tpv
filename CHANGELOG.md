@@ -65,6 +65,7 @@
   - **Ningún comando cierra la app con el motor hablando con el banco (hz:4583764e:D4)**: reiniciar, apagar, instalar una versión o bloquear esperan a que termine.
   - **El borrado de fábrica regresa la terminal al SDK de Blumon TPV (hz:4583764e:D4)**: al mudarla de negocio, su primer arranque ya no usa el motor porque lo tuviera prendido el anterior.
   - **La terminal reporta quién usa su lector (hz:4583764e:D4)**: el motor propio o el SDK de Blumon TPV, en cada latido, para que el SUPERADMIN enseñe lo que de verdad hace la terminal y no sólo el ajuste.
+- **Motor propio: un cobro que la cajera ya vio aprobado no abre un caso de «tarjeta aprobada tarde» (hz:4583764e:D3)**: en Pago rápido, si la terminal ya dijo «Cobrado» y Avoqado tardaba más de un minuto en registrarlo (se cayó el internet, o el cliente tardó en acercar la tarjeta), el dueño recibía un aviso para revisar si esa venta se había cobrado de otra forma. Ahora ya no sale por un cobro que la terminal ya dijo «Cobrado». Sigue saliendo si nadie alcanzó a ver el aprobado, o si la app se cerró antes de registrarlo. Las cuentas de Cobrar y de Mesas no cambian.
 
 ### **Changed**
 - **Mesas: el plano, un área a la vez y sin mesas encimadas (hz:9a3fa1e1:D4)**: pestañas de área en el orden del dueño, mesas al menos de 64 dp (las largas, más anchas) que se acomodan sin taparse y se deslizan si no caben, y también las paredes, barras, zonas, puertas y letreros del panel. Las que el dueño no ha acomodado salen abajo, en «Sin acomodar». La PAX y la N86 abren igual, y la terminal recuerda por negocio si estaba en plano o en lista y en qué área.
@@ -164,6 +165,7 @@
 
 ---
 - **«Ver detalles de la venta» ya no le resta los extras al producto (hz:16b4e757:D2)**: en una cuenta de Mesas o un pedido en línea, una hamburguesa de $100 con tocino de $20 salía en $80 (se cobraban bien los $120). Ahora el producto y sus extras suman lo que costó el renglón; un producto por peso enseña lo que costó la pesada y no el precio del kilo, y una cortesía de «Cobrar» dice «Cortesía» en $0.00 aunque lleve extras de precio. Sólo cambia esa hoja: el cobro y el ticket ya estaban bien.
+- **Un reembolso ya hecho que Avoqado no alcanza a registrar ya no dice «Cobro aprobado» (hz:52f9dbb7:D3)**: con la red mala, la terminal decía «Cobro aprobado» y «en cuanto Avoqado registre el pago» en un reembolso. Ahora dice «Reembolso aprobado» y «registre el reembolso». Con el motor propio y con el SDK de Blumon TPV.
 
 ## [2.25.0] - 2026-12-17
 

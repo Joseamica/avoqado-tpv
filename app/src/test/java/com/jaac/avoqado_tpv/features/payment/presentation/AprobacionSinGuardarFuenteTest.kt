@@ -118,8 +118,18 @@ class AprobacionSinGuardarFuenteTest {
             entre(pantalla, "is PaymentState.PrintError -> {", "onCancel = viewModel::dismissPrintError", "PaymentScreen").contains("aviso = avisoD13"))
         // Encargo 1df453 (Codex r1 #5): un solo texto, cierto también con el aviso de D13 y con la sesión cerrada.
         assertTrue("el recibo dice «se sincronice» con el aviso de D13",
-            pantalla.contains("text = \"El ticket estará disponible en cuanto Avoqado registre el pago\"") &&
+            pantalla.contains("\"El ticket estará disponible en cuanto Avoqado registre el pago\"") &&
                 !pantalla.contains("en cuanto el pago se sincronice"))
+    }
+
+    @Test
+    fun `hz 52f9dbb7 D3 un reembolso hecho y sin registrar no dice Cobro aprobado`() {
+        val pantalla = File("src/main/java/com/jaac/avoqado_tpv/features/payment/presentation/PaymentScreen.kt").readText()
+        for (texto in listOf(
+            "if (isRefund) \"Reembolso aprobado\" else \"Cobro aprobado\"",
+            "if (isRefund) \"El ticket estará disponible en cuanto Avoqado registre el reembolso\"",
+            "isRefund -> \"Email y WhatsApp estarán disponibles en cuanto Avoqado registre el reembolso\"",
+        )) assertTrue("falta: $texto", pantalla.contains(texto))
     }
 
     @Test

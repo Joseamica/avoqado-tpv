@@ -86,7 +86,7 @@ fun StaffSalesBreakdown(
                 ) {
                     if (staffSales.isNotEmpty()) {
                         Text(
-                            text = "${staffSales.size}",
+                            text = "${displayList.size}",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

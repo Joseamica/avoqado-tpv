@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.tables.data.sync
 
+import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.data.TablesRepository
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.AddOrderItemRequest
 import kotlinx.coroutines.CoroutineStart
@@ -171,6 +172,30 @@ class SyncOutboxDesenlaceDelCobroTest {
 
         assertThat(enviados.flatMap { it.intents }.first().payload.keySet()).containsExactly("orderId")
         assertThat(outbox.rejectedIntents(VENUE).map { it.descripcion }).containsExactly("Mesa 5 · 2 × Café", null)
+    }
+
+    /** N86, 23-dic: «Cortesía de cuenta» rechazada no decía de qué mesa, ni un cobro en efectivo de cuánto. */
+    @Test
+    fun `D4 todo lo rechazado dice de que mesa era y el efectivo cuanto`() = runTest {
+        val sesion = TableSession().apply {
+            start(TableSession.Active(tableId = "m8", tableNumber = "M8", areaName = "Terraza", orderId = "orden-1", localOrderId = "local-1"))
+        }
+        val conSesion = SyncOutbox(
+            dao, api, secureStorage, shiftRepository = com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture(), tableSession = sesion,
+        )
+        servidor { request -> request.intents.map { rechaza(it.id) } }
+        conSesion.enqueue(VENUE, SyncIntentTypes.COMP_ORDER, JsonObject().apply { addProperty("orderId", "orden-1") })
+        conSesion.enqueue(VENUE, SyncIntentTypes.PAY_CASH, JsonObject().apply {
+            addProperty("localOrderId", "local-1")
+            addProperty("amountCents", 10710)
+            addProperty("tipCents", 1000)
+        })
+        conSesion.enqueue(VENUE, SyncIntentTypes.CLEAR_TABLE, JsonObject().apply { addProperty("orderId", "otra") })
+        conSesion.replayNow(VENUE)
+
+        assertThat(enviados.flatMap { it.intents }.none { it.payload.has(SyncOutbox.DESCRIPCION_LOCAL) }).isTrue()
+        assertThat(conSesion.rejectedIntents(VENUE).map { it.descripcion })
+            .containsExactly("Mesa M8 · Terraza", "Mesa M8 · Terraza · $107.10 · propina $10.00", null)
     }
 
     // region — otro reproductor ya mandó el cobro y GUARDÓ la respuesta (el caso que se reprodujo en la PAX)

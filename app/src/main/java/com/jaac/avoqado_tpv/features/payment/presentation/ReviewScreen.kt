@@ -67,6 +67,16 @@ fun ReviewScreen(
                 verticalArrangement = Arrangement.Center,
                 modifier = Modifier.fillMaxWidth()
             ) {
+                // La pregunta es para el CLIENTE, que tiene la terminal en la mano: con puras estrellas no se sabía qué calificar.
+                Text(
+                    text = "¿Cómo fue tu experiencia?",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center
+                )
+
+                Spacer(modifier = Modifier.height(sizes.spacingLarge))
+
                 // Rating input (stars)
                 // ⭐ Auto-advance: When user taps a star, save rating and proceed to tip screen
                 AvoqadoRatingInput(
@@ -101,7 +111,7 @@ fun ReviewScreen(
     }
 }
 
-@Preview(name = "No Review", showBackground = true, device = "spec:width=800dp,height=1280dp,dpi=160")
+@Preview(name = "No Review", showBackground = true, widthDp = 360, heightDp = 640)
 @Composable
 private fun ReviewScreenNoReviewPreview() {
     AvoqadoTheme {

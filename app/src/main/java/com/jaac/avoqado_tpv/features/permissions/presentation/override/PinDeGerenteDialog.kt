@@ -3,6 +3,7 @@ package com.jaac.avoqado_tpv.features.permissions.presentation.override
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
@@ -19,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import com.jaac.avoqado_tpv.core.presentation.systemui.ImmersiveSystemUiEffect
 import com.jaac.avoqado_tpv.features.authentication.presentation.components.PinDisplay
 import com.jaac.avoqado_tpv.features.authentication.presentation.components.PinPad
 
@@ -39,8 +41,9 @@ fun PinDeGerenteDialog(prompt: PromptDePin, onEnviar: (String) -> Unit, onCancel
         properties = DialogProperties(dismissOnClickOutside = false),
         title = { Text("PIN de un gerente") },
         text = {
+            ImmersiveSystemUiEffect()
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(prompt.motivo, style = MaterialTheme.typography.bodyMedium)
+                Text(prompt.motivo, Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyMedium)
                 prompt.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
                 PinDisplay(pin = pin, maxLength = PIN_MAX, isError = prompt.error != null)
                 Spacer(Modifier.height(4.dp))

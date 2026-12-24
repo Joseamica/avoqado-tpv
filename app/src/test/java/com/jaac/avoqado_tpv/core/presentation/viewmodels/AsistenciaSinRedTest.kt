@@ -328,6 +328,7 @@ class AsistenciaSinRedTest {
         tpvSettingsRepository = tpvSettingsRepository,
         actionableSales = actionableSales,
         modulesRepository = mockk(relaxed = true),
+        paymentAttemptLedger = mockk(relaxed = true),
     ).also { creados.add(it) }
 
     /** `_isAttendanceLoading` nace en true y baja a false en el `finally` del fetch (que corre en Dispatchers.IO). */

@@ -54,8 +54,14 @@ class PendingRoundCart @Inject constructor() {
     /** Lo que ya se mandó de cada cuenta y la cola todavía no sube, para que siga a la vista al volver a entrar. */
     private val enLaCola = mutableMapOf<String, List<EnCola>>()
 
-    /** Una ronda en la cola, con su id ahí: cada una se quita sola cuando sube, aunque otra de la misma cuenta siga esperando. */
-    private data class EnCola(val intentId: String, val lineas: List<Line>)
+    /**
+     * Una ronda en la cola, con su id ahí: cada una se quita sola cuando sube, aunque otra de la misma cuenta siga esperando. Con [yaEntro]
+     * el SERVIDOR ya la tiene y sólo falta volver a leer la cuenta.
+     */
+    private data class EnCola(val intentId: String, val lineas: List<Line>, val yaEntro: Boolean)
+
+    /** Las rondas que ya trae la cuenta que se ve: salen ahí y no otra vez aparte. Ver [yaVienen]. */
+    private var enLaCuenta = emptySet<String>()
 
     /** La mesa de cada cuenta que sigue con su id local (abierta sin red), para reconocerla en el plano cuando ya trae el real. */
     private val mesasSinRed = mutableMapOf<String, String>()
@@ -75,13 +81,21 @@ class PendingRoundCart @Inject constructor() {
 
     private val _porEnviar = MutableStateFlow<List<Line>>(emptyList())
 
-    /** Lo que la cuenta enseña en «Por enviar»: lo que va en camino y lo capturado. */
+    /** Lo que la cuenta enseña en «Por enviar»: lo que va en camino, si la cuenta no lo trae todavía, y lo capturado. */
     val porEnviar: StateFlow<List<Line>> = _porEnviar.asStateFlow()
 
     private val _porSincronizar = MutableStateFlow<List<Line>>(emptyList())
 
     /** Lo mandado sin red de la cuenta que se está viendo, hasta que una lectura de la cuenta ya lo trae. */
     val porSincronizar: StateFlow<List<Line>> = _porSincronizar.asStateFlow()
+
+    private val _recienEnviadas = MutableStateFlow<List<Line>>(emptyList())
+
+    /**
+     * hz:9a3fa1e1:D4: lo que el SERVIDOR ya recibió y la cuenta que se está viendo todavía no trae. Antes desaparecía mientras se releía (3 s
+     * con red lenta) y, si esa lectura fallaba, no volvía: el mesero creía que no salió y la mandaba otra vez.
+     */
+    val recienEnviadas: StateFlow<List<Line>> = _recienEnviadas.asStateFlow()
 
     val itemCount: Int get() = _lines.value.sumOf { it.quantity }
     val total: BigDecimal get() = _lines.value.fold(BigDecimal.ZERO) { acc, line -> acc + line.lineTotal }
@@ -94,10 +108,13 @@ class PendingRoundCart @Inject constructor() {
     }
 
     private fun pintar() {
-        _enCamino.value = rondasEnCamino.filter { it.cuenta == cuenta }.flatMap { it.lineas }
+        val suyas = rondasEnCamino.filter { it.cuenta == cuenta }
+        _enCamino.value = suyas.flatMap { it.lineas }
         _lines.value = borradores[cuenta].orEmpty()
-        _porEnviar.value = _enCamino.value + _lines.value
-        _porSincronizar.value = enLaCola[cuenta].orEmpty().flatMap { it.lineas }
+        _porEnviar.value = suyas.filterNot { it.intentId in enLaCuenta }.flatMap { it.lineas } + _lines.value
+        val (entraron, esperan) = enLaCola[cuenta].orEmpty().partition { it.yaEntro }
+        _recienEnviadas.value = entraron.flatMap { it.lineas }
+        _porSincronizar.value = esperan.flatMap { it.lineas }
     }
 
     /** ¿Va una ronda de la cuenta [id] en camino? Mientras no termine, esa cuenta no se cancela ni se fusiona. */
@@ -206,6 +223,9 @@ class PendingRoundCart @Inject constructor() {
 
     /** Una ronda que ya se tocó «Enviar»: sus productos no son del borrador ni de la pantalla, sino del envío. */
     class RondaEnCamino(cuenta: String, val lineas: List<Line>) {
+        /** Su id en la cola. Va en la llave de cada renglón (`sync:<id>:<n>`): con él se reconoce la ronda en la cuenta. */
+        val intentId: String = UUID.randomUUID().toString()
+
         /** Cambia sola si la cuenta estrena su id real a medio envío ([promote]). */
         var cuenta = cuenta
             internal set
@@ -235,11 +255,16 @@ class PendingRoundCart @Inject constructor() {
         return ronda
     }
 
-    /** La ronda ya no es asunto del mesero: está en la cuenta, en «Acciones rechazadas» o, con [enLaColaComo], en la cola con ese id. */
+    /**
+     * La ronda ya no es asunto del mesero: está en «Acciones rechazadas» o, con [enLaColaComo], en la cola con ese id. Si [yaEntro], está en
+     * la cuenta: sigue a la vista hasta que la siguiente lectura la traiga.
+     */
     @Synchronized
-    fun terminar(ronda: RondaEnCamino, enLaColaComo: String? = null) {
+    fun terminar(ronda: RondaEnCamino, enLaColaComo: String? = null, yaEntro: Boolean = false) {
         rondasEnCamino -= ronda
-        if (enLaColaComo != null) enLaCola[ronda.cuenta] = enLaCola[ronda.cuenta].orEmpty() + EnCola(enLaColaComo, ronda.lineas)
+        if (enLaColaComo != null && enLaColaComo !in enLaCuenta) {
+            enLaCola[ronda.cuenta] = enLaCola[ronda.cuenta].orEmpty() + EnCola(enLaColaComo, ronda.lineas, yaEntro)
+        }
         pintar()
     }
 
@@ -250,7 +275,7 @@ class PendingRoundCart @Inject constructor() {
         cambiar(ronda.cuenta) { ronda.lineas + it }
     }
 
-    /** Los ids de las rondas de la cuenta [id] que se enseñan «Por sincronizar». */
+    /** Los ids de las rondas de la cuenta [id] que ya salieron de aquí y su cuenta todavía no trae. */
     @Synchronized
     fun idsPorSincronizar(id: String): Set<String> = enLaCola[id].orEmpty().mapTo(mutableSetOf()) { it.intentId }
 
@@ -260,6 +285,31 @@ class PendingRoundCart @Inject constructor() {
         val quedan = enLaCola[id].orEmpty().filterNot { it.intentId in intentIds }
         if (quedan.isEmpty()) enLaCola.remove(id) else enLaCola[id] = quedan
         pintar()
+    }
+
+    /**
+     * hz:9a3fa1e1:D4: la cuenta [id] que se va a pintar ya trae estas rondas. Con red lenta, o si se pierde la respuesta del envío, la
+     * lectura las trae antes de que aquí se sepa que entraron: se veían dos veces, y el total «no incluía» una ronda que sí incluye.
+     */
+    @Synchronized
+    fun yaVienen(id: String, rondas: Set<String>) {
+        enLaCuenta = rondas
+        yaSubieron(id, rondas)
+    }
+
+    /**
+     * hz:9a3fa1e1:D4: lo capturado de [productos], con el menú que acaba de llegar: toma su precio de ahora y, si ya no está en [precios], sale
+     * de la ronda. Devuelve los nombres de lo que salió.
+     */
+    @Synchronized
+    fun ponerAlDia(productos: Set<String>, precios: Map<String, BigDecimal>): List<String> {
+        val salen = _lines.value.filter { it.productId in productos && it.productId !in precios }.map { it.name }.distinct()
+        cambiar { lineas ->
+            lineas.mapNotNull { linea ->
+                if (linea.productId !in productos) linea else precios[linea.productId]?.let { linea.copy(unitPrice = it) }
+            }
+        }
+        return salen
     }
 
     private companion object {

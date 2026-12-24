@@ -49,6 +49,8 @@ fun AngelPayAuthBanner(
     onRetry: (() -> Unit)? = null,
 ) {
     val cfg = bannerConfig(state, activeMerchantName)
+    // El color dice cómo va; la letra va en el de siempre: amarillo sobre amarillo no se leía (N86, 23-dic).
+    val letra = MaterialTheme.colorScheme.onSurface
 
     Surface(
         color = cfg.backgroundColor,
@@ -62,7 +64,7 @@ fun AngelPayAuthBanner(
         ) {
             if (cfg.showSpinner) {
                 CircularProgressIndicator(
-                    color = cfg.textColor,
+                    color = letra,
                     strokeWidth = 2.dp,
                     modifier = Modifier.size(14.dp),
                 )
@@ -70,7 +72,7 @@ fun AngelPayAuthBanner(
             }
             Text(
                 text = cfg.text,
-                color = cfg.textColor,
+                color = letra,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.weight(1f, fill = false),
@@ -78,7 +80,7 @@ fun AngelPayAuthBanner(
             if (onRetry != null && ofreceReintentarAuth(state)) {
                 Spacer(Modifier.width(8.dp))
                 TextButton(onClick = onRetry) {
-                    Text(text = "Reintentar", color = cfg.textColor, fontWeight = FontWeight.Bold)
+                    Text(text = "Reintentar", color = letra, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -91,7 +93,6 @@ fun AngelPayAuthBanner(
 
 private data class BannerConfig(
     val backgroundColor: Color,
-    val textColor: Color,
     val text: String,
     val showSpinner: Boolean,
 )
@@ -108,38 +109,32 @@ private fun bannerConfig(
     return when (state) {
         is AngelPayAuthState.Authenticated -> BannerConfig(
             backgroundColor = green.copy(alpha = 0.15f),
-            textColor = green,
             text = "AngelPay: ${activeMerchantName ?: "—"}",
             showSpinner = false,
         )
         is AngelPayAuthState.Authenticating -> BannerConfig(
             backgroundColor = yellow.copy(alpha = 0.15f),
-            textColor = yellow,
             text = "AngelPay: autenticando...",
             showSpinner = true,
         )
         // T26: la recuperación de fondo — la Tarjeta espera, el Efectivo sigue disponible.
         is AngelPayAuthState.Recuperando -> BannerConfig(
             backgroundColor = yellow.copy(alpha = 0.15f),
-            textColor = yellow,
             text = "AngelPay: reconectando…",
             showSpinner = true,
         )
         is AngelPayAuthState.SelectingMerchant -> BannerConfig(
             backgroundColor = yellow.copy(alpha = 0.15f),
-            textColor = yellow,
-            text = "AngelPay: selecciona merchant",
+            text = "AngelPay: elige la cuenta de cobro",
             showSpinner = false,
         )
         is AngelPayAuthState.AuthError -> BannerConfig(
             backgroundColor = red.copy(alpha = 0.15f),
-            textColor = red,
             text = "AngelPay: ${textoDeAuthError(state)}",
             showSpinner = false,
         )
         is AngelPayAuthState.AccountSuspended -> BannerConfig(
             backgroundColor = red.copy(alpha = 0.15f),
-            textColor = red,
             text = "AngelPay: cuenta ${state.statusFromBackend}",
             showSpinner = false,
         )
@@ -147,14 +142,12 @@ private fun bannerConfig(
             val drifted = state.onlyInSdk.size + state.onlyInAvoqado.size
             BannerConfig(
                 backgroundColor = yellow.copy(alpha = 0.15f),
-                textColor = yellow,
-                text = if (drifted == 1) "AngelPay: 1 comercio desincronizado" else "AngelPay: $drifted comercios desincronizados",
+                text = if (drifted == 1) "AngelPay: una cuenta de cobro no coincide con el panel" else "AngelPay: $drifted cuentas de cobro no coinciden con el panel",
                 showSpinner = false,
             )
         }
         is AngelPayAuthState.Unauthenticated -> BannerConfig(
             backgroundColor = red.copy(alpha = 0.15f),
-            textColor = red,
             text = "AngelPay: requiere autenticación",
             showSpinner = false,
         )

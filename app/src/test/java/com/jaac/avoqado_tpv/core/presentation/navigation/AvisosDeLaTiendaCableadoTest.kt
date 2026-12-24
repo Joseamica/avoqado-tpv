@@ -32,4 +32,12 @@ class AvisosDeLaTiendaCableadoTest {
         assertThat(montaje).contains("bloqueo = lockScreenManager.isLocked")
         assertThat(montaje).contains("mantenimiento = maintenanceManager.isInMaintenance")
     }
+
+    /** hz:a5bfc2b4:D1: la franja nombra hasta seis pedidos; con un tope de renglones, el último saldría cortado con «…». */
+    @Test
+    fun `la franja de las comandas que no salieron crece lo que haga falta`() {
+        val franja = navegacion.substringAfter("private fun BandaDeComandaSinSalir(").substringBefore("private fun AvisoDeSaldoSinConfirmar(")
+        assertThat(franja).contains("text = texto")
+        for (corta in listOf("maxLines", "overflow", "softWrap", ".height(")) assertThat(franja).doesNotContain(corta)
+    }
 }

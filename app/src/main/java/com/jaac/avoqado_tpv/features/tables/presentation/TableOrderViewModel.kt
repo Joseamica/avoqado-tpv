@@ -28,6 +28,9 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
 import dagger.hilt.android.lifecycle.HiltViewModel
 import com.jaac.avoqado_tpv.core.data.realtime.SocketManager
+import com.jaac.avoqado_tpv.features.tables.domain.model.pesos
+import com.jaac.avoqado_tpv.features.tables.domain.model.ronda
+import com.jaac.avoqado_tpv.features.tables.domain.model.rondasQueTrae
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,6 +39,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
@@ -124,6 +129,12 @@ class TableOrderViewModel @Inject constructor(
     private val _isLoadingCheck = MutableStateFlow(false)
     val isLoadingCheck: StateFlow<Boolean> = _isLoadingCheck.asStateFlow()
 
+    /** hz:9a3fa1e1:D4: algo de aquí ya la cambió y la que se ve es la de antes: «Cobrar» no promete su importe hasta releerla. */
+    private val _porActualizar = MutableStateFlow(false)
+    /** Cuántos cambios de aquí van: una lectura que salió antes del último trae la cuenta de antes. */
+    private var cambiosDeAqui = 0
+    val porActualizar: StateFlow<Boolean> = _porActualizar.asStateFlow()
+
     /**
      * 🔴 Bug real (Mesa M1, `cmsds40wp000cc9ixmm8u71f4`, encontrado en vivo en
      * el PAX del founder): [loadCheck] fallando (blip de red, timeout, un
@@ -191,6 +202,9 @@ class TableOrderViewModel @Inject constructor(
      */
     val queuedLines: StateFlow<List<PendingRoundCart.Line>> = pendingCart.porSincronizar
 
+    /** Ver [PendingRoundCart.recienEnviadas]. */
+    val recienEnviadas: StateFlow<List<PendingRoundCart.Line>> = pendingCart.recienEnviadas
+
     // Antes del `init`: la primera lectura de la cuenta lo consulta (hz:1fe59a0f:D2).
     private val _isMoving = MutableStateFlow(false)
     val isMoving: StateFlow<Boolean> = _isMoving.asStateFlow()
@@ -214,17 +228,26 @@ class TableOrderViewModel @Inject constructor(
      * refuerza la regla en el reducer de replay (`assertOwnership` en
      * `sync.mobile.service.ts`) de todos modos — esto es UX, no el candado real.
      *
-     * `check?.servedBy?.id == null` (mesa recién abierta / sesión provisional
-     * sin cheque cargado todavía) siempre da `false` aquí — [TableOwnership.isLockedForMe]
-     * exige `ownerId != null` — nunca bloquea antes de saber quién es el dueño.
+     * Mientras la cuenta no carga manda lo que dice el plano ([duenoDe]). Sin dueño (mesa recién abierta) siempre da `false` —
+     * [TableOwnership.isLockedForMe] exige `ownerId != null` —: nunca bloquea antes de saber quién es.
      */
     val readOnly: StateFlow<Boolean> = combine(_check, repository.ownership) { check, ownership ->
-        ownership.isLockedForMe(check?.servedBy?.id)
+        ownership.isLockedForMe(duenoDe(check))
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
+    /**
+     * hz:9a3fa1e1:D4: sin internet la cuenta de otro mesero no carga; se dejaba capturar con «Lo que agregues se guarda y sube solo.» y al
+     * volver la red el SERVIDOR la rechazaba.
+     */
+    private fun duenoDe(check: OrderDetail?): String? = if (check == null) tableSession.current()?.meseroId else check.servedBy?.id
+
+    /** hz:9a3fa1e1:D4: «Enviar ronda» del menú ya se tocó y espera su turno ([enviarDesdeElMenu]). */
+    private val _porMandar = MutableStateFlow(false)
+    val porMandar: StateFlow<Boolean> = _porMandar.asStateFlow()
+
     /** hz:403fe421:D6: cuántos productos se perderían al salir de la mesa; con alguno, la pantalla pregunta antes. Los de otro mesero (solo lectura) no los puede tirar. */
-    val productosSinEnviar: StateFlow<Int> = combine(pendingCart.lines, _check, readOnly) { lineas, _, _ ->
-        if (esDeOtroMesero()) 0 else lineas.sumOf { it.quantity }
+    val productosSinEnviar: StateFlow<Int> = combine(pendingCart.lines, _check, readOnly, _porMandar) { lineas, _, _, porMandar ->
+        if (esDeOtroMesero() && !porMandar) 0 else lineas.sumOf { it.quantity }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
 
     /** Lo que ya estaba capturado al entrar puede ser de otro mesero. */
@@ -254,14 +277,14 @@ class TableOrderViewModel @Inject constructor(
      * sigue colgando de [readOnly] y de [blockedByOwnership].
      */
     val readOnlyForPayment: StateFlow<Boolean> = combine(_check, repository.ownership) { check, ownership ->
-        ownership.isLockedForPayment(check?.servedBy?.id)
+        ownership.isLockedForPayment(duenoDe(check))
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
-    /** Nombre del dueño para el banner "Mesa de {mesero} — solo lectura". */
+    /** Nombre del dueño para el aviso de arriba y las razones de ⋮. */
     val lockOwnerName: StateFlow<String?> = combine(_check, repository.ownership) { check, ownership ->
-        if (!ownership.isLockedForMe(check?.servedBy?.id)) return@combine null
-        val served = check?.servedBy ?: return@combine null
-        "${served.firstName} ${served.lastName}".trim().ifBlank { null }
+        if (!ownership.isLockedForMe(duenoDe(check))) return@combine null
+        if (check == null) return@combine tableSession.current()?.mesero
+        check.servedBy?.run { "$firstName $lastName".trim().ifBlank { null } }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     private val venueId: String? get() = deviceInfoManager.getVenueId()
@@ -273,6 +296,10 @@ class TableOrderViewModel @Inject constructor(
     /** hz:403fe421:D6: ver [SaldoDeMesaSinRed.rondaSinSubir], en la última lectura de la cuenta. */
     private val _rondaSinSubir = MutableStateFlow(false)
     val rondaSinSubir: StateFlow<Boolean> = _rondaSinSubir.asStateFlow()
+
+    /** hz:9a3fa1e1:D4: ver [SaldoDeMesaSinRed.totalPorCambiar]: el total que se ve todavía no trae, p. ej., la cortesía guardada sin conexión. */
+    private val _totalPorCambiar = MutableStateFlow(false)
+    val totalPorCambiar: StateFlow<Boolean> = _totalPorCambiar.asStateFlow()
 
     private val _saldoSinRed = MutableStateFlow<SaldoSinRed?>(null)
     val saldoSinRed: StateFlow<SaldoSinRed?> = _saldoSinRed.asStateFlow()
@@ -352,11 +379,14 @@ class TableOrderViewModel @Inject constructor(
                         isProvisional = false,
                         localOrderId = null,
                         partes = null,
+                        sinBorradorAlEntrar = false,
+                        nombre = leida.customerName,
                     ),
                 )
                 _cuentaAparte.value = null
                 _efectivoPorConfirmar.value = porConfirmar
                 selloDeLaPintada = sello
+                pendingCart.yaVienen(leida.id, leida.rondasQueTrae)
                 _check.value = leida
                 loadCheck()
             } finally {
@@ -411,6 +441,11 @@ class TableOrderViewModel @Inject constructor(
                 }
                 conectadaAntes = info.isConnected
             }
+        }
+        viewModelScope.launch {
+            // hz:9a3fa1e1:D4 (PAX, 23-dic): con el Wi‑Fi arriba y el SERVIDOR mudo, la cuenta se quedaba en «No se pudo cargar…» aunque ya
+            // contestara. Como «Cobrar» (hz:d9cc7052:D2), se relee sola.
+            servidorContesta.drop(1).collect { contesta -> if (contesta) actualizarCuenta() }
         }
         viewModelScope.launch {
             // D86: el ACK de OPEN_TABLE promueve la sesión (mismo epoch): la cuenta ya existe en el SERVIDOR y se lee sola;
@@ -473,6 +508,7 @@ class TableOrderViewModel @Inject constructor(
         }
         val miCalculo = ++calculosDeSaldo
         viewModelScope.launch {
+            var conRonda = true // si la cola no se deja leer, no se dice «Todavía no hay nada en esta cuenta»
             val saldo = try {
                 // D86 (Codex r0 #2): si el ACK de la apertura llegó por otro camino (p. ej. el cobro en efectivo reprodujo la
                 // cola), la cola en disco lo guardó: se promueve aquí y la pantalla lee la cuenta del SERVIDOR.
@@ -483,7 +519,9 @@ class TableOrderViewModel @Inject constructor(
                 }
                 // Con la apertura rechazada, su ronda ya está en «Acciones rechazadas»: aquí deja de decir «Por sincronizar» (Codex r7 #7).
                 rondasQueYaSubieron(vId, session)
-                saldoDeMesaSinRed.saldo(vId, session.orderId)
+                val calculado = saldoDeMesaSinRed.saldo(vId, session.orderId)
+                conRonda = saldoDeMesaSinRed.rondaDeProvisional(vId, session.orderId)
+                calculado
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -494,6 +532,7 @@ class TableOrderViewModel @Inject constructor(
             val actual = tableSession.current()
             if (miCalculo == calculosDeSaldo && actual != null && actual.orderId == session.orderId && actual.isProvisional) {
                 _saldoSinRed.value = saldo
+                _rondaSinSubir.value = conRonda
             }
         }
     }
@@ -501,10 +540,16 @@ class TableOrderViewModel @Inject constructor(
     /** Carga (o recarga) el cheque desde el server. Sesión provisional = nada que cargar todavía. */
     fun loadCheck() = cargar(reproducir = true)
 
+    private fun releerLoCambiado() {
+        cambiosDeAqui++
+        _porActualizar.value = true
+        loadCheck()
+    }
+
     private var fueACobrar = false
 
     /** Ver [EnvioDeRondas.cuentaALaVista]. */
-    private val cuentaALaVista: () -> String? = { if (esDeOtroMesero()) null else tableSession.current()?.orderId }
+    private val cuentaALaVista: () -> String? = { if (readOnly.value || esDeOtroMesero()) null else tableSession.current()?.orderId }
 
     /** Otra pantalla la tapó, o se salió. Sólo se quita la suya: al volver a entrar, la nueva pudo registrarse antes. */
     fun alDejarElFrente() {
@@ -637,10 +682,14 @@ class TableOrderViewModel @Inject constructor(
             // ANTES de leer (así la lectura ya trae todo lo propio) ni lo tiene después. Si no, se conserva y se relee sola.
             val colaAntes = ultimaDeLaCola(vId)
             val pendienteAntes = pendienteDeLaMesa(vId, session)
+            // Se dice ya, aunque la lectura tarde o falle; se deja de decir cuando ya subió y una lectura lo trae.
+            val totalPorCambiar = hayCambioDelTotal(vId, session)
+            if (totalPorCambiar) _totalPorCambiar.value = true
             // Lo que ya salió de la cola ANTES de leer viene en esta lectura.
             val subieron = rondasQueYaSubieron(vId, session)
             // hz:80ad6cb1:D2: el sello de esta lectura, justo antes de pedirla (ver [SaldoDeMesaSinRed.efectivoPorConfirmar]).
             val sello = saldoDeMesaSinRed.sello()
+            val cambiosAntes = cambiosDeAqui
             val leida = repository.getOrder(vId, session.orderId)
             // Antes de enseñar la cuenta y su «Pagar»: lo capturado cuando la mesa todavía no tenía internet (hz:403fe421:D6, Codex r5 #3).
             pasarLoGuardadoASuCuenta(vId)
@@ -660,14 +709,19 @@ class TableOrderViewModel @Inject constructor(
                 onSuccess = { detail ->
                     selloDeLaPintada = sello
                     _efectivoPorConfirmar.value = porConfirmar ?: java.math.BigDecimal.ZERO
+                    pendingCart.yaVienen(session.orderId, detail.rondasQueTrae)
                     _check.value = detail
+                    if (cambiosAntes == cambiosDeAqui) _porActualizar.value = false
+                    _totalPorCambiar.value = totalPorCambiar
                     _checkLoadFailed.value = false
                     tableSession.updateVersion(detail.version)
+                    tableSession.renombrar(session.orderId, detail.customerName)
                     revisarCuentaAparte(vId, session)
                     // D1 (Codex D88-D90 r7): algo propio que nació Y subió mientras esta lectura viajaba no está en ella y no lo ve
                     // ninguna de las dos revisiones. Si la cola recibió algo nuevo, la lectura pinta pero no da lo propio por
                     // incluido: «Por sincronizar» se queda y se relee sola.
-                    _rondaSinSubir.value = hayRondaSinSubir(vId, session)
+                    // La que va en camino también está en la cola, por si se cae la red: no es una mandada sin conexión (hz:9a3fa1e1:D4).
+                    _rondaSinSubir.value = hayRondaSinSubir(vId, session, detail) && !pendingCart.vaEnCamino(session.orderId)
                     val pendiente = pendienteAntes ?: pendienteDeLaMesa(vId, session)
                         ?: if (ultimaDeLaCola(vId) != colaAntes) com.jaac.avoqado_tpv.features.tables.data.CUENTA_SE_ACTUALIZA else null
                     habiaPendienteSinSubir = pendiente != null
@@ -707,7 +761,7 @@ class TableOrderViewModel @Inject constructor(
                     // D16 (Codex r1 #1): el ACK ya está en la cola aunque la cuenta no se pudo leer: el aviso sale igual.
                     revisarCuentaAparte(vId, session)
                     // D86 (Codex r6 #3, r7 H4): con algo propio sin subir, una lectura fallida no detiene la relectura.
-                    if (queuedLines.value.isNotEmpty() || habiaPendienteSinSubir) programarRelecturaDeLaMesa()
+                    if (queuedLines.value.isNotEmpty() || recienEnviadas.value.isNotEmpty() || habiaPendienteSinSubir) programarRelecturaDeLaMesa()
                 },
             )
         } finally {
@@ -766,14 +820,23 @@ class TableOrderViewModel @Inject constructor(
         com.jaac.avoqado_tpv.features.tables.data.SALDO_NO_RECUPERADO
     }
 
-    private suspend fun hayRondaSinSubir(venueId: String, session: TableSession.Active): Boolean = try {
+    private suspend fun hayRondaSinSubir(venueId: String, session: TableSession.Active, detail: OrderDetail): Boolean = try {
         saldoDeMesaSinRed.rondaSinSubir(
-            venueId, session.orderId, listOfNotNull(session.localOrderId), session.tableId, _check.value?.clientCreatedAt,
+            venueId, session.orderId, listOfNotNull(session.localOrderId), session.tableId, detail.clientCreatedAt, detail.rondasQueTrae,
         )
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         Timber.w(e, "⚠️ [TableOrder] No se pudo revisar si falta subir una ronda")
+        false
+    }
+
+    private suspend fun hayCambioDelTotal(venueId: String, session: TableSession.Active): Boolean = try {
+        saldoDeMesaSinRed.totalPorCambiar(venueId, session.orderId, listOfNotNull(session.localOrderId))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Timber.w(e, "⚠️ [TableOrder] No se pudo revisar si falta subir un cambio del total")
         false
     }
 
@@ -814,8 +877,9 @@ class TableOrderViewModel @Inject constructor(
             _error.value = "No hay mesa activa"
             return
         }
-        if (readOnly.value) {
-            _error.value = "Mesa de ${lockOwnerName.value ?: "otro mesero"} — solo lectura"
+        if (blockedByOwnership()) return
+        _check.value?.porQueSeCerro()?.let {
+            _error.value = it
             return
         }
         if (pendingCart.enCamino.value.isNotEmpty() || _abriendoCuentaAparte.value || esperaSaberDeQuienEs.value) return // D16 (Codex r4): no mientras se abre la cuenta aparte
@@ -829,6 +893,33 @@ class TableOrderViewModel @Inject constructor(
             return
         }
         envioDeRondas.enviar(vId, session)
+    }
+
+    /**
+     * «Enviar ronda» del menú. La cuenta puede estar naciendo en ese momento (se entró directo al menú: hz:9a3fa1e1:D4) o traer otra ronda en
+     * camino, y ahí [sendRound] no manda nada ni lo dice: se espera a que pueda y se manda.
+     */
+    fun enviarDesdeElMenu() {
+        if (_porMandar.value) return
+        _porMandar.value = true
+        // La pantalla todavía está entrando: un «no» del SERVIDOR en esos ms mandaba la ronda a «Acciones rechazadas» (N86, 23-dic).
+        envioDeRondas.cuentaALaVista = cuentaALaVista
+        viewModelScope.launch {
+            try {
+                combine(esperaSaberDeQuienEs, pendingCart.enCamino, _abriendoCuentaAparte) { deQuienEs, enCamino, cuentaAparte ->
+                    !deQuienEs && enCamino.isEmpty() && !cuentaAparte
+                }.first { it }
+                if (pendingCart.lines.value.isNotEmpty()) sendRound()
+            } finally {
+                _porMandar.value = false
+            }
+        }
+    }
+
+    /** «−», «+» y «Quitar» de «Por enviar» (0 = quitar). Lo que ya va en camino no está en el borrador: no se toca. */
+    fun cambiarCantidad(lineId: String, cantidad: Int) {
+        if (blockedByOwnership() || esperaSaberDeQuienEs.value) return
+        pendingCart.updateQuantity(lineId, cantidad)
     }
 
     /** Lo que se le dice al mesero si sigue viendo la cuenta de la ronda que acaba de terminar. */
@@ -848,10 +939,12 @@ class TableOrderViewModel @Inject constructor(
                 val e = desenlace.error
                 if (e is BackendHttpException && e.statusCode == 409) {
                     // Otro dispositivo cambió la cuenta: los productos siguen en «Por enviar» y se reintenta tras verla actualizada.
-                    _notice.value = "La cuenta cambió en otro dispositivo — se actualizó, revisa antes de reenviar"
+                    _notice.value = "La cuenta cambió en otro aparato y ya se actualizó. Revísala y envía otra vez."
                     loadCheck()
                 } else {
-                    _error.value = (e as? BackendHttpException)?.message ?: (e as? RondaNoGuardadaException)?.message ?: "No se pudo enviar la ronda"
+                    _error.value = (e as? BackendHttpException)?.let { describirMotivo(SyncIntentTypes.ADD_ITEMS, it.message) }
+                        ?: (e as? RondaNoGuardadaException)?.message ?: "No se pudo enviar la ronda"
+                    if (e is BackendHttpException) loadCheck() // la cuenta que se ve ya no es la de ahora: otro aparato la pudo cerrar
                 }
             }
             EnvioDeRondas.Desenlace.Rechazada ->
@@ -875,6 +968,8 @@ class TableOrderViewModel @Inject constructor(
 
     companion object {
         private const val MOTIVO_PIN_CORTESIA = "Para dar esta cortesía"
+        private const val MOTIVO_PIN_JUNTAR = "Para juntar estas cuentas"
+        private const val PERMISO_DE_JUNTAR = "orders:merge"
         private const val RONDA_EN_ACCIONES_RECHAZADAS =
             "La ronda no entró a la cuenta. Revísala en «Acciones rechazadas», en el plano de mesas."
 
@@ -894,8 +989,9 @@ class TableOrderViewModel @Inject constructor(
 
     }
 
-    fun consumeNotice() {
-        _notice.value = null
+    /** Como [consumeError]: sólo el que se mostró, nunca uno más nuevo. */
+    fun consumeNotice(mostrado: String) {
+        _notice.compareAndSet(mostrado, null)
     }
 
     /**
@@ -917,11 +1013,15 @@ class TableOrderViewModel @Inject constructor(
     /**
      * Lo capturado en la mesa de otro no se tira. Con mesas por mesero, mientras la cuenta no carga no se sabe de quién es (el plano
      * pudo quedarse atrás): salir no pregunta ni borra, y lo capturado sigue ahí al volver a entrar (Codex r3 #2, r4 #2, r5 #2).
+     * hz:9a3fa1e1:D4: si al entrar no había nada, lo que hay es de quien está aquí: se manda, y al salir se pregunta.
      */
-    private fun esDeOtroMesero(): Boolean = readOnly.value || (
-        _check.value == null && tableSession.current()?.isProvisional == false &&
-            repository.ownership.value.run { enforced && !canManageAll }
-        )
+    fun esDeOtroMesero(): Boolean {
+        val sesion = tableSession.current()
+        if (sesion?.sinBorradorAlEntrar == true) return false
+        return readOnly.value || (
+            _check.value == null && sesion?.isProvisional == false && repository.ownership.value.run { enforced && !canManageAll }
+            )
+    }
 
     // ══════════════════════════════════════════════════════════════════
     // Fase 1 (2026-08-03) — SPLIT_ORDER · COMP_ORDER · MOVE_ORDER
@@ -972,10 +1072,10 @@ class TableOrderViewModel @Inject constructor(
     private val _targetTablesUnavailable = MutableStateFlow(false)
     val targetTablesUnavailable: StateFlow<Boolean> = _targetTablesUnavailable.asStateFlow()
 
-    /** Bloqueo compartido — mismo mensaje que [sendRound] cuando la mesa es de otro mesero. */
+    /** Bloqueo compartido de todo lo que cambia la cuenta: es de otro mesero. */
     private fun blockedByOwnership(): Boolean {
         if (!readOnly.value) return false
-        _error.value = "Mesa de ${lockOwnerName.value ?: "otro mesero"} — solo lectura"
+        _error.value = "Cuenta de ${lockOwnerName.value ?: "otro mesero"}: aquí no la puedes cambiar."
         return true
     }
 
@@ -1003,9 +1103,10 @@ class TableOrderViewModel @Inject constructor(
                     _notice.value = if (outcome.queued) {
                         "Sin conexión — separación guardada; se sincronizará sola"
                     } else {
-                        "Cuenta separada" + (outcome.createdOrderNumber?.let { " — nueva cuenta $it" } ?: "")
+                        // Dónde quedó, no su folio («ORD-0000000000230»), que en la terminal no sale en ningún lado.
+                        "Cuenta separada: la nueva está en esta misma mesa"
                     }
-                    if (!outcome.queued) loadCheck()
+                    if (!outcome.queued) releerLoCambiado()
                 },
                 onFailure = { e ->
                     _isSplitting.value = false
@@ -1037,6 +1138,38 @@ class TableOrderViewModel @Inject constructor(
         compOrderInternal(itemIds = itemIds, reason = reason)
     }
 
+    /**
+     * Manda [accion] con el PIN de un gerente si a esta sesión le falta [permiso]. `null` = no se mandó: cerró el PIN, o ya se le dijo por
+     * qué no. Un 403 CON token no es un permiso que falta: el servidor ya lo gastó en un primer envío (OkHttp pudo reenviar el POST) y la
+     * acción pudo aplicarse; se trata como [sinConfirmar].
+     */
+    private suspend fun <T> conGerente(
+        permiso: String,
+        sinConfirmar: TablesRepository.NoConfirmadaException,
+        pedir: suspend (forzar: Boolean) -> Autorizacion,
+        accion: suspend (token: String?) -> Result<T>,
+    ): Result<T>? {
+        var forzar = false
+        while (true) {
+            val auth = try {
+                pedir(forzar)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return Result.failure(e)
+            }
+            if (auth is Autorizacion.Cancelada) return null
+            if (auth is Autorizacion.Negada) { _error.value = auth.texto; return null }
+            val token = (auth as? Autorizacion.ConPin)?.token
+            val resultado = accion(token)
+            val falta = resultado.exceptionOrNull() as? PermisoRequeridoException ?: return resultado
+            if (token != null) return Result.failure(sinConfirmar)
+            // La lista de permisos local pudo estar vieja: un 403 sin PIN pide el PIN y reintenta UNA vez.
+            if (forzar || falta.required != permiso) return resultado
+            forzar = true
+        }
+    }
+
     private fun compOrderInternal(itemIds: Set<String>, reason: String) {
         if (blockedByOwnership()) return
         val session = tableSession.current() ?: run { _error.value = "No hay mesa activa"; return }
@@ -1055,28 +1188,12 @@ class TableOrderViewModel @Inject constructor(
         _isComping.value = true
         viewModelScope.launch {
             try {
-                val auth = autorizacionDeGerente.paraCortesia(vId, MOTIVO_PIN_CORTESIA)
-                if (auth is Autorizacion.Cancelada) return@launch
-                if (auth is Autorizacion.Negada) { _error.value = auth.texto; return@launch }
-                var token = (auth as? Autorizacion.ConPin)?.token
-                // Un 403 con token no es un permiso que falta: el servidor ya gastó el token en un primer envío
-                // (OkHttp pudo reenviar el POST) y la cortesía pudo aplicarse. Se trata como "no confirmada".
-                fun revisar(r: Result<TablesRepository.CompOutcome>, tokenEnviado: String?) =
-                    if (tokenEnviado != null && r.exceptionOrNull() is PermisoRequeridoException) {
-                        Result.failure(TablesRepository.NoConfirmadaException())
-                    } else {
-                        r
-                    }
-                var resultado = revisar(repository.compOrder(vId, session.orderId, itemIds.toList(), reason, staffId, token), token)
-                // La lista de permisos local pudo estar vieja: un 403 por cortesía sin PIN pide el PIN y reintenta UNA vez.
-                val e403 = resultado.exceptionOrNull() as? PermisoRequeridoException
-                if (token == null && e403?.required == "orders:comp") {
-                    val forzada = autorizacionDeGerente.paraCortesia(vId, MOTIVO_PIN_CORTESIA, forzar = true)
-                    if (forzada is Autorizacion.Cancelada) return@launch
-                    if (forzada is Autorizacion.Negada) { _error.value = forzada.texto; return@launch }
-                    token = (forzada as? Autorizacion.ConPin)?.token
-                    resultado = revisar(repository.compOrder(vId, session.orderId, itemIds.toList(), reason, staffId, token), token)
-                }
+                val resultado = conGerente(
+                    permiso = "orders:comp",
+                    sinConfirmar = TablesRepository.NoConfirmadaException(),
+                    pedir = { forzar -> autorizacionDeGerente.paraCortesia(vId, MOTIVO_PIN_CORTESIA, forzar) },
+                    accion = { token -> repository.compOrder(vId, session.orderId, itemIds.toList(), reason, staffId, token) },
+                ) ?: return@launch
                 resultado.fold(
                     onSuccess = { outcome ->
                         _notice.value = if (outcome.queued) {
@@ -1084,7 +1201,7 @@ class TableOrderViewModel @Inject constructor(
                         } else {
                             "Cortesía aplicada"
                         }
-                        if (!outcome.queued) loadCheck()
+                        if (!outcome.queued) releerLoCambiado()
                     },
                     onFailure = { e ->
                         if (e is CancellationException) throw e
@@ -1182,7 +1299,7 @@ class TableOrderViewModel @Inject constructor(
                 onFailure = { e ->
                     _isMoving.value = false
                     if (e is CancellationException) throw e
-                    _error.value = (e as? TablesRepository.MoveOrderRejectedException)?.message ?: "No se pudo mover la mesa"
+                    _error.value = (e as? TablesRepository.MoveOrderRejectedException)?.message ?: "No se pudo mover la cuenta"
                 },
             )
         }
@@ -1195,19 +1312,15 @@ class TableOrderViewModel @Inject constructor(
     private val _isMerging = MutableStateFlow(false)
     val isMerging: StateFlow<Boolean> = _isMerging.asStateFlow()
 
-    private val _mergeCandidateTables = MutableStateFlow<List<DiningTable>>(emptyList())
-    val mergeCandidateTables: StateFlow<List<DiningTable>> = _mergeCandidateTables.asStateFlow()
+    private val _mergeCandidates = MutableStateFlow<List<CuentaParaJuntar>>(emptyList())
+    val mergeCandidates: StateFlow<List<CuentaParaJuntar>> = _mergeCandidates.asStateFlow()
 
     private val _isLoadingMergeCandidates = MutableStateFlow(false)
     val isLoadingMergeCandidates: StateFlow<Boolean> = _isLoadingMergeCandidates.asStateFlow()
 
     /**
-     * Misma clase de bug que [targetTablesUnavailable], aquí para "Fusionar
-     * cuentas". El riesgo de servir una lista vieja es TODAVÍA mayor que en
-     * "Mover mesa": una fila caducada puede apuntar a una cuenta que ya se
-     * COBRÓ hace un minuto — fusionarla movería dinero contra un cheque
-     * cerrado. Por eso [loadMergeCandidateTables] también borra la lista en
-     * cada fallo, nunca sirve la del intento anterior.
+     * Como [targetTablesUnavailable], para «Juntar cuentas». Aquí una lista vieja es peor: un renglón viejo puede ser una cuenta que ya se
+     * cobró hace un minuto. Por eso [loadMergeCandidates] también borra la lista en cada fallo.
      */
     private val _mergeCandidatesUnavailable = MutableStateFlow(false)
     val mergeCandidatesUnavailable: StateFlow<Boolean> = _mergeCandidatesUnavailable.asStateFlow()
@@ -1268,23 +1381,15 @@ class TableOrderViewModel @Inject constructor(
     private val _activeStaffUnavailable = MutableStateFlow(false)
     val activeStaffUnavailable: StateFlow<Boolean> = _activeStaffUnavailable.asStateFlow()
 
-    /**
-     * Carga las mesas OCUPADAS del venue (excluyendo la actual) para el
-     * picker de [com.jaac.avoqado_tpv.features.tables.presentation.MergeOrdersSheet]
-     * — a diferencia de [loadAvailableTargetTables] (mesas LIBRES, para
-     * "Mover"), aquí se necesita lo opuesto: mesas con una cuenta abierta
-     * ([DiningTable.hasOpenCheck]) que se pueda absorber. Mismo criterio de
-     * lectura pura sin caché que `loadAvailableTargetTables`.
-     */
-    fun loadMergeCandidateTables() {
+    /** Las cuentas que ofrece [MergeOrdersSheet]: todas las abiertas menos ésta. Lectura pura sin caché, como [loadAvailableTargetTables]. */
+    fun loadMergeCandidates() {
         val vId = venueId ?: return
-        val currentTableId = tableSession.current()?.tableId
         viewModelScope.launch {
             _isLoadingMergeCandidates.value = true
             _mergeCandidatesUnavailable.value = false
             repository.getTables(vId).fold(
                 onSuccess = { tables ->
-                    _mergeCandidateTables.value = tables.filter { it.hasOpenCheck && it.id != currentTableId }
+                    _mergeCandidates.value = cuentasParaJuntar(tables, laDeAqui = tableSession.current()?.orderId)
                     _isLoadingMergeCandidates.value = false
                 },
                 onFailure = { e ->
@@ -1293,7 +1398,7 @@ class TableOrderViewModel @Inject constructor(
                     // Ver KDoc de [mergeCandidatesUnavailable]: nunca se deja
                     // una lista vieja en pantalla — podría apuntar a una
                     // cuenta que ya se cobró.
-                    _mergeCandidateTables.value = emptyList()
+                    _mergeCandidates.value = emptyList()
                     _mergeCandidatesUnavailable.value = true
                     _error.value = "No se pudo cargar la lista de mesas"
                 },
@@ -1325,42 +1430,49 @@ class TableOrderViewModel @Inject constructor(
         if (it) _error.value = "Espera a que termine de enviarse la ronda e intenta otra vez"
     }
 
-    /**
-     * "Fusionar cuentas" — la cuenta de ESTA mesa absorbe la de [source].
-     * Solo alcanzable con el cheque cargado ([check] real, ver KDoc de
-     * [TablesRepository.mergeOrders]) — [source] siempre trae una cuenta real
-     * también, porque viene de [loadMergeCandidateTables].
-     */
-    fun mergeOrders(source: DiningTable) {
+    /** «Juntar cuentas»: la cuenta de ESTA pantalla absorbe la de [origen]. Sólo con la cuenta cargada (ver [TablesRepository.mergeOrders]). */
+    fun mergeOrders(origen: CuentaParaJuntar) {
         if (blockedByOwnership()) return
         val session = tableSession.current() ?: run { _error.value = "No hay mesa activa"; return }
-        val sourceOrderId = source.primaryCheck?.id
-        if (sourceOrderId == null) {
-            _error.value = "${etiquetaDeMesa(source.number)} ya no tiene una cuenta abierta"
-            return
-        }
+        val sourceOrderId = origen.cuenta.id
         val vId = venueId ?: run { _error.value = "No hay sucursal configurada en esta terminal"; return }
         if (_isMerging.value || rondaEnCamino(session.orderId) || rondaEnCamino(sourceOrderId)) return
 
         _isMerging.value = true
         viewModelScope.launch {
-            val detras = vaDetrasDeLaCola(vId, session.orderId, sourceOrderId)
-            repository.mergeOrders(vId, session.orderId, sourceOrderId, detrasDeLaCola = detras).fold(
+            var detras = vaDetrasDeLaCola(vId, session.orderId, sourceOrderId)
+            // El mesero no puede juntar por su cuenta: un gerente lo autoriza con su PIN, como la cortesía (hz:9a3fa1e1:D4). Antes sólo le
+            // salía «Permission 'orders:merge' required».
+            val resultado = conGerente(
+                permiso = PERMISO_DE_JUNTAR,
+                sinConfirmar = TablesRepository.NoConfirmadaException(TablesRepository.JUNTAR_SIN_CONFIRMAR),
+                pedir = { forzar -> autorizacionDeGerente.paraPermiso(vId, PERMISO_DE_JUNTAR, PERMISO_DE_JUNTAR, MOTIVO_PIN_JUNTAR, forzar = forzar) },
+                accion = { token ->
+                    // Con PIN no se guarda para después. Mientras llegaba el gerente casi siempre ya subió lo que faltaba: se vuelve a ver, o
+                    // tecleaba su PIN en balde (auditoría r3 #1).
+                    if (detras && token != null) detras = vaDetrasDeLaCola(vId, session.orderId, sourceOrderId)
+                    repository.mergeOrders(vId, session.orderId, sourceOrderId, detrasDeLaCola = detras, overrideToken = token)
+                },
+            ) ?: run { _isMerging.value = false; return@launch }
+            resultado.fold(
                 onSuccess = { outcome ->
                     _isMerging.value = false
                     _notice.value = if (detras) {
-                        "Fusión guardada: se hará en cuanto suba lo que falta"
+                        "Guardado: las cuentas se juntan en cuanto suba lo que falta"
                     } else if (outcome.queued) {
-                        "Sin conexión — fusión guardada; se sincronizará sola"
+                        "Sin conexión — guardado; las cuentas se juntan solas al volver"
                     } else {
-                        "Cuenta de ${etiquetaDeMesa(source.number)} fusionada" + (outcome.mergedOrderNumber?.let { " ($it)" } ?: "")
+                        "La cuenta de ${etiquetaDeMesa(origen.mesa.number)} se juntó con ésta"
                     }
-                    if (!outcome.queued) loadCheck()
+                    if (!outcome.queued) releerLoCambiado()
                 },
                 onFailure = { e ->
                     _isMerging.value = false
                     if (e is CancellationException) throw e
-                    _error.value = (e as? BackendHttpException)?.message ?: "No se pudo fusionar la cuenta"
+                    _error.value = e.message.takeIf {
+                        e is BackendHttpException || e is PermisoRequeridoException || e is TablesRepository.NoConfirmadaException
+                    } ?: "No se pudieron juntar las cuentas"
+                    if (e is TablesRepository.NoConfirmadaException) loadCheck()
                 },
             )
         }
@@ -1368,7 +1480,7 @@ class TableOrderViewModel @Inject constructor(
 
     /**
      * "Cancelar cuenta" — destructivo, confirmado por
-     * [com.jaac.avoqado_tpv.features.tables.presentation.CancelOrderDialog]
+     * [com.jaac.avoqado_tpv.features.tables.presentation.CancelOrderSheet]
      * ANTES de llegar aquí (esta función ya asume que el mesero confirmó).
      * Ver KDoc de [TablesRepository.cancelOrder] para el rechazo permanente
      * si la cuenta ya está pagada y la liberación de mesa del server.
@@ -1476,9 +1588,9 @@ class TableOrderViewModel @Inject constructor(
                 onSuccess = { outcome ->
                     _isAssigning.value = false
                     _notice.value = if (outcome.queued) {
-                        "Sin conexión — reasignación a ${staff.name} guardada; se sincronizará sola"
+                        "Sin conexión — guardado; la cuenta pasa a ${staff.name} al volver"
                     } else {
-                        "Cuenta reasignada a ${staff.name}"
+                        "Ahora la atiende ${staff.name}"
                     }
                     // Refresca `check.servedBy` — si la propiedad de mesa está
                     // encendida, quien reasignó puede quedar en solo-lectura
@@ -1488,7 +1600,7 @@ class TableOrderViewModel @Inject constructor(
                 onFailure = { e ->
                     _isAssigning.value = false
                     if (e is CancellationException) throw e
-                    _error.value = (e as? TablesRepository.AssignOrderRejectedException)?.message ?: "No se pudo reasignar la cuenta"
+                    _error.value = (e as? TablesRepository.AssignOrderRejectedException)?.message ?: "No se pudo cambiar de mesero"
                 },
             )
         }
@@ -1528,16 +1640,16 @@ class TableOrderViewModel @Inject constructor(
                 onSuccess = { outcome ->
                     _isSplittingBySeat.value = false
                     _notice.value = if (outcome.queued) {
-                        "Sin conexión — división guardada; se sincronizará sola"
+                        "Sin conexión — separación guardada; se sincronizará sola"
                     } else {
-                        "Cuenta dividida por puesto" + (outcome.createdCount?.let { " — $it ${if (it == 1) "cuenta nueva" else "cuentas nuevas"}" } ?: "")
+                        "Cuenta separada por asiento" + (outcome.createdCount?.let { " — $it ${if (it == 1) "cuenta nueva" else "cuentas nuevas"}" } ?: "")
                     }
-                    if (!outcome.queued) loadCheck()
+                    if (!outcome.queued) releerLoCambiado()
                 },
                 onFailure = { e ->
                     _isSplittingBySeat.value = false
                     if (e is CancellationException) throw e
-                    _error.value = (e as? BackendHttpException)?.message ?: "No se pudo dividir por puesto"
+                    _error.value = (e as? BackendHttpException)?.message ?: "No se pudo separar por asiento"
                 },
             )
         }
@@ -1559,10 +1671,18 @@ class TableOrderViewModel @Inject constructor(
             repository.updateOrderDetails(vId, session.orderId, session.isProvisional, name, covers).fold(
                 onSuccess = { outcome ->
                     _isUpdatingDetails.value = false
+                    // Lo que se ve ya dice lo nuevo, aunque no haya internet para volver a leer la cuenta.
+                    name?.let { tableSession.renombrar(session.orderId, it) }
+                    covers?.let { tableSession.cambiarPersonas(session.orderId, it) }
+                    _check.update { c ->
+                        c?.takeIf { it.id == session.orderId }?.let {
+                            it.copy(customerName = if (name == null) it.customerName else name.ifBlank { null }, covers = covers ?: it.covers)
+                        } ?: c
+                    }
                     _notice.value = if (outcome.queued) {
-                        "Sin conexión — detalles guardados; se sincronizarán solos"
+                        "Sin conexión — cambios guardados; se sincronizarán solos"
                     } else {
-                        "Detalles actualizados"
+                        "Cambios guardados"
                     }
                     if (!outcome.queued) loadCheck()
                 },
@@ -1585,24 +1705,26 @@ data class AvisoDeCuentaAparte(val orderId: String, val texto: String)
  * la manda ahí si otra caja juntó o separó la cuenta, no sólo si la cobró) ni la mesa: la de esta pantalla no es la de la cuenta aparte.
  */
 internal fun textoDeCuentaAparte(monto: java.math.BigDecimal?): String {
-    val pesos = monto?.let { " por $" + it.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString() } ?: ""
-    return "Tu ronda no se perdió: quedó en otra cuenta$pesos."
+    val importe = monto?.let { " por ${pesos(it)}" }.orEmpty()
+    return "Tu ronda no se perdió: quedó en otra cuenta$importe."
 }
 
-/** Una ronda ya enviada — todas las líneas que comparten el mismo `sentToKitchenAt`. */
+/** Una ronda ya enviada. */
 data class KitchenRound(val sentAt: String?, val items: List<OrderDetailItem>)
 
 /**
- * Agrupa `check.items` por ronda (`sentToKitchenAt`, compartido por todas las
+ * Agrupa `check.items` por ronda (`sentToKitchenAt`, compartido por casi todas las
  * filas de un mismo "Enviar" — ver KDoc de [OrderDetailItem.sentToKitchenAt]),
- * más reciente primero. Un `null` (línea sin timestamp — no debería pasar en
- * datos nuevos, pero un server viejo o una migración podría no tenerlo) cae en
- * su propio grupo al final, nunca se pierde silenciosamente.
+ * más reciente primero. Un `null` es lo recién guardado, que el SERVIDOR todavía no marca: va por la hora en que se pidió (PAX, 23-dic:
+ * salía 1–3 s hasta abajo, como si fuera la más vieja). Sin pantalla de cocina no lo marca nunca, y tres rondas mandadas desde aquí salían
+ * juntas y sin hora. Van por la llave con que salieron: tres rondas mandadas sin red suben en el mismo minuto. Lo que no la trae, por minuto.
  */
 fun OrderDetail.roundsSentToKitchen(): List<KitchenRound> = items
-    .groupBy { it.sentToKitchenAt }
-    .map { (sentAt, lines) -> KitchenRound(sentAt, lines) }
-    .sortedWith(compareByDescending { it.sentAt ?: "" })
+    .groupBy { it.ronda ?: it.horaDeSuRonda()?.take("2026-12-23T09:20".length) }
+    .map { (_, lines) -> KitchenRound(lines.mapNotNull { it.horaDeSuRonda() }.maxOrNull(), lines) }
+    .sortedByDescending { it.sentAt.orEmpty() }
+
+private fun OrderDetailItem.horaDeSuRonda(): String? = sentToKitchenAt ?: createdAt
 
 /** ¿El fallo es de la red (sin conexión, servidor caído o saturado) y no un rechazo del SERVIDOR? Lo usan la cuenta y el cobro de Mesas. */
 internal fun esFallaDeRedEnMesas(e: Throwable): Boolean = when (e) {

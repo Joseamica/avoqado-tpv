@@ -24,6 +24,7 @@ data class ProductCatalogDto(
     @SerializedName("description") val description: String? = null,
     @SerializedName("price") val price: BigDecimal = BigDecimal.ZERO,
     @SerializedName("categoryId") val categoryId: String? = null,
+    @SerializedName("category") val category: CategoryCatalogDto? = null,
     @SerializedName("active") val active: Boolean = true,
     @SerializedName("displayOrder") val displayOrder: Int = 0,
     @SerializedName("imageUrl") val imageUrl: String? = null,

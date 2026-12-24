@@ -1,6 +1,8 @@
 package com.jaac.avoqado_tpv.features.onlineorders.data
 
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
+import com.jaac.avoqado_tpv.core.data.local.dao.PendingPaymentDao
+import com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity
 import com.jaac.avoqado_tpv.core.data.manager.LockScreenManager
 import com.jaac.avoqado_tpv.core.data.manager.MaintenanceManager
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
@@ -37,6 +39,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import java.io.IOException
+import java.math.BigDecimal
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -61,6 +64,12 @@ import javax.inject.Singleton
  * tiene UNA impresora). Ruling 67: sin turno (o sin entrada registrada) sigue sonando y anunciándose (el aviso dice «Abre tu turno…» o
  * «Registra tu entrada…», [EstadoDeFolios.sinTurno], [EstadoDeFolios.sinEntrada]). Ruling 69: lo que ESTA caja abrió y cuya comanda no
  * sale aquí (sin impresora o el papel falló) se avisa hasta que salga en otra o la cajera lo descarte ([EstadoDeFolios.comandasSinSalir]).
+ * hz:a5bfc2b4:D1: la de un pedido de SALIDA la avisa toda terminal prendida, la haya cobrado quien la haya cobrado: a esa hora nadie está
+ * cobrando. Ya, si aquí falló su papel; si no, [ESPERA_DE_SALIDA_MS] después de su hora, también sin red ([avisarSinLista]). La terminal que
+ * despierta tarde espera además [ESPERA_AL_DESPERTAR_MS]: primero saca sus papeles o conecta su WiFi.
+ *
+ * **hz:a5bfc2b4:D1 · la hora de la salida.** Con la pantalla apagada el sistema duerme este bucle y una vuelta tarda minutos. Mientras
+ * algo pagado espere su salida, cada lectura buena deja puesta la alarma de esa hora en la terminal que imprime ([programarAlarma]).
  *
  * Constructor primario `internal` (con reloj) para las pruebas; el que usa Hilt es el secundario (Dagger rechaza los defaults).
  */
@@ -74,6 +83,8 @@ class VigiaDeFolios internal constructor(
     private val reloj: () -> Long,
     /** D661: el timbre de los pagados en línea ([Timbre.sonar]). */
     private val timbre: () -> Unit,
+    /** hz:a5bfc2b4:D1: pone la alarma para dentro de esos milisegundos, en lugar de la que hubiera; null la quita ([Despertador.poner]). */
+    private val ponerAlarma: (Long?) -> Unit,
     /**
      * D661 (Ruling 45 · 68): ¿la caja puede anunciarse como «puedo avisar»? Recibe la pantalla que la cajera tiene enfrente
      * ([rutaALaVista]); sólo con la app al frente y el aviso a la vista.
@@ -81,6 +92,8 @@ class VigiaDeFolios internal constructor(
     private val anunciaQueAvisa: (String?) -> Boolean,
     /** D661: la comanda de lo cobrado en línea (reclamo + papel + confirmación). */
     private val comanda: ComandaDeApoyo,
+    /** hz:a5bfc2b4:D1: los cobros de ESTA terminal que el SERVIDOR puede no tener todavía ([cobradosAqui]). */
+    private val cola: PendingPaymentDao,
 ) {
     @Inject
     constructor(
@@ -90,13 +103,15 @@ class VigiaDeFolios internal constructor(
         ajustes: TpvSettingsRepository,
         storage: SecureStorage,
         timbre: Timbre,
+        despertador: Despertador,
         comanda: ComandaDeApoyo,
         cobro: PaymentStateProvider,
         bloqueo: LockScreenManager,
         mantenimiento: MaintenanceManager,
+        cola: PendingPaymentDao,
     ) : this(
-        folios, shifts, asistencia, ajustes, storage, System::currentTimeMillis, timbre::sonar,
-        cajaQueAvisa(::appAlFrente, cobro, bloqueo, mantenimiento), comanda,
+        folios, shifts, asistencia, ajustes, storage, System::currentTimeMillis, timbre::sonar, despertador::poner,
+        cajaQueAvisa(::appAlFrente, cobro, bloqueo, mantenimiento), comanda, cola,
     )
 
     /** D661 (Ruling 68): la pantalla que la cajera tiene enfrente (la ruta); la escribe la navegación. */
@@ -124,9 +139,12 @@ class VigiaDeFolios internal constructor(
     /** Última respuesta de la checada por persona, para el instante sin red (ahí el latido no se puede mandar de todos modos). */
     private var ultimaEntrada: Pair<String, Boolean>? = null
 
+    /** ¿El bucle está vivo? No lo está antes de [iniciar] ni cuando la actividad ya se fue. */
+    val corriendo: Boolean get() = trabajo?.isActive == true
+
     /** Arranca el bucle en [scope] (el de la actividad). Idempotente: si ya corre, no hace nada. */
     fun iniciar(scope: CoroutineScope) {
-        if (trabajo?.isActive == true) return
+        if (corriendo) return
         alcance = scope
         trabajo = scope.launch {
             // R79 #6: las páginas extra se releen en su propio bucle, así la vuelta de la página 1 (el latido) nunca espera a una
@@ -204,6 +222,7 @@ class VigiaDeFolios internal constructor(
         synchronized(candadoDeAvisos) {
             comandasQueNoSalieron.keys.removeAll(vistas)
             abiertosAqui.keys.removeAll(vistas)
+            vistas.forEach { debioSalir[it] = NUNCA }
         }
         _estado.update { e -> e.copy(comandasSinSalir = e.comandasSinSalir.filterNot { it.orderId in vistas }) }
     }
@@ -215,16 +234,39 @@ class VigiaDeFolios internal constructor(
     }
     /** Ruling 69: de ésos, los que no salieron aquí (orderId → folio). */
     private val comandasQueNoSalieron = LinkedHashMap<String, String>()
-    /** Ruling 108: de ésos, cuándo (reloj) falló aquí el papel con el reclamo de ESTA terminal (sin impresora no hay reclamo). */
+    /** Ruling 108: de ésos, cuándo (reloj) falló aquí el papel con el reclamo de ESTA terminal (sin impresora o permiso no hay reclamo). */
     private val reclamoPropioDesde = HashMap<String, Long>()
+    /**
+     * hz:a5bfc2b4:D1: los pedidos de salida que vio esta terminal → cuándo debió salir su papel, en hora del SERVIDOR: su `sale` si llegó a
+     * verlo esperando; si no, o si se soltó antes («Preparar ya» en otra caja), la primera vez que lo vio por imprimir. [NUNCA] =
+     * «Entendido», ya salió aquí o alguien lo marcó «Listo». Que el SERVIDOR deje de pedirlo no lo borra: puede tenerlo apartado otra
+     * que tampoco pueda. Los últimos [MAX_DE_SALIDA].
+     */
+    private val debioSalir = object : LinkedHashMap<String, Long>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?) = size > MAX_DE_SALIDA
+    }
+    /** De ésos, desde cuándo (hora del SERVIDOR) esta terminal ve que falta su papel. */
+    private val faltaDesde = HashMap<String, Long>()
+    /** Desde cuándo (hora del SERVIDOR) no se puede leer la lista; null = la última lectura fue buena. */
+    private var sinListaDesde: Long? = null
+    /** De ésos, los que la última lectura buena trajo esperando su hora o por imprimir: con lo que se decide cuando no hay lista. */
+    private var porSalir: List<ComandaPorImprimir> = emptyList()
+
+    private fun yaDebioSalir(orderId: String, enElServidor: Long): Boolean {
+        val hora = debioSalir[orderId] ?: return false
+        val desde = faltaDesde[orderId] ?: sinListaDesde ?: return false
+        return enElServidor - hora >= ESPERA_DE_SALIDA_MS && enElServidor - desde >= ESPERA_AL_DESPERTAR_MS
+    }
 
     /**
      * Ruling 69: la comanda de [c] no salió aquí; si ESTA terminal abrió el pedido, se avisa ya (sin esperar la lectura siguiente).
+     * hz:a5bfc2b4:D1: y si es de salida y falló el papel ([papelFallo]), también. Sin impresora o sin permiso no: otra lo puede estar
+     * sacando, y se espera ([yaDebioSalir]).
      * [conReclamo] (Ruling 108): falló con el reclamo de esta terminal vivo, que el SERVIDOR deja fuera de la lista hasta que venza.
      */
-    private fun noSalioAqui(c: ComandaPorImprimir, conReclamo: Boolean = false) {
+    private fun noSalioAqui(c: ComandaPorImprimir, conReclamo: Boolean = false, papelFallo: Boolean = conReclamo) {
         val avisar = synchronized(candadoDeAvisos) {
-            (c.orderId in abiertosAqui).also {
+            (c.orderId in abiertosAqui || papelFallo && (debioSalir[c.orderId] ?: NUNCA) != NUNCA).also {
                 if (it) {
                     comandasQueNoSalieron[c.orderId] = c.folio
                     if (conReclamo) reclamoPropioDesde[c.orderId] = reloj() else reclamoPropioDesde.remove(c.orderId)
@@ -237,15 +279,80 @@ class VigiaDeFolios internal constructor(
     /**
      * Ruling 69: con cada lectura buena, lo que el SERVIDOR ya no pide (salió en otra terminal, o aquí) deja de avisarse. Ruling 108:
      * menos mientras viva el reclamo de ESTA terminal ([RECLAMO_DEL_SERVIDOR_MS] desde que su papel falló): el SERVIDOR la omite aunque su
-     * papel no haya salido (sin papel). Vencido el reclamo, si no regresó a la lista es que salió en otra o el pedido se cerró.
+     * papel no haya salido (sin papel). Vencido el reclamo, si no regresó a la lista es que salió en otra o el pedido se cerró. Se mide a la
+     * hora en que se PIDIÓ la lista ([pedidaEn]): con la de llegada, el que vencía en el camino se caía del aviso (N86, 23-dic).
+     * hz:a5bfc2b4:D1: y las de salida que sigue pidiendo pasada su espera se agregan aquí, aunque esta terminal no haya podido ni intentarlo.
      */
-    private fun comandasSinSalir(lista: List<ComandaPorImprimir>, ahora: Long): List<ComandaPorImprimir> = synchronized(candadoDeAvisos) {
+    private fun comandasSinSalir(pagina: PaginaDeFolios, pedidaEn: Long): List<ComandaPorImprimir> = synchronized(candadoDeAvisos) {
+        val lista = pagina.comandasPorImprimir
         val vivas = lista.mapTo(HashSet()) { it.orderId }
+        val enElServidor = pagina.horaDelServidor?.toEpochMilli() ?: pedidaEn
+        val esperan = mutableListOf<ComandaPorImprimir>()
+        // Ya está hecha: no hay a quién avisarle, aunque el SERVIDOR siga pidiendo su papel.
+        descartarComandasSinSalir(pagina.porEntregar.filter { it.esDeSalida && it.estado == LISTO }.map { it.orderId })
+        for (p in pagina.porEntregar) {
+            // Sin `sale` y con [Folio.salida] = se devolvió completo: ya no se prepara, y nunca avisa.
+            val sale = p.salida?.sale
+            if (sale != null) {
+                esperan += ComandaPorImprimir(p.orderId, p.folio)
+                if (debioSalir[p.orderId] != NUNCA) debioSalir[p.orderId] = sale.toEpochMilli()
+            } else if (p.esDeSalida && p.orderId in vivas) {
+                debioSalir.putIfAbsent(p.orderId, enElServidor)
+            }
+        }
+        sinListaDesde = null
+        for (c in lista) if (c.orderId in debioSalir) {
+            debioSalir.computeIfPresent(c.orderId) { _, hora -> if (hora == NUNCA) hora else minOf(hora, enElServidor) }
+            faltaDesde.putIfAbsent(c.orderId, enElServidor)
+        }
+        faltaDesde.keys.retainAll(debioSalir.keys)
+        porSalir = esperan + lista.filter { it.orderId in debioSalir }
+        for (c in lista) if (yaDebioSalir(c.orderId, enElServidor)) comandasQueNoSalieron.putIfAbsent(c.orderId, c.folio)
         comandasQueNoSalieron.keys.retainAll { id ->
-            id in vivas || reclamoPropioDesde[id]?.let { ahora - it < RECLAMO_DEL_SERVIDOR_MS } == true
+            id in vivas || reclamoPropioDesde[id]?.let { pedidaEn - it < RECLAMO_DEL_SERVIDOR_MS } == true
         }
         reclamoPropioDesde.keys.retainAll(comandasQueNoSalieron.keys)
         comandasQueNoSalieron.map { (id, folio) -> lista.firstOrNull { it.orderId == id } ?: ComandaPorImprimir(id, folio) }
+    }
+
+    /**
+     * hz:a5bfc2b4:D1: esta vuelta no pudo leer la lista (red, 5xx o 4xx). Lo que se avisaba se queda, y se agrega lo de salida que ya debió
+     * salir según lo último que se leyó (o que se cobró aquí, [cobradosAqui]): sin red tampoco salió aquí.
+     */
+    private suspend fun avisarSinLista(venueId: String) {
+        val enElServidor = reloj() + _estado.value.desfaseDelServidorMs
+        val cobrados = cobradosAqui(venueId, enElServidor)
+        val tarde = synchronized(candadoDeAvisos) {
+            if (sinListaDesde == null) sinListaDesde = enElServidor
+            for ((c, hora) in cobrados) if (debioSalir[c.orderId] != NUNCA) debioSalir[c.orderId] = hora
+            (porSalir + cobrados.keys).filter { yaDebioSalir(it.orderId, enElServidor) && comandasQueNoSalieron.putIfAbsent(it.orderId, it.folio) == null }
+        }
+        if (tarde.isNotEmpty()) _estado.update { it.copy(comandasSinSalir = it.comandasSinSalir + tarde) }
+    }
+
+    /**
+     * hz:a5bfc2b4:D1: los de salida que la última lista trajo por pagar, cuya hora ya llegó y que ESTA terminal ya cobró completos (su cobro
+     * sigue en la cola, o subió después de esa lista), con su hora. Sin red nadie más lo sabe.
+     */
+    private suspend fun cobradosAqui(venueId: String, enElServidor: Long): Map<ComandaPorImprimir, Long> {
+        val leida = _estado.value
+        val yaEsHora = leida.porPagar.filter { f -> f.salida?.prepararA?.let { it.toEpochMilli() <= enElServidor } == true }
+        if (yaEsHora.isEmpty()) return emptyMap()
+        val filas = try {
+            cola.deLasCuentas(venueId, yaEsHora.map { it.orderId })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "[Folios] no se pudo leer la cola de cobros: no se sabe qué se cobró aquí")
+            return emptyMap()
+        }
+        // Uno que subió antes de esa lista ya viene restado en `falta`; uno que el SERVIDOR rechazó lo revisa un gerente.
+        val cobros = filas.filter {
+            !it.permanent && (it.syncStatus != PendingPaymentEntity.SYNC_STATUS_SUCCESS || it.createdAt > (leida.actualizadoEnMs ?: 0L))
+        }
+        return yaEsHora
+            .filter { f -> cobros.filter { it.orderId == f.orderId }.sumOf { it.amount.toBigDecimalOrNull() ?: BigDecimal.ZERO } >= f.falta }
+            .associate { ComandaPorImprimir(it.orderId, it.folio) to it.salida!!.prepararA!!.toEpochMilli() }
     }
 
     /**
@@ -310,6 +417,11 @@ class VigiaDeFolios internal constructor(
         extras = emptyMap(); cursorExtra = emptyMap()
         pagina1AlLlegar = emptyList(); cursorAlLlegarPagina1 = null
         extrasAlLlegar = null; cursorExtraAlLlegar = null
+        // hz:a5bfc2b4:D1: lo de salida es del negocio y de la sesión que lo leyeron; lo que se abrió aquí se queda, como siempre.
+        synchronized(candadoDeAvisos) {
+            comandasQueNoSalieron.keys.retainAll(abiertosAqui.keys)
+            debioSalir.clear(); faltaDesde.clear(); sinListaDesde = null; porSalir = emptyList()
+        }
     }
 
     /** «Cargar más»: agrega la página al final con su cursor. */
@@ -404,6 +516,7 @@ class VigiaDeFolios internal constructor(
             ultimaEntrada = null
             olvidarListas()
             if (_estado.value != EstadoDeFolios()) _estado.value = EstadoDeFolios()
+            programarAlarma(null)
             return@withLock ESPERA_SIN_SESION_MS
         }
         if (negocioActual != venueId) {
@@ -411,6 +524,8 @@ class VigiaDeFolios internal constructor(
             olvidarListas()
             negocioActual = venueId
         }
+        // Antes de leer la lista: si el SERVIDOR ya sabe que salieron, no las vuelve a pedir (hz:a5bfc2b4:D1).
+        comanda.confirmarPendientes(venueId)
         // Ruling 45 · 68: «esta caja suena y enseña los pagados en línea» sólo con la app al frente y el aviso a la vista de la cajera
         // (se mira en cada vuelta, con la pantalla que tiene enfrente). Ruling 67: sin turno o sin entrada no cobra aquí, pero sigue
         // sonando, anunciándose y diciendo por dónde se entra.
@@ -418,9 +533,11 @@ class VigiaDeFolios internal constructor(
         // Ronda 4: la entrada se mira también sin turno: el Inicio la pide primero, y el aviso lo dice en ese orden.
         val conEntrada = entradaCumplida(venueId)
         val cobra = conTurno && conEntrada
+        val pedidaEn = reloj()
         val pagina = folios.listar(venueId, cobra, avisaTarjetas = anunciaQueAvisa(rutaALaVista)).getOrElse { error ->
             // Red caída o 5xx = «sin conexión»; un 4xx (401/403/404) sí es respuesta: la lista ya no es fiable y se dice «desactualizado».
             _estado.value = if (esRespuesta(error)) _estado.value.copy(desactualizado = true) else _estado.value.copy(sinConexion = true)
+            avisarSinLista(venueId)
             // Sin ninguna lista todavía (arranque sin red): el recuadro sale con «Sin conexión» sólo si este negocio ya lo había visto.
             if (_estado.value.actualizadoEnMs == null) {
                 _estado.value = _estado.value.copy(recuadroVistoAntes = storage.getRecuadroPorPagarVisto(venueId))
@@ -438,11 +555,31 @@ class VigiaDeFolios internal constructor(
         val visto = pagina.showTile || pagina.alLlegar.isNotEmpty() || pagina.conteo.alLlegar > 0 || pagina.tarjetasPorAbrir.isNotEmpty()
         if (storage.getRecuadroPorPagarVisto(venueId) != visto) storage.setRecuadroPorPagarVisto(venueId, visto)
         _estado.value = componer(
-            pagina.aEstado(ahora, sinTurno = !conTurno, sinEntrada = !conEntrada).copy(errorAlCargarMas = _estado.value.errorAlCargarMas),
+            pagina.aEstado(ahora, pedidaEn, sinTurno = !conTurno, sinEntrada = !conEntrada).copy(errorAlCargarMas = _estado.value.errorAlCargarMas),
         )
         if (extras.values.any { it.isNotEmpty() }) releer.trySend(Unit)
+        programarAlarma(pagina)
         imprimirComandas(venueId, pagina)
         segundosDeEspera(pagina) * 1000L
+    }
+
+    /**
+     * hz:a5bfc2b4:D1: deja la alarma [MARGEN_MS] después de la próxima salida de [pagina] (null = sin sesión), a lo que falta según el
+     * SERVIDOR: el reloj de la terminal puede estar corrido. Sin nada esperando o sin impresora aquí, la quita. Con la hora y el margen ya
+     * pasados no la toca: ponerla sonaría en cada vuelta y la pantalla nunca se apagaría. Si truena, la vuelta sigue.
+     */
+    private fun programarAlarma(pagina: PaginaDeFolios?) {
+        try {
+            if (pagina?.proximaSalida == null || !comanda.puedeImprimir()) {
+                ponerAlarma(null)
+                return
+            }
+            // El margen se suma ANTES de comparar: una lectura entre la hora y la alarma la deja para el mismo momento.
+            val faltan = pagina.proximaSalida.toEpochMilli() + MARGEN_MS - (pagina.horaDelServidor?.toEpochMilli() ?: reloj())
+            if (faltan > 0) ponerAlarma(faltan)
+        } catch (e: Exception) {
+            Timber.w(e, "⏰ [Folios] No se pudo programar la hora de la próxima salida")
+        }
     }
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -457,6 +594,9 @@ class VigiaDeFolios internal constructor(
     private var listaQueEspera: Pair<String, PaginaDeFolios>? = null
     /** orderId → cuándo (reloj) no salió aquí su papel o no se pudo leer. En memoria: reiniciar la app lo olvida, que es lo seguro. */
     private val descansos = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** Si aquí falló un papel hace menos de [DESCANSO_DE_COMANDA_MS]. Por tiempo: el descanso del que sacó otra terminal nadie lo quita. */
+    val hayPapelPendiente: Boolean get() = descansos.values.any { reloj() - it < DESCANSO_DE_COMANDA_MS }
 
     /** Una vuelta a la vez; la lista que llega mientras tanto no se pierde. Nunca bloquea al sondeo (corre en su propio trabajo). */
     private fun imprimirComandas(venueId: String, pagina: PaginaDeFolios) {
@@ -515,6 +655,11 @@ class VigiaDeFolios internal constructor(
                         null
                     }
                 if (pedido == null || !pedido.necesitaImprimir || negocioActual != venueId) continue
+                // hz:a5bfc2b4:D1: uno que no viene en la primera página de «Por entregar» apenas aquí se sabe que es de salida.
+                if (pedido.esDeSalida) {
+                    if (pedido.estado == LISTO) descartarComandasSinSalir(listOf(c.orderId))
+                    else synchronized(candadoDeAvisos) { debioSalir.putIfAbsent(c.orderId, reloj() + _estado.value.desfaseDelServidorMs) }
+                }
                 if (pedido.productos.isEmpty()) {
                     descansar(c.orderId)
                     continue
@@ -528,12 +673,16 @@ class VigiaDeFolios internal constructor(
                     descansar(c.orderId)
                     noSalioAqui(c, conReclamo = true)
                 }
+                // Nadie la apartó: en cuanto entre quien sí puede imprimir, sale en la siguiente lectura.
+                if (resultado == ResultadoDeComanda.SIN_PERMISO) noSalioAqui(c)
+                // hz:a5bfc2b4:D1: ya salió. Si la red se cae antes de la siguiente lectura, la última todavía la trae por imprimir.
+                if (resultado == ResultadoDeComanda.IMPRESA && pedido.esDeSalida) descartarComandasSinSalir(listOf(c.orderId))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Timber.w(e, "🧾 [Folios] La comanda de %s falló", c.folio)
                 descansar(c.orderId)
-                noSalioAqui(c)
+                noSalioAqui(c, papelFallo = true)
             }
         }
     }
@@ -607,7 +756,7 @@ class VigiaDeFolios internal constructor(
     private fun esRespuesta(error: Throwable): Boolean =
         error is BackendHttpException && error.statusCode in 400..499
 
-    private fun PaginaDeFolios.aEstado(ahora: Long, sinTurno: Boolean, sinEntrada: Boolean) = EstadoDeFolios(
+    private fun PaginaDeFolios.aEstado(ahora: Long, pedidaEn: Long, sinTurno: Boolean, sinEntrada: Boolean) = EstadoDeFolios(
         showTile = showTile,
         counts = conteo,
         porPagar = porPagar,
@@ -619,7 +768,7 @@ class VigiaDeFolios internal constructor(
         tarjetasPorAbrir = tarjetasPorAbrir,
         sinTurno = sinTurno,
         sinEntrada = sinEntrada,
-        comandasSinSalir = comandasSinSalir(comandasPorImprimir, ahora),
+        comandasSinSalir = comandasSinSalir(this, pedidaEn),
     )
 
     private fun PaginaDeFolios.de(seccion: SeccionDeFolios) = if (seccion == SeccionDeFolios.POR_PAGAR) porPagar else porEntregar
@@ -627,6 +776,11 @@ class VigiaDeFolios internal constructor(
     companion object {
         const val ESPERA_TRAS_FALLO_MS = 30_000L
         const val ESPERA_SIN_SESION_MS = 10_000L
+        /**
+         * hz:a5bfc2b4:D1: cuánto después de la hora de una salida suena la alarma. El SERVIDOR lo suelta en los segundos 10 y 40: así la
+         * primera pregunta ya lo encuentra suelto.
+         */
+        const val MARGEN_MS = 45_000L
         /** D661: cada cuánto suena mientras haya un pagado en línea por abrir. */
         const val REPETIR_TIMBRE_MS = 4_000L
         /** D661 (Ruling 69): cuántos pedidos abiertos aquí se recuerdan para avisar si su comanda no sale (los más nuevos). */
@@ -637,6 +791,20 @@ class VigiaDeFolios internal constructor(
         const val SONDEO_CON_TARJETAS_S = 30
         /** D661 · Ruling 108: lo que dura un reclamo de comanda en el SERVIDOR (`PRINT_CLAIM_TTL_MS`); mientras, la omite de la lista. */
         const val RECLAMO_DEL_SERVIDOR_MS = 90_000L
+        /**
+         * hz:a5bfc2b4:D1: cuánto después de su hora avisa una terminal que no sabe si la comanda de salida salió. Una dormida despierta a los
+         * 45 s ([MARGEN_MS]) y saca los papeles uno por uno: con menos, la de junto avisaría en falso en cada clase con un grupo grande.
+         */
+        const val ESPERA_DE_SALIDA_MS = 150_000L
+        /**
+         * hz:a5bfc2b4:D1: y cuánto desde que ESTA terminal ve que falta, o desde que no puede leer la lista: la que despierta tarde no enseña
+         * una franja que se quita sola a los segundos. En una prendida no retrasa nada: a los [ESPERA_DE_SALIDA_MS] ya pasaron.
+         */
+        const val ESPERA_AL_DESPERTAR_MS = 45_000L
+        /** hz:a5bfc2b4:D1: cuántos pedidos de salida se recuerdan (los más nuevos). */
+        const val MAX_DE_SALIDA = 200
+        private const val NUNCA = Long.MAX_VALUE
+        private const val LISTO = "READY"
     }
 }
 

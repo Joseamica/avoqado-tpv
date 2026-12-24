@@ -1,10 +1,12 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import com.jaac.avoqado_tpv.features.tables.data.CUENTA_SE_ACTUALIZA
 import com.jaac.avoqado_tpv.features.tables.data.MESA_COBRO_POR_REVISAR
 import com.jaac.avoqado_tpv.features.tables.data.MESA_COBRO_SIN_SINCRONIZAR
 import com.jaac.avoqado_tpv.features.tables.data.SALDO_NO_RECUPERADO
+import com.jaac.avoqado_tpv.features.tables.data.SIN_CUENTA_SIN_RED
 import com.jaac.avoqado_tpv.features.tables.data.SaldoSinRed
 import com.jaac.avoqado_tpv.features.tables.data.TARJETA_REGISTRANDOSE
 import com.jaac.avoqado_tpv.features.tables.data.TARJETA_SIN_REGISTRAR
@@ -32,6 +34,19 @@ class TableCheckoutAvisosDelPieTest {
         remaining = falta,
         pendienteSinSubir = motivo,
     )
+
+    /** hz:9a3fa1e1:D4 (N86, 23-dic): con 5200 escritos en una cuenta de $1,290, el botón cobraba $1,290 y nada decía por qué. */
+    @Test
+    fun D4_un_monto_mayor_a_lo_que_se_debe_dice_cuanto_falta() {
+        fun aviso(monto: String, debe: BigDecimal = falta) =
+            avisoDelMonto(TableCheckoutState(isLoading = false, check = cuentaLeida, remaining = debe, customAmountInput = monto))
+
+        assertThat(aviso("5200")).isEqualTo("Sólo faltan $78.00 por cobrar")
+        assertThat(aviso("78")).isNull()
+        assertThat(aviso("")).isNull()
+        assertThat(aviso("12.505")).isEqualTo(ESCRIBE_PESOS)
+        assertThat(aviso("10", debe = BigDecimal.ZERO)).isNull() // todavía no se sabe cuánto se debe
+    }
 
     @Test
     fun D17_con_un_cobro_con_tarjeta_subiendose_el_aviso_sale_una_sola_vez_y_con_reintentar() {
@@ -101,7 +116,7 @@ class TableCheckoutAvisosDelPieTest {
         val pie = avisosDelPie(state, cardSupportsThisSplit = false)
 
         assertThat(pie.aviso).isNull()
-        assertThat(pie.razonDeLaTarjeta).isEqualTo("División no disponible en este equipo — cobra el total o usa efectivo")
+        assertThat(pie.razonDeLaTarjeta).isEqualTo("Sólo cobra la cuenta completa")
     }
 
     @Test
@@ -144,8 +159,55 @@ class TableCheckoutAvisosDelPieTest {
     @Test
     fun D2b3_mientras_carga_dice_Cargando_y_no_sin_conexion() {
         assertThat(subtituloDelCobro(TableCheckoutState())).isEqualTo("Cargando…")
-        assertThat(subtituloDelCobro(TableCheckoutState(isLoading = false, isOnline = false))).isEqualTo("Restante: sin conexión")
+        // hz:9a3fa1e1:D4: por qué no hay saldo lo dice la pantalla, una sola vez.
+        assertThat(subtituloDelCobro(TableCheckoutState(isLoading = false, isOnline = false))).isNull()
         assertThat(subtituloDelCobro(conAlgoSinSubir("x"))).isEqualTo("Restante $78.00")
+    }
+
+    /** hz:9a3fa1e1:D4 (N86 sin internet, 22-dic): salía dos veces, junto a una división y una propina que no servían y dos botones apagados. */
+    @Test
+    fun D4_sin_la_cuenta_ni_su_saldo_sale_una_sola_razon() {
+        val sinInternet = sinNadaQueCobrar(TableCheckoutState(isLoading = false, isOnline = false))
+        assertThat(sinInternet?.aviso).isEqualTo(SIN_CUENTA_SIN_RED)
+        assertThat(sinInternet?.puedeReintentar).isTrue()
+
+        // N86 con el SERVIDOR colgado (23-dic): ~1 min de «Cargando cuenta…» cuando la franja ya decía «Sin conexión con Avoqado».
+        listOf(TableCheckoutState(servidorContesta = false), TableCheckoutState(isOnline = false)).forEach { leyendo ->
+            assertThat(sinNadaQueCobrar(leyendo)?.aviso).isEqualTo(SIN_CUENTA_SIN_RED)
+            assertThat(subtituloDelCobro(leyendo)).isNull()
+            assertThat(sinNadaQueCobrar(leyendo.copy(pendienteSinSubir = MESA_COBRO_SIN_SINCRONIZAR))?.aviso).isEqualTo(MESA_COBRO_SIN_SINCRONIZAR)
+        }
+
+        val porRevisar = sinNadaQueCobrar(TableCheckoutState(isLoading = false, isProvisional = true, saldoSinRed = SaldoSinRed.EnGris(MESA_COBRO_POR_REVISAR)))
+        assertThat(porRevisar?.aviso).isEqualTo(MESA_COBRO_POR_REVISAR)
+        assertThat(porRevisar?.puedeReintentar).isFalse()
+    }
+
+    /** Auditoría r2 #1: sólo decía «No se pudo cargar la cuenta», y el MESERO podía pedirle el dinero otra vez al cliente. */
+    @Test
+    fun D4_sin_la_cuenta_y_con_un_cobro_propio_sin_subir_la_razon_es_ese_cobro() {
+        listOf(TARJETA_SUBIENDOSE, TARJETA_SIN_REGISTRAR, MESA_COBRO_SIN_SINCRONIZAR, MESA_COBRO_POR_REVISAR).forEach { motivo ->
+            listOf(true, false).forEach { conRed ->
+                val pie = sinNadaQueCobrar(TableCheckoutState(isLoading = false, isOnline = conRed, pendienteSinSubir = motivo))
+                assertThat(pie?.aviso).isEqualTo(motivo)
+                assertThat(pie?.puedeReintentar).isTrue()
+            }
+        }
+    }
+
+    @Test
+    fun D4_con_la_cuenta_o_su_saldo_la_pantalla_de_cobrar_sale_completa() {
+        val sinInternet = TableCheckoutState(isLoading = false, isOnline = false)
+        val abiertaAqui = TableCheckoutState(isLoading = false, isOnline = false, isProvisional = true)
+        listOf(
+            "cargando" to TableCheckoutState(),
+            "con la cuenta leída" to sinInternet.copy(check = cuentaLeida, remaining = falta),
+            "abierta aquí, calculando su saldo" to abiertaAqui,
+            "abierta aquí, con su saldo" to abiertaAqui.copy(saldoSinRed = SaldoSinRed.Conocido(rondas = falta, cobrado = BigDecimal.ZERO), remaining = falta),
+            // Esperan un «Entendido», que está en el pie.
+            "con un aviso del cobro" to sinInternet.copy(avisoDelCobro = "No se confirmó el cobro"),
+            "con un descuento sin conexión" to sinInternet.copy(descuentoSinConexion = "El descuento necesita internet"),
+        ).forEach { (caso, state) -> assertWithMessage(caso).that(sinNadaQueCobrar(state)).isNull() }
     }
 
     @Test

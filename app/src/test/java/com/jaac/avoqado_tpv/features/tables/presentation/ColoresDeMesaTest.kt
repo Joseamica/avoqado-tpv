@@ -77,19 +77,27 @@ class LetraDeLaFichaTest {
     /** Codex b4 r2 #2: un importe largo se achica; nunca se corta ni empuja el tiempo fuera de la ficha. */
     @Test
     fun `la letra se achica con el renglon mas largo`() {
-        assertThat(letraDeLaFicha("$30.00\n12 min").value).isEqualTo(10f)
-        assertThat(letraDeLaFicha("Restante\n$9,999.99\n1 h 35").value).isEqualTo(10f)
+        assertThat(letraDeLaFicha("$30.00\n12 min").value).isEqualTo(11f)
+        assertThat(letraDeLaFicha("Restante\n$9,999.99\n1 h 35").value).isEqualTo(11f)
         listOf("$12,000.00", "Restante\n$123,456.78\n1 h 35", "$1,234,567.89").forEach { texto ->
             val masLargo = texto.lines().maxOf { it.length }
-            assertWithMessage(texto).that(letraDeLaFicha(texto).value * masLargo).isWithin(0.01f).of(90f)
+            assertWithMessage(texto).that(letraDeLaFicha(texto).value * masLargo).isWithin(0.01f).of(99f)
         }
+    }
+
+    /** hz:9a3fa1e1:D4: «Terraza 12» no se corta en «Terraz». */
+    @Test
+    fun `el numero de la mesa se achica si es largo`() {
+        assertThat(letraDelNumero("M13").value).isEqualTo(16f)
+        assertThat(letraDelNumero("Terraza 12").value).isWithin(0.01f).of(9.6f)
     }
 }
 
 /** El cableado, que aquí no se puede ejecutar (`createComposeRule` sólo está en `androidTest`): se lee la fuente. */
 class ColoresDeMesaCableadoTest {
     private val carpeta = "src/main/java/com/jaac/avoqado_tpv/features/tables/presentation"
-    private val plano = File("$carpeta/TablesScreen.kt").readText()
+    private val plano = File("$carpeta/PlanoDeMesas.kt").readText()
+    private val lista = File("$carpeta/TablesScreen.kt").readText()
     private val ventana = File("$carpeta/TableSheet.kt").readText()
 
     private fun funcion(fuente: String, nombre: String) =
@@ -97,35 +105,29 @@ class ColoresDeMesaCableadoTest {
 
     @Test
     fun `el plano y la lista escriben el tiempo y pintan con la misma regla`() {
-        listOf("TableChip", "TableListRow").forEach { pieza ->
-            val codigo = funcion(plano, pieza)
+        listOf(plano to "TableChip", lista to "TableListRow").forEach { (fuente, pieza) ->
+            val codigo = funcion(fuente, pieza)
             assertWithMessage(pieza).that(codigo).contains("coloresDeMesa(status, espera?.nivel)")
             assertWithMessage(pieza).that(codigo).contains("espera?.texto")
         }
     }
 
     @Test
-    fun `la ventana de la mesa dice el tiempo junto a Ocupada`() {
+    fun `la ventana de la mesa dice el tiempo con su color`() {
         val codigo = funcion(ventana, "TableSheet")
-        assertThat(codigo).contains("StatusDot(status, espera?.nivel)")
-        assertThat(codigo).contains("espera?.texto")
+        assertThat(codigo).contains("coloresDeMesa(status, espera.nivel)")
+        assertThat(codigo).contains("espera.texto")
     }
 
-    /** hz:403fe421:D7: en la N86, «Cuenta ORD-…» no cedía espacio y una cuenta de $1,000 o más salía «$1234.0» / «0». */
+    /** hz:403fe421:D7: en la N86 una cuenta de $1,000 o más salía «$1234.0» / «0». El folio, que le quitaba el lugar, ya no va aquí (founder, 12-dic). */
     @Test
-    fun `en la ventana el folio cede el espacio y el importe sale en un renglón`() {
-        val codigo = funcion(ventana, "OccupiedTableContent")
-        val folio = codigo.substring(codigo.indexOf("Column("), codigo.indexOf("if (!order.diceRestante)"))
-        assertThat(folio).contains("Modifier.weight(1f)")
-        // El folio no se recorta: en la ventana es el único lugar donde el mesero lo ve antes de cobrar.
-        assertThat(folio).doesNotContain("maxLines")
-        val importe = codigo.substring(codigo.indexOf("if (!order.diceRestante)")).let { it.substring(0, it.indexOf("order.saldo")) }
-        assertThat(importe).contains("softWrap = false")
+    fun `en la ventana y en la lista el importe sale en un renglón`() {
+        listOf("RenglonDelSaldo", "Importe").forEach { assertWithMessage(it).that(funcion(ventana, it)).contains("softWrap = false") }
     }
 
     @Test
     fun `el reloj vuelve a leer la hora con un ajuste nuevo y al regresar a la pantalla`() {
-        val codigo = funcion(plano, "rememberHoraDelPlano")
+        val codigo = funcion(lista, "rememberHoraDelPlano")
         assertThat(codigo).contains("tiempo, dueno")
         assertThat(codigo).contains("repeatOnLifecycle(Lifecycle.State.STARTED)")
         assertThat(codigo).contains("tiempo.horaMs()")
@@ -134,8 +136,8 @@ class ColoresDeMesaCableadoTest {
     /** Codex b4 r1 #3 y #4: la letra del aparato no empuja el tiempo fuera de la ficha, y el aro de «Tu mesa» no se pega a la mesa clara. */
     @Test
     fun `en el plano el tiempo siempre cabe y el aro de Tu mesa se separa de la mesa`() {
-        assertThat(funcion(plano, "TableFloorCanvas")).contains("fontScale = minOf(density.fontScale, chipSize / 56.dp)")
         val codigo = funcion(plano, "TableChip")
+        assertThat(codigo).contains("fontScale = 1f")
         assertThat(codigo).contains("softWrap = false")
         assertThat(codigo).contains("fontSize = letraDeLaFicha(textoChico)")
         assertThat(codigo).contains("overflow = TextOverflow.Visible")

@@ -41,6 +41,13 @@ class CheckoutScreenErrorConLaHojaTest {
         )
     }
 
+    /** hz:a5bfc2b4:D1: si la marca se pone dentro del `launch`, el segundo toque entra antes y salen dos papeles. */
+    @Test
+    fun `venta en cero - la marca de imprimiendo se pone en el mismo toque, antes de lanzar la impresion`() {
+        val imprimir = bloque("if (!imprimiendoVentaEnCero) {", "onListo = {")
+        assertTrue(antes(imprimir, "imprimiendoVentaEnCero = true", "scope.launch {"))
+    }
+
     @Test
     fun `P1 Cobrar - un error cierra la hoja antes del snackbar, para que se vea`() {
         val error = bloque("onFailure = { error ->\n                            Timber.e(error, \"🛒 prepareForPayment failed\")", "ModalBottomSheet(")

@@ -690,8 +690,8 @@ fun CheckoutScreen(
             onBarcodeScanned = { barcode, _format ->
                 showBarcodeScanner = false
                 viewModel.findProductByBarcode(barcode) { product, delCatalogoGuardado ->
-                    when {
-                        product == null -> scope.launch {
+                    when (val accion = accionAlElegirEnCobro(product)) {
+                        AccionAlElegir.Cerrar -> scope.launch {
                             snackbarHostState.showSnackbar(
                                 // Sin red sólo se buscó en el catálogo guardado: decir «no encontrado» sería falso.
                                 message = if (delCatalogoGuardado) {
@@ -702,9 +702,9 @@ fun CheckoutScreen(
                                 duration = SnackbarDuration.Short,
                             )
                         }
-                        !product.available -> productUnavailableInfo = product
-                        product.hasModifiers -> productForModifiers = product
-                        else -> viewModel.addProduct(product)
+                        is AccionAlElegir.NoDisponible -> productUnavailableInfo = accion.variante
+                        is AccionAlElegir.AbrirExtras -> productForModifiers = accion.variante
+                        is AccionAlElegir.Agregar -> viewModel.addProduct(accion.variante)
                     }
                 }
             },
@@ -750,8 +750,8 @@ fun CheckoutScreen(
             errorDeImpresion = errorAlImprimirVentaEnCero,
             onImprimir = {
                 if (!imprimiendoVentaEnCero) {
+                    imprimiendoVentaEnCero = true // antes del launch: dos toques seguidos son un papel
                     scope.launch {
-                        imprimiendoVentaEnCero = true
                         errorAlImprimirVentaEnCero = viewModel.imprimirVentaGuardada(venta).exceptionOrNull()
                             ?.let { textoDelErrorParaElCajero(it, "No se pudo imprimir el ticket") }
                         imprimiendoVentaEnCero = false
@@ -830,6 +830,7 @@ private fun UnavailableProductDialog(
                 ImmersiveSystemUiEffect()
 
                 when {
+                    !product.categoryIsActive -> Text(avisoDeCategoriaDesactivada(product))
                     // Fase 2: sabemos QUÉ insumo(s) faltan.
                     isRecipe && shortages.isNotEmpty() -> {
                         Text("No disponible porque falta:")

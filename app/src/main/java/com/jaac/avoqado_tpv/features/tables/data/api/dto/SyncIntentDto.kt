@@ -24,6 +24,11 @@ data class SyncIntentInput(
     val payload: JsonObject,
     /** Reloj local al crear el intent — informativo, NUNCA ordena. */
     val createdAtLocal: Long? = null,
+    /**
+     * hz:9a3fa1e1:D4: cuánto llevaba guardada al salir, con el mismo reloj. Sólo al abrir una cuenta: si acaba de abrirse, el SERVIDOR le pone su cargo
+     * por grupo («15 % desde 12 personas»), como en una mesa con red. Si subió tarde no: pudo cobrarse aquí sin él (founder, 9-dic).
+     */
+    val edadMs: Long? = null,
     /** hz:14c40593:D7: quién la hizo, firmado por el SERVIDOR. Uno anterior la ignora. */
     val firmaDeAutor: String? = null,
 )

@@ -217,12 +217,48 @@ class CatalogoGuardadoTest {
         assertThat(grupo.extras.single().tope).isEqualTo(3)
     }
 
+    /**
+     * hz:9a3fa1e1:D4 (N86 sin internet, 22-dic): con internet Mesas ofrece todo lo activo; sin internet escondía lo que está en 0 y a un
+     * restaurante con el inventario sin capturar se le iba medio menú. Por el camino real: lo que manda el SERVIDOR, guardado y leído.
+     */
+    @Test fun `D4 sin internet se ofrece lo activo aunque este en 0, y lo que el dueño apago no`() = runTest {
+        fun producto(id: String, activo: Boolean, existencia: Int?) = productoJson(id, "null")
+            .replace("\"active\":true,\"displayOrder\":1,\"trackInventory\":false", "\"active\":$activo,\"displayOrder\":1,\"trackInventory\":true")
+            .replace("\"availableQuantity\":null", "\"availableQuantity\":$existencia")
+        val todos = listOf(
+            producto("con-5", true, 5), producto("en-0", true, 0), producto("en-negativo", true, -2), producto("sin-dato", true, null),
+            producto("apagado-con-5", false, 5), producto("apagado-en-0", false, 0), producto("apagado-sin-dato", false, null),
+            productoJson("sin-inventario", "null"),
+        )
+        assertThat(recienBajado(todos).disponibles("v1").map { it.id })
+            .containsExactly("con-5", "en-0", "en-negativo", "sin-dato", "sin-inventario")
+    }
+
+    private suspend fun recienBajado(productos: List<String>): CatalogoGuardado {
+        val api = mockk<ApiService>()
+        coEvery { api.getProducts("v1", null) } returns
+            Response.success(Gson().fromJson("""{"message":"ok","correlationId":"x","data":[${productos.joinToString()}]}""", ProductsResponse::class.java))
+        return CatalogoGuardado(ProductRepositoryImpl(api), db.productDao()).apply { refrescar("v1").getOrThrow() }
+    }
+
     private fun productoJson(id: String, gtin: String) = """{
         "id":"$id","name":"Agua $id","description":null,"price":25.0,"type":"SIMPLE","sku":"SKU-$id","gtin":$gtin,
         "categoryId":"cat1","active":true,"displayOrder":1,"trackInventory":false,"inventoryMethod":null,"imageUrl":null,
         "category":{"id":"cat1","name":"Bebidas","venueId":"v1","displayOrder":1,"active":true},
         "inventory":null,"modifierGroups":[],"availableQuantity":null
     }"""
+
+    /**
+     * hz:9a3fa1e1:D4: por el id de la categoría salían en el orden en que se crearon, y sin internet el menú de Mesas cambiaba de orden. Por el
+     * camino real: el lugar de cada categoría viene con sus productos; el que guarda el Inicio aparte es siempre 0.
+     */
+    @Test fun `D4 sin red el menu sale en el mismo orden que con red`() = runTest {
+        fun de(id: String, categoria: String, lugar: Int) =
+            productoJson(id, "null").replace("cat1", categoria).replace("\"venueId\":\"v1\",\"displayOrder\":1", "\"venueId\":\"v1\",\"displayOrder\":$lugar")
+        val delServidor = listOf(de("tacos", "a-comida", 1), de("te", "z-bebidas", 0), de("pastor", "a-comida", 1), de("agua", "z-bebidas", 0))
+
+        assertThat(recienBajado(delServidor).disponibles("v1").map { it.id }).containsExactly("te", "agua", "tacos", "pastor").inOrder()
+    }
 
     private suspend fun guardar(venueId: String, vararg productos: Product) {
         db.productDao().upsertProducts(productos.map { it.toEntity(venueId, 100L) })

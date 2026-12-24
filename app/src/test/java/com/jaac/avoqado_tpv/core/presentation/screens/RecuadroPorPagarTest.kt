@@ -279,9 +279,25 @@ class RecuadroPorPagarTest {
             avisoDeComandasSinSalir(listOf(ComandaPorImprimir("x", "T-0042"))),
         )
         assertEquals(
-            "3 comandas no salieron en esta terminal: avísale a cocina",
+            "Las comandas de los pedidos T-0042, T-0043 y T-0044 no salieron en esta terminal: avísale a cocina",
             avisoDeComandasSinSalir(listOf(ComandaPorImprimir("x", "T-0042"), ComandaPorImprimir("y", "T-0043"), ComandaPorImprimir("z", "T-0044"))),
         )
+    }
+
+    /** hz:a5bfc2b4:D1: la cajera tiene que saber qué avisarle a cocina, y en «Por entregar» nada las distingue. */
+    @Test fun `D1 la franja dice cuales - hasta seis todas y de mas las primeras cinco`() {
+        val folios = listOf("WDY2C", "W6QYG", "WFEGW", "W7K3P", "W494E", "WYB8X", "WAB12", "WCD34", "WEF56", "WGH78")
+        val esperado = mapOf(
+            1 to "La comanda del pedido WDY2C no salió",
+            2 to "Las comandas de los pedidos WDY2C y W6QYG no salieron",
+            3 to "Las comandas de los pedidos WDY2C, W6QYG y WFEGW no salieron",
+            6 to "Las comandas de los pedidos WDY2C, W6QYG, WFEGW, W7K3P, W494E y WYB8X no salieron",
+            7 to "Las comandas de los pedidos WDY2C, W6QYG, WFEGW, W7K3P, W494E y 2 más no salieron",
+            10 to "Las comandas de los pedidos WDY2C, W6QYG, WFEGW, W7K3P, W494E y 5 más no salieron",
+        )
+        for ((cuantas, texto) in esperado) {
+            assertEquals("$texto en esta terminal: avísale a cocina", avisoDeComandasSinSalir(folios.take(cuantas).map { ComandaPorImprimir(it, it) }))
+        }
     }
 
     // endregion
@@ -331,9 +347,28 @@ class RecuadroPorPagarTest {
         assertTrue(r.subtituloEsAviso)
     }
 
-    @Test fun subtituloDePorPagarLlevaDosRenglones() {
-        // Codex r2 #10: «1 por entregar · 2 se preparan al llegar» no cabe en un renglón de la PAX: el recuadro pide dos.
+    @Test fun subtituloDePorPagarPuedeLlevarHastaCuatroRenglones() {
+        // Codex r2 #10: «1 por entregar · 2 se preparan al llegar» no cabe en un renglón de la PAX: el recuadro pide más de uno (hz:16b4e757:D5: hasta cuatro, la tarjeta crece).
         val r = recuadro(estado(porPagar = 3, porEntregar = 1).let { it.copy(counts = it.counts.copy(alLlegar = 2)) })!!
-        assertEquals(2, r.renglonesDelSubtitulo)
+        assertEquals(4, r.renglonesDelSubtitulo)
+    }
+
+    // hz:a5bfc2b4:D1: los pagados que esperan la hora de su salida no son trabajo pendiente, pero el recuadro sigue mientras haya uno.
+    private fun conEspera(porEntregar: Int, enEspera: Int, showTile: Boolean = true, alLlegar: Int = 0) = recuadro(
+        EstadoDeFolios(showTile = showTile, counts = ConteoDeFolios(porPagar = 0, porEntregar = porEntregar, alLlegar = alLlegar, enEspera = enEspera)),
+    )
+
+    @Test fun `los que esperan su hora no cuentan como por entregar`() {
+        assertEquals("2 por entregar", conEspera(porEntregar = 3, enEspera = 1)!!.subtitulo)
+        assertEquals("1 se prepara al llegar", conEspera(porEntregar = 2, enEspera = 2, alLlegar = 1)!!.subtitulo)
+        val soloEsperan = conEspera(porEntregar = 2, enEspera = 2)!!
+        assertTrue(soloEsperan.habilitado)
+        assertNull(soloEsperan.badge)
+        assertNull(soloEsperan.subtitulo)
+    }
+
+    @Test fun `el recuadro sigue mientras haya uno esperando su hora`() {
+        assertNotNull(conEspera(porEntregar = 1, enEspera = 1, showTile = false))
+        assertNull(conEspera(porEntregar = 0, enEspera = 0, showTile = false))
     }
 }

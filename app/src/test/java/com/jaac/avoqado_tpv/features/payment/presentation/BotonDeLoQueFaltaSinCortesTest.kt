@@ -65,7 +65,7 @@ class BotonDeLoQueFaltaSinCortesTest {
     private fun pintar() = compose.setContent {
         CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, escala)) {
             AvoqadoTheme {
-                val letra = FontFamily(Font(File("src/main/res/font/dmsans_variable.ttf"), FontWeight.Medium))
+                val letra = FontFamily(Font(File("src/main/res/font/dmsans_medium.ttf"), FontWeight.Medium))
                 val t = MaterialTheme.typography
                 MaterialTheme(typography = t.copy(labelLarge = t.labelLarge.copy(fontFamily = letra))) {
                     Box(Modifier.width(248.dp), contentAlignment = Alignment.Center) { BotonDeLoQueFalta(texto) {} }

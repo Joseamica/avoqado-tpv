@@ -327,6 +327,26 @@ class SocketManagerTest {
         verify(exactly = 0) { mockSocket.emit("terminal:payment_result", any<JSONObject>()) }
     }
 
+    /** El cobro ya consta (el SERVIDOR avisó y el folio lo guardó): que no se pueda cerrar la solicitud no tumba la app; la cierra la siguiente pasada. */
+    @Test
+    fun `S5 de un folio del motor con la base caida al cerrar la solicitud no tumba la app y el aviso se emite igual`() = runTest(testDispatcher) {
+        val folio = "0123456789abcdef0123456789abcdef"
+        every { mockSecureStorage.getVenueId() } returns "venue-1"
+        daoDelMotor = mockk { every { buscar(folio) } returns mockk { every { venueId } returns "venue-1" } }
+        libretaDelMotor = mockk { every { guardarEvidenciaDelServidor(com.avoqado.cobropropio.dominio.AttemptId(folio), "pay-m") } returns true }
+        coEvery { mockRemotePaymentInbox.cerrarConCobro(any(), any(), any(), any(), any()) } throws IllegalStateException("disco lleno")
+        val eventos = java.util.Collections.synchronizedList(mutableListOf<SocketEvent>())
+        val recoleccion = launch { socketManager.events.collect { eventos += it } }
+
+        capturedListeners["terminal:payment_confirmed"]?.call(
+            JSONObject().put("requestId", "req-1").put("attemptId", folio).put("paymentId", "pay-m").put("amountCents", 10000).put("tipCents", 0),
+        )
+
+        val vistos = esperarEn(eventos) { v -> v.any { it is SocketEvent.TerminalPaymentConfirmed } }
+        assertThat(vistos.filterIsInstance<SocketEvent.TerminalPaymentConfirmed>().single().paymentId).isEqualTo("pay-m")
+        recoleccion.cancel()
+    }
+
     @Test
     fun `r13 P2-3 S5 - si el veredicto no quedo en la fila (falla o pertenencia), el listener deja la marca de dinero sin pantalla`() = runTest(testDispatcher) {
         // Codex r13: sin la pantalla de ese intento no hay otro consumidor que persista la evidencia; el `SharedFlow` puede perder

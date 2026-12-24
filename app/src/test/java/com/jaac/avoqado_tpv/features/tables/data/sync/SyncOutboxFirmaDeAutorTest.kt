@@ -9,6 +9,9 @@ import com.google.gson.JsonObject
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture
+import com.jaac.avoqado_tpv.features.tables.data.CuentaParaSeparar
+import com.jaac.avoqado_tpv.features.tables.data.RenglonDeCuenta
+import com.jaac.avoqado_tpv.features.tables.data.TablesRepository
 import com.jaac.avoqado_tpv.features.tables.data.api.TablesApiService
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.SyncIntentAck
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.SyncIntentsRequest
@@ -16,6 +19,7 @@ import com.jaac.avoqado_tpv.features.tables.data.api.dto.SyncIntentsResponse
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Test
@@ -24,6 +28,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import retrofit2.Response
 import java.io.IOException
+import java.math.BigDecimal
 
 /**
  * hz:14c40593:D7: un MESERO cobra una mesa sin red, entra COCINA y vuelve la red. La cola sube con la sesión de COCINA, pero cada
@@ -71,6 +76,31 @@ class SyncOutboxFirmaDeAutorTest {
         assertThat(intents.first().payload.keySet()).containsExactly("orderId", "amountCents")
         assertThat(payload.keySet()).containsExactly("orderId", "amountCents")
         assertThat(Gson().toJson(intents.first())).contains("\"firmaDeAutor\":\"firma-mesero\"")
+    }
+
+    /** hz:14c40593:D5: con `runBlocking`: con reloj virtual se saltan los 10 s que espera la separación. */
+    @Test
+    fun `la cuenta que separo y cobro el mesero sin red sube con su firma, y nada de la terminal viaja`() = runBlocking<Unit> {
+        var red = false
+        servidor { red }
+        val repo = TablesRepository(api, outbox, mockk(relaxed = true), mockk(relaxed = true))
+        val pozole = RenglonDeCuenta("item-pozole", "Pozole", cantidad = 1, parteCents = 8_910)
+        val cuenta = CuentaParaSeparar(
+            listOf(RenglonDeCuenta("item-tacos", "Tacos", cantidad = 1, parteCents = 11_880), pozole), sinAjustes = false, cobrable = true,
+        )
+        val nueva = repo.separarCuenta("venue", "orden-1", "mesa-4", "Mesa 4", cuenta, setOf(pozole.id)).getOrThrow().orderId
+        repo.payCash("venue", nueva, isProvisional = true, amount = BigDecimal("89.10")).getOrThrow()
+        firma = "firma-cocina"
+        red = true
+        outbox.replayNow("venue")
+
+        val intents = enviados.flatMap { it.intents }
+        assertThat(intents.map { it.type to it.firmaDeAutor })
+            .containsExactly(SyncIntentTypes.SPLIT_ORDER to "firma-mesero", SyncIntentTypes.PAY_CASH to "firma-mesero").inOrder()
+        assertThat(intents.first().payload.keySet())
+            .containsExactly("orderId", "itemRefs", "newLocalOrderId", "importeCents", "sinAjustes", "rechazarSiCobraLaTerminal")
+        assertThat(intents.last().payload.get("localOrderId").asString).isEqualTo(nueva)
+        assertThat(intents.last().payload.keySet()).doesNotContain(SyncOutbox.FIRMA_LOCAL)
     }
 
     @Test

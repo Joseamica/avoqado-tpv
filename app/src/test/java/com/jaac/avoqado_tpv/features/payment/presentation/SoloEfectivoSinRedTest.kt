@@ -237,9 +237,11 @@ class SoloEfectivoSinRedTest {
     private fun esperarMetodoDePago(viewModel: PaymentViewModel, timeoutMs: Long = 5000): PaymentState {
         val limite = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < limite) {
+            // Primero la bandera: leyendo antes el estado se podía devolver el «Verificando cuentas…» viejo (rojo al azar en el CI).
+            val preparando = viewModel.isPreparingMerchantSelection.value
             val estado = viewModel.state.value
             if (estado is PaymentState.Error) return estado
-            if (estado is PaymentState.SelectingMerchant && !viewModel.isPreparingMerchantSelection.value) return estado
+            if (estado is PaymentState.SelectingMerchant && !preparando) return estado
             Thread.sleep(20)
         }
         throw AssertionError(

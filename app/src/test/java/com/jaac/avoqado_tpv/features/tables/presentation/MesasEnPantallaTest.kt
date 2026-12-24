@@ -39,6 +39,11 @@ import com.jaac.avoqado_tpv.core.domain.variantes.EntradaDeCatalogo
 import com.jaac.avoqado_tpv.core.printer.QrDelRecibo
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPayAuthState
 import com.jaac.avoqado_tpv.features.payment.presentation.angelpay.AngelPayAuthBanner
+import com.jaac.avoqado_tpv.features.tables.data.MESA_COBRO_SIN_SINCRONIZAR
+import com.jaac.avoqado_tpv.features.tables.data.MESA_COBRO_POR_REVISAR
+import com.jaac.avoqado_tpv.features.tables.data.TARJETA_REGISTRANDOSE
+import com.jaac.avoqado_tpv.features.tables.data.TARJETA_SUBIENDOSE
+import com.jaac.avoqado_tpv.features.tables.data.TARJETA_SIN_REGISTRAR
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.domain.EsperaDeMesa
@@ -46,6 +51,7 @@ import com.jaac.avoqado_tpv.features.tables.domain.NivelDeEspera
 import com.jaac.avoqado_tpv.features.tables.domain.model.AvailableDiscount
 import com.jaac.avoqado_tpv.features.tables.domain.model.AvailableServiceCharge
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
+import com.jaac.avoqado_tpv.features.tables.domain.model.JuntadaCon
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuProduct
 import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
@@ -540,6 +546,8 @@ class MesasEnPantallaTest {
         assertThat(cerrada(deTres.copy(status = "COMPLETED", paymentStatus = "PAID"))).contains("Esta cuenta ya está cobrada.")
         assertThat(cerrada(OrderDetail(id = "orden-1", status = "CANCELLED"))).contains("Esta cuenta se canceló.")
         assertThat(cerrada(OrderDetail(id = "orden-1", status = "CANCELLED", mergedIntoOrderId = "orden-2"))).contains("Esta cuenta se juntó con otra.")
+        val juntada = OrderDetail(id = "orden-1", status = "CANCELLED", mergedIntoOrderId = "orden-2", juntadaCon = JuntadaCon("orden-2", "A-102"))
+        assertThat(cerrada(juntada)).contains("Esta cuenta ya se juntó con otra. Búscala en el plano de mesas y sigue ahí.")
         // Cerrada sin cobrarse: la ronda la reabre, así que todavía se le agrega.
         assertThat(cuentaDe(deTres.copy(status = "COMPLETED", paymentStatus = "PENDING")).textos()).contains("Agregar productos")
     }
@@ -612,6 +620,22 @@ class MesasEnPantallaTest {
         assertThat(quitar(conRebaja.copy(lecturasALaVista = 1)).apagado()).isTrue()
     }
 
+    /** hz:14c40593:D17: el pie ya dice que falta subir el cobro; un cambio de la cuenta le ganaría. */
+    @Test
+    fun D17_con_un_cobro_por_subir_no_se_ofrece_ni_descuento_ni_cargo_ni_quitar() {
+        val conRebaja = TableCheckoutState(
+            isLoading = false, remaining = BigDecimal("90.00"),
+            check = deTres.copy(total = BigDecimal("90.00"), orderDiscounts = listOf(OrderDiscountLine("d1", "Cliente frecuente", BigDecimal("10.00")))),
+        )
+        fun apagados(state: TableCheckoutState) = cobrar(state).queSeTocan()
+            .filter { boton -> listOf("Descuento", "Cargo", "Quitar").any { boton.dice(it) } }.map { it.apagado() }
+
+        assertThat(apagados(conRebaja)).containsExactly(false, false, false)
+        for (cobro in listOf(MESA_COBRO_SIN_SINCRONIZAR, MESA_COBRO_POR_REVISAR, TARJETA_REGISTRANDOSE, TARJETA_SUBIENDOSE, TARJETA_SIN_REGISTRAR)) {
+            assertThat(apagados(conRebaja.copy(pendienteSinSubir = cobro))).containsExactly(true, true) // sin «Quitar»
+        }
+    }
+
     @Test
     fun D4_el_nombre_de_la_cuenta_se_ve_desde_que_abre() {
         assertThat(cuentaDe(check = null, cargando = true).textos()).contains("Mesa M10 · Comida de Luis")
@@ -634,20 +658,6 @@ class MesasEnPantallaTest {
     private val pan = OrderDetailItem(id = "pan", productName = "Pan", total = BigDecimal("30.00"))
     private val te = OrderDetailItem(id = "te", productName = "Té", total = BigDecimal("25.00"))
     private val deTres = OrderDetail(id = "orden-1", items = listOf(cafe, pan, te))
-
-    /** Auditoría r1 #7: con la hoja abierta, otro aparato quita el Pan ya elegido. Se mandaba también y el SERVIDOR rechazaba todo. */
-    @Test
-    fun D4_separar_manda_solo_lo_que_sigue_en_la_cuenta() {
-        val enPantalla = mutableStateOf(deTres)
-        var separados: Set<String>? = null
-        val hoja = nodos(enVentana = true) { SplitOrderSheet(enPantalla.value, isSplitting = false, onDismiss = {}, onConfirm = { separados = it }) }
-        hoja.queSeTocan().filter { it.dice("1× Café") || it.dice("1× Pan") }.forEach { it.tocar() }
-
-        enPantalla.value = deTres.copy(items = listOf(cafe, te))
-        laVentanaAhora().queSeTocan().single { it.dice("Separar 1 producto · $45.00") }.tocar()
-
-        assertThat(separados).containsExactly("cafe")
-    }
 
     @Test
     fun D4_la_cortesia_manda_solo_lo_que_sigue_en_la_cuenta() {
@@ -857,14 +867,15 @@ class MesasEnPantallaTest {
         assertThat(cobros).isEqualTo(1)
     }
 
-    /** Los que cobran, mandan la ronda o cancelan la cuenta. Uno nuevo que haga eso va aquí, con su seguro. */
+    /** Los que cobran, mandan la ronda o cancelan, separan (hz:14c40593:D5), regresan o juntan la cuenta. Uno nuevo que haga eso va aquí, con su seguro. */
     @Test
-    fun D4_los_seis_botones_delicados_llevan_su_seguro() {
+    fun D4_los_nueve_botones_delicados_llevan_su_seguro() {
         val carpeta = File("src/main/java/com/jaac/avoqado_tpv/features/tables/presentation")
         val conSeguro = carpeta.listFiles()!!.filter { it.name != "SinDobleToque.kt" }
             .associate { it.name to it.readText().split(".sinToquesDeAntes(").size - 1 }.filterValues { it > 0 }
         assertThat(conSeguro).containsExactly(
-            "CalcularElCambio.kt", 1, "CancelOrderSheet.kt", 1, "TableMenuScreen.kt", 1, "TableOrderScreen.kt", 1, "TableCheckoutScreen.kt", 2,
+            "CalcularElCambio.kt", 1, "CancelOrderSheet.kt", 1, "TableMenuScreen.kt", 1, "TableOrderScreen.kt", 1, "TableCheckoutScreen.kt", 4,
+            "SplitOrderSheet.kt", 1,
         )
     }
 

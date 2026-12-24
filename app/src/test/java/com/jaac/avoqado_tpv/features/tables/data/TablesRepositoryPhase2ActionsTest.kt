@@ -128,6 +128,9 @@ class TablesRepositoryPhase2ActionsTest {
         assertThat(payloadSlot.captured["sourceOrderId"].asString).isEqualTo("order-2")
         // hz:9a3fa1e1:D4: sin esto el SERVIDOR rechaza juntar una cuenta sin mesa (409 TAB_SLOT_MERGE_NEEDS_UPDATE).
         assertThat(payloadSlot.captured["porCuenta"].asBoolean).isTrue()
+        // hz:14c40593:D5: juntar no es deshacer una separación.
+        assertThat(payloadSlot.captured.has("deshacerSeparacion")).isFalse()
+        assertThat(payloadSlot.captured.has("descripcionLocal")).isFalse()
     }
 
     /** 🔴 hz:b7db38c8:D1: si se pierde la respuesta, la cola repite la unión con la llave del POST y el SERVIDOR contesta lo mismo. */

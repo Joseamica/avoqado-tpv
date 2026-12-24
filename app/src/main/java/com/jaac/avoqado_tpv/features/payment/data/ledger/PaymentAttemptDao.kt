@@ -371,6 +371,10 @@ interface PaymentAttemptDao {
         SQL_MOTOR_CERCA_LA_CUENTA + " AS cerca FROM intentos WHERE operacion = 'VENTA' AND instr(contextoJson, :orderJsonFragment) > 0")
     suspend fun intentosDeLaVenta(orderJsonFragment: String, processToken: String): List<IntentoDeLaVenta>
 
+    /** hz:14c40593:D5: ¿[attemptId] es una venta del motor? Ésas no abren intento en `payment_attempts`. */
+    @Query("SELECT EXISTS(SELECT 1 FROM intentos WHERE attemptId = :attemptId AND operacion = 'VENTA')")
+    suspend fun esVentaDelMotor(attemptId: String): Boolean
+
     /** Hito 3 (D-1): ¿una venta del motor aparta esta cuenta? ([SQL_MOTOR_CERCA_LA_CUENTA]). La pareja de [retencionDeLaVenta] en `intentos`. */
     @Query("SELECT EXISTS(SELECT 1 FROM intentos WHERE " + SQL_MOTOR_CERCA_LA_CUENTA + " AND instr(contextoJson, :orderJsonFragment) > 0)")
     suspend fun motorCercaLaVenta(orderJsonFragment: String): Boolean

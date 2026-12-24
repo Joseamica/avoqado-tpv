@@ -1971,6 +1971,7 @@ fun AppNavigation(
                     navController.popBackStack(NavRoute.Tables.route, false)
                     Timber.d("🪑 [Navigation] Mesas: cobro completado — de vuelta al plano en un solo salto")
                 },
+                onCuentaNueva = { navController.volverAEntrarACobrar(entradaDeCobrar) },
             )
         }
 

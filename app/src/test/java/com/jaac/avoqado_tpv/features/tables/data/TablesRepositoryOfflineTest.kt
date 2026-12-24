@@ -127,6 +127,7 @@ class TablesRepositoryOfflineTest {
     fun setUp() {
         clearMocks(api, outbox)
         coEvery { outbox.enqueue(any(), any(), any(), any()) } returns "intent-id"
+        coEvery { outbox.vivasQueMencionan(any(), any()) } returns emptyList()
         coEvery { outbox.leer(any(), any()) } returns null
         coEvery { outbox.discardPending(any()) } returns Unit
         coEvery { outbox.rechazar(any(), any(), any(), any()) } returns SyncIntentEntity.STATUS_REJECTED
@@ -209,6 +210,7 @@ class TablesRepositoryOfflineTest {
         for (code in listOf(502, 503, 504, 408, 429)) {
             clearMocks(api, outbox)
             coEvery { outbox.enqueue(any(), any(), any(), any()) } returns "intent-id"
+            coEvery { outbox.vivasQueMencionan(any(), any()) } returns emptyList()
             coEvery { outbox.discardPending(any()) } returns Unit
             coEvery { outbox.rechazar(any(), any(), any(), any()) } returns SyncIntentEntity.STATUS_REJECTED
             coEvery { api.addItems(any(), any(), any()) } returns errorResponse(code)
@@ -247,6 +249,7 @@ class TablesRepositoryOfflineTest {
         for (code in listOf(403)) {
             clearMocks(api, outbox)
             coEvery { outbox.enqueue(any(), any(), any(), any()) } returns "intent-id"
+            coEvery { outbox.vivasQueMencionan(any(), any()) } returns emptyList()
             coEvery { outbox.discardPending(any()) } returns Unit
             coEvery { outbox.rechazar(any(), any(), any(), any()) } returns SyncIntentEntity.STATUS_REJECTED
             coEvery { api.addItems(any(), any(), any()) } returns errorResponse(code)
@@ -276,6 +279,7 @@ class TablesRepositoryOfflineTest {
         for (code in listOf(404, 405, 422)) {
             clearMocks(api, outbox)
             coEvery { outbox.enqueue(any(), any(), any(), any()) } returns "intent-id"
+            coEvery { outbox.vivasQueMencionan(any(), any()) } returns emptyList()
             coEvery { outbox.discardPending(any()) } returns Unit
             coEvery { outbox.rechazar(any(), any(), any(), any()) } returns SyncIntentEntity.STATUS_REJECTED
             coEvery { api.addItems(any(), any(), any()) } returns errorResponse(code)

@@ -65,7 +65,6 @@ class TablesApiServiceContractTest {
             "clearTable",
             "getOrder",
             "addItems",
-            "splitOrder",
             "splitOrderBySeat",
             "mergeOrders",
             "applyServiceCharge",

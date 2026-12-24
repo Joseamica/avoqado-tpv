@@ -5,6 +5,7 @@ import com.jaac.avoqado_tpv.core.data.network.parseBackendErrorCode
 import com.jaac.avoqado_tpv.core.data.network.parseBackendErrorMessage
 import com.jaac.avoqado_tpv.features.payment.data.api.PaymentApiService
 import com.jaac.avoqado_tpv.features.payment.data.dto.OrderPaymentRequest
+import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptLedger
 import com.jaac.avoqado_tpv.features.payment.domain.model.CardBrand
 import com.jaac.avoqado_tpv.features.payment.domain.model.CardDetails
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentContext
@@ -71,6 +72,7 @@ import javax.inject.Inject
 class OrderPaymentRecorder @Inject constructor(
     private val apiService: PaymentApiService,
     private val shiftReplayGate: com.jaac.avoqado_tpv.features.shift.data.repository.ShiftReplayGate? = null,
+    private val libreta: PaymentAttemptLedger? = null,
 ) : PaymentRecorder {
 
     override suspend fun recordPayment(
@@ -106,7 +108,10 @@ class OrderPaymentRecorder @Inject constructor(
                     buildAngelPayOrderPaymentRequest(context, cardDetails, authorizationNumber, referenceNumber)
                 }
                 else -> error("Unexpected context type")
-            }.normalizedCashMerchantAccount()
+            }.copy(
+                // Lo que manda la tablet no lo revisó esta terminal.
+                versionVista = context.idempotencyKey?.let { libreta?.versionVista(it, orderId.takeIf { context.terminalPaymentRequestId == null }) },
+            ).normalizedCashMerchantAccount()
 
             Timber.d("📤 OrderPaymentRequest: amount=${request.amount}cents, tip=${request.tip}cents, method=${request.method}, splitType=${request.splitType}, hasMerchant=${!request.merchantAccountId.isNullOrBlank()}")
 

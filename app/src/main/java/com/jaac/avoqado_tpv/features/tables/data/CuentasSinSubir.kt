@@ -7,6 +7,7 @@ import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.domain.model.CuentaSaliendo
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
+import com.jaac.avoqado_tpv.features.tables.domain.model.SaldoDeLaCuenta
 import java.math.BigDecimal
 import java.time.Instant
 
@@ -23,7 +24,6 @@ data class CuentaSinSubir(val tableId: String, val cuenta: OpenCheckSummary)
  */
 internal fun cuentasSinSubir(
     filas: List<SyncIntentEntity>,
-    rondasDe: (String) -> Map<String, BigDecimal>,
     haceMs: (Long) -> Long,
     horaMs: Long,
 ): List<CuentaSinSubir> {
@@ -37,7 +37,7 @@ internal fun cuentasSinSubir(
         if (cancelada || SyncIntentTypes.CLEAR_TABLE in tipos) return@mapNotNull null
         // En la mesa donde se abrió: si se movió, la pinta [conTraslados] (hz:ad478f92:D3), que también cuida la mesa de donde salió.
         val mesa = datos.texto("tableId") ?: return@mapNotNull null
-        val saldo = saldoDeCuentaProvisional(id, filas, rondasDe(id)) as? SaldoSinRed.Conocido
+        val saldo = saldoDeCuentaProvisional(id, filas) as? SaldoSinRed.Conocido
         if (saldo != null && saldo.cobrado.signum() > 0 && saldo.porPagar.signum() == 0) return@mapNotNull null
         CuentaSinSubir(
             tableId = mesa,
@@ -48,6 +48,7 @@ internal fun cuentasSinSubir(
                     .lastOrNull()?.ifBlank { null } ?: ABIERTA_SIN_INTERNET,
                 covers = suyas.mapNotNull { (_, p) -> p.get("covers")?.takeIf { it.isJsonPrimitive }?.let { runCatching { it.asInt }.getOrNull() } }.lastOrNull(),
                 total = saldo?.porPagar ?: BigDecimal.ZERO,
+                saldo = saldo?.let { SaldoDeLaCuenta(total = it.rondas, pagado = it.cobrado, restante = it.porPagar) },
                 itemCount = suyas.filter { (fila, _) -> fila.type == SyncIntentTypes.ADD_ITEMS }.sumOf { (_, p) ->
                     p.get("items")?.takeIf { it.isJsonArray }?.asJsonArray?.sumOf { runCatching { it.asJsonObject.get("quantity").asInt }.getOrDefault(1) } ?: 0
                 },
@@ -77,7 +78,7 @@ internal fun List<DiningTable>.conCuentasSinSubir(
         val delSalon = mesa.openOrders.mapNotNull { cuenta ->
             if (!cuenta.sinSubir) return@mapNotNull cuenta
             confirmadas[cuenta.id]?.takeIf { it.orderId !in yaEstan }?.let {
-                cuenta.copy(id = it.orderId, orderNumber = it.orderNumber.orEmpty(), version = it.version ?: 1, name = cuenta.name.takeIf { n -> n != ABIERTA_SIN_INTERNET }, sinSubir = false, importeDesconocido = true)
+                cuenta.copy(id = it.orderId, orderNumber = it.orderNumber.orEmpty(), version = it.version ?: 1, name = cuenta.name.takeIf { n -> n != ABIERTA_SIN_INTERNET }, saldo = null, sinSubir = false, importeDesconocido = true)
             }
         }
         mesa.copy(openOrders = (delSalon + suyas).distinctBy { it.id })

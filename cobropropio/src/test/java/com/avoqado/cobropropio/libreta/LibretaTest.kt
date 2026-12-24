@@ -1098,6 +1098,16 @@ class LibretaTest {
         assertNull(l.buscar(v.id())!!.operationNumber)
     }
 
+    /** Con el reverso confirmado el dinero ya regresó: aunque el SERVIDOR haya registrado la venta, no se devuelve otra vez. */
+    @Test fun `la venta que registro el SERVIDOR no se cancela si su reverso se confirmo`() {
+        val l = libreta()
+        val v = reclamada(l)
+        assertTrue(l.guardarEvidenciaDelServidor(v.id(), "pago-1"))
+        assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE_COBRO, salio = true))
+        assertEquals(ResultadoDeAnotarCancelacion.SinVentaAprobada, l.anotarCancelacion(cancelacionDe(v), v.ambito(), 4_321))
+        assertNull(l.buscar(v.id())!!.operationNumber)
+    }
+
     /** T9: la fila de la cancelación toma el importe, el origen y `vinculado` de la original (quien llama no los sabe). */
     @Test fun `anotar cancelacion toma el importe de la original`() {
         val l = libreta()

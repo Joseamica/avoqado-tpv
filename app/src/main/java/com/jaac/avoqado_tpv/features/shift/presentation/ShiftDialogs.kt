@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.shift.presentation
 
+import com.jaac.avoqado_tpv.core.util.CurrencyFormatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -202,13 +203,13 @@ fun OpenShiftDialog(
                             onClick = { startingCashText = "1000" },
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text(text = "$1000", fontSize = 14.sp)
+                            Text(text = "$1,000", fontSize = 14.sp)
                         }
                         OutlinedButton(
                             onClick = { startingCashText = "2000" },
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text(text = "$2000", fontSize = 14.sp)
+                            Text(text = "$2,000", fontSize = 14.sp)
                         }
                     }
                 }
@@ -339,7 +340,7 @@ fun CloseShiftDialog(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     // Total sales
-                    SummaryRow(label = "Ventas Totales", value = "$${shift.totalSales}")
+                    SummaryRow(label = "Ventas Totales", value = CurrencyFormatter.format(shift.totalSales))
 
                     // Products sold
                     SummaryRow(label = "Productos Vendidos", value = "${shift.totalProductsSold}")
@@ -367,19 +368,19 @@ fun CloseShiftDialog(
                     )
 
                     // Cash
-                    SummaryRow(label = "  Efectivo", value = "$${shift.totalCashPayments}")
+                    SummaryRow(label = "  Efectivo", value = CurrencyFormatter.format(shift.totalCashPayments))
 
                     // Card
-                    SummaryRow(label = "  Tarjeta", value = "$${shift.totalCardPayments}")
+                    SummaryRow(label = "  Tarjeta", value = CurrencyFormatter.format(shift.totalCardPayments))
 
                     // Voucher
                     if (shift.totalVoucherPayments > BigDecimal.ZERO) {
-                        SummaryRow(label = "  Vales/Wallet", value = "$${shift.totalVoucherPayments}")
+                        SummaryRow(label = "  Vales/Wallet", value = CurrencyFormatter.format(shift.totalVoucherPayments))
                     }
 
                     // Other
                     if (shift.totalOtherPayments > BigDecimal.ZERO) {
-                        SummaryRow(label = "  Otros", value = "$${shift.totalOtherPayments}")
+                        SummaryRow(label = "  Otros", value = CurrencyFormatter.format(shift.totalOtherPayments))
                     }
                 }
                 }

@@ -88,6 +88,8 @@ fun SaldoDeRegaloScreen(
 ) {
     LaunchedEffect(apertura.orderId) { viewModel.iniciar(apertura) }
     val ui by viewModel.ui.collectAsStateWithLifecycle()
+    val suspendida = com.jaac.avoqado_tpv.features.permissions.presentation.rememberMotivoDeSucursalSuspendida()
+    LaunchedEffect(suspendida) { viewModel.ponerSucursalSuspendida(suspendida) }
     LaunchedEffect(ui.faltaPorCobrar) {
         val pagado = ui.faltaPorCobrar ?: return@LaunchedEffect
         viewModel.faltaAtendida()
@@ -223,6 +225,7 @@ private fun Captura(
             Spacer(Modifier.height(14.dp))
             Estado(ui)
         }
+        ui.sucursalSuspendida?.let { Text(it, color = Warning, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 20.dp)) }
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),

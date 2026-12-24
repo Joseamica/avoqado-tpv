@@ -18,6 +18,8 @@ import com.jaac.avoqado_tpv.features.payment.domain.model.CellularFailoverMode
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentLedgerMode
 import com.jaac.avoqado_tpv.features.payment.domain.model.TpvSettings
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import timber.log.Timber
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -152,6 +154,7 @@ class SecureStorage @Inject constructor(
         private const val KEY_IS_IN_MAINTENANCE = "is_in_maintenance"
         private const val KEY_MAINTENANCE_REASON = "maintenance_reason"
         private const val KEY_MAINTENANCE_INITIATED_BY = "maintenance_initiated_by"
+        private const val KEY_SUCURSAL_SUSPENDIDA = "sucursal_suspendida_id"
 
         // Kiosk mode keys (self-service terminal)
         private const val KEY_IS_KIOSK_MODE = "is_kiosk_mode"
@@ -1548,6 +1551,22 @@ class SecureStorage @Inject constructor(
         }.apply()
         Timber.d("🔒 Lock state persisted: isLocked=$isLocked, by=$lockedBy")
     }
+
+    // hz:77a30fe8:D2: la sucursal que el último latido dijo que NO opera. Se guarda con su id y sobrevive a reiniciar sin internet; en otra
+    // sucursal ya no cuenta ([sucursalSuspendida]). Un flujo, para que una pantalla de cobro abierta se entere.
+    private val sucursalSuspendidaGuardada by lazy { MutableStateFlow(encryptedPrefs.getString(KEY_SUCURSAL_SUSPENDIDA, null)) }
+    val sucursalSuspendidaId: StateFlow<String?> get() = sucursalSuspendidaGuardada
+
+    /** [venueId]: la que no opera; `null` = ya opera. Sin cambio no escribe (el latido llega cada 30 s). */
+    fun guardarSucursalSuspendida(venueId: String?) {
+        if (sucursalSuspendidaGuardada.value == venueId) return
+        encryptedPrefs.edit().putString(KEY_SUCURSAL_SUSPENDIDA, venueId).apply()
+        sucursalSuspendidaGuardada.value = venueId
+        Timber.w("🏪 [Sucursal] ${if (venueId == null) "Vuelve a operar: se prenden los cobros" else "Suspendida: se apagan los cobros"}")
+    }
+
+    /** ¿La sucursal de ESTA terminal está suspendida, hasta donde se sabe? */
+    fun sucursalSuspendida(): Boolean = sucursalSuspendidaGuardada.value.let { it != null && it == getVenueId() }
 
     /**
      * Get persisted lock state

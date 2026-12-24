@@ -205,4 +205,21 @@ class CobroRemotoDelPosTest {
         assertThat(devolucion).contains("lockScreenManager.isCurrentlyLocked()")
         assertThat(devolucion).contains("maintenanceManager.isCurrentlyInMaintenance()")
     }
+
+    /** hz:77a30fe8:D2: con la sucursal suspendida el cobro que manda la tablet no se abre y dice por qué; la devolución sí se abre. */
+    @Test fun `P1 77a30fe8 D2 sucursal suspendida - el cobro del POS no inicia y la devolucion si`() {
+        assertThat(CobroRemotoDelPos.motivoDelCandado(bloqueada = false, enMantenimiento = false, sucursalSuspendida = true))
+            .isEqualTo("La sucursal está suspendida. Este cobro NO se inició.")
+        assertThat(CobroRemotoDelPos.motivoDelCandado(bloqueada = false, enMantenimiento = false, esDevolucion = true, sucursalSuspendida = true)).isNull()
+        // El bloqueo sigue mandando.
+        assertThat(CobroRemotoDelPos.motivoDelCandado(bloqueada = true, enMantenimiento = false, sucursalSuspendida = true)).contains("bloqueada")
+        // El cableado: sólo la admisión del cobro lo pregunta; las dos entradas de la devolución (navegación e Inicio), no.
+        val base = "src/main/java/com/jaac/avoqado_tpv/core/presentation"
+        val navegacion = java.io.File("$base/navigation/AppNavigation.kt").readText()
+        val admision = navegacion.substringAfter("remotePaymentCoordinator.prepareSocketPaymentRequest(").substringBefore("when (admission)")
+        assertThat(admision).contains("sucursalSuspendida = secureStorage.sucursalSuspendida(),")
+        val devolucion = navegacion.substringAfter("remotePaymentCoordinator.refundRequests.collect").substringBefore("createRoute(autoOpenPaymentId")
+        assertThat(devolucion).doesNotContain("sucursalSuspendida")
+        assertThat(java.io.File("$base/viewmodels/HomeViewModel.kt").readText()).doesNotContain("sucursalSuspendida")
+    }
 }

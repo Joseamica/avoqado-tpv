@@ -38,8 +38,18 @@ data class HistoricalPeriod(
 
     // Period-over-period comparison (null if no previous period)
     val salesChange: BigDecimal?,   // +12.5 (percentage)
-    val ordersChange: BigDecimal?   // -3.2 (percentage)
+    val ordersChange: BigDecimal?,  // -3.2 (percentage)
+
+    /** Iba a la mitad cuando se leyeron sus cifras. */
+    val enCurso: Boolean = false
 ) {
+    /**
+     * Leído del SERVIDOR (o guardado) a esa [hora]: si todavía no terminaba va «En curso» y sin porcentajes, porque un día a medias contra uno
+     * completo siempre sale perdiendo (hz:3f3a16d1:D6).
+     */
+    fun leidoA(hora: Instant): HistoricalPeriod =
+        if (periodEnd > hora) copy(enCurso = true, salesChange = null, ordersChange = null) else this
+
     /**
      * Format sales change as string with sign and arrow
      * Examples: "+12.5% ↑", "-3.2% ↓", ""

@@ -790,7 +790,7 @@ class RecordAngelPayRefundUseCase @Inject constructor(
          * el motivo del rechazo y a quién avisar.
          */
         fun mensajeDelCandado(fila: com.jaac.avoqado_tpv.features.payment.domain.model.QueuedRefund): String {
-            val monto = fila.amount.setScale(2).toPlainString()
+            val monto = com.jaac.avoqado_tpv.core.util.importeConDosDecimales(fila.amount.toPlainString())
             return if (fila.permanent) {
                 // hz:876d904b:D1: sin el «HTTP 400:» y sin decir quién lo rechazó (puede ser un proxy o la propia terminal).
                 val motivo = com.jaac.avoqado_tpv.features.shift.presentation.motivoDelRechazo(fila.lastError)

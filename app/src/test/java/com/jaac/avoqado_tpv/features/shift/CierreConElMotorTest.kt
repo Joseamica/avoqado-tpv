@@ -286,7 +286,7 @@ class CierreConElMotorTest {
             })
             val mudo = registrador(db, servidorMudo)
             assertThat(ConsultaDelCierreDeCaja(mockk(), mockk(), dagger.Lazy { socket }, dagger.Lazy { mudo }).preguntar(VENUE, pendientes)).isTrue()
-            assertThat(servidorMudo.requestCount).isEqualTo(1) // el /fast sí salió y Avoqado contestó 503
+            assertThat(servidorMudo.requestCount).isAtLeast(1) // el /fast sí salió y Avoqado contestó 503 (la primera toma lo repite)
 
             assertThat(withContext(Dispatchers.IO) { db.libretaDao().buscar(motor.attemptId) }!!.registro).isEqualTo(EstadoDelRegistro.PENDIENTE)
             val texto = (caja(db).guardarCierreLocal(VENUE, SESION, sinRespuesta = true) as AppResult.Error).exception.userMessage
@@ -492,7 +492,7 @@ class CierreConElMotorTest {
             sembrar(old)
         }
         val db = DatabaseModule.provideDatabase(context)
-        assertThat(db.openHelper.readableDatabase.version).isEqualTo(51)
+        assertThat(db.openHelper.readableDatabase.version).isEqualTo(52)
         return db
     }
 

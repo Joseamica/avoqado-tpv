@@ -27,15 +27,15 @@ import org.robolectric.annotation.ConscryptMode
 import java.io.File
 
 /**
- * La base v1 de un aparato del laboratorio sube hasta la v4 por el constructor REAL ([LibretaDatabase.constructor], el que usan
+ * La base v1 de un aparato del laboratorio sube hasta la v5 por el constructor REAL ([LibretaDatabase.constructor], el que usan
  * `Libreta.abrir` y la PAX): `a` y `b` nunca le pasan migraciones. Room valida el esquema al abrir. Y el tramo v3 → v4 (bloque 3, meses
- * sin intereses) solo, con la base que hoy tiene la PAX.
+ * sin intereses) y v4 → v5 (hito 3, débito o crédito) solos, con la base que tenía la PAX en cada uno.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [28])
 // Sin Conscrypt: Robolectric lo registra como proveedor GLOBAL de la JVM y cambia el TLS de EnvioUnicoTest, que corre después.
 @ConscryptMode(ConscryptMode.Mode.OFF)
-class LibretaV1aV4Test {
+class LibretaV1aV5Test {
 
     @get:Rule val carpeta = TemporaryFolder()
     @get:Rule val ayudante = MigrationTestHelper(InstrumentationRegistry.getInstrumentation(), LibretaDatabase::class.java)
@@ -61,22 +61,23 @@ class LibretaV1aV4Test {
 
     private fun abierta(): SupportSQLiteDatabase = db.openHelper.readableDatabase
 
-    @Test fun `a una base v1 con una fila APROBADO sube a v4 con el constructor real y la fila intacta con las columnas nuevas en NULL`() {
+    @Test fun `a una base v1 con una fila APROBADO sube a v5 con el constructor real y la fila intacta con las columnas nuevas en NULL`() {
         val f = db.dao().buscar(folio)!!
         assertEquals(EstadoDelIntento.APROBADO, f.estado)
         assertEquals(12345L, f.operationNumber)
         assertNull(f.entrada)
         assertNull(f.cierreDelChip)
         assertNull(f.meses)
+        assertNull(f.tipoDeTarjeta)
         val despues = abierta().query(FILA, arrayOf(folio)).use(::columnas)
         assertEquals(antes, despues.filterKeys { it in antes })
     }
 
-    @Test fun `b las columnas nuevas son exactamente NUEVAS_EN_V4 y la identidad es la de 4 json`() {
+    @Test fun `b las columnas nuevas son exactamente NUEVAS_EN_V5 y la identidad es la de 5 json`() {
         val sql = abierta()
-        assertEquals(NUEVAS_EN_V4, sql.query(FILA, arrayOf(folio)).use(::columnas) - antes.keys)
-        assertEquals(4, sql.version)
-        assertEquals(esquema(4).getString("identityHash"), identidad(sql))
+        assertEquals(NUEVAS_EN_V5, sql.query(FILA, arrayOf(folio)).use(::columnas) - antes.keys)
+        assertEquals(5, sql.version)
+        assertEquals(esquema(5).getString("identityHash"), identidad(sql))
     }
 
     @Test fun `msi4 una libreta v3 con una venta por chip y un reverso a medias sube a la v4 intacta, y al arrancar se recupera igual`() {
@@ -110,10 +111,28 @@ class LibretaV1aV4Test {
         assertNull(conSalto.meses)
     }
 
+    @Test fun `una libreta v4 con una venta a meses sube a la v5 intacta y sin tipo`() {
+        val fila = venta(folio) + mapOf(
+            "estado" to "APROBADO", "operationNumber" to 12345L, "autorizacion" to "A1B2C3", "codigo" to "00", "origenDeLaAprobacion" to "BANCO",
+            "marca" to "MASTERCARD", "medio" to "PLASTICO", "lectorCierre" to "ACREDITADO", "entrada" to "CHIP", "cierreDelChip" to "COMPLETA|OK:TC",
+            "meses" to 3L,
+        )
+        val enV4 = ayudante.createDatabase(EN_V4, 4).use { v4 ->
+            v4.execSQL("INSERT INTO intentos (${fila.keys.joinToString()}) VALUES (${fila.keys.joinToString { "?" }})", fila.values.toTypedArray())
+            v4.query(FILA, arrayOf(folio)).use(::columnas)
+        }
+
+        ayudante.runMigrationsAndValidate(EN_V4, 5, true, LibretaDatabase.MIGRATION_4_5).use { v5 ->
+            assertEquals(enV4 + mapOf("tipoDeTarjeta" to null), v5.query(FILA, arrayOf(folio)).use(::columnas))
+        }
+    }
+
     private companion object {
+        const val EN_V4 = "libreta-v4-a-v5.db"
         const val BASE = "libreta-v3-a-v4.db"
         const val SIN_SALTO = "libreta-v4.db"
         const val FILA = "SELECT * FROM intentos WHERE attemptId = ?"
-        val NUEVAS_EN_V4: Map<String, Any?> = NUEVAS_EN_V2 + mapOf("entrada" to null, "cierreDelChip" to null, "meses" to null)
+        val NUEVAS_EN_V5: Map<String, Any?> =
+            NUEVAS_EN_V2 + mapOf("entrada" to null, "cierreDelChip" to null, "meses" to null, "tipoDeTarjeta" to null)
     }
 }

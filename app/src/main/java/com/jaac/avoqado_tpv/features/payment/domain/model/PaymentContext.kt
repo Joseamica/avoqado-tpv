@@ -234,6 +234,11 @@ sealed class PaymentContext {
         // operationNumber comes from Blumon webhook (processorData.blumonOperationNumber)
         val originalOperationNumber: Int, // e.g., 75656 (fits in Integer)
 
+        /** La referencia del cobro original; si lo cobró el motor propio, su folio (32 hex). */
+        val originalReferenceNumber: String? = null,
+        /** Lo que ese cobro ya tiene devuelto en el SERVIDOR. */
+        val alreadyRefunded: BigDecimal = BigDecimal.ZERO,
+
         /**
          * Optional tip portion of the refund (in cents) the caller wants booked
          * against `Payment.tipAmount` instead of `Payment.amount`.
@@ -406,3 +411,16 @@ fun PaymentContext.withQueueClaimToken(token: String?): PaymentContext = if (que
     is PaymentContext.AngelPayPayment -> copy(queueClaimToken = token)
     is PaymentContext.RefundPayment -> copy(queueClaimToken = token)
 }
+
+/**
+ * El mismo cobro como venta suelta: sólo para la cuenta que ya no existe en ninguna sucursal (`ORDER_NOT_FOUND`). Conserva la llave, el importe,
+ * la propina y la caja; lo único que se pierde es el vínculo con la cuenta. La misma caída que hace la cola (`PaymentSyncWorker`).
+ */
+internal fun PaymentContext.OrderPayment.comoVentaSuelta() = PaymentContext.FastPayment(
+    venueId = venueId, staffId = staffId, shiftId = shiftId, amount = amount, tip = tip, rating = rating,
+    merchantAccountId = merchantAccountId, blumonSerialNumber = blumonSerialNumber, deviceSerialNumber = deviceSerialNumber,
+    idempotencyKey = idempotencyKey, terminalPaymentRequestId = terminalPaymentRequestId, blumonOperationNumber = blumonOperationNumber,
+    isPortabilidad = isPortabilidad, serialNumbers = serialNumbers, isOfflineReplay = isOfflineReplay, createdAtLocal = createdAtLocal,
+    capturadoEnAparato = capturadoEnAparato, queueClaimToken = queueClaimToken, shiftMembership = shiftMembership,
+    localShiftSessionId = localShiftSessionId, cashDrawerSessionId = cashDrawerSessionId,
+)

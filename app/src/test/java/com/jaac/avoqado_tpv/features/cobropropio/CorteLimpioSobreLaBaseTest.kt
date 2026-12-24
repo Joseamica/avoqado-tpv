@@ -84,7 +84,7 @@ class CorteLimpioSobreLaBaseTest {
         val armado = ArmadoDelMotor(ledgerReal = ledger)
         try {
             every { armado.motorDelProceso.libreta() } returns libreta
-            every { armado.motor.cobrar(any(), any()) } answers {
+            every { armado.motor.cobrar(any(), any(), any()) } answers {
                 val s = firstArg<SolicitudDeVenta>()
                 flow<EventoDeCobro> {
                     escribir(s) { it } // el motor admite la venta: ANOTADO
@@ -101,7 +101,7 @@ class CorteLimpioSobreLaBaseTest {
                 ResultadoDelCorte.CORTADO
             }
             // La fábrica de producción, con el lector doble: `any()` no sabe fabricar un `AttemptId` válido, así que va por folio.
-            armado.vm.fabricaDelCobro = { motor ->
+            armado.vm.fabricaDelCobro = { motor, _ ->
                 val folio = AttemptId(checkNotNull(armado.folio()))
                 every { lector.detener(folio) } just Runs
                 every { motor.limiteDelFolio(folio) } returns LimiteDelFolio.DelToque

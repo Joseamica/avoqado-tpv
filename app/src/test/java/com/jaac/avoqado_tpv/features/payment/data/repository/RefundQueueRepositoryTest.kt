@@ -7,6 +7,7 @@ import com.jaac.avoqado_tpv.core.util.PaymentQueueStateManager
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentContext
 import com.jaac.avoqado_tpv.features.payment.domain.model.QueuedRefund
 import com.jaac.avoqado_tpv.features.payment.domain.model.RefundReason
+import com.jaac.avoqado_tpv.features.payment.domain.model.RefundReceipt
 import com.jaac.avoqado_tpv.features.payment.domain.model.toEntity
 import com.jaac.avoqado_tpv.features.payment.domain.processor.ProcessorType
 import com.jaac.avoqado_tpv.features.payment.domain.sync.SyncOutcome
@@ -79,6 +80,32 @@ class RefundQueueRepositoryTest {
 
     private fun fallo(e: Throwable) {
         coEvery { recorder.recordRefund(any(), any(), any(), any(), any(), any()) } returns Result.failure(e)
+    }
+
+    // ─── Hito 3: la pantalla del motor registra la suya ─────────────────────────
+
+    /** Con el mismo token se toma y se lee: si el worker la tomó antes, la pantalla no manda un segundo registro. */
+    @Test
+    fun la_pantalla_toma_su_renglon_solo_si_nadie_lo_tiene() = runTest {
+        val token = slot<String>()
+        coEvery { dao.reclamar("k-1", capture(token), any()) } returns 1
+        coEvery { dao.ownedRow("k-1", any()) } answers { fila().toEntity().copy(claimToken = secondArg()).takeIf { secondArg<String>() == token.captured } }
+        assertThat(repo.reclamar("k-1")?.claimToken).isEqualTo(token.captured)
+
+        coEvery { dao.reclamar("k-1", any(), any()) } returns 0
+        coEvery { dao.ownedRow("k-1", any()) } returns null
+        assertThat(repo.reclamar("k-1")).isNull()
+    }
+
+    @Test
+    fun registrar_es_un_solo_envio_con_lo_que_dice_la_fila() = runTest {
+        val recibo = mockk<RefundReceipt>()
+        coEvery { recorder.recordRefund(any(), any(), "502511", "000000188231", any(), any()) } returns Result.success(recibo)
+        assertThat(repo.registrar(fila()).getOrNull()).isSameInstanceAs(recibo)
+        coVerify(exactly = 1) { recorder.recordRefund(match { it.idempotencyKey == "k-1" }, any(), any(), any(), any(), any()) }
+
+        fallo(IOException("sin red"))
+        assertThat(repo.registrar(fila()).exceptionOrNull()).isInstanceOf(IOException::class.java)
     }
 
     // ─── Los tres desenlaces ────────────────────────────────────────────────────

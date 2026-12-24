@@ -114,7 +114,7 @@ class LaboratorioTest {
         @Volatile var sondeo: () -> Sondeo = { Sondeo.TARJETA }
         val enSondeo = CountDownLatch(1)
         val parado = CountDownLatch(1)
-        override fun preparar(importeCentavos: Long): Int = 0
+        override fun preparar(importeCentavos: Long, operacion: Operacion): Int = 0
         override fun sondear(esperaMs: Long): Sondeo {
             pasos += "sondear"
             enSondeo.countDown()

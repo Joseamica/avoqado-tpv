@@ -22,7 +22,7 @@ import java.io.File
 
 /**
  * Task 1: la libreta del laboratorio (la PAX, `cobro_propio.db`) es una base v1 que ya existe en un aparato. Aquí, el tramo v1 → v2
- * solo: el constructor REAL ya abre la v4, así que su cadena completa la prueba [LibretaV1aV4Test].
+ * solo: el constructor REAL ya abre la v5, así que su cadena completa la prueba [LibretaV1aV5Test].
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [28])
@@ -44,7 +44,7 @@ class LibretaV1aV2Test {
             ))
         }
 
-        // Por SQL: el DAO de hoy es el de la v4.
+        // Por SQL: el DAO de hoy es el de la v5.
         val f = subirAV2().query("SELECT * FROM intentos WHERE attemptId = ?", arrayOf(folio)).use(::columnas)
 
         assertEquals(EstadoDelIntento.ENVIADO.name, f["estado"])

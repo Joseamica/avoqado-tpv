@@ -53,7 +53,7 @@ class TextosDelChipTest {
     }
 
     /** Con `MeteOtraVez` la antena está apagada hasta que saquen la tarjeta: el centro pide lo mismo que la franja. */
-    @Test fun `p11h la espera con soloAntena dice Acerca la tarjeta, con MeteOtraVez lo de la franja, y el reembolso como hoy`() {
+    @Test fun `p11h la espera con soloAntena dice Acerca la tarjeta, con MeteOtraVez lo de la franja, y el reembolso su texto`() {
         val otraVez = AvisoDelLector.MeteOtraVez(folio)
         val losDemas = listOf(
             AvisoDelLector.Nada, AvisoDelLector.PideNip(folio, 1), AvisoDelLector.NoRetiresLaTarjeta(folio),
@@ -65,8 +65,10 @@ class TextosDelChipTest {
         }
         for (soloAntena in listOf(true, false)) {
             assertEquals("Saca la tarjeta y métela otra vez", textoDeEspera(soloAntena, isRefund = false, aviso = otraVez))
+            // El del motor sólo se lee acercándola; el del SDK, como hoy.
+            val reembolso = if (soloAntena) "Acerca la misma tarjeta con la que se pagó" else "Acerca o inserta la tarjeta para reembolso"
             for (aviso in losDemas + otraVez) {
-                assertEquals("$aviso", "Acerca o inserta la tarjeta para reembolso", textoDeEspera(soloAntena, isRefund = true, aviso = aviso))
+                assertEquals("$aviso", reembolso, textoDeEspera(soloAntena, isRefund = true, aviso = aviso))
             }
         }
     }

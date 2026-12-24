@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.core.data.repository
 
+import com.jaac.avoqado_tpv.BuildConfig
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.network.dto.PendingCommandDto
 import com.jaac.avoqado_tpv.core.data.network.ApiService
@@ -10,6 +11,7 @@ import com.jaac.avoqado_tpv.core.data.network.dto.toDto
 import com.jaac.avoqado_tpv.core.domain.models.ApiException
 import com.jaac.avoqado_tpv.core.domain.models.Heartbeat
 import com.jaac.avoqado_tpv.core.domain.models.Result
+import com.jaac.avoqado_tpv.features.cobropropio.LectorDelProceso
 import com.jaac.avoqado_tpv.features.payment.data.local.AuthAttemptRecord
 import com.jaac.avoqado_tpv.features.payment.data.local.AuthAttemptTelemetryStore
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.PaymentStateProvider
@@ -70,7 +72,10 @@ class HeartbeatRepository @Inject constructor(
     // second one. See PaymentStateProvider's KDoc.
     private val paymentStateProvider: PaymentStateProvider,
     // hz:41d22374:D2 · B: Provider, para no atar la creación del latido a la de la sesión.
-    private val authRepository: javax.inject.Provider<com.jaac.avoqado_tpv.features.authentication.data.repository.AuthRepository>
+    private val authRepository: javax.inject.Provider<com.jaac.avoqado_tpv.features.authentication.data.repository.AuthRepository>,
+    private val lectorDelProceso: LectorDelProceso,
+    // hz:77a30fe8:D2: Provider por lo mismo; sólo se pide al volver a operar.
+    private val socketManager: javax.inject.Provider<com.jaac.avoqado_tpv.core.data.realtime.SocketManager>,
 ) {
     /** hz:41d22374:D2 · B: bajar el ticket nunca hace esperar al latido (la sonda tiene 8 s y marcaría «sin servidor»). */
     private val alcanceDelTicket = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
@@ -160,6 +165,23 @@ class HeartbeatRepository @Inject constructor(
         }
     }
 
+    /**
+     * hz:77a30fe8:D2: apaga o prende los cobros según lo que dijo el SERVIDOR de la sucursal de ESTA terminal. Sin el dato (SERVIDOR anterior) o
+     * con el de otra sucursal no cambia nada. Al volver a operar reconecta el canal en vivo: suspendida, el SERVIDOR le negó la entrada y
+     * Socket.IO no reintenta un rechazo. Nunca tumba el latido.
+     */
+    private fun aplicarEstadoDeLaSucursal(venue: com.jaac.avoqado_tpv.core.data.network.dto.VenueDelLatidoDto?) {
+        val opera = venue?.operational ?: return
+        try {
+            if (venue.id == null || venue.id != secureStorage.getVenueId()) return
+            val estabaSuspendida = secureStorage.sucursalSuspendida()
+            secureStorage.guardarSucursalSuspendida(if (opera) null else venue.id)
+            if (opera && estabaSuspendida) socketManager.get().let { if (!it.isCurrentlyConnected()) it.reconnectWithFreshToken() }
+        } catch (e: Exception) {
+            Timber.w(e, "⚠️ [Heartbeat] No se pudo aplicar el estado de la sucursal")
+        }
+    }
+
     private suspend fun enviarLatido(heartbeat: Heartbeat): Result<HeartbeatResponseDto> {
         return try {
             Timber.d("📡 Sending heartbeat for terminal ${heartbeat.terminalId}")
@@ -172,7 +194,9 @@ class HeartbeatRepository @Inject constructor(
             val telemetryBatch = authAttemptTelemetryStore.batchForHeartbeat(
                 chargeInProgress = paymentStateProvider.isCharging()
             )
-            val request = heartbeat.toDto().copy(
+            val latido = heartbeat.toDto()
+            val request = latido.copy(
+                systemInfo = latido.systemInfo?.copy(lectorDeTarjetas = lectorDelProceso.dueno.name.takeIf { BuildConfig.ENABLE_PAX_SDK }),
                 authAttempts = telemetryBatch?.map { it.toDto() }
             )
             val response = apiService.sendHeartbeat(request)
@@ -199,6 +223,7 @@ class HeartbeatRepository @Inject constructor(
                     }
                 }
 
+                aplicarEstadoDeLaSucursal(responseBody.venue)
 
                 Result.Success(responseBody)
             } else {

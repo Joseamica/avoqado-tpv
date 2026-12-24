@@ -1,6 +1,7 @@
 package com.avoqado.cobropropio.servidor
 
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.Operacion
 import com.avoqado.cobropropio.libreta.EstadoDelReversoEnServidor
 import com.avoqado.cobropropio.red.UnSoloUso
 import com.google.gson.JsonElement
@@ -86,6 +87,7 @@ internal class ReversoDelServidorHttp(
             r.codigo?.let { addProperty("codigo", it) }
             r.operationNumber?.let { addProperty("operationNumber", it) }
             addProperty("reversadoEn", r.reversadoEn)
+            r.folioOriginal?.let { addProperty("operacion", Operacion.CANCELACION.name); addProperty("folioOriginal", it) }
         }
         // R4-4: plazo total; una entrega lenta no detiene el barrido. Con las cabeceras y sin cuerpo, un 200 se reintenta.
         val c = post(ruta(venueId, id, "resultado"), cuerpo.toString(), token, esperaDelResultado) ?: return AcuseDelResultado.Reintentar

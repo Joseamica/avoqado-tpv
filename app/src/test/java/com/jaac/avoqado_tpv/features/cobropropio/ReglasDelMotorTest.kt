@@ -51,6 +51,16 @@ class ReglasDelMotorTest {
     }
 
     @Test
+    fun `sin mirar la bandera pide lo mismo de la cuenta`() {
+        for (bandera in listOf(true, false, null)) {
+            assertThat(afiliacionDelMotor(config(bandera, cuenta()), "BLUMON", true, conBandera = false)).isEqualTo(af)
+            assertThat(afiliacionDelMotor(config(bandera, cuenta(activa = false)), "BLUMON", true, conBandera = false)).isNull()
+            assertThat(afiliacionDelMotor(config(bandera, cuenta()), "ANGELPAY", true, conBandera = false)).isNull()
+        }
+        assertThat(afiliacionDelMotor(null, "BLUMON", true, conBandera = false)).isNull()
+    }
+
+    @Test
     fun `con bandera y una sola afiliacion blumon da esa afiliacion`() {
         assertThat(afiliacionDelMotor(buena, "BLUMON", true)).isEqualTo(af)
     }

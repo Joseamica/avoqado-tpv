@@ -178,6 +178,25 @@ inmediato y `AppNavigation` puede descartar la petición si hay un cobro en curs
 conocido.) El resultado financiero de la devolución se verifica por separado en procesador, cola, libreta
 y servidor. Incluir expresamente la celda «reembolso remoto mientras se está cobrando».
 
+## Con el motor propio de cobro (hito 3; apagado en todas las terminales)
+
+La venta del motor vive **sólo** en `intentos` (la libreta de `cobropropio`), con su solicitud en `contextoJson`. Quien pregunte algo de una
+solicitud del POS mira las dos libretas: `payment_attempts` (SDK de Blumon y AngelPay) e `intentos` (`SQL_FOLIO_DE_LA_SOLICITUD` en
+`RemotePaymentRequestDao`).
+
+| Pregunta | Qué contesta el folio del motor |
+|---|---|
+| ¿Se puede decir «no se cobró»? | Sólo con `RECHAZADO`, `NO_SALIO` o `NO_SE_COBRO`. Con cualquier otro estado, `resolverDesenlaceNegativo` no escribe nada. |
+| ¿Sigue viva? | Sí mientras el motor trabaje en ella (`MotorDelProceso.solicitudViva`), aunque la pantalla ya no esté. |
+| La tablet cancela | Primero se le pide el corte al motor (`cortarLaSolicitud`, a lo más 6 s). `CORTADO` ⇒ aceptada. Si ya salió al banco o no contestó ⇒ `ACTIVE`, sin escribir nada. |
+| ¿Se anota otra venta de esa solicitud? | Sólo si sigue abierta y ningún otro folio suyo está vivo, cobrado o en duda (`admiteLaVentaDelMotor`, dentro de la transacción que anota). |
+| Quedó en duda | La tablet recibe `timeout` al momento, el SERVIDOR arranca sus 10 s y decide él; la terminal no ofrece «Reintentar». La duda la dice la **fila** (`quedoEnDuda`), no el texto de la pantalla. |
+| Se registró sin la pantalla | `RemotePaymentInbox.cerrarConCobro` cierra la solicitud con el `success`: la pasada de aprobados, S5 y la consulta al SERVIDOR al volver. |
+
+- El folio se liga a la solicitud **antes** de pedir la tarjeta (`terminal:payment_attempt_opened`, S1). Con esa liga el SERVIDOR encuentra el aviso de Blumon aunque la
+  terminal se quede muda. Sin conexión o con un SERVIDOR viejo se cobra sin la liga.
+- Con la tarjeta leída y antes de ir al banco, si la conexión cambió, la terminal vuelve a preguntar si la solicitud sigue abierta (`antesDeEnviar`). Si ya cerró, nada sale.
+
 ## Lo que existe hoy (para no reinventarlo)
 
 - `RemotePaymentCoordinator` del **árbol**: canal en memoria de capacidad 1 y `queuedRequestIds`; Room

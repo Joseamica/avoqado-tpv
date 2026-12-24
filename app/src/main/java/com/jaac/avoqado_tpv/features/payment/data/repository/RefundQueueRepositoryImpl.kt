@@ -3,11 +3,10 @@ package com.jaac.avoqado_tpv.features.payment.data.repository
 import com.jaac.avoqado_tpv.core.data.local.dao.PendingRefundDao
 import com.jaac.avoqado_tpv.core.util.PaymentQueueStateManager
 import com.jaac.avoqado_tpv.features.payment.data.repository.RefundRecorder
-import com.jaac.avoqado_tpv.features.payment.domain.model.CardBrand
-import com.jaac.avoqado_tpv.features.payment.domain.model.CardDetails
-import com.jaac.avoqado_tpv.features.payment.domain.model.CardEntryMode
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentContext
 import com.jaac.avoqado_tpv.features.payment.domain.model.QueuedRefund
+import com.jaac.avoqado_tpv.features.payment.domain.model.RefundReceipt
+import com.jaac.avoqado_tpv.features.payment.domain.model.toCardDetails
 import com.jaac.avoqado_tpv.features.payment.domain.model.toDomain
 import com.jaac.avoqado_tpv.features.payment.domain.model.toEntity
 import com.jaac.avoqado_tpv.features.payment.domain.processor.ProcessorType
@@ -85,27 +84,7 @@ class RefundQueueRepositoryImpl @Inject constructor(
             )
         }
 
-        val resultado = runCatching {
-            recorder.recordRefund(
-                context = refund.toContext(),
-                cardDetails = refund.toCardDetails(),
-                // 🔴 Los del SDK, tal como se guardaron. El servidor deriva su huella de
-                // idempotencia de (llave, pago original, monto, autorización, referencia): si aquí
-                // se recalculara cualquiera, la huella cambiaría y el reintento nacería como un
-                // reembolso NUEVO en vez de reconocerse como el mismo.
-                authorizationNumber = refund.authorizationNumber,
-                referenceNumber = refund.referenceNumber,
-                tipRefundCents = refund.tipRefundCents,
-                processor = if (refund.processor == ProcessorType.ANGELPAY) "angelpay" else null,
-            )
-        }.getOrElse {
-            // D15: un worker detenido no es un intento fallido. Tragarse la cancelación hacía que `syncRefund` llamara
-            // `release(retry + 1)`, y Room 2.7 escribe aunque quien llama ya esté cancelado: contaba un intento por parpadeo.
-            if (it is kotlinx.coroutines.CancellationException) throw it
-            Result.failure(it)
-        }
-
-        return resultado.fold(
+        return registrar(refund).fold(
             onSuccess = { SyncOutcome.Synced },
             // Se clasifica con la MISMA función que los cobros. No se inventa una taxonomía propia:
             // 400/404/422 definitivos; 401/403 son la sesión y se reintentan; ante la duda, se
@@ -115,6 +94,32 @@ class RefundQueueRepositoryImpl @Inject constructor(
                 classifySyncFailure(it)
             },
         )
+    }
+
+    override suspend fun registrar(refund: QueuedRefund): Result<RefundReceipt> = runCatching {
+        recorder.recordRefund(
+            context = refund.toContext(),
+            cardDetails = refund.toCardDetails(),
+            // 🔴 Los del SDK, tal como se guardaron. El servidor deriva su huella de
+            // idempotencia de (llave, pago original, monto, autorización, referencia): si aquí
+            // se recalculara cualquiera, la huella cambiaría y el reintento nacería como un
+            // reembolso NUEVO en vez de reconocerse como el mismo.
+            authorizationNumber = refund.authorizationNumber,
+            referenceNumber = refund.referenceNumber,
+            tipRefundCents = refund.tipRefundCents,
+            processor = if (refund.processor == ProcessorType.ANGELPAY) "angelpay" else null,
+        )
+    }.getOrElse {
+        // D15: un worker detenido no es un intento fallido. Tragarse la cancelación hacía que `syncRefund` llamara
+        // `release(retry + 1)`, y Room 2.7 escribe aunque quien llama ya esté cancelado: contaba un intento por parpadeo.
+        if (it is kotlinx.coroutines.CancellationException) throw it
+        Result.failure(it)
+    }
+
+    override suspend fun reclamar(idempotencyKey: String): QueuedRefund? {
+        val token = java.util.UUID.randomUUID().toString()
+        dao.reclamar(idempotencyKey, token, System.currentTimeMillis())
+        return dao.ownedRow(idempotencyKey, token)?.toDomain()
     }
 
     override suspend fun blockingForVenue(venueId: String): List<QueuedRefund> =
@@ -184,18 +189,6 @@ class RefundQueueRepositoryImpl @Inject constructor(
         isPartialRefund = isPartialRefund,
         originalOperationNumber = originalOperationNumber,
         tipRefundCents = tipRefundCents,
-    )
-
-    /**
-     * Los datos de tarjeta son de AUDITORÍA, no de dinero: el servidor los guarda como referencia.
-     * Un valor que este enum ya no reconozca cae a `UNKNOWN`/`OTHER` en vez de reventar — perder la
-     * marca de la tarjeta es una molestia; perder el reembolso por no poder leerla sería el defecto
-     * que esta cola viene a arreglar.
-     */
-    private fun QueuedRefund.toCardDetails() = CardDetails(
-        maskedPan = maskedPan.orEmpty(),
-        cardBrand = runCatching { CardBrand.valueOf(cardBrand.orEmpty()) }.getOrDefault(CardBrand.UNKNOWN),
-        entryMode = runCatching { CardEntryMode.valueOf(entryMode) }.getOrDefault(CardEntryMode.OTHER),
     )
 
     companion object {

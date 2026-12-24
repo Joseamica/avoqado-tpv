@@ -60,8 +60,8 @@ import kotlin.coroutines.resume
  * corre con el chip armado truena con «sin chip». [PaxDeLaTerminal] los sobreescribe todos.
  */
 internal interface Pax {
-    /** `AppManager.init` (la primera vez), `EmvTransParam` de VENTA con este importe y `ClssProcess.preTransProcess`. 0 = bien. */
-    fun preparar(importeCentavos: Long): Int
+    /** `AppManager.init` (la primera vez), `EmvTransParam` de [operacion] con este importe y `ClssProcess.preTransProcess`. 0 = bien. */
+    fun preparar(importeCentavos: Long, operacion: Operacion = Operacion.VENTA): Int
 
     /** `polling(PICC, esperaMs)`: bloquea hasta que llega una tarjeta, vence o alguien llama [pararSondeo]. */
     fun sondear(esperaMs: Long): Sondeo
@@ -125,7 +125,7 @@ internal class Kernel(val tipo: Int?, val codigo: Int, val resultado: TransResul
  * código ≠ 0, o el chip no llegó a pedir al banco; `SONDEO` = el sondeo terminó sin tarjeta y sin que este folio lo parara;
  * `CIERRE_PENDIENTE` = el cierre que falló en el intento anterior volvió a fallar, y este intento no preparó ni sondeó.
  */
-internal enum class Causa { LEIDA, SIN_BANDA, KERNEL, VENCIDA, DETENIDA, SIN_RED, SIN_FOLIO, NO_ES_VENTA, PREPARACION, SONDEO, CIERRE_PENDIENTE, ERROR }
+internal enum class Causa { LEIDA, SIN_BANDA, KERNEL, VENCIDA, DETENIDA, SIN_RED, SIN_FOLIO, PREPARACION, SONDEO, CIERRE_PENDIENTE, ERROR }
 
 /**
  * Cómo quedó el lector tras un intento (tres desenlaces, no dos): `NO_SE_ABRIO` = este intento no abrió el lector;
@@ -437,8 +437,8 @@ internal class LectorPax(
     val aviso: StateFlow<AvisoDelLector> = avisoVigente.asStateFlow()
 
     /**
-     * El folio vivo que pidió chip y quedó sólo por antena; null en cualquier otro caso. Aparte de [aviso], que se limpia a media
-     * venta al sacar la tarjeta anterior: esa venta sigue sin chip.
+     * El folio vivo que pidió chip y quedó sólo por antena, o el de una devolución, que sólo se lee así; null en cualquier otro caso.
+     * Aparte de [aviso], que se limpia a media venta al sacar la tarjeta anterior: esa venta sigue sin chip.
      */
     val soloAntena: StateFlow<AttemptId?> = folioSinChip.asStateFlow()
 
@@ -518,6 +518,7 @@ internal class LectorPax(
         if (soloChip && (!chip || operacion != Operacion.VENTA)) return false
         val desde = ahoraMs()
         if (!reservar(folio)) return false
+        if (operacion == Operacion.CANCELACION) synchronized(candado) { if (turno?.folio == folio && !seColgo) folioSinChip.value = folio }
         if (!chip || operacion != Operacion.VENTA) return true
         val lista = CompletableDeferred<Boolean>()
         val t = synchronized(candado) {
@@ -988,8 +989,6 @@ internal class LectorPax(
     /** Lo que sale del intento, todavía sin el cierre de su folio: se le pone en [correr], ya cerrado el lector. */
     private fun intentar(t: Turno, operacion: Operacion, importeCentavos: Long, espera: Long, h: Hoja): (Cierre) -> ResultadoDeLectura {
         fun sale(causa: Causa, r: (Cierre) -> ResultadoDeLectura) = r.also { h.causa = causa }
-        // El laboratorio no cancela con tarjeta (pre-plan §10): una cancelación no toca la PAX.
-        if (operacion != Operacion.VENTA) return sale(Causa.NO_ES_VENTA) { ResultadoDeLectura.Cortada(SIN_CODIGO, it) }
         // Una espera ya agotada no llega a la PAX (tampoco al reintento del cierre pendiente): con 0 su sondeo no tiene plazo,
         // y el folio se quedaría sondeando y rechazaría a todos los siguientes. Sale `Vencida` sin abrir el lector.
         if (espera <= 0L) return sale(Causa.VENCIDA, ResultadoDeLectura::Vencida)
@@ -1001,7 +1000,7 @@ internal class LectorPax(
         var conChip = t.chipArmado
         while (true) { // más de una vuelta sólo si el chip no contestó: la misma venta, con lo que queda de su espera
             h.sondeoEstaVuelta = false
-            val preparado = nativa(t, relojes.tramoDelKernelMs) { pax.preparar(importeCentavos) }
+            val preparado = nativa(t, relojes.tramoDelKernelMs) { pax.preparar(importeCentavos, operacion) }
             if (preparado != RetCode.EMV_OK) {
                 h.codigo = preparado
                 return sale(Causa.PREPARACION) { ResultadoDeLectura.Cortada(preparado, it) }
@@ -1049,8 +1048,10 @@ internal class LectorPax(
         val k = nativa(t, relojes.tramoDelKernelMs) { pax.leerConElKernel() }
         h.codigo = k.codigo
         // Con código ≠ 0, `ClssProcess` regresa antes de crear el kernel de ESTA tarjeta y `getTlv` le preguntaría al de la
-        // anterior (`ClssProcess.java:115-119`, `:206-211`): no se leen tags. Toda venta medida trae 0 (`Perfiles.kt`).
-        if (k.codigo != RetCode.EMV_OK) {
+        // anterior (`ClssProcess.java:115-119`, `:206-211`): no se leen tags. Toda venta medida trae 0 (`Perfiles.kt`). La única salvedad es
+        // devolver a una Visa de celular: su kernel ya corrió y contesta CLSS_DECLINE con todos los datos (medido el 10-nov).
+        val visaQueDevuelve = operacion == Operacion.CANCELACION && k.codigo == RetCode.CLSS_DECLINE && k.tipo == KernType.KERNTYPE_VIS
+        if (k.codigo != RetCode.EMV_OK && !visaQueDevuelve) {
             if (pasoSuTope(t, espera, h)) return sale(Causa.VENCIDA, ResultadoDeLectura::Vencida)
             return sale(Causa.KERNEL) { ResultadoDeLectura.Cortada(k.codigo, it) }
         }

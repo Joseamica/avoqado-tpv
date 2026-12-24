@@ -27,6 +27,7 @@ import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
 import com.jaac.avoqado_tpv.features.payment.data.repository.FastPaymentRecorder
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentContext
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt
+import com.jaac.avoqado_tpv.features.payment.domain.usecase.RecordPaymentUseCase
 import com.jaac.avoqado_tpv.features.shift.data.repository.ConsultaDelCierreDeCaja
 import com.jaac.avoqado_tpv.features.shift.domain.LocalShiftObligation
 import io.mockk.coEvery
@@ -532,13 +533,13 @@ class RegistroPorFolioTest {
         assertNull("sin arriendo", b.fila(folio)!!.registroArriendoHastaMs)
         b.servidor.codigoDelFast = 503
         assertNull("otro registro, que falla", runBlocking { rec.registrarFolio(b.libreta, folio, pared(b)) })
-        assertEquals(1, b.servidor.postsFast.count { it.llave == folio.valor })
+        assertEquals(PRIMERA_TOMA, b.servidor.postsFast.count { it.llave == folio.valor })
 
         b.servidor.codigoDelFast = null
         val r = runBlocking { rec.registrarFolio(b.libreta, folio, pared(b) + HORA) }
         assertEquals("vencida la pausa, otro registro que sí entra", urlDel(b, folio), r?.recibo?.receiptUrl)
         assertEquals(EstadoDelRegistro.REGISTRADO, b.fila(folio)?.registro)
-        assertEquals(2, b.servidor.postsFast.count { it.llave == folio.valor })
+        assertEquals(PRIMERA_TOMA + 1, b.servidor.postsFast.count { it.llave == folio.valor })
     }
 
     // ── Arreglo r4: un registro que YA terminó contesta de su fila a quien llega tarde ──
@@ -624,7 +625,7 @@ class RegistroPorFolioTest {
         val (dijo, alRegresar, folio) = cerrarConElRegistroDeOtroEnVuelo(b) { b.servidor.codigoDelFast = 503 }
         assertTrue("«sin respuesta»", dijo)
         assertEquals(EstadoDelRegistro.PENDIENTE, alRegresar)
-        assertEquals("un solo POST", 1, b.servidor.postsFast.count { it.llave == folio.valor })
+        assertEquals("los de una sola toma", PRIMERA_TOMA, b.servidor.postsFast.count { it.llave == folio.valor })
     }
 
     /** Lo mismo con un POST que entra dentro de los 5 s: cuando `preguntar` regresa, el folio ya es `REGISTRADO` y Avoqado contestó. */
@@ -725,7 +726,8 @@ class RegistroPorFolioTest {
     @Test(timeout = T) fun `r4 d el fallo de otro llamador que termino antes no es sin respuesta del cierre`() = banco { b ->
         val rec = recuperacion(b)
         val uno = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1)
-        val dos = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 2)
+        // Ya tuvo su primera toma: ésta manda UN envío y termina antes que el tope del cierre (5 s).
+        val dos = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 2) { it.copy(registroIntentos = 1) }
         val (enVuelo, soltar) = detenerElFast(b, uno)
         val caja = ConsultaDelCierreDeCaja(mockk(), mockk(), dagger.Lazy { mockk<SocketManager>() }, dagger.Lazy { rec })
 
@@ -741,8 +743,8 @@ class RegistroPorFolioTest {
         assertFalse("no fue su espera", checkNotNull(dijo))
         assertEquals(EstadoDelRegistro.REGISTRADO, b.fila(uno)?.registro)
         assertEquals(EstadoDelRegistro.PENDIENTE, b.fila(dos)?.registro)
-        assertEquals("en su pausa", 1, b.fila(dos)?.registroIntentos)
-        assertEquals("un solo POST del segundo", 1, b.servidor.postsFast.count { it.llave == dos.valor })
+        assertEquals("en su pausa", 2, b.fila(dos)?.registroIntentos)
+        assertEquals("un solo envío del segundo", 1, b.servidor.postsFast.count { it.llave == dos.valor })
     }
 
     /**
@@ -896,6 +898,9 @@ class RegistroPorFolioTest {
     )
 
     private companion object {
+        /** Hito 3: lo que manda la primera toma de un folio si Avoqado no contesta bien; las siguientes, uno. */
+        const val PRIMERA_TOMA = RecordPaymentUseCase.MAX_RETRIES
+
         const val T = 60_000L
         const val VENUE = "venue-1"
         const val HORA = 3_600_000L

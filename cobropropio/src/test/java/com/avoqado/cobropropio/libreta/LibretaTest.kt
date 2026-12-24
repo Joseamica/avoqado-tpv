@@ -1060,6 +1060,54 @@ class LibretaTest {
         assertEquals(ResultadoDeAnotarCancelacion.Anotada, l.anotarCancelacion(cancelacionDe(original), ambito))
     }
 
+    /** Hito 3: el banco aprobó, la terminal no lo oyó y el SERVIDOR registró la venta por el aviso de Blumon, que trae su número de operación. */
+    @Test fun `la venta que registro el SERVIDOR se cancela con el numero de operacion de Avoqado`() {
+        val l = libreta()
+        val v = enviada(l)
+        l.transicionar(v.id(), EstadoDelIntento.ENVIADO) { it.copy(estado = EstadoDelIntento.NO_SE) }
+        fun anotar(operacion: Long?) = cancelacionDe(v).let { it to l.anotarCancelacion(it, v.ambito(), operacion) }
+
+        assertEquals("en duda y nadie dice que se cobró", ResultadoDeAnotarCancelacion.SinVentaAprobada, anotar(4_321).second)
+        assertTrue(l.guardarEvidenciaDelServidor(v.id(), null))
+        assertEquals("se cobró, pero todavía no hay pago", ResultadoDeAnotarCancelacion.SinVentaAprobada, anotar(4_321).second)
+        assertTrue(l.guardarEvidenciaDelServidor(v.id(), "pago-1"))
+        assertEquals("sin su número de operación", ResultadoDeAnotarCancelacion.SinVentaAprobada, anotar(null).second)
+        assertNull("nada de eso toca la venta", l.buscar(v.id())!!.operationNumber)
+
+        val (c, r) = anotar(4_321)
+        assertEquals(ResultadoDeAnotarCancelacion.Anotada, r)
+        val venta = l.buscar(v.id())!!
+        assertEquals(4_321L, venta.operationNumber)
+        assertEquals("sigue sin afirmar lo que no oyó", EstadoDelIntento.NO_SE, venta.estado)
+        assertEquals(v.importeCentavos, l.buscar(c.id())!!.importeCentavos)
+        assertEquals(ResultadoDeEnviarCancelacion.Enviada, l.marcarCancelacionEnviada(c.id(), reloj, datos(huellaLectura = "c".repeat(64))))
+        assertEquals("una sola a la vez", ResultadoDeAnotarCancelacion.YaExiste, anotar(4_321).second)
+    }
+
+    /** El número que dio el banco manda: el de Avoqado sólo llena el que falta, y sólo si la cancelación se admite. */
+    @Test fun `el numero de operacion de Avoqado no pisa el del banco ni se escribe en otra sucursal`() {
+        val l = libreta()
+        val oida = aprobada(l)
+        assertEquals(ResultadoDeAnotarCancelacion.Anotada, l.anotarCancelacion(cancelacionDe(oida), oida.ambito(), 4_321))
+        assertEquals(1_234_567L, l.buscar(oida.id())!!.operationNumber)
+
+        val v = enviada(l)
+        l.transicionar(v.id(), EstadoDelIntento.ENVIADO) { it.copy(estado = EstadoDelIntento.NO_SE) }
+        assertTrue(l.guardarEvidenciaDelServidor(v.id(), "pago-1"))
+        assertEquals(ResultadoDeAnotarCancelacion.OtroAmbito, l.anotarCancelacion(cancelacionDe(v, venue = "venue-2"), v.ambito(), 4_321))
+        assertNull(l.buscar(v.id())!!.operationNumber)
+    }
+
+    /** Con el reverso confirmado el dinero ya regresó: aunque el SERVIDOR haya registrado la venta, no se devuelve otra vez. */
+    @Test fun `la venta que registro el SERVIDOR no se cancela si su reverso se confirmo`() {
+        val l = libreta()
+        val v = reclamada(l)
+        assertTrue(l.guardarEvidenciaDelServidor(v.id(), "pago-1"))
+        assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE_COBRO, salio = true))
+        assertEquals(ResultadoDeAnotarCancelacion.SinVentaAprobada, l.anotarCancelacion(cancelacionDe(v), v.ambito(), 4_321))
+        assertNull(l.buscar(v.id())!!.operationNumber)
+    }
+
     /** T9: la fila de la cancelación toma el importe, el origen y `vinculado` de la original (quien llama no los sabe). */
     @Test fun `anotar cancelacion toma el importe de la original`() {
         val l = libreta()
@@ -1111,7 +1159,7 @@ class LibretaTest {
         val f = l.cerrarHuerfana(enviada.id())!!
         assertEquals(EstadoDelIntento.NO_SE, f.estado)
         assertEquals(EstadoDelReverso.NINGUNO, f.reverso)
-        assertEquals(EstadoDelReporte.NO_APLICA, f.reporte)
+        assertEquals("hito 3 (D-8): la duda le avisa al SERVIDOR", EstadoDelReporte.PENDIENTE, f.reporte)
         assertFalse(f.pudoEntrar)
         l.transicionar(enviada.id(), EstadoDelIntento.NO_SE) { it.copy(estado = EstadoDelIntento.RECHAZADO, codigo = "51") }
         val anotada = cancelacionDe(original)

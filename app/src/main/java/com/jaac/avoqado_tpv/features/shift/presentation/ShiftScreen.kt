@@ -579,7 +579,7 @@ private fun LegacyShiftClosedContent(shift: Shift) {
                 Spacer(modifier = Modifier.height(8.dp))
 
                 Text(
-                    text = "Ventas: $${shift.totalSales}",
+                    text = "Ventas: ${CurrencyFormatter.format(shift.totalSales)}",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.tertiary  // ✅ Verde Avoqado
                 )
@@ -932,7 +932,7 @@ private fun ShiftHistoryCard(
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                     )
                     Text(
-                        text = "$${shift.totalSales}",
+                        text = CurrencyFormatter.format(shift.totalSales),
                         style = MaterialTheme.typography.bodyMedium.copy(
                             fontWeight = FontWeight.Bold
                         ),
@@ -1152,7 +1152,7 @@ private fun ShiftDetailDialog(
 
                 ShiftDetailRow(
                     label = "Total Ventas",
-                    value = "$${shift.totalSales}",
+                    value = CurrencyFormatter.format(shift.totalSales),
                     highlight = true
                 )
 
@@ -1164,7 +1164,7 @@ private fun ShiftDetailDialog(
 
                 ShiftDetailRow(label = "Productos Vendidos", value = "${shift.totalProductsSold}")
                 ShiftDetailRow(label = "Órdenes", value = "${shift.totalOrders}")
-                ShiftDetailRow(label = "Propinas", value = "$${shift.totalTips}")
+                ShiftDetailRow(label = "Propinas", value = CurrencyFormatter.format(shift.totalTips))
 
                 // Divider between Propinas and MÉTODOS DE PAGO
                 HorizontalDivider(
@@ -1179,10 +1179,10 @@ private fun ShiftDetailDialog(
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                 )
 
-                ShiftDetailRow(label = "Efectivo", value = "$${shift.totalCashPayments}")
-                ShiftDetailRow(label = "Tarjeta", value = "$${shift.totalCardPayments}")
-                ShiftDetailRow(label = "Vales", value = "$${shift.totalVoucherPayments}")
-                ShiftDetailRow(label = "Otros", value = "$${shift.totalOtherPayments}")
+                ShiftDetailRow(label = "Efectivo", value = CurrencyFormatter.format(shift.totalCashPayments))
+                ShiftDetailRow(label = "Tarjeta", value = CurrencyFormatter.format(shift.totalCardPayments))
+                ShiftDetailRow(label = "Vales", value = CurrencyFormatter.format(shift.totalVoucherPayments))
+                ShiftDetailRow(label = "Otros", value = CurrencyFormatter.format(shift.totalOtherPayments))
 
                 // Divider before EFECTIVO EN CAJA
                 HorizontalDivider(
@@ -1197,10 +1197,10 @@ private fun ShiftDetailDialog(
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                 )
 
-                ShiftDetailRow(label = "Inicial", value = "$${shift.startingCash}")
+                ShiftDetailRow(label = "Inicial", value = CurrencyFormatter.format(shift.startingCash))
                 ShiftDetailRow(
                     label = "Final",
-                    value = shift.endingCash?.let { "$${it}" } ?: "N/A"
+                    value = shift.endingCash?.let { CurrencyFormatter.format(it) } ?: "N/A"
                 )
 
                 if (shift.cashDeclared != null || shift.cashDifference != null) {

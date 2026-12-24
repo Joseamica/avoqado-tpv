@@ -11,14 +11,16 @@ data class AfiliacionDelMotor(val merchantAccountId: String, val serieBlumon: St
 
 /**
  * La afiliacion del motor, o `null` (todo como hoy): hace falta la bandera del SERVIDOR, la PAX con Blumon y EXACTAMENTE una
- * cuenta Blumon (sin `providerCode` cuenta como Blumon), activa y con serie y `posId`.
+ * cuenta Blumon (sin `providerCode` cuenta como Blumon), activa y con serie y `posId`. [conBandera] = `false` no mira la bandera: es para un
+ * proceso cuyo lector YA es del motor, que cobra y reembolsa con el hasta reiniciar aunque lo apaguen.
  */
 fun afiliacionDelMotor(
     config: TerminalConfigData?,
     procesador: String = BuildConfig.SUPPORTED_PROCESSOR,
     conPax: Boolean = BuildConfig.ENABLE_PAX_SDK,
+    conBandera: Boolean = true,
 ): AfiliacionDelMotor? {
-    if (config?.inHouseSdkEnabled != true || procesador != "BLUMON" || !conPax) return null
+    if (config == null || procesador != "BLUMON" || !conPax || (conBandera && config.inHouseSdkEnabled != true)) return null
     val cuenta = config.merchantAccounts
         .filter { (it.providerCode ?: "BLUMON").equals("BLUMON", ignoreCase = true) }
         .singleOrNull() ?: return null
@@ -61,8 +63,9 @@ fun origenDelServidor(urlBase: String): String {
 // avoqado-server/src/schemas/tpv.schema.ts, recordPaymentBodySchema.blumonSerialNumber: /^[A-Za-z0-9]{10,11}$/
 private val SERIE_BLUMON_FAST = Regex("^[A-Za-z0-9]{10,11}$")
 
-// avoqado-server/src/schemas/tpv.schema.ts, recordPaymentBodySchema.merchantAccountId: z.string().cuid() (empieza con «c», sin espacios ni guiones, 9+)
-private val CUID_FAST = Regex("^c[^\\s-]{8,}$", RegexOption.IGNORE_CASE)
+// avoqado-server/src/schemas/tpv.schema.ts: recordPaymentBodySchema.merchantAccountId y recordPaymentParamsSchema.orderId son z.string().cuid()
+// (empieza con «c», sin espacios ni guiones, 9+)
+internal val CUID_FAST = Regex("^c[^\\s-]{8,}$", RegexOption.IGNORE_CASE)
 
 /** La MISMA regla con la que `POST /fast` valida esos dos campos: si no pasa, el motor no se arma (un 400 permanente). */
 fun seRegistraEnFast(af: AfiliacionDelMotor): Boolean =

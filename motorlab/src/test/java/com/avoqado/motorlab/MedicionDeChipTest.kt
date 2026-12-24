@@ -102,7 +102,7 @@ class MedicionDeChipTest {
 
     private val lector = LectorPax(
         object : Pax {
-            override fun preparar(importeCentavos: Long) = 0
+            override fun preparar(importeCentavos: Long, operacion: Operacion) = 0
             override fun sondear(esperaMs: Long) = Sondeo.VENCIO
             override fun pararSondeo() = Unit
             override fun leerConElKernel() = Kernel(null, 0, null, null)

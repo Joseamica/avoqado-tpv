@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.payment.domain.repository
 
 import com.jaac.avoqado_tpv.features.payment.domain.model.QueuedRefund
+import com.jaac.avoqado_tpv.features.payment.domain.model.RefundReceipt
 import com.jaac.avoqado_tpv.features.payment.domain.sync.SyncOutcome
 
 /**
@@ -76,6 +77,12 @@ interface RefundQueueRepository {
 
     /** hz:876d904b:D2 · Vuelve a publicar los conteos del aviso del aparato tras un «Ya lo vi» que se escribió en otra transacción. */
     suspend fun refrescarConteos()
+
+    /** Hito 3 (D-8): la pantalla del motor registra ella misma la devolución que acaba de hacer. `null` = ya la tomó el worker. */
+    suspend fun reclamar(idempotencyKey: String): QueuedRefund?
+
+    /** Un solo envío de [refund], tal como está en su fila; quien llama la cierra con su `claimToken`. */
+    suspend fun registrar(refund: QueuedRefund): Result<RefundReceipt>
 
     /** Reclama hasta [limit] filas para el worker; el token se genera adentro y viaja en `claimToken`, igual que en la cola de cobros. */
     suspend fun claimBatch(limit: Int): List<QueuedRefund>

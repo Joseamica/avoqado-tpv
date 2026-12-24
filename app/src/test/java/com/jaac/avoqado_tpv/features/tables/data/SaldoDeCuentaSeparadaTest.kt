@@ -281,7 +281,7 @@ class SaldoDeCuentaSeparadaTest {
         val rechazada = separacionDe(separar(MESA_4, POZOLE))
         rechazar(rechazada)
         val pozole = separar(MESA_4, POZOLE)
-        assertThat(debe(ORIGINAL)).isEqualTo(CAMBIOS_SIN_SINCRONIZAR) // falta que alguien la resuelva
+        assertThat(debe(ORIGINAL)).isEqualTo("158.40") // la foto ya traía el Pozole: no espera a que alguien la resuelva
 
         outbox.dismissRejected(VENUE, rechazada)
         assertThat(debe(ORIGINAL)).isEqualTo("158.40")
@@ -289,6 +289,31 @@ class SaldoDeCuentaSeparadaTest {
         subio(separacionDe(pozole)) // ahora sí se fue el Pozole
         separar(MESA_4.sin(POZOLE), REFRESCO)
         assertThat(debe(ORIGINAL)).isEqualTo("118.80")
+    }
+
+    /** Un cambio que el SERVIDOR no aceptó y nadie ha marcado como resuelto: separada sin internet, la original no se podía cobrar. */
+    @Test
+    fun `P1 un rechazo de antes que no es un cobro no deja a la original sin importe`() = runBlocking<Unit> {
+        for (tipo in listOf(SyncIntentTypes.MOVE_ORDER, SyncIntentTypes.COMP_ORDER, SyncIntentTypes.ADD_ITEMS)) rechazar(encolar(tipo, """{"orderId":"$ORIGINAL"}"""))
+        val pozole = separar(MESA_4, POZOLE)
+        assertThat(listOf(debe(ORIGINAL), debe(pozole))).containsExactly("158.40", "89.10").inOrder()
+        assertThat(paraSeparar(null)).isEqualTo(MESA_4.sin(POZOLE)) // y otra parte también nace con su importe
+
+        encolar(SyncIntentTypes.COMP_ORDER, """{"orderId":"$ORIGINAL"}""")
+        assertThat(debe(ORIGINAL)).isEqualTo(CAMBIOS_SIN_SINCRONIZAR) // lo que sí va a llegar, sí
+    }
+
+    /** Se separó otra vez contando con que el Pozole regresaba, y no regresó: la original se cobraría de más. */
+    @Test
+    fun `P1 un «Deshacer» rechazado de antes sí deja a la original esperando`() = runBlocking<Unit> {
+        val pozole = separar(MESA_4, POZOLE)
+        val deshacer = deshacer(pozole)
+        val refresco = separar(MESA_4, REFRESCO)
+        subio(separacionDe(pozole))
+        rechazar(deshacer)
+
+        assertThat(debe(ORIGINAL)).isEqualTo(CAMBIOS_SIN_SINCRONIZAR)
+        assertThat(debe(refresco)).isEqualTo("39.60")
     }
 
     /** Lo que se cobró en una cuenta que no se pudo crear cae donde siguen sus productos; mientras no suba, la original leída no lo trae. */

@@ -133,8 +133,12 @@ internal fun saldoDeCuentaProvisional(cuenta: String, filas: List<SyncIntentEnti
     val (antes, despues) = deLaCuenta.partition { (fila, _) -> separada != null && fila.seq <= separada.desde }
     // hz:d5513640:D2: corregir sólo el nombre no mueve lo que se debe. Las personas sí pueden: el cargo por grupo del SERVIDOR.
     val permitidos = setOf(SyncIntentTypes.OPEN_TABLE, SyncIntentTypes.ADD_ITEMS, SyncIntentTypes.PAY_CASH)
-    val seEntiende = deLaCuenta.all { (fila, _) -> fila.status == SyncIntentEntity.STATUS_PENDING } &&
-        despues.all { (fila, datos) -> fila.type in permitidos || (fila.type == SyncIntentTypes.UPDATE_DETAILS && !datos.has("covers")) } && soloSeparan(antes)
+    fun enEspera(fila: SyncIntentEntity) = fila.status == SyncIntentEntity.STATUS_PENDING
+    // hz:14c40593:D5: un rechazo de antes de separarla no va a llegar, y la cuenta con que se separó no lo traía. Un «Deshacer» sí estorba: esa
+    // cuenta pudo contar de regreso productos que no regresaron.
+    val seEntiende = despues.all { (fila, datos) ->
+        enEspera(fila) && (fila.type in permitidos || (fila.type == SyncIntentTypes.UPDATE_DETAILS && !datos.has("covers")))
+    } && soloSeparan(antes.filter { (fila, _) -> enEspera(fila) }) && antes.none { (fila, datos) -> !enEspera(fila) && deshaceUnaSeparacion(fila, datos) }
     if (!seEntiende) return enGris(CAMBIOS_SIN_SINCRONIZAR)
     if (separada == null && despues.none { (fila, _) -> fila.type == SyncIntentTypes.OPEN_TABLE }) return enGris(SALDO_NO_RECUPERADO)
     val enCola = despues.filter { (fila, _) -> fila.type == SyncIntentTypes.ADD_ITEMS }

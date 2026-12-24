@@ -659,7 +659,10 @@ class SyncOutbox @Inject constructor(
     suspend fun dismissRejected(venueId: String, id: String): Boolean = dao.dismiss(id, venueId) > 0
 
     private fun SyncIntentEntity.toWire(): SyncIntentInput {
-        val payload = gson.fromJson(payloadJson, JsonObject::class.java).apply { remove(DESCRIPCION_LOCAL) }
+        val payload = gson.fromJson(payloadJson, JsonObject::class.java).apply {
+            remove(DESCRIPCION_LOCAL)
+            remove(VALOR_LOCAL)
+        }
         val firma = payload.remove(FIRMA_LOCAL)
         return SyncIntentInput(
             id = id,
@@ -684,6 +687,12 @@ class SyncOutbox @Inject constructor(
 
         /** hz:403fe421:D6: campo del payload que se queda en la terminal (no viaja, ver [toWire]); dice de qué mesa era y, en una ronda, qué productos. */
         const val DESCRIPCION_LOCAL = "descripcionLocal"
+
+        /**
+         * hz:d5513640:D9: cuánto vale una ronda al precio con que se mandó. Va en su fila para que una mesa abierta sin red se pueda cobrar
+         * aunque la app se reinicie (ver `saldoDeCuentaProvisional`); tampoco viaja ([toWire]): el importe de la cuenta lo pone el SERVIDOR.
+         */
+        const val VALOR_LOCAL = "valorLocal"
 
         /**
          * hz:14c40593:D7: la firma de quien hizo la operación (`SecureStorage.getFirmaDeAutor`). Se guarda en el payload de la fila, sin

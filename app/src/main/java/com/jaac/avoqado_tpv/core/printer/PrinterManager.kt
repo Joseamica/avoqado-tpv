@@ -1097,7 +1097,7 @@ class PrinterManager @Inject constructor(
                 for (ss in staffSales) {
                     val name = if (ss.name.length > 20) ss.name.take(19) + "." else ss.name
                     printerInstance.printStr("$name\n", null)
-                    printerInstance.printStr(String.format("  Ventas: %-9s Ordenes: %d\n", "$${ss.totalSales}", ss.totalOrders), null)
+                    printerInstance.printStr(ReportPaymentBlock.dosColumnas("  Ventas: $${ss.totalSales}", "Ordenes: ${ss.totalOrders}") + "\n", null)
                     if (ss.totalTips != "0.00") {
                         printerInstance.printStr(String.format("  Propinas: %s\n", "$${ss.totalTips}"), null)
                     }
@@ -1120,7 +1120,7 @@ class PrinterManager @Inject constructor(
                 Result.success(Unit)
             } else {
                 Timber.e("❌ [Printer] Print failed with code: $result")
-                Result.failure(Exception("Error al imprimir reporte (código: $result)"))
+                Result.failure(Exception(textoDeLaImpresora(result) ?: "Error al imprimir reporte (código: $result)"))
             }
         } catch (e: Exception) {
             Timber.e(e, "❌ [Printer] Failed to print report")
@@ -1223,7 +1223,7 @@ class PrinterManager @Inject constructor(
 
             // Total sales
             printerInstance.printStr("Ventas Totales:\n", null)
-            printerInstance.printStr("  $${period.formatTotalSales()}\n", null)
+            printerInstance.printStr("  ${period.formatTotalSales()}\n", null)
 
             // Comparison for sales
             if (includeComparison && period.salesChange != null) {
@@ -1246,7 +1246,7 @@ class PrinterManager @Inject constructor(
 
             // Average order value
             printerInstance.printStr("Ticket Promedio:\n", null)
-            printerInstance.printStr("  $${period.formatAverageOrderValue()}\n\n", null)
+            printerInstance.printStr("  ${period.formatAverageOrderValue()}\n\n", null)
 
             printerInstance.printStr("--------------------------------\n\n\n", null)
 
@@ -1258,7 +1258,7 @@ class PrinterManager @Inject constructor(
                 Result.success(Unit)
             } else {
                 Timber.e("❌ [Printer] Print failed with code: $result")
-                Result.failure(Exception("Error al imprimir período (código: $result)"))
+                Result.failure(Exception(textoDeLaImpresora(result) ?: "Error al imprimir período (código: $result)"))
             }
         } catch (e: Exception) {
             Timber.e(e, "❌ [Printer] Failed to print historical period")
@@ -1394,7 +1394,7 @@ class PrinterManager @Inject constructor(
                 Result.success(Unit)
             } else {
                 Timber.e("❌ [Printer] Print failed with code: $result")
-                Result.failure(Exception("Error al imprimir reporte histórico (código: $result)"))
+                Result.failure(Exception(textoDeLaImpresora(result) ?: "Error al imprimir reporte histórico (código: $result)"))
             }
         } catch (e: Exception) {
             Timber.e(e, "❌ [Printer] Failed to print historical report")

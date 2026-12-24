@@ -1,0 +1,175 @@
+package com.jaac.avoqado_tpv.features.reports
+
+import com.jaac.avoqado_tpv.MainDispatcherRule
+import com.jaac.avoqado_tpv.core.domain.models.ApiException
+import com.jaac.avoqado_tpv.core.domain.models.Result
+import com.jaac.avoqado_tpv.features.reports.domain.models.HistoricalGrouping
+import com.jaac.avoqado_tpv.features.reports.domain.models.HistoricalPeriod
+import com.jaac.avoqado_tpv.features.reports.domain.models.PaginatedHistoricalData
+import com.jaac.avoqado_tpv.features.reports.domain.models.PeriodType
+import com.jaac.avoqado_tpv.features.reports.domain.models.SalesSummary
+import com.jaac.avoqado_tpv.features.reports.domain.models.StaffSales
+import com.jaac.avoqado_tpv.features.reports.presentation.HistoricalPrintMode
+import com.jaac.avoqado_tpv.features.reports.presentation.ReportsState
+import com.jaac.avoqado_tpv.features.reports.presentation.ReportsViewModel
+import io.mockk.coEvery
+import io.mockk.coVerify
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import java.math.BigDecimal
+import java.time.Instant
+
+/** «Personalizado» enseña el rango elegido (hz:3f3a16d1:D4) y el papel de Reportes sale bien o dice por qué no (D5). */
+class ReportsRangoYPapelTest {
+
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
+
+    private val negocio = NegocioDePrueba()
+
+    private fun dia(texto: String) = Instant.parse("${texto}T06:00:00Z")
+
+    private fun ventasEnPantalla(vm: ReportsViewModel) = (vm.state.value as ReportsState.Success).summary.totalSales
+
+    private fun ReportsViewModel.avisoQueSale(): String =
+        runBlocking { withTimeout(10_000) { avisoDeImpresion.first { it != null }!! } }
+
+    // ── D4 ──
+
+    @Test
+    fun `un segundo rango personalizado ensena sus cifras y no las del primero`() {
+        val vm = negocio.viewModel()
+        coEvery { negocio.repo.getSalesSummary(any(), match { it.startDate == dia("2026-11-01") }) } returns
+            Result.Success(negocio.deTodos.copy(totalSales = BigDecimal("111.00")))
+        coEvery { negocio.repo.getSalesSummary(any(), match { it.startDate == dia("2026-12-01") }) } returns
+            Result.Success(negocio.deTodos.copy(totalSales = BigDecimal("222.00")))
+
+        vm.loadCustomDateRange(dia("2026-11-01"), dia("2026-11-15"))
+        assertEquals(BigDecimal("111.00"), ventasEnPantalla(vm))
+
+        vm.loadCustomDateRange(dia("2026-12-01"), dia("2026-12-15"))
+
+        assertEquals(BigDecimal("222.00"), ventasEnPantalla(vm))
+        assertEquals(dia("2026-12-01"), (vm.state.value as ReportsState.Success).period.startDate)
+    }
+
+    @Test
+    fun `volver a un periodo ya visto sigue saliendo de memoria`() {
+        val vm = negocio.viewModel()
+        vm.changePeriod(PeriodType.LAST_7_DAYS)
+        vm.changePeriod(PeriodType.TODAY)
+        vm.changePeriod(PeriodType.LAST_7_DAYS)
+        coVerify(exactly = 2) { negocio.repo.getSalesSummary(any(), any()) }
+    }
+
+    // ── D5 ──
+
+    private fun periodo(n: Int) = HistoricalPeriod(
+        periodStart = dia("2026-12-0$n"), periodEnd = dia("2026-12-0$n"), grouping = HistoricalGrouping.DAILY,
+        label = "$n Diciembre 2026", subtitle = "Lunes", totalSales = BigDecimal("1234.00"), totalOrders = 12,
+        totalProducts = 0, averageOrderValue = BigDecimal("102.83"), salesChange = null, ordersChange = null,
+    )
+
+    private fun historialElegido(vararg periodos: HistoricalPeriod): ReportsViewModel {
+        val vm = negocio.viewModel()
+        coEvery { negocio.repo.getHistoricalSummaries(any(), any(), any(), any(), any(), any()) } returns
+            Result.Success(PaginatedHistoricalData(periodos.toList(), nextCursor = null, hasMore = false))
+        vm.loadHistoricalSummaries()
+        vm.toggleHistoricalPrintMode(true)
+        periodos.forEach(vm::togglePeriodSelection)
+        vm.showHistoricalPrintDialog()
+        return vm
+    }
+
+    @Test
+    fun `el ticket de un periodo lleva un solo signo de pesos`() {
+        historialElegido(periodo(1)).printHistoricalReports(printMode = HistoricalPrintMode.INDIVIDUAL)
+        val papel = negocio.papel()
+        assertFalse(papel, papel.contains("$$"))
+        assertTrue(papel, papel.contains(" $1234\n") && papel.contains(" $103\n"))
+    }
+
+    @Test
+    fun `ventas por usuario nunca pasa de 32 letras ni parte un numero`() {
+        val vm = negocio.viewModel()
+        val casos = listOf("600.00" to 4, "99999.99" to 999, "100000.00" to 100, "1234567.89" to 12345, "50.00" to 1000)
+        coEvery { negocio.repo.getSalesSummary(any(), any()) } returns Result.Success(
+            negocio.deTodos.copy(staffSales = casos.mapIndexed { i, (venta, ordenes) ->
+                StaffSales("p$i", "Persona $i", BigDecimal(venta), ordenes, BigDecimal.ZERO)
+            })
+        )
+        vm.refresh()
+        vm.printReport(includeStaffSales = true)
+        negocio.papel()
+
+        val renglones = negocio.renglones.joinToString("").lines()
+        assertEquals(emptyList<String>(), renglones.filter { it.length > 32 })
+        casos.forEach { (venta, ordenes) ->
+            assertTrue("$venta\n$renglones", renglones.any { it.contains("Ventas: $$venta") })
+            assertTrue("$ordenes\n$renglones", renglones.any { it.endsWith("Ordenes: $ordenes") })
+        }
+    }
+
+    @Test
+    fun `imprimir mientras el reporte se actualiza lo dice`() {
+        val vm = negocio.viewModel()
+        val respuesta = CompletableDeferred<Result<SalesSummary>>()
+        coEvery { negocio.repo.getSalesSummary(any(), any()) } coAnswers { respuesta.await() }
+        vm.refresh()
+
+        vm.printReport()
+
+        assertEquals("El reporte se está actualizando. Intenta imprimir otra vez.", vm.avisoDeImpresion.value)
+        assertTrue(negocio.renglones.isEmpty())
+        respuesta.complete(Result.Success(negocio.deTodos))
+    }
+
+    @Test
+    fun `imprimir un reporte que no cargo lo dice`() {
+        val vm = negocio.viewModel()
+        coEvery { negocio.repo.getSalesSummary(any(), any()) } returns Result.Error(ApiException.NetworkError(Exception("sin red")))
+        vm.refresh()
+
+        vm.printReport()
+
+        assertEquals("El reporte no se pudo cargar. Actualízalo para imprimir.", vm.avisoDeImpresion.value)
+    }
+
+    @Test
+    fun `sin papel el resumen y el historial dicen que revise la impresora`() {
+        val sinPapel = "Revisa que la impresora tenga papel y que la tapa esté bien cerrada."
+        val vm = historialElegido(periodo(1), periodo(2))
+        negocio.codigos += listOf(2, 2)
+
+        vm.printReport()
+        assertEquals(sinPapel, vm.avisoQueSale())
+        vm.avisoDeImpresionMostrado()
+
+        vm.printHistoricalReports(printMode = HistoricalPrintMode.BATCH)
+        assertEquals(sinPapel, vm.avisoQueSale())
+        // Lo elegido se queda, para volver a intentar sin escogerlo otra vez.
+        assertEquals(2, vm.selectedPeriodsForPrint.value.size)
+        assertTrue(vm.isHistoricalPrintMode.value)
+    }
+
+    @Test
+    fun `si se acaba el papel a medio historial, se detiene y solo queda elegido lo que falto`() {
+        val vm = historialElegido(periodo(1), periodo(2), periodo(3))
+        negocio.codigos += listOf(0, 2)
+
+        vm.printHistoricalReports(printMode = HistoricalPrintMode.INDIVIDUAL)
+        vm.avisoQueSale()
+
+        val papel = negocio.renglones.joinToString("")
+        assertTrue(papel, papel.contains("2 Diciembre") && !papel.contains("3 Diciembre"))
+        assertEquals(setOf(periodo(2), periodo(3)).map { it.getUniqueKey() }.toSet(), vm.selectedPeriodsForPrint.value)
+        assertFalse(vm.showHistoricalPrintDialog.value)
+    }
+}

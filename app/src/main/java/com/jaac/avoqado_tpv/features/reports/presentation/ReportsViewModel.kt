@@ -184,7 +184,9 @@ class ReportsViewModel @Inject constructor(
 
                 // Check cache first (except for comparison mode, which should always refresh)
                 if (period.previousPeriodStart == null) {
-                    reportsCache[period.type]?.let { cachedReport ->
+                    // «Personalizado» y «Hoy» son fechas exactas: lo guardado de otras fechas no sirve (hz:3f3a16d1:D4).
+                    val fechasExactas = period.type == PeriodType.CUSTOM || period.type == PeriodType.TODAY
+                    reportsCache[period.type]?.takeIf { !fechasExactas || it.period == period }?.let { cachedReport ->
                         Timber.d("✅ Using cached report for ${period.type}")
                         _state.value = cachedReport
                         // El filtro se calculó con las ventas del período anterior: aquí también se quita.
@@ -710,6 +712,11 @@ class ReportsViewModel @Inject constructor(
 
         if (currentState !is ReportsState.Success) {
             Timber.w("⚠️ Cannot print - reports not loaded yet")
+            _avisoDeImpresion.value = if (currentState is ReportsState.Error) {
+                "El reporte no se pudo cargar. Actualízalo para imprimir."
+            } else {
+                "El reporte se está actualizando. Intenta imprimir otra vez."
+            }
             return
         }
 
@@ -1001,6 +1008,9 @@ class ReportsViewModel @Inject constructor(
             return
         }
 
+        // Se cierra al tocar, como en el Resumen: abierta, un segundo toque imprimía todo otra vez.
+        _showHistoricalPrintDialog.value = false
+
         viewModelScope.launch {
             try {
                 // Get selected periods from state
@@ -1015,6 +1025,12 @@ class ReportsViewModel @Inject constructor(
                 val venueId = secureStorage.getVenueId() ?: ""
                 val venueName = secureStorage.getVenueName()
 
+                // Si algo no sale, se detiene, se dice por qué y sigue elegido sólo lo que faltó (hz:3f3a16d1:D5).
+                fun noSalio(error: Throwable?) {
+                    Timber.e(error, "❌ Failed to print historical reports")
+                    _avisoDeImpresion.value = error?.message?.takeIf { it.isNotBlank() } ?: "No se pudo imprimir el reporte."
+                }
+
                 when (printMode) {
                     HistoricalPrintMode.INDIVIDUAL -> {
                         // Print each period as separate receipt
@@ -1026,13 +1042,12 @@ class ReportsViewModel @Inject constructor(
                                 venueName = venueName
                             ) }
 
-                            when {
-                                result.isSuccess -> Timber.i("✅ Printed period: ${period.label}")
-                                result.isFailure -> {
-                                    val error = result.exceptionOrNull()
-                                    Timber.e(error, "❌ Failed to print period: ${period.label}")
-                                }
+                            if (result.isFailure) {
+                                noSalio(result.exceptionOrNull())
+                                return@launch
                             }
+                            Timber.i("✅ Printed period: ${period.label}")
+                            _selectedPeriodsForPrint.value -= period.getUniqueKey()
                         }
                     }
 
@@ -1045,22 +1060,20 @@ class ReportsViewModel @Inject constructor(
                             venueName = venueName
                         ) }
 
-                        when {
-                            result.isSuccess -> Timber.i("✅ Printed ${selectedPeriods.size} periods in batch")
-                            result.isFailure -> {
-                                val error = result.exceptionOrNull()
-                                Timber.e(error, "❌ Failed to print batch report")
-                            }
+                        if (result.isFailure) {
+                            noSalio(result.exceptionOrNull())
+                            return@launch
                         }
+                        Timber.i("✅ Printed ${selectedPeriods.size} periods in batch")
                     }
                 }
 
-                // Close dialog and exit print mode after successful print
-                _showHistoricalPrintDialog.value = false
+                // Exit print mode after successful print
                 toggleHistoricalPrintMode(false)
 
             } catch (e: Exception) {
                 Timber.e(e, "❌ Failed to print historical reports")
+                _avisoDeImpresion.value = "No se pudo imprimir el reporte."
             }
         }
     }

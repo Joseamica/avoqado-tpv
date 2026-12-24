@@ -45,6 +45,7 @@ import com.jaac.avoqado_tpv.features.verification.presentation.components.Barcod
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoFullScreenLoading
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTopBar
 import com.jaac.avoqado_tpv.core.presentation.components.AmountInputBottomSheet
+import com.jaac.avoqado_tpv.core.presentation.screens.conComaDeMiles
 import timber.log.Timber
 
 /**
@@ -368,7 +369,7 @@ fun SerializedSaleScreen(
                                         ) {
                                             Text(
                                                 text = if (uiState.enteredPrice.isNotEmpty())
-                                                    "$${uiState.enteredPrice}"
+                                                    "$${conComaDeMiles(uiState.enteredPrice)}"
                                                 else
                                                     "$0",
                                                 style = MaterialTheme.typography.headlineMedium,
@@ -495,8 +496,8 @@ fun SerializedSaleScreen(
                                     Text(
                                         text = when {
                                             uiState.isZeroPrice -> "Regalar (Gratis)"
-                                            uiState.isPortabilidad -> "Portabilidad $${uiState.enteredPrice}"
-                                            else -> "Vender $${uiState.enteredPrice.ifEmpty { "0" }}"
+                                            uiState.isPortabilidad -> "Portabilidad $${conComaDeMiles(uiState.enteredPrice)}"
+                                            else -> "Vender $${conComaDeMiles(uiState.enteredPrice).ifEmpty { "0" }}"
                                         },
                                         style = MaterialTheme.typography.titleMedium
                                     )
@@ -748,7 +749,7 @@ private fun ScanResultCard(
                             style = MaterialTheme.typography.bodyMedium
                         )
                         Text(
-                            text = "$${scanResult.suggestedPrice}",
+                            text = "$${conComaDeMiles(scanResult.suggestedPrice.toPlainString())}",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -858,7 +859,7 @@ private fun CategorySelectorDropdown(
                         // Show price if category selected
                         selectedCategory?.suggestedPrice?.let { price ->
                             Text(
-                                text = "$$price",
+                                text = "$${conComaDeMiles(price.toPlainString())}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary
@@ -921,7 +922,7 @@ private fun CategorySelectorDropdown(
                                 }
                                 category.suggestedPrice?.let { price ->
                                     Text(
-                                        text = "$$price",
+                                        text = "$${conComaDeMiles(price.toPlainString())}",
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.primary

@@ -10,6 +10,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.jaac.avoqado_tpv.core.presentation.systemui.ImmersiveSystemUiEffect
+import com.jaac.avoqado_tpv.core.presentation.screens.conComaDeMiles
 import com.jaac.avoqado_tpv.core.util.importeConDosDecimales
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -119,7 +120,7 @@ fun TipInputBottomSheet(
                     text = if (isPercentageMode) {
                         if (input.isEmpty()) "0%" else "$input%"
                     } else {
-                        "$$displayAmount"
+                        "$${conComaDeMiles(displayAmount)}"
                     },
                     style = MaterialTheme.typography.displayMedium,
                     fontWeight = FontWeight.Bold,

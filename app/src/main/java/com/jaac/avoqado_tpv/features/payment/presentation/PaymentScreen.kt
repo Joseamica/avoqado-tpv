@@ -2772,7 +2772,7 @@ private fun PaymentSuccessContent(
                             }
 
                             Text(
-                                text = String.format(java.util.Locale.US, "$%.2f", item.importeSinExtras),
+                                text = String.format(java.util.Locale.US, "$%,.2f", item.importeSinExtras),
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 fontWeight = FontWeight.Medium
@@ -2802,7 +2802,7 @@ private fun PaymentSuccessContent(
 
                                         if (!item.isCortesia) {
                                             Text(
-                                                text = String.format(java.util.Locale.US, "+$%.2f", modifierTotalPrice),
+                                                text = String.format(java.util.Locale.US, "+$%,.2f", modifierTotalPrice),
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )

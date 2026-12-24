@@ -99,7 +99,7 @@ data class Payment(
      * Example: "$125.50"
      */
     fun formatAmount(): String {
-        return "$${amount.setScale(2, RoundingMode.HALF_UP)}"
+        return "$" + String.format(java.util.Locale.US, "%,.2f", amount.setScale(2, RoundingMode.HALF_UP))
     }
 
     /**
@@ -107,7 +107,7 @@ data class Payment(
      * Example: "$150.00"
      */
     fun formatTotalAmount(): String {
-        return "$${totalAmount.setScale(2, RoundingMode.HALF_UP)}"
+        return "$" + String.format(java.util.Locale.US, "%,.2f", totalAmount.setScale(2, RoundingMode.HALF_UP))
     }
 
     /**
@@ -115,7 +115,7 @@ data class Payment(
      * Example: "$24.50"
      */
     fun formatTipAmount(): String {
-        return "$${tipAmount.setScale(2, RoundingMode.HALF_UP)}"
+        return "$" + String.format(java.util.Locale.US, "%,.2f", tipAmount.setScale(2, RoundingMode.HALF_UP))
     }
 
     /**
@@ -211,7 +211,7 @@ data class Payment(
      * Example: "$125.50"
      */
     fun formatRefundableAmount(): String {
-        return "$${getRefundableAmount().setScale(2, RoundingMode.HALF_UP)}"
+        return "$" + String.format(java.util.Locale.US, "%,.2f", getRefundableAmount().setScale(2, RoundingMode.HALF_UP))
     }
 
     /**

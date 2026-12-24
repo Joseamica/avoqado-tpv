@@ -80,19 +80,27 @@ class ReportsComparacionTest {
         }
         val sockets = mockk<SocketManager>(relaxed = true) { every { events } returns MutableSharedFlow() }
         ReportsViewModel(ReportsRepositoryImpl(turnos, api, mockk()), storage, sockets, mockk(relaxed = true))
+            .also { it.espera(PeriodType.TODAY, comparado = false) }
+    }
+
+    private fun ReportsViewModel.espera(tipo: PeriodType, comparado: Boolean): ReportsState.Success = runBlocking {
+        withTimeout(10_000) {
+            state.filterIsInstance<ReportsState.Success>()
+                .first { it.period.type == tipo && (it.period.previousPeriodStart != null) == comparado }
+        }
     }
 
     private val hoy: LocalDate by lazy { LocalDate.now(vm.venueZoneId) }
     private fun dia(haceDias: Long, hora: Int = 12): Instant =
         hoy.minusDays(haceDias).atTime(hora, 0).atZone(vm.venueZoneId).toInstant()
 
-    /** Prende la comparación, hace [accion] y espera el reporte de [tipo] (el de antes puede terminar de cargar en medio). */
-    private fun comparado(tipo: PeriodType = PeriodType.TODAY, accion: ReportsViewModel.() -> Unit = {}): ReportsState.Success = runBlocking {
+    /** Prende la comparación en «Hoy» y, ya cargada, elige otro período con [accion]. */
+    private fun comparado(tipo: PeriodType = PeriodType.TODAY, accion: ReportsViewModel.() -> Unit = {}): ReportsState.Success {
         vm.toggleComparison(true)
+        val deHoy = vm.espera(PeriodType.TODAY, comparado = true)
+        if (tipo == PeriodType.TODAY) return deHoy
         vm.accion()
-        withTimeout(10_000) {
-            vm.state.filterIsInstance<ReportsState.Success>().first { it.period.previousPeriodStart != null && it.period.type == tipo }
-        }
+        return vm.espera(tipo, comparado = true)
     }
 
     private fun assertCambio(esperado: String, real: BigDecimal?) = assertEquals(BigDecimal(esperado), real)
@@ -166,6 +174,10 @@ class ReportsComparacionTest {
         assertNull(enNegativo.salesChange)
         assertCambio("0.00", enNegativo.ordersChange)
         assertNull(enNegativo.avgOrderValueChange)
+
+        // Todo devuelto: 99.90 + 49.90 − 99.90 − 49.90 en JavaScript (y en Double) no da 0, da 7.1e-15.
+        cobros += listOf(50.0, 99.9, 49.9, -99.9, -49.9).map { dia(1) to it }
+        assertNull(comparado().comparison!!.salesChange)
     }
 
     @Test

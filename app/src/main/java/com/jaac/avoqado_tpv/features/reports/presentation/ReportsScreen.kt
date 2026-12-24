@@ -613,7 +613,8 @@ private fun ReportsSuccessContent(
             val sinComparacion = when {
                 !isComparisonEnabled || hayFiltro || period.previousPeriodStart == null -> null
                 comparison == null -> "No se pudo comparar. Actualiza el reporte para intentarlo otra vez."
-                comparison.salesChange == null -> "Sin ventas que comparar en el período anterior."
+                comparison.salesChange == null -> "El período anterior quedó en $0 o menos: no hay con qué comparar."
+                comparison.ordersChange == null -> "El período anterior no tuvo órdenes que comparar."
                 else -> null
             }
             if (sinComparacion != null) {

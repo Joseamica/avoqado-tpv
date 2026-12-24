@@ -73,7 +73,8 @@ data class ComparisonMetrics(
          * Formula: ((current - previous) / previous) * 100
          */
         private fun calculatePercentageChange(previous: BigDecimal, current: BigDecimal): BigDecimal? {
-            if (previous.signum() <= 0) return null
+            // A centavos: si todo se devolvió, el SERVIDOR suma con decimales de JavaScript y manda 7.1e-15 en vez de 0.
+            if (previous.setScale(2, RoundingMode.HALF_UP).signum() <= 0) return null
 
             val difference = current - previous
             return (difference.divide(previous, 4, RoundingMode.HALF_UP) * BigDecimal(100))

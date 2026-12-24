@@ -104,17 +104,6 @@ data class ReportPeriod(
         }
 
         /**
-         * Create a custom period with specified dates
-         */
-        fun custom(startDate: Instant, endDate: Instant): ReportPeriod {
-            return ReportPeriod(
-                startDate = startDate,
-                endDate = endDate,
-                type = PeriodType.CUSTOM
-            )
-        }
-
-        /**
          * Create a comparison period (current vs previous)
          * Example: Last 7 days vs previous 7 days
          *

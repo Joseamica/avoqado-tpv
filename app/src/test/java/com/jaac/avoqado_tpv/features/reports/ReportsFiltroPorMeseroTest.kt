@@ -92,7 +92,7 @@ private class NegocioDePrueba {
             })
         )
         coEvery { repo.getComparisonMetrics(any(), any(), any()) } returns Result.Success(
-            ComparisonMetrics.from(deTodos, deTodos.copy(totalSales = d("500.00"), totalOrders = 5))
+            ComparisonMetrics.from(deTodos, deTodos.copy(totalSales = d("500.00"), totalOrders = 10))
         )
         coEvery { repo.getTenderBreakdown(any(), any()) } returns
             TenderBreakdownResult.Available(listOf(TenderRow("CASH", d("1290.00"), d("90.00"))))
@@ -247,7 +247,7 @@ class ReportsFiltroPorMeseroTest {
             "Total Ordenes: 12\n", "Ticket Promedio: $100.00\n", "DESGLOSE POR FORMA DE PAGO", "Efectivo", "TOTAL VENTA $1,200.00\n",
             "TOTAL COBRADO $1,290.00\n", "COMPARACION", "Ana Ruiz", "Beto Paz", "Total reseñas: 77",
         ).forEach { assertTrue("faltó «$it»:\n$papel", papel.contains(it)) }
-        assertTrue(papel, papel.contains("Ventas: +140.0% ↑\nOrdenes: +140.0% ↑\n"))
+        assertTrue(papel, papel.contains("Ventas: +140.0% ↑\nOrdenes: +20.0% ↑\n"))
     }
 
     @Test
@@ -259,11 +259,11 @@ class ReportsFiltroPorMeseroTest {
     }
 
     @Test
-    fun `contra un periodo sin ventas el papel no pone porcentajes`() {
+    fun `contra un periodo en cero el papel no pone porcentajes`() {
         val vm = viewModel()
         negocio.compara(anterior = SalesSummary.empty())
         vm.toggleComparison(true)
-        assertTrue(vm.imprimirTodo().comparaSolo("Sin ventas que comparar.\n"))
+        assertTrue(vm.imprimirTodo().comparaSolo("Ventas: antes $0 o menos\nOrdenes: antes ninguna\n"))
     }
 
     /** Lo que sigue a «COMPARACION» es sólo [renglones], sin ningún %. */
@@ -294,7 +294,7 @@ class ReportsPantallaConFiltroTest {
             .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
     }
 
-    private val deTodoElNegocio = listOf("Formas de pago", "CORTES DE CAJA", "Ventas: 1200.00", "$1,200.00", "+140.00%")
+    private val deTodoElNegocio = listOf("Formas de pago", "CORTES DE CAJA", "Ventas: 1200.00", "$1,200.00", "+140.00%", "+20.00%")
 
     @Test
     fun con_un_mesero_se_esconde_lo_que_es_de_todos() {
@@ -317,14 +317,16 @@ class ReportsPantallaConFiltroTest {
         val textos = textos(vm)
 
         assertTrue("$textos", textos.containsAll(deTodoElNegocio))
-        assertFalse("$textos", textos.any { it.contains("Quita el filtro") || it.contains("comparar.") })
+        assertEquals("cada % va en su tarjeta", listOf("+140.00%", "+20.00%", "+0.00%"), textos.filter { it.endsWith("0%") && it.startsWith("+") })
+        assertFalse("$textos", textos.any { it.contains("Quita el filtro") || it.contains("compar") && it != "Comparar con período anterior" })
     }
 
     @Test
     fun sin_porcentajes_la_pantalla_dice_por_que() {
         listOf(
             null to "No se pudo comparar. Actualiza el reporte para intentarlo otra vez.",
-            SalesSummary.empty() to "Sin ventas que comparar en el período anterior.",
+            SalesSummary.empty() to "El período anterior quedó en $0 o menos: no hay con qué comparar.",
+            SalesSummary.empty().copy(totalSales = d("-1400.00"), totalOrders = 0) to "El período anterior quedó en $0 o menos: no hay con qué comparar.",
         ).forEach { (anterior, aviso) ->
             val negocio = NegocioDePrueba()
             val vm = negocio.viewModel()
@@ -336,5 +338,18 @@ class ReportsPantallaConFiltroTest {
             assertTrue("$textos", textos.containsAll(listOf(aviso, "$1,200.00")))
             assertFalse("$textos", textos.any { it.contains("%") })
         }
+    }
+
+    @Test
+    fun con_ventas_y_sin_ordenes_antes_se_dice_cual_falta() {
+        val negocio = NegocioDePrueba()
+        val vm = negocio.viewModel()
+        negocio.compara(negocio.deTodos.copy(totalSales = d("500.00"), totalOrders = 0, averageOrderValue = BigDecimal.ZERO))
+        vm.toggleComparison(true)
+
+        val textos = textos(vm)
+
+        assertTrue("$textos", textos.containsAll(listOf("+140.00%", "El período anterior no tuvo órdenes que comparar.")))
+        assertEquals("$textos", 1, textos.count { it.contains("%") })
     }
 }

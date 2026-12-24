@@ -735,12 +735,12 @@ class ReportsViewModel @Inject constructor(
                         ?.let { if (it >= BigDecimal.ZERO) "$etiqueta+$it% ↑" else "$etiqueta$it% ↓" }
 
                     val comparacion = currentState.comparison
-                    listOfNotNull(
-                        if (comparacion == null) "No se pudo comparar." else null,
-                        if (comparacion != null && comparacion.salesChange == null) "Sin ventas que comparar." else null,
-                        renglon("Ventas:   ", comparacion?.salesChange),
-                        renglon("Ordenes:  ", comparacion?.ordersChange)
-                    ).joinToString("") { "$it\n" }
+                    if (comparacion == null) {
+                        "No se pudo comparar.\n"
+                    } else {
+                        (renglon("Ventas:   ", comparacion.salesChange) ?: "Ventas: antes $0 o menos") + "\n" +
+                            (renglon("Ordenes:  ", comparacion.ordersChange) ?: "Ordenes: antes ninguna") + "\n"
+                    }
                 } else {
                     null
                 }

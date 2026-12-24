@@ -1288,7 +1288,6 @@ class PaymentViewModel @Inject constructor(
      * Va APARTE de `handlePaymentSuccess`: ahí dentro, la terminal seguiría «cobrando». Como el SDK al reconectar, sólo completa el recibo.
      */
     private fun esperarElReciboDelMotor(folio: String, cardDetails: CardDetails, referenceNumber: String, cuenta: String?) {
-        esperaDelReciboDelMotor?.cancel()
         esperaDelReciboDelMotor = viewModelScope.launch {
             while (true) {
                 delay(5_000)
@@ -9402,6 +9401,7 @@ class PaymentViewModel @Inject constructor(
                 // `/fast` por folio que la recuperación: con recibo, el QR; sin él a tiempo, «quedó en cola» con la sesión abierta y el
                 // aviso del PIN sólo con la sesión cerrada. La fila `intentos` sigue PENDIENTE y la recuperación lo termina.
                 if (aprobadoDelMotor != null) {
+                    esperaDelReciboDelMotor?.cancel() // el éxito se volvió a pintar: la espera de antes no le pone el recibo a la mitad de éste
                     val registro = attemptIdDelCobro?.let { withContext(NonCancellable) { preguntarRegistroDelMotor(it) } }
                     when {
                         registro != null -> {

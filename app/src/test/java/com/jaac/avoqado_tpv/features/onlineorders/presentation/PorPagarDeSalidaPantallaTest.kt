@@ -437,6 +437,7 @@ class PorPagarDeSalidaPantallaTest {
         val ventana = pantalla(lista(porEntregar = listOf(espera("W1P2G"))), activity = activity).window
         fun dialogo() = ShadowDialog.getLatestDialog().window!!
 
+        pasan(500)
         tocar(ventana, "Preparar ya")
         assertThat(adelantados).isEmpty()
         assertThat(nodos(dialogo()).textos()).containsExactly(
@@ -445,7 +446,9 @@ class PorPagarDeSalidaPantallaTest {
         tocar(dialogo(), "No")
         assertThat(adelantados).isEmpty()
 
+        pasan(500)
         tocar(ventana, "Preparar ya")
+        pasan(500)
         tocar(dialogo(), "Sí, preparar")
         assertThat(adelantados).containsExactly("W1P2G")
     }

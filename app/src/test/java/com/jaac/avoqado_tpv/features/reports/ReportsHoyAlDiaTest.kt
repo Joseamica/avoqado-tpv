@@ -1,0 +1,252 @@
+package com.jaac.avoqado_tpv.features.reports
+
+import android.app.Application
+import android.os.Looper
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.material3.MaterialTheme
+import com.jaac.avoqado_tpv.MainDispatcherRule
+import com.jaac.avoqado_tpv.core.domain.models.ApiException
+import com.jaac.avoqado_tpv.core.domain.models.Result
+import com.jaac.avoqado_tpv.core.presentation.components.ResponsiveScaffold
+import com.jaac.avoqado_tpv.features.reports.domain.models.ComparisonMetrics
+import com.jaac.avoqado_tpv.features.reports.domain.models.PeriodType
+import com.jaac.avoqado_tpv.features.reports.domain.models.SalesSummary
+import com.jaac.avoqado_tpv.features.reports.presentation.ReportsScreen
+import com.jaac.avoqado_tpv.features.reports.presentation.ReportsState
+import com.jaac.avoqado_tpv.features.reports.presentation.ReportsViewModel
+import io.mockk.coEvery
+import io.mockk.coVerify
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.math.BigDecimal
+import java.time.Duration
+
+/** Como si la cifra que se ve se hubiera leído hace [segundos]. */
+private fun ReportsViewModel.leidoHace(segundos: Long) {
+    @Suppress("UNCHECKED_CAST")
+    val estado = ReportsViewModel::class.java.getDeclaredField("_state").apply { isAccessible = true }.get(this) as MutableStateFlow<ReportsState>
+    val visto = estado.value as ReportsState.Success
+    estado.value = visto.copy(lastUpdated = visto.lastUpdated.minusSeconds(segundos))
+}
+
+/** Lo que cambia la venta sin avisar a la terminal (devolución, liga de pago, pedido en línea) se ve sin jalar (hz:3813e5ba:D3). */
+class ReportsHoyAlDiaTest {
+
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
+
+    private val negocio = NegocioDePrueba()
+    private val vm = negocio.viewModel()
+
+    private fun visto() = vm.state.value as ReportsState.Success
+
+    /** Una devolución de $100 de Ana en otro aparato: el SERVIDOR no avisa. */
+    private val conDevolucion = negocio.deTodos.copy(
+        totalSales = BigDecimal("1100.00"),
+        staffSales = negocio.deTodos.staffSales.map { if (it.staffId == "ana") it.copy(totalSales = BigDecimal("500.00")) else it },
+    )
+
+    private fun contesta(resumen: Result<SalesSummary>) = coEvery { negocio.repo.getSalesSummary(any(), any()) } returns resumen
+
+    private fun relee(segundos: Long = 60) {
+        vm.leidoHace(segundos)
+        runBlocking { vm.ponerAlDia() }
+    }
+
+    @Test
+    fun `una devolucion se ve sin jalar y no quita el filtro por mesero`() {
+        vm.toggleStaffSelection("ana")
+        contesta(Result.Success(conDevolucion))
+
+        relee()
+
+        assertEquals(BigDecimal("1100.00"), visto().summary.totalSales)
+        assertEquals(setOf("ana"), vm.selectedStaffIds.value)
+        assertEquals(BigDecimal("500.00"), vm.filteredSummary.value?.totalSales)
+    }
+
+    @Test
+    fun `mientras relee se sigue viendo la cifra y no la de cargando`() = runBlocking {
+        val respuesta = CompletableDeferred<Result<SalesSummary>>()
+        coEvery { negocio.repo.getSalesSummary(any(), any()) } coAnswers { respuesta.await() }
+        vm.leidoHace(60)
+        val relectura = CoroutineScope(Dispatchers.Unconfined).launch { vm.ponerAlDia() }
+
+        assertEquals(BigDecimal("1200.00"), visto().summary.totalSales)
+        respuesta.complete(Result.Success(conDevolucion))
+        relectura.join()
+        assertEquals(BigDecimal("1100.00"), visto().summary.totalSales)
+    }
+
+    @Test
+    fun `sin red o con el servidor fallando se queda la cifra que estaba`() {
+        contesta(Result.Error(ApiException.NetworkError(Exception("sin red"))))
+        relee()
+        assertEquals(BigDecimal("1200.00"), visto().summary.totalSales)
+
+        // Un error que nadie esperaba tampoco cierra la app.
+        coEvery { negocio.repo.getSalesSummary(any(), any()) } throws IllegalStateException("raro")
+        relee()
+        assertEquals(BigDecimal("1200.00"), visto().summary.totalSales)
+
+        // El respaldo con cortes de caja es otra cuenta: no sustituye a una cifra buena.
+        contesta(Result.Success(conDevolucion.copy(deCortes = true)))
+        relee()
+        assertEquals(BigDecimal("1200.00"), visto().summary.totalSales)
+    }
+
+    @Test
+    fun `si la persona cambia de periodo a media relectura no le cambia lo que ve`() = runBlocking {
+        vm.changePeriod(PeriodType.LAST_7_DAYS)
+        vm.changePeriod(PeriodType.TODAY)
+        val respuesta = CompletableDeferred<Result<SalesSummary>>()
+        coEvery { negocio.repo.getSalesSummary(any(), any()) } coAnswers { respuesta.await() }
+        vm.leidoHace(60)
+        val relectura = CoroutineScope(Dispatchers.Unconfined).launch { vm.ponerAlDia() }
+        vm.changePeriod(PeriodType.LAST_7_DAYS)
+        val sieteDias = vm.state.value
+
+        respuesta.complete(Result.Success(conDevolucion))
+        relectura.join()
+
+        assertSame(sieteDias, vm.state.value)
+    }
+
+    @Test
+    fun `salir de la pantalla a media relectura no cambia nada`() = runBlocking {
+        coEvery { negocio.repo.getSalesSummary(any(), any()) } coAnswers { CompletableDeferred<Result<SalesSummary>>().await() }
+        vm.leidoHace(60)
+        val antes = vm.state.value
+        CoroutineScope(Dispatchers.Unconfined).launch { vm.ponerAlDia() }.cancelAndJoin()
+        assertSame(antes, vm.state.value)
+    }
+
+    @Test
+    fun `lo releido queda guardado para cuando se vuelve a Hoy`() {
+        contesta(Result.Success(conDevolucion))
+        relee()
+        vm.changePeriod(PeriodType.LAST_7_DAYS)
+        vm.changePeriod(PeriodType.TODAY)
+        assertEquals(BigDecimal("1100.00"), visto().summary.totalSales)
+        coVerify(exactly = 3) { negocio.repo.getSalesSummary(any(), any()) }
+    }
+
+    @Test
+    fun `una cifra recien leida no se vuelve a pedir`() {
+        relee(segundos = 5)
+        coVerify(exactly = 1) { negocio.repo.getSalesSummary(any(), any()) }
+    }
+
+    @Test
+    fun `un rango que ya termino no se vuelve a pedir`() {
+        val inicio = visto().period.startDate
+        vm.loadCustomDateRange(inicio.minus(Duration.ofDays(20)), inicio.minus(Duration.ofDays(10)))
+        relee()
+        coVerify(exactly = 2) { negocio.repo.getSalesSummary(any(), any()) }
+    }
+
+    @Test
+    fun `los porcentajes se recalculan con la cifra nueva`() {
+        vm.toggleComparison(true)
+        contesta(Result.Success(conDevolucion))
+        coEvery { negocio.repo.getComparisonMetrics(any(), any(), conDevolucion) } returns
+            Result.Success(ComparisonMetrics.from(conDevolucion, negocio.deTodos.copy(totalSales = BigDecimal("1000.00"), totalOrders = 10)))
+
+        relee()
+
+        assertEquals(0, BigDecimal("10").compareTo(visto().comparison?.salesChange))
+        vm.toggleComparison(false)
+        assertNull(visto().comparison)
+        assertEquals(BigDecimal("1100.00"), visto().summary.totalSales)
+    }
+
+    @Test
+    fun `pasada la medianoche Hoy es el dia nuevo`() {
+        val estado = ReportsViewModel::class.java.getDeclaredField("_state").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val flujo = estado.get(vm) as MutableStateFlow<ReportsState>
+        val hoy = visto().period
+        flujo.value = visto().copy(period = hoy.copy(startDate = hoy.startDate.minusSeconds(86_400), endDate = hoy.endDate.minusSeconds(86_400)))
+
+        relee()
+
+        assertEquals(hoy, visto().period)
+    }
+
+    @Test
+    fun `si el mesero elegido ya no sale en la venta se quita el filtro`() {
+        vm.toggleStaffSelection("ana")
+        contesta(Result.Success(conDevolucion.copy(staffSales = conDevolucion.staffSales.filter { it.staffId != "ana" })))
+        relee()
+        assertNull(vm.filteredSummary.value)
+        assertEquals(emptySet<String>(), vm.selectedStaffIds.value)
+    }
+}
+
+/** El minutero vive en la pantalla: sólo corre con el Resumen a la vista. */
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, application = Application::class, sdk = [28], qualifiers = "w360dp-h2400dp-xhdpi")
+class ReportsMinuteroTest {
+
+    private val negocio = NegocioDePrueba()
+    private val pantalla = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+
+    private fun abre(vm: ReportsViewModel) {
+        pantalla.get().setContent { MaterialTheme { ResponsiveScaffold { ReportsScreen(viewModel = vm) } } }
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun pasa(segundos: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(segundos))
+
+    private fun pedidos(cuantos: Int) = coVerify(exactly = cuantos) { negocio.repo.getSalesSummary(any(), any()) }
+
+    @Test
+    fun hoy_se_relee_cada_minuto_y_se_detiene_al_salir() {
+        val vm = negocio.viewModel()
+        abre(vm)
+        pedidos(1)
+
+        vm.leidoHace(60)
+        pasa(61)
+        pedidos(2)
+
+        pantalla.pause()
+        vm.leidoHace(600)
+        pasa(300)
+        pedidos(2)
+
+        pantalla.resume()
+        pasa(1)
+        pedidos(3)
+    }
+
+    @Test
+    fun noventa_dias_se_pone_al_dia_al_abrirlo_y_no_cada_minuto() {
+        val vm = negocio.viewModel()
+        vm.changePeriod(PeriodType.LAST_90_DAYS)
+        vm.leidoHace(600)
+        abre(vm)
+        pedidos(3)
+        vm.leidoHace(600)
+        pasa(300)
+        pedidos(3)
+        assertTrue(vm.state.value is ReportsState.Success)
+    }
+}

@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.onlineorders.data
 
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.core.domain.models.ApiException
@@ -8,27 +9,33 @@ import com.jaac.avoqado_tpv.core.data.manager.LockScreenManager
 import com.jaac.avoqado_tpv.core.data.manager.MaintenanceManager
 import com.jaac.avoqado_tpv.core.domain.models.Result as AppResult
 import com.jaac.avoqado_tpv.core.presentation.navigation.NavRoute
+import com.jaac.avoqado_tpv.core.presentation.screens.avisoDeComandasSinSalir
 import com.jaac.avoqado_tpv.core.presentation.screens.avisoDePagadosEnLinea
 import com.jaac.avoqado_tpv.core.presentation.screens.recuadroPorPagar
 import com.jaac.avoqado_tpv.core.printer.ComandaNoEmpezada
 import com.jaac.avoqado_tpv.core.printer.PrinterManager
+import com.jaac.avoqado_tpv.features.onlineorders.domain.ComandaDeFolio
 import com.jaac.avoqado_tpv.features.onlineorders.domain.ComandaPorImprimir
 import com.jaac.avoqado_tpv.features.onlineorders.domain.ConteoDeFolios
 import com.jaac.avoqado_tpv.features.onlineorders.domain.Folio
 import com.jaac.avoqado_tpv.features.onlineorders.domain.FolioProducto
 import com.jaac.avoqado_tpv.features.onlineorders.domain.Guardado
 import com.jaac.avoqado_tpv.features.onlineorders.domain.PaginaDeFolios
+import com.jaac.avoqado_tpv.features.onlineorders.domain.Salida
 import com.jaac.avoqado_tpv.features.onlineorders.domain.SeccionDeFolios
 import com.jaac.avoqado_tpv.features.onlineorders.domain.TarjetaPorAbrir
+import com.jaac.avoqado_tpv.features.onlineorders.presentation.PorPagarViewModel
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.PaymentStateHolder
 import com.jaac.avoqado_tpv.features.payment.data.repository.TpvSettingsRepository
 import com.jaac.avoqado_tpv.features.payment.domain.model.TpvSettings
+import com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizacion
 import com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository
 import com.jaac.avoqado_tpv.features.shift.domain.Shift
 import com.jaac.avoqado_tpv.features.shift.domain.ShiftStatus
 import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntry
 import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntryStatus
 import com.jaac.avoqado_tpv.features.timeclock.domain.repository.TimeEntryRepository
+import com.jaac.avoqado_tpv.soltarMain
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -37,15 +44,18 @@ import io.mockk.slot
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.junit.Test
 import java.io.IOException
 import java.math.BigDecimal
@@ -96,8 +106,10 @@ class VigiaDeFoliosTest {
         serverTime: Instant? = null,
         tarjetas: List<TarjetaPorAbrir> = emptyList(),
         comandas: List<ComandaPorImprimir> = emptyList(),
+        proximaSalida: Instant? = null,
     ) = PaginaDeFolios(
         serverTime, showTile, poll, ConteoDeFolios(porPagar.size, porEntregar.size), porPagar, porEntregar, siguientes, tarjetas, comandas,
+        proximaSalida = proximaSalida,
     )
 
     private val cabeceras = mutableListOf<Boolean>()
@@ -109,6 +121,9 @@ class VigiaDeFoliosTest {
     private val rutas = mutableListOf<String?>()
     private val anunciaPorDefecto: (String?) -> Boolean = { ruta -> rutas += ruta; primerPlano }
     private var timbres = 0
+    /** hz:a5bfc2b4:D1: lo que el vigía le pidió a la alarma, en orden: los milisegundos que faltan o null (quitarla). */
+    private val alarmas = mutableListOf<Long?>()
+    private var ponerAlarma: (Long?) -> Unit = { alarmas += it }
     /** «Pedir sin caja prendida»: la marca `recuadroPorPagarVisto` del negocio en `SecureStorage`, y lo que el vigía escribió. */
     private var recuadroVisto = false
     private val marcas = mutableListOf<Boolean>()
@@ -139,6 +154,12 @@ class VigiaDeFoliosTest {
         }
     }
 
+    private fun nuevoVigia(anuncia: (String?) -> Boolean = anunciaPorDefecto) = VigiaDeFolios(
+        folios, shifts, asistencia, ajustes, storage, { hora }, { timbres++ }, { ponerAlarma(it) }, anuncia,
+        ComandaDeApoyo(folios, impresora, EmptyCoroutineContext) { monotonico },
+        cola = mockk(), // sin `prepararA` ni se consulta (ver CobradoSinRedAvisaRoomTest)
+    )
+
     /** El vigía con el scope de la prueba; se cancela al final (memoria de la TPV, líneas 33-34). */
     private suspend fun kotlinx.coroutines.test.TestScope.conVigia(
         anuncia: (String?) -> Boolean = anunciaPorDefecto,
@@ -147,9 +168,7 @@ class VigiaDeFoliosTest {
         preparar()
         val job = SupervisorJob()
         val scope = CoroutineScope(coroutineContext + UnconfinedTestDispatcher(testScheduler) + job)
-        val vigia = VigiaDeFolios(
-            folios, shifts, asistencia, ajustes, storage, { hora }, { timbres++ }, anuncia, ComandaDeApoyo(folios, impresora, EmptyCoroutineContext) { monotonico },
-        )
+        val vigia = nuevoVigia(anuncia)
         try {
             vigia.iniciar(scope)
             bloque(vigia)
@@ -1058,9 +1077,7 @@ class VigiaDeFoliosTest {
         }
         coEvery { folios.confirmarImpresion("v1", any()) } returns Result.success(true)
         respuesta = { Result.success(pagina(porPagar = emptyList(), comandas = listOf(ComandaPorImprimir("x", "Wx")))) }
-        val vigia = VigiaDeFolios(
-            folios, shifts, asistencia, ajustes, storage, { hora }, { timbres++ }, anunciaPorDefecto, ComandaDeApoyo(folios, impresora, EmptyCoroutineContext) { monotonico },
-        )
+        val vigia = nuevoVigia()
         // 1) La actividad se va justo cuando la vuelta ya leyó el pedido: su alcance se cancela ahí mismo.
         val primero = SupervisorJob()
         coEvery { folios.leerPedido("v1", "x") } answers {
@@ -1176,7 +1193,11 @@ class VigiaDeFoliosTest {
             Result.failure(Exception("La impresora no tiene papel"))
         coEvery { folios.reclamarImpresion("v1", any()) } returns Result.success(ReclamoDeComanda(true))
         var comandas = emptyList<ComandaPorImprimir>()
-        respuesta = { Result.success(pagina(porPagar = emptyList(), porEntregar = listOf(cobrado("x")), comandas = comandas)) }
+        var demora = 0L
+        respuesta = {
+            hora += demora
+            Result.success(pagina(porPagar = emptyList(), porEntregar = listOf(cobrado("x")), comandas = comandas))
+        }
         conVigia { vigia ->
             vigia.abiertoAqui("x", "Wx")
             comandas = listOf(ComandaPorImprimir("x", "Wx"))
@@ -1190,8 +1211,10 @@ class VigiaDeFoliosTest {
             vigia.sondearYa()
             assertThat(vigia.estado.value.comandasSinSalir).containsExactly(ComandaPorImprimir("x", "Wx"))
             hora += 59_000 // 89 s
+            demora = 2_000 // el SERVIDOR armó la lista con el reclamo vivo y llegó aquí a los 91 s (N86, 23-dic)
             vigia.sondearYa()
             assertThat(vigia.estado.value.comandasSinSalir).containsExactly(ComandaPorImprimir("x", "Wx"))
+            demora = 0
 
             // Vencido el reclamo, el pedido no regresó: salió en otra terminal o se cerró. El aviso se va.
             hora += 2_000 // 91 s
@@ -1398,6 +1421,1007 @@ class VigiaDeFoliosTest {
         recuadroVisto = false
         conVigia { vigia ->
             assertThat(recuadroPorPagar(vigia.estado.value, canOperate = true, canWork = true, motivoSinTurno = null)).isNull()
+        }
+    }
+
+    // endregion
+
+    // region — hz:a5bfc2b4:D1: un pedido para la salida de su clase cobrado en esta caja; su papel lo saca el vigía a su hora
+
+    private val deSalida = ComandaDeFolio("s", "Ws", "Ana", "la nota de cuando se cobró", listOf(latte), esDeSalida = true)
+
+    /** Lo que pasa al cobrar en esta terminal, con el vigía y la comanda de verdad (sólo el SERVIDOR y la impresora son falsos). */
+    private fun kotlinx.coroutines.test.TestScope.trasCobrar(vigia: VigiaDeFolios) =
+        DespuesDeCobrarFolio(folios, ComandaDeApoyo(folios, impresora, EmptyCoroutineContext) { monotonico }, storage, vigia)
+            .also { it.alcance = CoroutineScope(UnconfinedTestDispatcher(testScheduler)) }
+
+    @Test
+    fun cobrarUnoDeSalidaNoSacaPapelHastaSuHora() = runTest {
+        conImpresora()
+        var esSuHora = false
+        var impresa = false
+        respuesta = {
+            Result.success(pagina(porPagar = emptyList(), comandas = if (esSuHora && !impresa) listOf(ComandaPorImprimir("s", "Ws")) else emptyList()))
+        }
+        coEvery { folios.aceptar("v1", "s", any()) } returns Result.success(Unit)
+        coEvery { folios.leerPedido("v1", "s") } returns Result.success(cobrado("s").copy(nota = "la nota de su hora"))
+        coEvery { folios.reclamarImpresion("v1", "s") } returns Result.success(ReclamoDeComanda(true))
+        coEvery { folios.confirmarImpresion("v1", "s") } answers { impresa = true; Result.success(true) }
+        conVigia { vigia ->
+            val sondeos = cabeceras.size
+
+            trasCobrar(vigia).alConfirmarse(deSalida)
+
+            // Se aceptó y se le preguntó al SERVIDOR en ese momento; todavía espera su hora: ni reclamo ni papel.
+            coVerify(exactly = 1) { folios.aceptar("v1", "s", any()) }
+            assertThat(cabeceras).hasSize(sondeos + 1)
+            coVerify(exactly = 0) { folios.reclamarImpresion(any(), any()) }
+            verify(exactly = 0) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+
+            // Llega su hora: sale UN papel, con lo que dice el pedido en ese momento y no con lo que decía al cobrarlo.
+            esSuHora = true
+            advanceTimeBy(61_000)
+            verify(exactly = 1) { impresora.printKitchenTicket("Ws", any(), any(), any(), any(), "la nota de su hora", true, any(), any()) }
+            verify(exactly = 1) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        }
+    }
+
+    /** Lo que avisa la banda tras cobrar uno de salida en esta terminal y llegar su hora, según la impresora y el reclamo. */
+    private suspend fun kotlinx.coroutines.test.TestScope.sinSalirTrasSuHora(
+        papel: Result<Unit>,
+        reclamo: Result<ReclamoDeComanda> = Result.success(ReclamoDeComanda(true)),
+    ): List<ComandaPorImprimir> {
+        conImpresora()
+        every { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns papel
+        var esSuHora = false
+        var impresa = false
+        respuesta = {
+            Result.success(pagina(porPagar = emptyList(), comandas = if (esSuHora && !impresa) listOf(ComandaPorImprimir("s", "Ws")) else emptyList()))
+        }
+        coEvery { folios.aceptar("v1", "s", any()) } returns Result.success(Unit)
+        coEvery { folios.leerPedido("v1", "s") } returns Result.success(cobrado("s"))
+        coEvery { folios.reclamarImpresion("v1", "s") } returns reclamo
+        coEvery { folios.confirmarImpresion("v1", "s") } answers { impresa = true; Result.success(true) }
+        var avisadas = emptyList<ComandaPorImprimir>()
+        conVigia { vigia ->
+            trasCobrar(vigia).alConfirmarse(deSalida)
+            assertThat(vigia.estado.value.comandasSinSalir).isEmpty()
+            esSuHora = true
+            advanceTimeBy(31_000)
+            coVerify(exactly = 1) { folios.reclamarImpresion("v1", "s") }
+            avisadas = vigia.estado.value.comandasSinSalir
+        }
+        return avisadas
+    }
+
+    @Test
+    fun siElPapelDeSalidaFallaASuHoraLaBarraSeEntera() = runTest {
+        assertThat(sinSalirTrasSuHora(Result.failure(IOException("sin papel")))).containsExactly(ComandaPorImprimir("s", "Ws"))
+    }
+
+    @Test
+    fun siElPapelDeSalidaSaleNoSeAvisaNada() = runTest {
+        assertThat(sinSalirTrasSuHora(Result.success(Unit))).isEmpty()
+    }
+
+    @Test
+    fun siElPapelDeSalidaLoSacaOtraCajaNoSeAvisaNada() = runTest {
+        assertThat(sinSalirTrasSuHora(Result.success(Unit), Result.success(ReclamoDeComanda(false)))).isEmpty()
+        verify(exactly = 0) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    /** Con la sesión de alguien sin permiso para imprimir (recepción), el SERVIDOR no presta la comanda. */
+    private val sinPermiso = Result.failure<ReclamoDeComanda>(BackendHttpException(statusCode = 403, message = "x"))
+
+    @Test
+    fun siQuienTieneLaSesionNoPuedeImprimirLaBarraSeEntera() = runTest {
+        assertThat(sinSalirTrasSuHora(Result.success(Unit), sinPermiso)).containsExactly(ComandaPorImprimir("s", "Ws"))
+        verify(exactly = 0) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun siNoHayRedParaReclamarElPapelDeSalidaNoSeAvisaNada() = runTest {
+        assertThat(sinSalirTrasSuHora(Result.success(Unit), Result.failure(IOException("sin red")))).isEmpty()
+        verify(exactly = 0) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    /** Nadie apartó la comanda: aquí no descansa (el servicio de la salida no se queda despierto por ella) ni se espera un reclamo. */
+    @Test
+    fun conLaSesionDeQuienNoPuedeImprimirSoloSeAvisa() = runTest {
+        conImpresora()
+        coEvery { folios.reclamarImpresion("v1", "x") } returns sinPermiso
+        var comandas = emptyList<ComandaPorImprimir>()
+        respuesta = { Result.success(pagina(porPagar = emptyList(), porEntregar = listOf(cobrado("x")), comandas = comandas)) }
+        conVigia { vigia ->
+            vigia.abiertoAqui("x", "Wx")
+            comandas = listOf(ComandaPorImprimir("x", "Wx"))
+            vigia.sondearYa()
+            assertThat(vigia.estado.value.comandasSinSalir).containsExactly(ComandaPorImprimir("x", "Wx"))
+            assertThat(vigia.hayPapelPendiente).isFalse()
+
+            // La sacó otra terminal: el aviso se va con esa lectura, no 90 s después.
+            comandas = emptyList()
+            vigia.sondearYa()
+            assertThat(vigia.estado.value.comandasSinSalir).isEmpty()
+        }
+    }
+
+    @Test
+    fun cuandoEntraQuienSiPuedeImprimirSaleEnLaSiguienteLecturaUnaVez() = runTest {
+        conImpresora()
+        var reclamo = sinPermiso
+        var comandas = emptyList<ComandaPorImprimir>()
+        coEvery { folios.reclamarImpresion("v1", "x") } answers { reclamo }
+        coEvery { folios.confirmarImpresion("v1", "x") } answers { comandas = emptyList(); Result.success(true) }
+        respuesta = { Result.success(pagina(porPagar = emptyList(), porEntregar = listOf(cobrado("x")), comandas = comandas)) }
+        conVigia { vigia ->
+            vigia.abiertoAqui("x", "Wx")
+            comandas = listOf(ComandaPorImprimir("x", "Wx"))
+            vigia.sondearYa()
+            verify(exactly = 0) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+
+            reclamo = Result.success(ReclamoDeComanda(true)) // entró la cajera
+            vigia.sondearYa()
+            verify(exactly = 1) { impresora.printKitchenTicket("Wx", any(), any(), any(), any(), any(), any(), any(), any()) }
+
+            advanceTimeBy(61_000)
+            verify(exactly = 1) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+            assertThat(vigia.estado.value.comandasSinSalir).isEmpty()
+        }
+    }
+
+    /**
+     * Lo que avisa la banda tras adelantar AQUÍ, con «Preparar ya», uno que cobró otra caja: la pantalla, el vigía y la comanda son los de
+     * verdad (sólo el SERVIDOR y la impresora son falsos). [conPin]: recepción lo adelanta con el PIN de un gerente, y con su sesión el
+     * SERVIDOR no presta la comanda.
+     */
+    private suspend fun kotlinx.coroutines.test.TestScope.sinSalirTrasPrepararYa(papel: Result<Unit>, conPin: Boolean = false): List<ComandaPorImprimir> {
+        conImpresora()
+        every { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns papel
+        val clase = Instant.parse("2026-11-07T15:00:00Z")
+        val esperando = cobrado("s").copy(esDeSalida = true, salida = Salida(clase, "Yoga", sale = clase.minusSeconds(900)), necesitaImprimir = false)
+        respuesta = { Result.success(pagina(porPagar = emptyList(), porEntregar = listOf(esperando))) }
+        coEvery { folios.prepararYa("v1", "s", if (conPin) "tok" else null) } answers {
+            respuesta = {
+                Result.success(pagina(porPagar = emptyList(), porEntregar = listOf(cobrado("s")), comandas = listOf(ComandaPorImprimir("s", "Ws"))))
+            }
+            Result.success(Unit)
+        }
+        coEvery { folios.reclamarImpresion("v1", "s") } returns if (conPin) sinPermiso else Result.success(ReclamoDeComanda(true))
+        coEvery { folios.confirmarImpresion("v1", "s") } returns Result.success(true)
+        var avisadas = emptyList<ComandaPorImprimir>()
+        conVigia { vigia ->
+            Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+            try {
+                PorPagarViewModel(
+                    vigia, folios,
+                    permisos = mockk { coEvery { hasPermission(any()) } returns !conPin },
+                    storage = mockk(relaxed = true) { every { getVenueId() } returns "v1" },
+                    cola = mockk(), cobroEnCurso = PaymentStateHolder(), libreta = mockk(),
+                    saldo = mockk { every { pendientes() } returns emptyList() },
+                    despuesDeCobrar = mockk(),
+                    autorizacionDeGerente = mockk { coEvery { paraPermiso(any(), any(), any(), any(), any(), any()) } returns Autorizacion.ConPin("tok") },
+                ).prepararYa(esperando)
+                coVerify(exactly = 1) { folios.reclamarImpresion("v1", "s") }
+                avisadas = vigia.estado.value.comandasSinSalir
+            } finally {
+                soltarMain()
+            }
+        }
+        return avisadas
+    }
+
+    @Test
+    fun siElPapelDeUnoAdelantadoAquiFallaLaBarraSeEntera() = runTest {
+        assertThat(sinSalirTrasPrepararYa(Result.failure(IOException("sin papel")))).containsExactly(ComandaPorImprimir("s", "Ws"))
+    }
+
+    @Test
+    fun siQuienLoAdelantaConElPinDeUnGerenteNoPuedeImprimirLaBarraSeEntera() = runTest {
+        assertThat(sinSalirTrasPrepararYa(Result.success(Unit), conPin = true)).containsExactly(ComandaPorImprimir("s", "Ws"))
+    }
+
+    @Test
+    fun siElPapelDeUnoAdelantadoAquiSaleNoSeAvisaNada() = runTest {
+        assertThat(sinSalirTrasPrepararYa(Result.success(Unit))).isEmpty()
+        verify(exactly = 1) { impresora.printKitchenTicket("Ws", any(), any(), any(), any(), any(), true, any(), any()) }
+    }
+
+    @Test
+    fun `P1 de salida con la impresora detenida 100 s y otra caja sale un solo papel`() = runTest {
+        // Al cobrarlo ya era su hora: el SERVIDOR lo pide en cuanto se acepta.
+        var aceptado = false
+        var impresa = false
+        coEvery { folios.aceptar("v1", "s", any()) } answers { aceptado = true; Result.success(Unit) }
+        respuesta = {
+            Result.success(pagina(porPagar = emptyList(), comandas = if (aceptado && !impresa) listOf(ComandaPorImprimir("s", "Ws")) else emptyList()))
+        }
+        coEvery { folios.leerPedido("v1", "s") } returns Result.success(cobrado("s"))
+        // Como el SERVIDOR de verdad: un reclamo dura 90 s, y lo concede si nadie la imprimió y no hay otro vivo.
+        var reclamadaEn: Long? = null
+        coEvery { folios.reclamarImpresion("v1", "s") } answers {
+            val libre = !impresa && reclamadaEn.let { it == null || monotonico - it >= VigiaDeFolios.RECLAMO_DEL_SERVIDOR_MS }
+            if (libre) reclamadaEn = monotonico
+            Result.success(ReclamoDeComanda(libre))
+        }
+        coEvery { folios.confirmarImpresion("v1", "s") } answers { impresa = true; Result.success(true) }
+        val papeles = mutableListOf<String>()
+        val impresoraDeLaOtra = mockk<PrinterManager>()
+        every { impresoraDeLaOtra.isPrinterAvailable() } returns true
+        every { impresoraDeLaOtra.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            papeles += "la otra caja"
+            Result.success(Unit)
+        }
+        val otraCaja = ComandaDeApoyo(folios, impresoraDeLaOtra, EmptyCoroutineContext) { monotonico }
+        every { impresora.isPrinterAvailable() } returns true
+        every { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            // Ganó el reclamo y la impresora la detuvo 100 s: su reclamo venció y la otra caja, con la suya libre, la sacó.
+            monotonico += 100_000
+            runBlocking { otraCaja.intentar("v1", deSalida, ComandaDeApoyo.EDAD_MAXIMA_DEL_RECLAMO_MS) }
+            if (arg<(() -> Boolean)?>(8)?.invoke() == false) {
+                Result.failure(ComandaNoEmpezada())
+            } else {
+                papeles += "esta caja"
+                Result.success(Unit)
+            }
+        }
+        conVigia { vigia ->
+            trasCobrar(vigia).alConfirmarse(deSalida)
+            advanceTimeBy(61_000)
+
+            assertThat(papeles).containsExactly("la otra caja")
+        }
+    }
+
+    // endregion
+
+    // region — hz:a5bfc2b4:D1: a la hora de la próxima salida la terminal despierta sola (con la pantalla apagada el vigía no corre)
+
+    /** Las 8:45 del SERVIDOR: a esa hora se prepara lo que espera. La alarma suena 45 s después, cuando ya lo soltó. */
+    private val ocho45 = Instant.parse("2026-12-24T14:45:00Z")
+
+    /** Una lectura con algo esperando su salida; según el SERVIDOR faltan [faltanMs] para las 8:45. */
+    private fun esperando(faltanMs: Long, sale: Instant? = ocho45, comandas: List<ComandaPorImprimir> = emptyList()) =
+        Result.success(pagina(porPagar = emptyList(), serverTime = ocho45.minusMillis(faltanMs), comandas = comandas, proximaSalida = sale))
+
+    @Test
+    fun laAlarmaSuena45SegundosDespuesDeLaProximaSalida() = runTest {
+        conImpresora()
+        respuesta = { esperando(faltanMs = 2_700_000) }
+        conVigia {
+            assertThat(alarmas).containsExactly(2_745_000L)
+
+            respuesta = { esperando(faltanMs = 2_670_000) }
+            advanceTimeBy(30_001)
+            assertThat(alarmas.last()).isEqualTo(2_715_000L)
+
+            // Pagan otro, de una clase que termina antes: ahora la próxima es a las 8:15.
+            respuesta = { esperando(faltanMs = 2_640_000, sale = ocho45.minusSeconds(1_800)) }
+            advanceTimeBy(30_000)
+            assertThat(alarmas.last()).isEqualTo(885_000L)
+        }
+    }
+
+    @Test
+    fun unaLecturaEntreLaHoraYLaAlarmaLaDejaParaElMismoMomento() = runTest {
+        conImpresora()
+        respuesta = { esperando(faltanMs = 10_000) }
+        conVigia { vigia ->
+            // El SERVIDOR lo suelta en los segundos 10 y 40: si una lectura de antes la quitara, el papel saldría tarde.
+            for ((pasados, faltan) in listOf(0L to 45_000L, 5_000L to 40_000L, 44_999L to 1L)) {
+                respuesta = { esperando(faltanMs = -pasados) }
+                vigia.sondearYa()
+                assertWithMessage("$pasados ms después de las 8:45, todavía sin soltarse").that(alarmas.last()).isEqualTo(faltan)
+            }
+        }
+    }
+
+    @Test
+    fun conLaHoraYElMargenYaPasadosNiLaPoneNiLaQuita() = runTest {
+        conImpresora()
+        respuesta = { esperando(faltanMs = 900_000) }
+        conVigia { vigia ->
+            for (pasados in listOf(45_000L, 45_001L, 3_600_000L)) {
+                respuesta = { esperando(faltanMs = -pasados) }
+                vigia.sondearYa()
+            }
+            assertThat(cabeceras).hasSize(4)
+            // Ponerla sonaría en cada vuelta y la pantalla nunca se apagaría.
+            assertThat(alarmas).containsExactly(945_000L)
+        }
+    }
+
+    @Test
+    fun yaSueltoSaleElPapelYLaAlarmaPasaALaSiguienteClaseOSeQuita() = runTest {
+        conImpresora()
+        coEvery { folios.leerPedido("v1", "x") } returns Result.success(cobrado("x"))
+        coEvery { folios.reclamarImpresion("v1", "x") } returns Result.success(ReclamoDeComanda(true))
+        coEvery { folios.confirmarImpresion("v1", "x") } returns Result.success(true)
+        respuesta = { esperando(faltanMs = -5_000) } // abren la app a las 8:45:05: nadie la había puesto
+        conVigia { vigia ->
+            assertThat(alarmas).containsExactly(40_000L)
+
+            // Suena a las 8:45:45, ya lo soltaron, y la siguiente clase sale a las 9:45.
+            respuesta = {
+                esperando(faltanMs = -45_000, sale = ocho45.plusSeconds(3_600), comandas = listOf(ComandaPorImprimir("x", "Wx")))
+            }
+            vigia.sondearYa()
+            verify(exactly = 1) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+            assertThat(alarmas.last()).isEqualTo(3_600_000L)
+
+            respuesta = { esperando(faltanMs = -45_000, sale = null) }
+            vigia.sondearYa()
+            assertThat(alarmas.last()).isNull()
+        }
+    }
+
+    @Test
+    fun sinNadaQueSacarAquiNoQuedaAlarma() = runTest {
+        conVigia { vigia ->
+            fun trasUnaPuesta(caso: String, cambia: () -> Unit) {
+                sesion = true
+                conImpresora()
+                respuesta = { esperando(faltanMs = 900_000) }
+                vigia.sondearYa()
+                assertWithMessage("antes de: $caso").that(alarmas.last()).isEqualTo(945_000L)
+                cambia()
+                vigia.sondearYa()
+                assertWithMessage(caso).that(alarmas.last()).isNull()
+            }
+            trasUnaPuesta("nada espera") { respuesta = { esperando(faltanMs = 900_000, sale = null) } }
+            trasUnaPuesta("esta terminal no tiene impresora") { every { impresora.isPrinterAvailable() } returns false }
+            trasUnaPuesta("no tiene impresora, con la hora y el margen ya pasados") {
+                respuesta = { esperando(faltanMs = -45_000) }
+                every { impresora.isPrinterAvailable() } returns false
+            }
+            trasUnaPuesta("sin sesión") { sesion = false }
+        }
+    }
+
+    @Test
+    fun conSuRelojVeinteMinutosAdelantadoCuentaConLaHoraDelServidor() = runTest {
+        conImpresora()
+        hora = ocho45.toEpochMilli() + 5 * 60_000 // aquí son las 8:50; en el SERVIDOR, las 8:30
+        respuesta = { esperando(faltanMs = 15 * 60_000) }
+        conVigia { assertThat(alarmas).containsExactly(945_000L) }
+    }
+
+    @Test
+    fun sinLaHoraDelServidorCuentaConLaDeLaTerminal() = runTest {
+        conImpresora()
+        hora = ocho45.toEpochMilli() - 60_000
+        respuesta = { Result.success(pagina(porPagar = emptyList(), serverTime = null, proximaSalida = ocho45)) }
+        conVigia { assertThat(alarmas).containsExactly(105_000L) }
+    }
+
+    @Test
+    fun conUnaLecturaFallidaSeQuedaLaAlarmaQueEstaba() = runTest {
+        conImpresora()
+        respuesta = { esperando(faltanMs = 900_000) }
+        conVigia { vigia ->
+            for (error in listOf(IOException("sin red"), BackendHttpException(503, "caído"), BackendHttpException(403, "sin permiso"))) {
+                respuesta = { Result.failure(error) }
+                vigia.sondearYa()
+            }
+            assertThat(cabeceras).hasSize(4)
+            assertThat(alarmas).containsExactly(945_000L)
+        }
+    }
+
+    @Test
+    fun siLaAlarmaTruenaLaVueltaTerminaIgualYElPapelSale() = runTest {
+        conImpresora()
+        ponerAlarma = { alarmas += it; error("el sistema no quiso") }
+        respuesta = { esperando(faltanMs = 900_000, comandas = listOf(ComandaPorImprimir("x", "Wx"))) }
+        coEvery { folios.leerPedido("v1", "x") } returns Result.success(cobrado("x"))
+        coEvery { folios.reclamarImpresion("v1", "x") } returns Result.success(ReclamoDeComanda(true))
+        coEvery { folios.confirmarImpresion("v1", "x") } returns Result.success(true)
+        conVigia { vigia ->
+            assertThat(alarmas).containsExactly(945_000L)
+            verify(exactly = 1) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+
+            sesion = false
+            vigia.sondearYa()
+            assertThat(alarmas).containsExactly(945_000L, null).inOrder()
+            assertThat(vigia.estado.value.showTile).isFalse()
+            advanceTimeBy(10_001) // sin sesión vuelve a mirar cada 10 s
+            assertThat(alarmas).hasSize(3)
+        }
+    }
+
+    @Test
+    fun corriendoSoloMientrasViveLaActividad() = runTest {
+        assertThat(nuevoVigia().corriendo).isFalse() // el proceso revivió sin la app: nadie lo arrancó
+        lateinit var elDeLaApp: VigiaDeFolios
+        conVigia { vigia ->
+            elDeLaApp = vigia
+            assertThat(vigia.corriendo).isTrue()
+        }
+        assertThat(elDeLaApp.corriendo).isFalse() // la actividad se fue
+    }
+
+    @Test
+    fun hayPapelPendienteMientrasDescansaElQueFallo() = runTest {
+        conImpresora()
+        every { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+            Result.failure(Exception("La impresora no tiene papel"))
+        coEvery { folios.reclamarImpresion("v1", "x") } returns Result.success(ReclamoDeComanda(true))
+        var comandas = emptyList<ComandaPorImprimir>()
+        respuesta = { Result.success(pagina(porPagar = emptyList(), porEntregar = listOf(cobrado("x")), comandas = comandas)) }
+        conVigia { vigia ->
+            assertThat(vigia.hayPapelPendiente).isFalse()
+            comandas = listOf(ComandaPorImprimir("x", "Wx"))
+            vigia.sondearYa()
+            assertThat(vigia.hayPapelPendiente).isTrue()
+
+            // La saca otra terminal: el SERVIDOR ya no la lista y aquí nadie vuelve a preguntar por ella. Su descanso se acaba solo.
+            comandas = emptyList()
+            hora += 179_999
+            vigia.sondearYa()
+            assertThat(vigia.hayPapelPendiente).isTrue()
+            hora += 1
+            assertThat(vigia.hayPapelPendiente).isFalse()
+        }
+    }
+
+    @Test
+    fun conLaImpresoraArregladaSaleTrasSuDescansoYYaNoHayPapelPendiente() = runTest {
+        conImpresora()
+        var papel = Result.failure<Unit>(Exception("La impresora no tiene papel"))
+        var impresa = false
+        every { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers { papel }
+        coEvery { folios.reclamarImpresion("v1", "x") } returns Result.success(ReclamoDeComanda(true))
+        coEvery { folios.confirmarImpresion("v1", "x") } answers { impresa = true; Result.success(true) }
+        respuesta = {
+            val comandas = if (impresa) emptyList() else listOf(ComandaPorImprimir("x", "Wx"))
+            Result.success(pagina(porPagar = emptyList(), porEntregar = listOf(cobrado("x")), comandas = comandas))
+        }
+        conVigia { vigia ->
+            papel = Result.success(Unit) // le pusieron papel
+
+            // Falló hace menos de 3 minutos: las vueltas de cada 30 s no la intentan.
+            hora += 170_000
+            advanceTimeBy(170_000)
+            assertThat(impresa).isFalse()
+            assertThat(vigia.hayPapelPendiente).isTrue()
+
+            // Cumplidos, sale en la vuelta que sigue.
+            hora += 30_000
+            advanceTimeBy(30_000)
+            verify(exactly = 2) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+            assertThat(impresa).isTrue()
+            assertThat(vigia.hayPapelPendiente).isFalse()
+        }
+    }
+
+    @Test
+    fun elQueEsperaSuHoraSeVeYNoSuenaNiSaleEnPapel() = runTest {
+        conImpresora()
+        val espera = folio("s", falta = "0.00")
+            .copy(estado = "ACCEPTED", esDeSalida = true, salida = Salida(ocho45.plusSeconds(900), "Yoga", sale = ocho45))
+        respuesta = {
+            Result.success(
+                pagina(porPagar = emptyList(), porEntregar = listOf(espera), serverTime = ocho45.minusSeconds(3_600), proximaSalida = ocho45),
+            )
+        }
+        conVigia { vigia ->
+            advanceTimeBy(61_000)
+            assertThat(vigia.estado.value.porEntregar).containsExactly(espera)
+            assertThat(timbres).isEqualTo(0)
+            coVerify(exactly = 0) { folios.leerPedido(any(), any()) }
+            coVerify(exactly = 0) { folios.reclamarImpresion(any(), any()) }
+        }
+    }
+
+    // endregion
+
+    // region — hz:a5bfc2b4:D1: la comanda de salida que no salió la dice toda terminal prendida, no sólo la que la cobró
+
+    /** Pagado y esperando las 8:45. Con [sale] null se devolvió completo: sigue en la lista, pero ya no se prepara. */
+    private fun espera(id: String, sale: Instant? = ocho45) =
+        cobrado(id).copy(esDeSalida = true, salida = Salida(ocho45.plusSeconds(900), "Yoga", sale = sale), necesitaImprimir = false)
+
+    /** Lo que contesta el SERVIDOR [ms] después de las 8:45: los que esperan o, ya [sueltos], el papel de los que nadie ha [sacados]. */
+    private fun lista(
+        ms: Long,
+        ids: List<String> = listOf("s"),
+        sacados: List<String> = emptyList(),
+        sueltos: Boolean = ms >= 0,
+    ): Result<PaginaDeFolios> {
+        val pide = if (sueltos) ids - sacados.toSet() else emptyList()
+        return Result.success(
+            pagina(
+                porPagar = emptyList(),
+                porEntregar = ids.map { if (sueltos) cobrado(it).copy(esDeSalida = true, necesitaImprimir = it in pide) else espera(it) },
+                serverTime = ocho45.plusMillis(ms),
+                comandas = pide.map { ComandaPorImprimir(it, "W$it") },
+            ),
+        )
+    }
+
+    private val sinRed = Result.failure<PaginaDeFolios>(IOException("sin red"))
+    private val sinPapel = Result.failure<Unit>(Exception("La impresora no tiene papel"))
+
+    /** Esta terminal imprime y aparta lo que le pidan; [papel] es cómo le va a cada papel. */
+    private fun conPapel(papel: Result<Unit>) {
+        every { impresora.isPrinterAvailable() } returns true
+        every { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns papel
+        coEvery { folios.reclamarImpresion("v1", any()) } returns Result.success(ReclamoDeComanda(true))
+        coEvery { folios.confirmarImpresion("v1", any()) } returns Result.success(true)
+    }
+
+    private fun intentosDePapel(cuantos: Int) =
+        verify(exactly = cuantos) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+
+    /** De cuáles avisa la franja. */
+    private fun VigiaDeFolios.franja() = estado.value.comandasSinSalir.map { it.orderId }
+
+    /** Pregunta [ms] después de las 8:45 del SERVIDOR, con el reloj de la terminal corrido [desfase], y dice de cuáles avisa la franja. */
+    private fun VigiaDeFolios.pregunta(ms: Long, contesta: Result<PaginaDeFolios> = lista(ms), desfase: Long = 0): List<String> {
+        val antes = cabeceras.size
+        hora = ocho45.toEpochMilli() + ms + desfase
+        respuesta = { contesta }
+        sondearYa()
+        if (sesion) assertThat(cabeceras).hasSize(antes + 1)
+        return franja()
+    }
+
+    @Test
+    fun elPapelDeSalidaQueFallaAquiSeAvisaYaAunqueLoCobraraOtra() = runTest {
+        conPapel(sinPapel)
+        conVigia { vigia ->
+            assertThat(vigia.pregunta(-60_000)).isEmpty()
+            assertThat(vigia.pregunta(0)).containsExactly("s")
+            // Con el reclamo de esta terminal vivo (90 s) el SERVIDOR deja de pedirlo, y el papel sigue sin salir.
+            assertThat(vigia.pregunta(89_999, lista(89_999, sacados = listOf("s")))).containsExactly("s")
+            assertThat(vigia.pregunta(90_000, lista(90_000, sacados = listOf("s")))).isEmpty()
+        }
+    }
+
+    @Test
+    fun siAlSacarElPapelDeSalidaTruenaTambienSeAvisaYa() = runTest {
+        conPapel(sinPapel)
+        coEvery { folios.reclamarImpresion("v1", "s") } throws IllegalStateException("tronó")
+        conVigia { vigia ->
+            vigia.pregunta(-60_000)
+            assertThat(vigia.pregunta(0)).containsExactly("s")
+        }
+    }
+
+    @Test
+    fun deLoQueNoEsDeSalidaSoloAvisaLaQueLoAbrio() = runTest {
+        conPapel(sinPapel)
+        conVigia { vigia ->
+            for (ms in listOf(0L, 150_000L, 400_000L)) {
+                val normal = pagina(
+                    porPagar = emptyList(), porEntregar = listOf(cobrado("s")), serverTime = ocho45.plusMillis(ms),
+                    comandas = listOf(ComandaPorImprimir("s", "Ws")),
+                )
+                assertWithMessage("$ms ms").that(vigia.pregunta(ms, Result.success(normal))).isEmpty()
+            }
+            intentosDePapel(2)
+            for (ms in listOf(600_000L, 645_000L)) assertWithMessage("$ms ms").that(vigia.pregunta(ms, sinRed)).isEmpty()
+        }
+    }
+
+    @Test
+    fun entendidoEsParaSiempreEnEsaTerminal() = runTest {
+        conPapel(sinPapel)
+        conVigia { vigia ->
+            vigia.pregunta(-60_000)
+            assertThat(vigia.pregunta(0)).containsExactly("s")
+            vigia.descartarComandasSinSalir(vigia.franja())
+            assertThat(vigia.franja()).isEmpty()
+
+            assertThat(vigia.pregunta(180_000)).isEmpty() // a los 3 min lo vuelve a intentar, y vuelve a fallar
+            intentosDePapel(2)
+            assertThat(vigia.pregunta(210_000)).isEmpty()
+            assertThat(vigia.pregunta(240_000, sinRed)).isEmpty()
+        }
+    }
+
+    @Test
+    fun entendidoSinRedNoRegresaCuandoElServidorVuelveYLoSueltaTarde() = runTest {
+        conVigia { vigia ->
+            vigia.pregunta(-60_000)
+            vigia.pregunta(0, sinRed)
+            assertThat(vigia.pregunta(150_000, sinRed)).containsExactly("s")
+            vigia.descartarComandasSinSalir(vigia.franja())
+            assertThat(vigia.pregunta(180_000, sinRed)).isEmpty()
+            // El caído era el SERVIDOR: al volver todavía lo trae esperando, y después lo suelta.
+            assertThat(vigia.pregunta(210_000, lista(210_000, sueltos = false))).isEmpty()
+            for (ms in listOf(220_000L, 270_000L)) assertWithMessage("$ms ms").that(vigia.pregunta(ms, sinRed)).isEmpty()
+            for (ms in listOf(280_000L, 330_000L)) assertWithMessage("$ms ms").that(vigia.pregunta(ms)).isEmpty()
+        }
+    }
+
+    @Test
+    fun elCobradoAquiSeAvisaYaYSuEntendidoTampocoRegresa() = runTest {
+        conVigia { vigia ->
+            vigia.abiertoAqui("s", "Ws")
+            vigia.pregunta(-60_000)
+            assertThat(vigia.pregunta(0)).containsExactly("s")
+            vigia.descartarComandasSinSalir(vigia.franja())
+            for (ms in listOf(30_000L, 150_000L, 400_000L)) assertWithMessage("$ms ms").that(vigia.pregunta(ms)).isEmpty()
+        }
+    }
+
+    /** La terminal que no puede sacarlo se espera: mientras tanto, otra lo está sacando. */
+    private fun sinPoderSacarloAqui(prepara: () -> Unit) = runTest {
+        prepara()
+        conVigia { vigia ->
+            vigia.pregunta(-60_000)
+            for (ms in listOf(0L, 45_000L, 120_000L, 149_999L)) assertWithMessage("$ms ms").that(vigia.pregunta(ms)).isEmpty()
+            assertThat(vigia.pregunta(150_000)).containsExactly("s")
+            assertThat(vigia.pregunta(180_000)).containsExactly("s")
+            assertThat(vigia.pregunta(210_000, lista(210_000, sacados = listOf("s")))).isEmpty() // salió en otra: se quita sola
+        }
+    }
+
+    @Test
+    fun laQueNoTieneImpresoraLoDiceALosDosMinutosYMedio() = sinPoderSacarloAqui { }
+
+    @Test
+    fun laQueTieneUnaSesionSinPermisoLoDiceALosDosMinutosYMedio() = sinPoderSacarloAqui {
+        conImpresora()
+        coEvery { folios.reclamarImpresion("v1", "s") } returns sinPermiso
+    }
+
+    @Test
+    fun siOtraLoSacoAntesNuncaSeAvisa() = runTest {
+        conVigia { vigia ->
+            vigia.pregunta(-60_000)
+            vigia.pregunta(60_000)
+            for (ms in listOf(90_000L, 150_000L, 400_000L)) {
+                assertWithMessage("$ms ms").that(vigia.pregunta(ms, lista(ms, sacados = listOf("s")))).isEmpty()
+            }
+            for (ms in listOf(600_000L, 645_000L)) assertWithMessage("$ms ms").that(vigia.pregunta(ms, sinRed)).isEmpty()
+        }
+    }
+
+    @Test
+    fun laDeJuntoNoAvisaMientrasUnaDormidaSacaOcho() = runTest {
+        val ocho = (1..8).map { "p$it" }
+        conVigia { vigia ->
+            vigia.pregunta(-30_000, lista(-30_000, ocho))
+            for (ms in 0L..300_000L step 5_000L) {
+                val salieron = ((ms - 39_000) / 6_000).coerceIn(0L, 8L).toInt() // despierta a los 45 s y saca uno cada 6 s
+                assertWithMessage("$ms ms").that(vigia.pregunta(ms, lista(ms, ocho, sacados = ocho.take(salieron)))).isEmpty()
+            }
+        }
+    }
+
+    /** Lo último que leyó lo trae esperando, y a su hora ya no puede leer nada. */
+    private fun sinListaDesdeAntesDeSuHora(error: Exception) = runTest {
+        conPapel(Result.success(Unit))
+        val nada = Result.failure<PaginaDeFolios>(error)
+        conVigia { vigia ->
+            vigia.pregunta(-60_000)
+            for (ms in listOf(-30_000L, 0L, 120_000L, 149_999L)) assertWithMessage("$ms ms").that(vigia.pregunta(ms, nada)).isEmpty()
+            assertThat(vigia.pregunta(150_000, nada)).containsExactly("s")
+            assertThat(vigia.pregunta(180_000, nada)).containsExactly("s")
+            assertThat(vigia.pregunta(200_000)).isEmpty() // vuelve, sale el papel aquí y se quita sola
+            intentosDePapel(1)
+        }
+    }
+
+    @Test
+    fun sinInternetDesdeAntesDeSuHoraLoDiceALosDosMinutosYMedio() = sinListaDesdeAntesDeSuHora(IOException("sin red"))
+
+    @Test
+    fun conElServidorCaidoDesdeAntesDeSuHoraTambien() = sinListaDesdeAntesDeSuHora(BackendHttpException(503, "caído"))
+
+    @Test
+    fun conUn4xxDesdeAntesDeSuHoraTambien() = sinListaDesdeAntesDeSuHora(BackendHttpException(403, "sin permiso"))
+
+    @Test
+    fun siSeCaeLaRedConElPapelYaPedidoTambienSeDice() = runTest {
+        conVigia { vigia ->
+            vigia.pregunta(-60_000)
+            vigia.pregunta(30_000)
+            assertThat(vigia.pregunta(149_999, sinRed)).isEmpty()
+            assertThat(vigia.pregunta(150_000, sinRed)).containsExactly("s")
+            assertThat(vigia.pregunta(180_000, lista(180_000, sacados = listOf("s")))).isEmpty()
+        }
+    }
+
+    /** Dormida desde antes de su hora: despierta 15 min después, con el papel todavía sin salir. */
+    private val despierta = 900_000L
+
+    @Test
+    fun laQueDespiertaTardeSacaSuPapelSinEnseñarLaFranja() = runTest {
+        conVigia { vigia ->
+            conPapel(Result.success(Unit))
+            val franjaAlImprimir = mutableListOf<List<String>>()
+            every { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+                franjaAlImprimir += vigia.franja()
+                Result.success(Unit)
+            }
+            vigia.pregunta(-60_000)
+            assertThat(vigia.pregunta(despierta, sinRed)).isEmpty() // su WiFi todavía no conecta
+            assertThat(vigia.pregunta(despierta + 30_000)).isEmpty()
+            assertThat(franjaAlImprimir).containsExactly(emptyList<String>())
+        }
+    }
+
+    @Test
+    fun laQueDespiertaTardeYNoPuedeSacarloLoDiceALos45Segundos() = runTest {
+        conVigia { vigia ->
+            vigia.pregunta(-60_000)
+            for (ms in listOf(0L, 30_000L, 44_999L)) assertWithMessage("$ms ms").that(vigia.pregunta(despierta + ms)).isEmpty()
+            assertThat(vigia.pregunta(despierta + 45_000)).containsExactly("s")
+        }
+    }
+
+    @Test
+    fun laQueDespiertaTardeSinInternetLoDiceALos45SegundosDeNoPoderLeer() = runTest {
+        conVigia { vigia ->
+            vigia.pregunta(-60_000, sinRed) // un corte que ya pasó no cuenta
+            vigia.pregunta(-30_000)
+            for (ms in listOf(0L, 30_000L, 44_999L)) assertWithMessage("$ms ms").that(vigia.pregunta(despierta + ms, sinRed)).isEmpty()
+            assertThat(vigia.pregunta(despierta + 45_000, sinRed)).containsExactly("s")
+        }
+    }
+
+    @Test
+    fun siNoLoVioEsperarCuentaDesdeQueLoVioPorImprimir() = runTest {
+        conVigia { vigia ->
+            for (ms in listOf(60_000L, 90_000L, 209_999L)) assertWithMessage("$ms ms").that(vigia.pregunta(ms)).isEmpty()
+            assertThat(vigia.pregunta(210_000, sinRed)).containsExactly("s")
+        }
+    }
+
+    /** «Preparar ya» en otra caja, 50 min antes de su hora, y su papel no sale en ninguna. */
+    private fun adelantadaEnOtraCaja(sinRedAlAvisar: Boolean = false, suelta: (Long) -> Result<PaginaDeFolios> = { lista(it, sueltos = true) }) = runTest {
+        val seSuelta = -50 * 60_000L
+        conVigia { vigia ->
+            vigia.pregunta(seSuelta - 30_000)
+            for (ms in listOf(0L, 60_000L, 149_999L)) {
+                assertWithMessage("$ms ms").that(vigia.pregunta(seSuelta + ms, suelta(seSuelta + ms))).isEmpty()
+            }
+            val alos150 = seSuelta + 150_000
+            assertThat(vigia.pregunta(alos150, if (sinRedAlAvisar) sinRed else suelta(alos150))).containsExactly("s")
+            // «Entendido» sigue siendo para siempre, también cuando llega su hora de antes.
+            vigia.descartarComandasSinSalir(vigia.franja())
+            for (ms in listOf(seSuelta + 180_000, 0L, 150_000L)) {
+                assertWithMessage("$ms ms").that(vigia.pregunta(ms, suelta(ms))).isEmpty()
+            }
+        }
+    }
+
+    @Test
+    fun laQueSeAdelantoEnOtraCajaCuentaDesdeQueSeSolto() = adelantadaEnOtraCaja()
+
+    @Test
+    fun laQueSeAdelantoEnOtraCajaTambienCuentaDesdeAhiSinRed() = adelantadaEnOtraCaja(sinRedAlAvisar = true)
+
+    /** Con más de una página «Por entregar» su fila ya no viene, pero esta terminal la vio esperando. */
+    @Test
+    fun laQueSeAdelantoYNoVieneEnLaPrimeraPaginaTambien() = adelantadaEnOtraCaja(suelta = ::sinSuFila)
+
+    private fun conElRelojCorrido(desfase: Long, conRed: Boolean) = runTest {
+        conVigia { vigia ->
+            vigia.pregunta(-60_000, desfase = desfase)
+            vigia.pregunta(0, if (conRed) lista(0) else sinRed, desfase)
+            assertThat(vigia.pregunta(149_999, if (conRed) lista(149_999) else sinRed, desfase)).isEmpty()
+            assertThat(vigia.pregunta(150_000, if (conRed) lista(150_000) else sinRed, desfase)).containsExactly("s")
+        }
+    }
+
+    @Test
+    fun conSuRelojVeinteMinutosAdelantadoAvisaALaHoraDelServidor() = conElRelojCorrido(20 * 60_000L, conRed = true)
+
+    @Test
+    fun conSuRelojVeinteMinutosAtrasadoAvisaALaHoraDelServidor() = conElRelojCorrido(-20 * 60_000L, conRed = true)
+
+    @Test
+    fun conSuRelojAdelantadoYSinRedAvisaALaHoraDelServidor() = conElRelojCorrido(20 * 60_000L, conRed = false)
+
+    @Test
+    fun conSuRelojAtrasadoYSinRedAvisaALaHoraDelServidor() = conElRelojCorrido(-20 * 60_000L, conRed = false)
+
+    /** Alguien la marcó «Listo»: el SERVIDOR sigue pidiendo su papel. */
+    private fun yaLista(ms: Long) = lista(ms).map { p -> p.copy(porEntregar = p.porEntregar.map { it.copy(estado = "READY") }) }
+
+    @Test
+    fun laQueYaEstaListaNoSeAvisa() = runTest {
+        conVigia { vigia ->
+            vigia.pregunta(-60_000)
+            vigia.pregunta(0)
+            for (ms in listOf(60_000L, 150_000L, 400_000L)) assertWithMessage("$ms ms").that(vigia.pregunta(ms, yaLista(ms))).isEmpty()
+            assertThat(vigia.pregunta(450_000, sinRed)).isEmpty()
+        }
+    }
+
+    @Test
+    fun alMarcarlaListaLaFranjaSeQuita() = runTest {
+        conVigia { vigia ->
+            vigia.pregunta(-60_000)
+            vigia.pregunta(0)
+            assertThat(vigia.pregunta(150_000)).containsExactly("s")
+            assertThat(vigia.pregunta(180_000, yaLista(180_000))).isEmpty()
+            assertThat(vigia.pregunta(400_000, yaLista(400_000))).isEmpty()
+        }
+    }
+
+    @Test
+    fun laQueSeCobroAquiYYaEstaListaTampocoSeAvisaNiSiSuPapelFalla() = runTest {
+        conPapel(sinPapel)
+        conVigia { vigia ->
+            vigia.abiertoAqui("s", "Ws")
+            vigia.pregunta(-60_000)
+            assertThat(vigia.pregunta(0)).containsExactly("s")
+            assertThat(vigia.pregunta(30_000, yaLista(30_000))).isEmpty()
+            assertThat(vigia.pregunta(180_000, yaLista(180_000))).isEmpty() // a los 3 min lo vuelve a intentar, y vuelve a fallar
+            intentosDePapel(2)
+        }
+    }
+
+    /** Lo demás sigue igual: un pagado en línea que se abrió aquí y no es de salida se avisa aunque ya esté «Listo». */
+    @Test
+    fun laListaQueNoEsDeSalidaSeAvisaComoHoy() = runTest {
+        conVigia { vigia ->
+            vigia.abiertoAqui("s", "Ws")
+            val normal = pagina(
+                porPagar = emptyList(), porEntregar = listOf(cobrado("s", estado = "READY")), serverTime = ocho45,
+                comandas = listOf(ComandaPorImprimir("s", "Ws")),
+            )
+            assertThat(vigia.pregunta(0, Result.success(normal))).containsExactly("s")
+        }
+    }
+
+    @Test
+    fun laDevueltaCompletaQueEsperaNuncaSeAvisa() = runTest {
+        fun devuelta(ms: Long) = Result.success(
+            pagina(porPagar = emptyList(), porEntregar = listOf(espera("s", sale = null)), serverTime = ocho45.plusMillis(ms)),
+        )
+        conVigia { vigia ->
+            vigia.pregunta(-60_000) // la vio antes de que la devolvieran
+            for (ms in listOf(-30_000L, 150_000L, 400_000L)) assertWithMessage("$ms ms").that(vigia.pregunta(ms, devuelta(ms))).isEmpty()
+            for (ms in listOf(600_000L, 645_000L)) assertWithMessage("$ms ms").that(vigia.pregunta(ms, sinRed)).isEmpty()
+        }
+    }
+
+    @Test
+    fun alCerrarSesionSeOlvidaTodoTambienElEntendido() = runTest {
+        conVigia { vigia ->
+            vigia.pregunta(-60_000, lista(-60_000, listOf("s", "t")))
+            vigia.pregunta(0, sinRed)
+            assertThat(vigia.pregunta(150_000, sinRed)).containsExactly("s", "t")
+            vigia.descartarComandasSinSalir(listOf("t"))
+            sesion = false
+            assertThat(vigia.pregunta(160_000)).isEmpty()
+
+            sesion = true
+            for (ms in listOf(170_000L, 215_000L)) assertWithMessage("$ms ms").that(vigia.pregunta(ms, sinRed)).isEmpty()
+            // Con red se vuelve a contar desde que los ve.
+            assertThat(vigia.pregunta(220_000, lista(220_000, listOf("s", "t")))).isEmpty()
+            assertThat(vigia.pregunta(369_999, lista(369_999, listOf("s", "t")))).isEmpty()
+            assertThat(vigia.pregunta(370_000, lista(370_000, listOf("s", "t")))).containsExactly("s", "t")
+        }
+    }
+
+    @Test
+    fun alCambiarDeSucursalSeOlvidaTodo() = runTest {
+        sistemaDeTurnos = false
+        conVigia { vigia ->
+            vigia.pregunta(-60_000)
+            every { storage.getVenueId() } returns "v2"
+            every { storage.getRecuadroPorPagarVisto("v2") } returns false
+            coEvery { folios.listar("v2", any(), any()) } coAnswers { cabeceras += true; respuesta() }
+            for (ms in listOf(150_000L, 195_000L)) assertWithMessage("$ms ms").that(vigia.pregunta(ms, sinRed)).isEmpty()
+        }
+    }
+
+    @Test
+    fun variasALaVezSonUnaFranjaYUnEntendido() = runTest {
+        val tres = listOf("p1", "p2", "p3")
+        conVigia { vigia ->
+            vigia.pregunta(-60_000, lista(-60_000, tres))
+            vigia.pregunta(0, lista(0, tres))
+            vigia.pregunta(150_000, lista(150_000, tres))
+            assertThat(avisoDeComandasSinSalir(vigia.estado.value.comandasSinSalir))
+                .isEqualTo("Las comandas de los pedidos Wp1, Wp2 y Wp3 no salieron en esta terminal: avísale a cocina")
+            vigia.descartarComandasSinSalir(vigia.franja())
+            assertThat(vigia.pregunta(180_000, lista(180_000, tres))).isEmpty()
+        }
+    }
+
+    @Test
+    fun loQueSalioAquiNoSeAvisaAunqueSeCaigaLaRedEnseguida() = runTest {
+        conPapel(Result.success(Unit))
+        conVigia { vigia ->
+            vigia.pregunta(-60_000)
+            vigia.pregunta(0)
+            intentosDePapel(1)
+            assertThat(vigia.pregunta(150_000, sinRed)).isEmpty() // lo último leído todavía lo traía por imprimir
+        }
+    }
+
+    /** Sale el papel y la red se cae justo entonces: [perdida] es lo que le pasa a la confirmación. */
+    private fun saleUnaVezAunqueSePierdaLaConfirmacion(perdida: Result<Boolean>) = runTest {
+        conPapel(Result.success(Unit))
+        var contesta = perdida
+        val listasAntesDeConfirmar = mutableListOf<Int>()
+        coEvery { folios.confirmarImpresion("v1", "s") } answers { listasAntesDeConfirmar += cabeceras.size; contesta }
+        conVigia { vigia ->
+            vigia.pregunta(-60_000)
+            vigia.pregunta(0)
+            intentosDePapel(1)
+            vigia.pregunta(30_000, sinRed)
+            assertThat(listasAntesDeConfirmar).hasSize(2)
+
+            // El SERVIDOR no se enteró: a los 90 s se vence el reclamo y la vuelve a pedir. Aquí ya salió.
+            assertThat(vigia.pregunta(90_000)).isEmpty()
+            coVerify(exactly = 2) { folios.reclamarImpresion("v1", "s") }
+            intentosDePapel(1)
+
+            // Con respuesta: se confirma antes de leer la lista, y ya no se insiste.
+            contesta = Result.success(true)
+            val listas = cabeceras.size
+            val confirmaciones = listasAntesDeConfirmar.size
+            vigia.pregunta(120_000, lista(120_000, sacados = listOf("s")))
+            assertThat(listasAntesDeConfirmar.drop(confirmaciones)).containsExactly(listas)
+            vigia.pregunta(150_000, lista(150_000, sacados = listOf("s")))
+            assertThat(listasAntesDeConfirmar).hasSize(confirmaciones + 1)
+            intentosDePapel(1)
+        }
+    }
+
+    @Test
+    fun siSeCaeLaRedAlConfirmarSaleUnSoloPapel() = saleUnaVezAunqueSePierdaLaConfirmacion(Result.failure(IOException("sin red")))
+
+    @Test
+    fun siElServidorTruenaAlConfirmarSaleUnSoloPapel() =
+        saleUnaVezAunqueSePierdaLaConfirmacion(Result.failure(BackendHttpException(statusCode = 503, message = "HTTP 503")))
+
+    @Test
+    fun siLoApartaOtraQueTampocoPuedeSeEscondeYRegresaSinVolverAContar() = runTest {
+        conVigia { vigia ->
+            vigia.pregunta(-60_000)
+            vigia.pregunta(0)
+            assertThat(vigia.pregunta(150_000)).containsExactly("s")
+            assertThat(vigia.pregunta(180_000, lista(180_000, sacados = listOf("s")))).isEmpty()
+            assertThat(vigia.pregunta(240_000)).containsExactly("s")
+        }
+    }
+
+    private fun sinSuFila(ms: Long) = Result.success(
+        pagina(porPagar = emptyList(), serverTime = ocho45.plusMillis(ms), comandas = listOf(ComandaPorImprimir("s", "Ws"))),
+    )
+
+    /** Con más de una página «Por entregar» su fila no viene: el pedido se lee por su camino, y ahí dice que es de salida. */
+    @Test
+    fun elDeSalidaQueNoVieneEnLaPrimeraPaginaTambienSeAvisa() = runTest {
+        conPapel(sinPapel)
+        coEvery { folios.leerPedido("v1", "s") } returns Result.success(cobrado("s").copy(esDeSalida = true))
+        conVigia { vigia ->
+            assertThat(vigia.pregunta(0, sinSuFila(0))).containsExactly("s")
+            vigia.descartarComandasSinSalir(vigia.franja())
+            for (ms in listOf(180_000L, 400_000L)) assertWithMessage("$ms ms").that(vigia.pregunta(ms, sinSuFila(ms))).isEmpty()
+        }
+    }
+
+    @Test
+    fun elQueNoVieneEnLaPrimeraPaginaYYaEstaListoNoSeAvisa() = runTest {
+        conPapel(sinPapel)
+        coEvery { folios.leerPedido("v1", "s") } returns Result.success(cobrado("s", estado = "READY").copy(esDeSalida = true))
+        conVigia { vigia ->
+            assertThat(vigia.pregunta(0, sinSuFila(0))).isEmpty()
+            intentosDePapel(1)
+        }
+    }
+
+    @Test
+    fun soloRecuerdaLosUltimosDoscientos() = runTest {
+        conVigia { vigia ->
+            vigia.pregunta(-60_000)
+            vigia.pregunta(0)
+            assertThat(vigia.pregunta(150_000)).containsExactly("s")
+            vigia.descartarComandasSinSalir(vigia.franja())
+            for (otros in listOf("a", "b")) vigia.pregunta(160_000, lista(160_000, (1..100).map { "$otros$it" }, sueltos = false))
+            assertThat(vigia.pregunta(170_000)).isEmpty() // ya no se acuerda: cuenta desde aquí
+            assertThat(vigia.pregunta(320_000)).containsExactly("s")
         }
     }
 

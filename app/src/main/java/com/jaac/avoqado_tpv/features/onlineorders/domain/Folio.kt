@@ -43,7 +43,16 @@ data class ComandaDeFolio(
     val pagadoConSaldo: BigDecimal? = null,
     /** Parte 2 (Codex r5 F2): lo que la cuenta ya tiene pagado según el SERVIDOR (total − falta); sobrevive a que la app muera. */
     val yaPago: BigDecimal? = null,
+    /** hz:a5bfc2b4:D1: es para cuando termine una clase ([Salida]): al cobrarlo no se imprime aquí; su papel lo saca el vigía a su hora. */
+    val esDeSalida: Boolean = false,
 ) : java.io.Serializable
+
+/**
+ * hz:a5bfc2b4:D1: un pedido para cuando termine una clase: se paga al llegar y el SERVIDOR lo suelta solo a su hora. [sale] = a qué hora;
+ * sólo viene mientras espera, ya pagado (y no si se devolvió completa: ésa ya no se prepara). [prepararA] = a qué hora se prepararía uno
+ * por pagar; no espera nada todavía.
+ */
+data class Salida(val hora: Instant, val clase: String?, val sale: Instant? = null, val prepararA: Instant? = null)
 
 /** S14 (parte 2): una fila de descuento de la cuenta del folio (premio, cupón, puntos…), en pesos. */
 data class BeneficioDeFolio(val nombre: String, val monto: BigDecimal)
@@ -81,6 +90,9 @@ data class Folio(
     val beneficiosTotal: Int = 0,
     /** D661 (Ruling 36): «No lo recogió», «Devolviendo…» o «Devuelto»; null sin marca o con un SERVIDOR viejo. */
     val marca: MarcaDeCierre? = null,
+    /** hz:a5bfc2b4:D1: se paga al llegar y se prepara a la salida de su clase; con la clase cancelada llega sin [salida]. */
+    val esDeSalida: Boolean = false,
+    val salida: Salida? = null,
 ) {
     val totalCentavos: Long get() = total.centavos()
     val faltaCentavos: Long get() = falta.centavos()
@@ -88,6 +100,12 @@ data class Folio(
     /** Lo que ya abonó (total - falta), nunca negativo. */
     val abono: BigDecimal get() = (total - falta).coerceAtLeast(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP)
     val tieneAbono: Boolean get() = abono.signum() > 0 && falta.signum() > 0
+
+    /**
+     * hz:a5bfc2b4:D1: en «Por entregar», ya pagado y esperando la hora de su salida: el SERVIDOR lo manda con [salida] hasta que lo suelta
+     * (uno por pagar también la trae). Todavía no se prepara ni se entrega, y no cuenta como «Por entregar».
+     */
+    val esperaSuHora: Boolean get() = salida != null
 }
 
 private fun BigDecimal.centavos(): Long = setScale(2, RoundingMode.HALF_UP).movePointRight(2).longValueExact()
@@ -139,13 +157,17 @@ fun tarjetasQueAvisan(estado: EstadoDeFolios, ahoraMs: Long): List<TarjetaPorAbr
 
 /**
  * [alLlegar] = cuántos «Se prepara al llegar» vivos; [alLlegarCoincidencias] sólo viene con una búsqueda (`q`). Un SERVIDOR viejo: 0 y null.
+ * hz:a5bfc2b4:D1: [enEspera] = de [porEntregar], los que esperan su hora; [yaTocaEntregar], los demás.
  */
 data class ConteoDeFolios(
     val porPagar: Int = 0,
     val porEntregar: Int = 0,
     val alLlegar: Int = 0,
     val alLlegarCoincidencias: Int? = null,
-)
+    val enEspera: Int = 0,
+) {
+    val yaTocaEntregar: Int get() = porEntregar - enEspera
+}
 
 /** Cómo terminó un guardado que ya no espera: venció su vale o lo canceló la clienta. Sin desenlace = vivo. */
 enum class DesenlaceDeGuardado { VENCIDO, CANCELADO }
@@ -164,9 +186,11 @@ data class Guardado(
     val abrimos: Instant?,
     val creadoEn: Instant?,
     val desenlace: DesenlaceDeGuardado?,
+    /** hz:a5bfc2b4:D1: para qué salida de clase lo pidió; null en uno para cuando llegue. */
+    val salida: Salida? = null,
 )
 
-/** Lo que pasó al tocar «Ya llegó». Sólo [Cobrar] y [Entregar] llevan cuenta: ninguna otra rama invita a cobrar una venta nueva si pudo nacer la cuenta. */
+/** Lo que pasó al tocar «Ya llegó». Sólo [Cobrar], [Entregar] y [EnEspera] llevan cuenta: ninguna otra rama invita a cobrar una venta nueva si pudo nacer la cuenta. */
 sealed interface ResultadoYaLlego {
     /**
      * `OK` sin pagar · `YA_LLEGO` + `POR_PAGAR`: la cuenta ya existe y se cobra como un folio de «Por pagar». Permisos 4d-2 (Codex código
@@ -175,6 +199,8 @@ sealed interface ResultadoYaLlego {
     data class Cobrar(val orderId: String, val folio: String, val puedeCobrar: Boolean? = null) : ResultadoYaLlego
     /** `OK` pagado ([enCero]: total en $0) · `YA_LLEGO` + `POR_ENTREGAR`. */
     data class Entregar(val orderId: String, val folio: String, val enCero: Boolean) : ResultadoYaLlego
+    /** hz:a5bfc2b4:D1 · `EN_ESPERA`: ya está pagado y el SERVIDOR lo suelta solo a la hora de su salida: ni se cobra ni se entrega ahora. */
+    data class EnEspera(val orderId: String, val folio: String, val salida: Salida?) : ResultadoYaLlego
     data object YaEntregado : ResultadoYaLlego
     data object SeCancelo : ResultadoYaLlego
     data object Vencido : ResultadoYaLlego
@@ -226,6 +252,8 @@ data class PaginaDeFolios(
     /** «Se prepara al llegar»: los guardados de esta página (vivos, vencidos y cancelados recientes) y el cursor de la siguiente. */
     val alLlegar: List<Guardado> = emptyList(),
     val siguienteAlLlegar: String? = null,
+    /** hz:a5bfc2b4:D1: la hora más próxima de lo ya pagado que espera su salida en este negocio; null = nada espera. */
+    val proximaSalida: Instant? = null,
 )
 
 /**
@@ -257,7 +285,11 @@ data class EstadoDeFolios(
      * va antes que [sinTurno], como en el recuadro del Inicio.
      */
     val sinEntrada: Boolean = false,
-    /** D661 (Ruling 69): lo que ESTA terminal abrió y cuya comanda no salió aquí, mientras el SERVIDOR siga pidiendo su papel. */
+    /**
+     * D661 (Ruling 69): lo que ESTA terminal abrió y cuya comanda no salió aquí, mientras el SERVIDOR siga pidiendo su papel.
+     * hz:a5bfc2b4:D1: y las de salida que no han salido, las haya cobrado quien las haya cobrado (también sin red). Uno
+     * de «Por pagar» sólo está aquí si esta terminal lo cobró sin red y ya es su hora.
+     */
     val comandasSinSalir: List<ComandaPorImprimir> = emptyList(),
     /** «Se prepara al llegar»: fuera de [SeccionDeFolios] a propósito (ver [Guardado]). */
     val alLlegar: List<Guardado> = emptyList(),

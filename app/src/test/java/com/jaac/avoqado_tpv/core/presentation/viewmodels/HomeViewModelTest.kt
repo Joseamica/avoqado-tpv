@@ -753,6 +753,53 @@ class HomeViewModelTest {
         }
     }
 
+    /** hz:a5bfc2b4:D1: con la fila de la impresora, el mismo recibo pedido dos veces desde el POS sería dos papeles. */
+    @Test fun `D1 el mismo recibo pedido dos veces a la Nexgo es un papel y el de otro cobro hace fila`() = runTest(testDispatcher) {
+        val printer = mockk<com.nexgo.oaf.apiv3.device.printer.Printer>(relaxed = true)
+        every { printer.status } returns 0
+        every { printer.initPrinter() } returns 0
+        val saliendo = java.util.concurrent.LinkedBlockingQueue<com.nexgo.oaf.apiv3.device.printer.OnPrintListener>()
+        every { printer.startPrint(any(), any()) } answers { saliendo.add(secondArg()); 0 }
+        val gateway = com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPaySdkGateway()
+        gateway.receiptPrinterFactory = { printer }
+        every { angelPaySdkGatewayProvider.get() } returns gateway
+        val respuestas = java.util.concurrent.LinkedBlockingQueue<List<String?>>()
+        every { socketManager.emitTerminalReceiptPrintResult(any(), any(), any()) } answers {
+            respuestas.add(listOf<String?>(firstArg(), secondArg(), thirdArg())); Unit
+        }
+        suspend fun <T : Any> java.util.concurrent.BlockingQueue<T>.siguiente(): T =
+            checkNotNull(withContext(Dispatchers.IO) { poll(5, TimeUnit.SECONDS) }) { "no llegó nada" }
+        suspend fun pide(id: String, cobro: String) = fakeSocketEvents.emit(
+            com.jaac.avoqado_tpv.core.data.realtime.events.SocketEvent.TerminalReceiptPrintRequest(
+                requestId = id, receipt = receiptT11() + ("paymentId" to cobro), venueId = "venue-123", timestamp = "2026-10-10T12:00:00Z"))
+        val vm = createViewModel()
+        vm.usaPaxParaReciboRemoto = false
+        try {
+            fakeSocketEvents.subscriptionCount.first { it > 0 }
+            pide("primera", "pay-A")
+            val papelDeA = saliendo.siguiente()
+            pide("repetida", "pay-A")
+            assertThat(respuestas.siguiente()).containsExactly("repetida", "failed", "La impresora está ocupada").inOrder()
+
+            pide("la de otro cobro", "pay-B")
+            withContext(Dispatchers.IO) { Thread.sleep(300) }
+            assertThat(respuestas).isEmpty() // espera su turno
+            assertThat(saliendo).isEmpty()
+            papelDeA.onPrintResult(0)
+            assertThat(respuestas.siguiente().take(2)).containsExactly("primera", "success").inOrder()
+            saliendo.siguiente().onPrintResult(0)
+            assertThat(respuestas.siguiente().take(2)).containsExactly("la de otro cobro", "success").inOrder()
+
+            // Ya salió: pedirlo otra vez saca otro papel, como hoy.
+            pide("reimpresion", "pay-A")
+            saliendo.siguiente().onPrintResult(0)
+            assertThat(respuestas.siguiente().take(2)).containsExactly("reimpresion", "success").inOrder()
+        } finally {
+            vm.viewModelScope.coroutineContext[Job]?.cancelAndJoin()
+            clearMocks(socketManager, answers = false, recordedCalls = true)
+        }
+    }
+
     @Test fun `T11 public Nexgo Home waits callback and renders discount charge tip cash`() = runTest(testDispatcher) {
         val lines = remotePublicNexgoT11(receiptT11() + mapOf(
             "serviceChargeAmount" to 1500, "paymentMethod" to "CASH", "cashierName" to "Ana",

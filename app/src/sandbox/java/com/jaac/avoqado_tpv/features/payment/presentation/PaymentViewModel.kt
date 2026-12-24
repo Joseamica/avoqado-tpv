@@ -10444,7 +10444,12 @@ class PaymentViewModel @Inject constructor(
         val llaveDelCobro = if (currentState.isRefund) null else sessionSnapshot.paymentAttemptId
         // D50: de qué NEGOCIO es este cobro, tomado junto con su pantalla; sin él, el ticket sale sin razón social ni RFC.
         val negocioDelCobro = currentVenueId
-        viewModelScope.launch {
+        // Al tocar: `resetPayment()` los borra si la cajera sale mientras el recibo espera su turno.
+        val esPortabilidad = if (_isSerializedInventoryActive.value) _isPortabilidad.value else null
+        val serie = _serialNumber
+        val categoria = _categoryName
+        // hz:a5bfc2b4:D1: «Nuevo Pago», «Inicio» o «atrás» matan la pantalla; el recibo que espera la impresora sale de todos modos.
+        viewModelScope.launch { withContext(NonCancellable) {
             try {
                 Timber.i("🖨️ [Print] Starting receipt print")
 
@@ -10455,13 +10460,13 @@ class PaymentViewModel @Inject constructor(
                 if (!printerStatus.hasPaper) {
                     Timber.w("⚠️ [Print] No paper in printer")
                     mostrarErrorDeImpresion(printerStatus.message, currentState, llaveDelCobro, deRecibo = true)  // D19: papel o tapa, lo que diga la impresora
-                    return@launch
+                    return@withContext
                 }
 
                 if (!printerStatus.isReady && !printerStatus.isPaperLow) {
                     Timber.w("⚠️ [Print] Printer not ready: ${printerStatus.message}")
                     mostrarErrorDeImpresion(printerStatus.message, currentState, llaveDelCobro, deRecibo = true)
-                    return@launch
+                    return@withContext
                 }
 
                 if (printerStatus.isPaperLow) {
@@ -10479,7 +10484,7 @@ class PaymentViewModel @Inject constructor(
                 if (currentState.orderId != null && itemsForPrint.isNullOrEmpty()) {
                     Timber.w("⚠️ [Print] Order has no items to print")
                     mostrarErrorDeImpresion("No se encontraron productos de la venta para imprimir. Intenta de nuevo.", currentState, llaveDelCobro, deRecibo = true)
-                    return@launch
+                    return@withContext
                 }
 
                 val result = if (ventaGuardada != null) {
@@ -10514,9 +10519,9 @@ class PaymentViewModel @Inject constructor(
                         descuentos = currentState.receipt?.descuentos, // hz:eee2741e:D3: con su nombre
                         serviceChargeAmount = currentState.receipt?.cargo?.toPlainString(),
                         isRefund = currentState.isRefund,  // 💸 Pass refund flag for receipt header
-                        isPortabilidad = if (_isSerializedInventoryActive.value) _isPortabilidad.value else null,  // 📱 Sale type for serialized inventory
-                        serialNumber = _serialNumber,  // 📱 ICCID/serial for receipt
-                        categoryName = _categoryName,  // 📱 Category name for receipt
+                        isPortabilidad = esPortabilidad,  // 📱 Sale type for serialized inventory
+                        serialNumber = serie,  // 📱 ICCID/serial for receipt
+                        categoryName = categoria,  // 📱 Category name for receipt
                         autofacturaAvailable = currentState.receipt?.autofacturaAvailable ?: false,  // 🧾 Same QR, caption mentions autofactura
                         textosDelPie = secureStorage.textosDelPie(negocioDelCobro),  // hz:41d22374:D2 (D50: del negocio del cobro)
                     )
@@ -10538,7 +10543,7 @@ class PaymentViewModel @Inject constructor(
             } finally {
                 _isPrinting.value = false // también en las salidas tempranas (sin papel, no lista, sin productos)
             }
-        }
+        } }
     }
 
     /**

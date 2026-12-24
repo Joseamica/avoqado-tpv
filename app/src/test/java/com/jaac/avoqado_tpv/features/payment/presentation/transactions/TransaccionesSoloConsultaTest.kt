@@ -12,6 +12,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
@@ -63,6 +64,62 @@ class TransaccionesSoloConsultaTest {
         } finally {
             vm.viewModelScope.cancel()
         }
+    }
+
+    @Test fun `dos toques en Imprimir son un ticket y un toque cuando ya termino saca otro`() = runTest(dispatcher) {
+        coEvery { adapter.getTransactionHistory(any()) } returns Result.success(listOf(venta("ref-A")))
+        val seguir = CompletableDeferred<Unit>()
+        coEvery { adapter.printTicket(any()) } coAnswers { seguir.await(); Result.success(Unit) }
+        val vm = PaymentTransactionsViewModel(SavedStateHandle(mapOf("processorType" to "ANGELPAY")), factory)
+        try {
+            advanceUntilIdle()
+            repeat(3) { vm.printTicket(venta("ref-A")); advanceUntilIdle() }
+            coVerify(exactly = 1) { adapter.printTicket(any()) }
+
+            seguir.complete(Unit)
+            advanceUntilIdle()
+            vm.printTicket(venta("ref-A"))
+            advanceUntilIdle()
+            coVerify(exactly = 2) { adapter.printTicket(any()) }
+        } finally {
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    @Test fun `D1 mientras un ticket va en camino la pantalla sabe cual es y al terminar o fallar lo suelta`() = runTest(dispatcher) {
+        coEvery { adapter.getTransactionHistory(any()) } returns Result.success(listOf(venta("ref-A"), venta("ref-B")))
+        for ((desenlace, mensaje) in listOf(
+            Result.success(Unit) to "Ticket enviado a imprimir",
+            Result.failure<Unit>(Exception("La impresora está ocupada")) to "Error imprimiendo: La impresora está ocupada",
+        )) {
+            val seguir = CompletableDeferred<Unit>()
+            coEvery { adapter.printTicket(any()) } coAnswers { seguir.await(); desenlace }
+            val vm = PaymentTransactionsViewModel(SavedStateHandle(mapOf("processorType" to "ANGELPAY")), factory)
+            try {
+                advanceUntilIdle()
+                assertThat(vm.uiState.value.imprimiendo).isNull()
+                vm.printTicket(venta("ref-B"))
+                assertThat(vm.uiState.value.imprimiendo).isEqualTo(venta("ref-B"))
+                advanceUntilIdle()
+                vm.refreshHistory()
+                advanceUntilIdle()
+                assertThat(vm.uiState.value.imprimiendo).isEqualTo(venta("ref-B")) // volver a consultar no lo suelta
+                seguir.complete(Unit)
+                advanceUntilIdle()
+                assertThat(vm.uiState.value.imprimiendo).isNull()
+                assertThat(vm.uiState.value.message).isEqualTo(mensaje)
+            } finally {
+                vm.viewModelScope.cancel()
+            }
+        }
+    }
+
+    @Test fun `D1 el boton del que va en camino dice Imprimiendo y ninguno se puede tocar`() {
+        val pantalla = File("src/main/java/com/jaac/avoqado_tpv/features/payment/presentation/transactions/PaymentTransactionsScreen.kt").readText()
+        assertThat(pantalla).contains("canPrint = uiState.canPrintTickets && uiState.imprimiendo == null,")
+        assertThat(pantalla).contains("tx == uiState.imprimiendo -> \"Imprimiendo…\"")
+        val tarjeta = pantalla.substringAfter("private fun TransactionCard(").substringAfter("onClick = onPrint,")
+        assertThat(tarjeta.substringBefore("OutlinedButton(")).contains("enabled = canPrint,")
     }
 
     @Test fun `la pantalla y su ViewModel no llaman a cancelar ni a devolver del adaptador`() {

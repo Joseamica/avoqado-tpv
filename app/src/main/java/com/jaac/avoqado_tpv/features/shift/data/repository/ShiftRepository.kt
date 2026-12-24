@@ -505,7 +505,8 @@ class ShiftRepository(
                 }
 
                 val hayMas = body.meta?.hayOtraPagina() == true
-                val alcanzaElCorte = desde != null && enEstaPagina.any { esAnteriorA(it, desde) }
+                // El último y no cualquiera: una caja abierta ayer sin red y subida hoy sale entre los de hoy, y detrás de ella faltan más.
+                val alcanzaElCorte = desde != null && enEstaPagina.lastOrNull()?.let { esAnteriorA(it, desde) } == true
                 val faltan = cerrados.size < limit
 
                 if (!hayMas || !faltan || alcanzaElCorte || enEstaPagina.isEmpty()) {

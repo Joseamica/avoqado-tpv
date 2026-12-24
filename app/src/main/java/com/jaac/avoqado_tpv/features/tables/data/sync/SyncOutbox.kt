@@ -206,11 +206,15 @@ class SyncOutbox @Inject constructor(
 
     /**
      * [reproducirYResolver] para lo que tiene a alguien esperando enfrente: a lo más [ESPERA_DE_LA_COLA_MS] mientras sube lo de otras
-     * mesas (Codex r7 #8). Al vencer manda la fila: lo que esta pasada o la de otro ya guardó cuenta; si sigue en espera, sube sola.
+     * mesas (Codex r7 #8). Al vencer cuenta lo que el SERVIDOR ya contestó, aunque no se alcanzara a guardar (D19), y si no, la fila; si sigue
+     * en espera, sube sola: el envío que se corta aquí no avisa que se cortó, y la pasada que lo repite se pide aparte.
      */
-    suspend fun resolverSinEsperarDeMas(venueId: String, intentId: String): DesenlaceDelIntent =
-        withTimeoutOrNull(ESPERA_DE_LA_COLA_MS) { reproducirYResolver(venueId, intentId) }
-            ?: decidir(venueId, intentId, VigiaDelIntent(intentId), replayFallo = false)
+    suspend fun resolverSinEsperarDeMas(venueId: String, intentId: String): DesenlaceDelIntent {
+        val vigia = VigiaDelIntent(intentId)
+        withTimeoutOrNull(ESPERA_DE_LA_COLA_MS) { reproducirYResolver(venueId, intentId, vigia) }?.let { return it }
+        com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.anotarSubidaSinRespuesta()
+        return decidir(venueId, intentId, vigia, replayFallo = false)
+    }
 
     /**
      * Aplica el ack del server a un intent.
@@ -360,8 +364,10 @@ class SyncOutbox @Inject constructor(
      * Nunca lanza salvo cancelación. Residuo declarado (`docs/audit/2026-11-18-d19-efectivo-mesas-rechazado/promesa.md`):
      * OTRO reproductor recibió la respuesta y la base no lo dejó guardarla, y además esta pasada perdió la suya.
      */
-    suspend fun reproducirYResolver(venueId: String, intentId: String): DesenlaceDelIntent = replayMutex.withLock {
-        val vigia = VigiaDelIntent(intentId)
+    suspend fun reproducirYResolver(venueId: String, intentId: String): DesenlaceDelIntent =
+        reproducirYResolver(venueId, intentId, VigiaDelIntent(intentId))
+
+    private suspend fun reproducirYResolver(venueId: String, intentId: String, vigia: VigiaDelIntent): DesenlaceDelIntent = replayMutex.withLock {
         val replayFallo = try {
             replayBajoCandado(venueId, singleBatch = false, onAck = { _, _ -> }, canEmit = { true }, vigia = vigia)
             false

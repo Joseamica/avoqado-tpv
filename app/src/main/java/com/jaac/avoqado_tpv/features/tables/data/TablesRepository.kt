@@ -714,7 +714,9 @@ class TablesRepository @Inject constructor(
         // D19 (`na78d478`): el desenlace de ESTE cobro lo decide la cola bajo su candado: el acuse de la pasada propia o, si otro
         // reproductor (el plano, la mesa, el trabajador) ya lo mandó, lo que dejó en su fila. Antes, sin acuse propio, salía
         // «guardado» aunque el SERVIDOR lo hubiera rechazado (PAX, 18-nov: «Cobro guardado · Cobrado $203», 0 pagos).
-        return when (val desenlace = syncOutbox.reproducirYResolver(venueId, intentId)) {
+        // H48 (PAX, 23-dic): con el SERVIDOR colgado eran ~30 s de «Guardando…»; ahora a lo más [SyncOutbox.ESPERA_DE_LA_COLA_MS]. El envío que
+        // se corta pudo cobrarse: el que lo repite lleva la misma llave y el SERVIDOR contesta con ese mismo pago.
+        return when (val desenlace = syncOutbox.resolverSinEsperarDeMas(venueId, intentId)) {
             is SyncOutbox.DesenlaceDelIntent.Aceptado -> {
                 val result = desenlace.result
                 Result.success(
@@ -768,6 +770,8 @@ class TablesRepository @Inject constructor(
      * payload contesta ACK sin tocar la mesa cuando la suya ya no debe y la mesa debe otra, en vez de rechazar y dejar
      * una «operación por revisar» que nadie puede resolver. Sin [orderId] (o con un SERVIDOR viejo) todo queda como antes.
      * La ruta en línea no cambia: no acepta cuenta y su rechazo no deja nada por revisar.
+     *
+     * H48: si el efectivo de [orderId] todavía no sube, va detrás de él: en línea le ganaría y el SERVIDOR diría que la cuenta debe.
      */
     suspend fun clearTable(
         venueId: String,
@@ -775,6 +779,10 @@ class TablesRepository @Inject constructor(
         orderId: String? = null,
         isProvisional: Boolean = false,
     ): Result<Unit> {
+        if (orderId != null && conEfectivoPorSubir(venueId, orderId)) {
+            syncOutbox.enqueue(venueId, SyncIntentTypes.CLEAR_TABLE, clearTablePayload(tableId, orderId, isProvisional))
+            return Result.success(Unit)
+        }
         val onlineResult = try {
             val response = api.clearTable(venueId, tableId)
             if (response.isSuccessful) {
@@ -809,6 +817,16 @@ class TablesRepository @Inject constructor(
 
             else -> onlineResult
         }
+    }
+
+    /** Si no se puede leer, no: se intenta en línea, como siempre. */
+    private suspend fun conEfectivoPorSubir(venueId: String, orderId: String): Boolean = try {
+        syncOutbox.vivasQueMencionan(venueId, orderId).any { it.type == SyncIntentTypes.PAY_CASH && it.status == SyncIntentEntity.STATUS_PENDING }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Timber.w(e, "⚠️ [Tables] No se pudo revisar si hay un efectivo por subir de %s", orderId)
+        false
     }
 
     /** D79: `tableId` y, si se conoce, la cuenta que se soltó (`localOrderId` mientras la sesión siga provisional). */

@@ -81,6 +81,7 @@
 - **Interno, sin efecto en la app · cada petición dice qué hora trae la terminal (hz:nube0000:na45839e)**: va en el encabezado `x-device-time`, con la hora del momento en que se envía (también en cada reenvío). El SERVIDOR la compara con la hora de lo que se guardó sin internet y sabe cuánto esperó, aunque el reloj de la terminal esté corrido. Además, un cobro de cuenta con tarjeta que se registra tarde (desde la cola o la libreta) dice hace cuántos ms fue (`edadDelIntentoMs`, una duración; en línea y en efectivo no viaja). Hoy sólo se usan para la hora de la cocina; no cambian cobros ni pantallas.
 
 ### **Fixed**
+- **Mesas: la hoja abierta ya no se cierra cuando Android cambia solo de noche a día (hz:52f9dbb7:D2)**: en una terminal con el modo noche en «automático», la pantalla se volvía a crear y se cerraba lo que estuviera abierto. Ahora se queda donde estaba.
 - **Pedidos por pagar: repetir el toque tampoco contesta las preguntas (hz:24d26862:D5)**: «Cobrar» el total nuevo, después de «Ya llegó», y «Sí, cancelar» un folio cuentan tras medio segundo de verse; un segundo toque ya no los contesta sin que nadie los lea.
 - **Pedidos por pagar y saldo: «el cliente» en lugar de «la clienta» (hz:24d26862:D2)**: los avisos ya sirven igual para una cafetería, una tienda o un estudio.
 - **Pedidos por pagar: un pedido pagado otro día dice qué día (hz:24d26862:D3)**: «Pagado el 23 dic a las 18:40»; antes sólo la hora, como si fuera de hoy.

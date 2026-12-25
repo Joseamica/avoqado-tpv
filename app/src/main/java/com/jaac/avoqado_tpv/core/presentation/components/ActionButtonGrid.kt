@@ -113,7 +113,8 @@ fun StaticActionButtonGrid(
         buttons.chunked(columns).forEach { rowButtons ->
             // hz:16b4e757:D5: el renglón de abajo no siempre cabe en el 1.5:1 (PAX y N86, 360 dp). Sólo esa fila puede crecer, y sus
             // tarjetas crecen juntas; las demás filas quedan como siempre.
-            val puedeCrecer = rowButtons.any { it.subtitle != null }
+            // hz:0e9fdf20:D11: ni un nombre de dos renglones con su motivo («Cuentas por cobrar» + «Abre la caja primero»).
+            val puedeCrecer = rowButtons.any { it.subtitle != null || (!it.enabled && it.badge != null) }
             Row(
                 modifier = Modifier.fillMaxWidth().then(if (puedeCrecer) Modifier.height(IntrinsicSize.Max) else Modifier),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -245,7 +246,7 @@ private fun ActionButtonItem(
                     ),
                     color = textColor,
                     textAlign = TextAlign.Start,
-                    maxLines = if (reason != null && subtitle == null) 1 else 2,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 if (subtitle != null) {

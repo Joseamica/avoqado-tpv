@@ -481,7 +481,7 @@ class CheckoutAnticipoDelClienteTest {
             assertEquals("Nadie la pidió en pantalla", "1", peticion.getHeader(TokenAuthenticator.SEGUNDO_PLANO))
             val cuenta = """{"reservationId":"r-2","guestName":"Ana","startsAt":"2026-12-25T16:00:00.000Z","serviceName":"Corte","orderId":"o-1",""" +
                 """"orderNumber":"RES-12241430","isTableOrder":false,"productIds":["p-1"],"amount":"300","remaining":"500"}"""
-            assertEquals(AnticiposSinUsarResponse(emptyList(), listOf(cuenta("500"))), pedir(200, """{"deposits":[],"accounts":[$cuenta]}""").getOrThrow())
+            assertEquals(AnticiposSinUsarResponse(emptyList(), listOf(cuenta("500").copy(isTableOrder = false))), pedir(200, """{"deposits":[],"accounts":[$cuenta]}""").getOrThrow())
             assertEquals(AnticiposSinUsarResponse(), pedir(200, "{}").getOrThrow())
 
             for (codigo in listOf(403, 404, 500)) assertTrue("HTTP $codigo", pedir(codigo, """{"message":"no"}""").isFailure)

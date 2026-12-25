@@ -173,13 +173,13 @@ class AvisosDeAnticipoEnLaPaxTest {
         assertThat(pintados()).contains("Pedir autorización")
         val todo = pintados().joinToString("\n")
         anticipos.forEach { assertThat(todo).contains(it.completo) }
-        assertWithMessage("qué hacer, una sola vez").that(todo.split("Si hay tablet")).hasSize(2)
+        assertWithMessage("qué hacer, una sola vez").that(todo.split("Si también cobran en tablet")).hasSize(2)
 
         hoja(anticipos.take(1))
         assertThat(pintados()).contains(
-            "Ana trae $300.00 de anticipo (cita de hoy, 4:00 p. m.). Si hay tablet, pide que marquen su llegada y cobra ahí su cuenta, ya con " +
-                "el anticipo descontado. Si sólo hay esta terminal, cóbrale lo que falta y pide que en el panel contesten «Le cobramos sólo " +
-                "lo que faltaba».",
+            "Ana trae $300.00 de anticipo (cita de hoy, 4:00 p. m.). Si también cobran en tablet o en Windows, pide que marquen su " +
+                "llegada y cobra ahí su cuenta, ya con el anticipo descontado. Si sólo cobran con la terminal, cóbrale lo que falta y pide " +
+                "que en el panel contesten «Le cobramos sólo lo que faltaba».",
         )
     }
 

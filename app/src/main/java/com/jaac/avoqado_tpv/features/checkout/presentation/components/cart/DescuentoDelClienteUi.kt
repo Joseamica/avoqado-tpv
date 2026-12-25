@@ -76,8 +76,8 @@ fun AvisoDescuentoDelClienteCard(
 
 // La cuenta que abre una llegada sin mesa no sale en la terminal. Marcarla y contestar piden `reservations:update`: por eso «pide que…».
 private const val QUE_HACER_CON_EL_ANTICIPO =
-    "Si hay tablet, pide que marquen su llegada y cobra ahí su cuenta, ya con el anticipo descontado. Si sólo hay esta terminal, cóbrale " +
-        "lo que falta y pide que en el panel contesten «Le cobramos sólo lo que faltaba»."
+    "Si también cobran en tablet o en Windows, pide que marquen su llegada y cobra ahí su cuenta, ya con el anticipo descontado. Si sólo " +
+        "cobran con la terminal, cóbrale lo que falta y pide que en el panel contesten «Le cobramos sólo lo que faltaba»."
 
 /** hz:0e9fdf20:D1 · En la hoja, uno por cada cita de hoy con anticipo sin usar; qué hacer se dice una sola vez, en el último. */
 @Composable

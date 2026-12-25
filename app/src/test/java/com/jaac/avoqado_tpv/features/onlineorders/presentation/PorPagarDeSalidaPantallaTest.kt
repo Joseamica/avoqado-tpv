@@ -142,7 +142,7 @@ class PorPagarDeSalidaPantallaTest {
     fun `sin salida la pantalla dice exactamente lo de hoy`() {
         assertThat(textos(lista(listOf(porPagar("W1P2G")), listOf(pagado("W2E3N")), listOf(guardado("W3G4D"))))).containsExactly(
             TextosPorPagar.TITULO, "Folio o nombre",
-            "Se prepara al llegar · 1", "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue y los cobres.",
+            "Se prepara al llegar · 1", "Los pidieron antes de que abrieras caja. No van a cocina hasta que el cliente llegue y los cobres.",
             "W3G4D", "Leo", "$84.00", "2 × Café", "Ya llegó", "Cancelar pedido",
             "Por pagar · 1", "W1P2G", "Ana", "$134.00", "1 producto", "Vence en 22 min",
             "Por entregar · 1", "W2E3N", "Ana", "$134.00", "Pagado a las 10:21", "1 producto", "Listo", "Entregado",
@@ -187,7 +187,7 @@ class PorPagarDeSalidaPantallaTest {
 
     @Test
     fun `la nota de la seccion habla de los que hay`() {
-        val deAntesDeAbrir = "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue y los cobres."
+        val deAntesDeAbrir = "Los pidieron antes de que abrieras caja. No van a cocina hasta que el cliente llegue y los cobres."
         val paraSuSalida = "Los pidieron para cuando termine su clase: cóbralos cuando pasen y salen solos a su hora."
         fun notas(vararg g: Guardado) = textos(lista(alLlegar = g.toList())).filter { it.startsWith("Los pidieron") }
         assertThat(notas(guardado("W3G4D"))).containsExactly(deAntesDeAbrir)
@@ -206,7 +206,7 @@ class PorPagarDeSalidaPantallaTest {
     @Test
     fun `un pagado dice Pagado con su monto y no ofrece cancelarlo ni cobrarlo`() {
         assertThat(seccionAlLlegar(lista(alLlegar = listOf(pagadoAlLlegar("W3G4D"))))).containsExactly(
-            "Se prepara al llegar · 1", "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue.",
+            "Se prepara al llegar · 1", "Los pidieron antes de que abrieras caja. No van a cocina hasta que el cliente llegue.",
             "W3G4D", "Leo", "$84.00", "2 × Café", "Pagado", "Ya llegó",
         ).inOrder()
     }
@@ -214,7 +214,7 @@ class PorPagarDeSalidaPantallaTest {
     @Test
     fun `uno que el banco no confirma dice Confirmando el pago y nunca Pagado`() {
         assertThat(seccionAlLlegar(lista(alLlegar = listOf(pagadoAlLlegar("W3G4D", confirmado = false))))).containsExactly(
-            "Se prepara al llegar · 1", "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue.",
+            "Se prepara al llegar · 1", "Los pidieron antes de que abrieras caja. No van a cocina hasta que el cliente llegue.",
             "W3G4D", "Leo", "$84.00", "2 × Café", "Confirmando el pago", "Ya llegó",
         ).inOrder()
     }
@@ -223,7 +223,7 @@ class PorPagarDeSalidaPantallaTest {
     fun `un pagado que vencio dice quien lo resuelve y no trae botones`() {
         val vencido = pagadoAlLlegar("W3G4D", desenlace = DesenlaceDeGuardado.VENCIDO)
         assertThat(seccionAlLlegar(lista(alLlegar = listOf(vencido)))).containsExactly(
-            "Se prepara al llegar · 1", "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue.",
+            "Se prepara al llegar · 1", "Los pidieron antes de que abrieras caja. No van a cocina hasta que el cliente llegue.",
             "W3G4D", "Leo", "$84.00", "2 × Café", "Pagado", "Venció: el dueño lo devuelve o lo marca entregado desde el panel. No lo cobres.",
         ).inOrder()
     }
@@ -232,7 +232,7 @@ class PorPagarDeSalidaPantallaTest {
     fun `uno que vencio sin que el banco confirme solo dice Confirmando el pago`() {
         val vencido = pagadoAlLlegar("W3G4D", confirmado = false, desenlace = DesenlaceDeGuardado.VENCIDO)
         assertThat(seccionAlLlegar(lista(alLlegar = listOf(vencido)))).containsExactly(
-            "Se prepara al llegar · 1", "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue.",
+            "Se prepara al llegar · 1", "Los pidieron antes de que abrieras caja. No van a cocina hasta que el cliente llegue.",
             "W3G4D", "Leo", "$84.00", "2 × Café", "Confirmando el pago",
         ).inOrder()
     }

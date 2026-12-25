@@ -46,6 +46,24 @@ class SoltarMainTest {
         assertTrue("este orden ya no reproduce el error del CI", errores.isNotEmpty() || !termino)
     }
 
+    /**
+     * D10 (25-dic, `hz:6e9bf65f:D10`): dejar un Main que no truena no bastaba. El hilo de IO leía Main ya suelto y mandaba su
+     * regreso cuando la prueba siguiente ya había puesto el suyo («dispatch can only be used by the yield function»), o justo
+     * mientras lo ponía («Dispatchers.Main is used concurrently with setting it»). Main se suelta hasta que ese hilo terminó.
+     */
+    @Test
+    fun `soltarMain espera a que termine el hilo de IO de la prueba`() {
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+        val enIo = CountDownLatch(1)
+        val trabajo = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).launch {
+            withContext(Dispatchers.IO) { enIo.countDown(); Thread.sleep(200) }
+        }
+        assertTrue(enIo.await(5, TimeUnit.SECONDS))
+        soltarMain()
+        assertTrue("se soltó Main con el hilo de IO todavía trabajando", trabajo.isCompleted)
+        assertTrue("los hilos ya están libres y no se nota: ¿cambió el texto que lee esperarHilosDeFondo?", esperarHilosDeFondo())
+    }
+
     /** La prueba cierra su ViewModel, su @After suelta Main con [soltar] y DESPUÉS el hilo de IO termina y regresa a Main. */
     private fun cerrarConElHiloDeIoTrabajandoY(soltar: () -> Unit): Pair<List<Throwable>, Boolean> {
         val errores = Collections.synchronizedList(mutableListOf<Throwable>())

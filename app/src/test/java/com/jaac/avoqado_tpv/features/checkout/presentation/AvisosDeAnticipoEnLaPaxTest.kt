@@ -189,6 +189,18 @@ class AvisosDeAnticipoEnLaPaxTest {
         )
     }
 
+    /** Con el aviso de su descuento arriba, que es el caso con menos lugar. */
+    @Test
+    fun `en la hoja, la cita ya cobrada se lee entera sin deslizar, tambien con letra grande`() {
+        for (letraGrande in listOf(false, true)) {
+            if (letraGrande) conLetraGrande()
+            hoja(listOf(cuenta("0")))
+            val completo = pintados().single { "ya se cobró" in it }
+            assertThat(completo).endsWith("quítala de esta venta. Si se la reembolsaron, cobra sólo lo que le devolvieron.")
+            assertWithMessage("letra grande: $letraGrande").that(textosCortados()).doesNotContain(completo)
+        }
+    }
+
     @Test
     fun `con anticipo y cuentas, abajo sale el anticipo, y la hoja trae todo con que hacer una vez, en el anticipo`() {
         val cuentas = listOf(cuenta("1300"), cuenta("0"))

@@ -224,7 +224,7 @@ data class AnticipoSinUsarDto(
 
 /**
  * hz:0e9fdf20:D1 · La cuenta de una cita de hoy que ya descuenta su anticipo. [remaining] es lo que falta por cobrar, como TEXTO en pesos:
- * «0» es que ya se cobró. [productIds] son los servicios de la cita.
+ * «0» es que ya se cobró, aunque luego se haya reembolsado. [productIds] son los servicios de la cita.
  */
 data class CuentaDeCitaDto(
     @SerializedName("guestName") val guestName: String?,

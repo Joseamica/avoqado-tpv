@@ -7,6 +7,9 @@
 
 ## [Unreleased]
 
+### **Changed**
+- **CI: el APK firmado vuelve a salir (sólo CI; hz:52f9dbb7:D6)**: el firmado repetía las pruebas de `ci.yml` y desde el 24-dic pasaba de su tope de 60 min, así que no publicaba nada. Ahora `ci.yml` lo llama al final, sólo en `main` y con las pruebas en verde; el tope del CI sube de 45 a 75 min.
+
 ### **Added**
 - **Cobrar: avisa si el cliente trae un anticipo sin usar (hz:0e9fdf20:D1)**: al elegir a un cliente que ya pagó en línea el anticipo de su cita de hoy, sale abajo «No le cobres completo: Ana trae $300.00 de anticipo de su cita de hoy.»; la hoja de la cuenta lo dice con la hora, uno por cita, y qué hacer: con tablet o Windows, que marquen su llegada y se cobre ahí su cuenta; sólo con la terminal, cobrar lo que falta y que en el panel contesten «Le cobramos sólo lo que faltaba». Si además hay aviso de su descuento, abajo sale sólo el del anticipo, para no aplastar el teclado, y los dos en la hoja. Es sólo un aviso: no cambia la venta ni frena el cobro. Sin internet no pregunta, y si el SERVIDOR falla, tarda más de 5 s o todavía no lo sabe contestar, no sale nada.
 - **Pedidos ya pagados en línea que se preparan al llegar (hz:be9ff982:D1)**: en «Se prepara al llegar» salen también los que la clienta ya pagó con tarjeta, con «Pagado» (o «Confirmando el pago» si el banco todavía no contesta) y sólo «Ya llegó»: pasan a «Por entregar» sin cobrarse. No se cobran ni se cancelan en la terminal; uno vencido lo resuelve el dueño desde el panel. «Ya llegó» de uno pagado necesita internet.

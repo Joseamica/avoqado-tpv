@@ -1,5 +1,6 @@
 package com.jaac.avoqado_campo.cola
 
+import android.database.sqlite.SQLiteFullException
 import com.jaac.avoqado_campo.BuildConfig
 import com.jaac.avoqado_campo.checada.puedeVender
 import com.jaac.avoqado_campo.checada.turnoVigente
@@ -23,6 +24,12 @@ class SimYaEnCola : Exception("Esta SIM ya está vendida (o por subir)")
 
 /** 0.6.0: sin entrada vigente en el celular (o con la que el SERVIDOR rechazó) no se vende. No se escribió nada. */
 class SinEntrada : Exception("Checa tu entrada para vender")
+
+/** Lo que se le dice a la persona cuando no se guardó. Con el celular lleno el sistema contesta en inglés (hz:f04f51bf:D8). */
+fun porQueNoSeGuardo(x: Throwable): String {
+    val lleno = generateSequence(x) { it.cause }.any { it is SQLiteFullException || "ENOSPC" in it.message.orEmpty() }
+    return if (lleno) "El celular no tiene espacio: libera un poco y vuelve a intentar." else x.message.orEmpty()
+}
 
 /** `replaceIndex` sale del `photoLabel` (Vinculacion → 0, Portabilidad → 1), nunca suelto. */
 data class EvidenciaNueva(val photoLabel: String, val numero: String?, val archivoFoto: String)
@@ -341,7 +348,7 @@ class Encolador(
 
         fun porCopiar(origen: String, foto: FotoPorSubir) {
             val o = File(origen)
-            if (!o.isFile) throw IOException("La foto ya no está en el celular")
+            if (!o.isFile) throw IOException("La foto ya no está en el celular. Tómala otra vez.")
             fotos += o to File(foto.archivo)
         }
     }

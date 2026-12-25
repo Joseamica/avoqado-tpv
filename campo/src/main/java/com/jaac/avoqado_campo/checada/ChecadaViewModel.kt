@@ -10,6 +10,7 @@ import com.jaac.avoqado_campo.cola.Disparador
 import com.jaac.avoqado_campo.cola.Encolador
 import com.jaac.avoqado_campo.cola.PiezaDao
 import com.jaac.avoqado_campo.cola.TipoPieza
+import com.jaac.avoqado_campo.cola.porQueNoSeGuardo
 import com.jaac.avoqado_campo.copia.RepositorioDeCopia
 import com.jaac.avoqado_campo.gps.ControlDeGps
 import com.jaac.avoqado_campo.gps.EstadoDelGps
@@ -198,7 +199,7 @@ class ChecadaViewModel @Inject constructor(
         is CelularBorrandose -> "Espera un momento."
         is IllegalStateException -> if (tipo == TipoChecada.ENTRADA) YA_HAY_ENTRADA else SIN_ENTRADA
         is IllegalArgumentException -> "Tu entrada es de otra sucursal: marca la salida ahí."
-        else -> "No se guardó la checada. ${x.message.orEmpty()}".trim()
+        else -> "No se guardó la checada. ${porQueNoSeGuardo(x)}".trim()
     }
 
     private companion object {

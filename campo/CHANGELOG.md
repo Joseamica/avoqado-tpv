@@ -4,13 +4,16 @@ Esta app tiene su propia versión y su propio release firmado (`.github/workflow
 las terminales: por eso sus cambios van aquí y no en el `CHANGELOG.md` de la raíz, que es el de las notas de versión de la
 TPV (`/avoqado:release-production`).
 
-## Sin publicar
+## 0.6.1 (código 7) — lo guardado sin señal
 - **Lo guardado sin señal queda en el disco (hz:f04f51bf:D4)**: una venta, una checada o una evidencia recién guardada podía faltar si el
   celular se apagaba de golpe segundos después (se acabó la pila, se trabó y lo apagaron a la fuerza). Desde Android 9 la base confirmaba
   antes de mandar al disco; ahora lo manda antes de contestar, y la foto se manda al disco antes que su registro, para que no quede una
   venta con su foto vacía (esa foto nunca terminaba de subir y detenía lo que venía detrás). Cerrar la app nunca perdió nada.
 - **Una foto que ya se dañó no detiene lo demás (hz:f04f51bf:D4)**: si un apagado de golpe la dejó vacía con la 0.6.0 o anterior, sale «La foto se
   dañó en el celular» con «Corregir», para tomarla otra vez, y lo que venía detrás sube.
+- **Con el celular lleno, la app lo dice y no se cierra (hz:f04f51bf:D8)**: en «Ventas pendientes por subir», «Corregir» o «Quitar de mi celular» sin
+  espacio cerraba la app; ahora sale «No se guardó. El celular no tiene espacio: libera un poco y vuelve a intentar.», lo mismo que al vender, checar
+  y en «Mis SIMs» (ahí salía en inglés). Y si lo que no cupo es la foto, ya no dice que la foto no está.
 
 ## 0.6.0 (código 6) — lo que pidió el cliente en sus pruebas del 26-nov (Asana 1220750328814319)
 - «Mis ventas» por mes: dentro de «Por revisar», «Exitosas» y «Rechazadas», las ventas van por mes, del más reciente al más

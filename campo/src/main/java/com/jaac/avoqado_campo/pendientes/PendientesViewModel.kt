@@ -17,6 +17,7 @@ import com.jaac.avoqado_campo.cola.PiezaDao
 import com.jaac.avoqado_campo.cola.SubidorDeGracia
 import com.jaac.avoqado_campo.cola.TipoPieza
 import com.jaac.avoqado_campo.cola.gsonCola
+import com.jaac.avoqado_campo.cola.porQueNoSeGuardo
 import com.jaac.avoqado_campo.copia.RepositorioDeCopia
 import com.jaac.avoqado_campo.identidad.EstadoDelCelular
 import com.jaac.avoqado_campo.identidad.Identidad
@@ -38,7 +39,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.IOException
 import java.math.BigDecimal
 import java.time.Instant
 import javax.inject.Inject
@@ -265,12 +265,12 @@ class PendientesViewModel @Inject constructor(
                 throw e
             } catch (e: CelularBorrandose) {
                 "Espera un momento"
-            } catch (e: IOException) {
-                "La foto ya no está en el celular. Tómala otra vez."
             } catch (e: IllegalArgumentException) {
                 "Esto ya cambió. Revisa la lista."
             } catch (e: IllegalStateException) {
                 "Esto ya cambió. Revisa la lista."
+            } catch (e: Exception) { // la base o la foto sin espacio: se dice, no se cierra la app
+                "No se guardó. ${porQueNoSeGuardo(e)}".trim()
             }
             _estado.update { it.copy(ocupado = false, error = error) }
         }

@@ -18,6 +18,7 @@ import com.jaac.avoqado_campo.cola.SimYaEnCola
 import com.jaac.avoqado_campo.cola.simsDeCustodia
 import com.jaac.avoqado_campo.cola.TipoPieza
 import com.jaac.avoqado_campo.cola.normalizarSerie
+import com.jaac.avoqado_campo.cola.porQueNoSeGuardo
 import com.jaac.avoqado_campo.copia.Copia
 import com.jaac.avoqado_campo.copia.LoDelCelular
 import com.jaac.avoqado_campo.copia.loDelCelular
@@ -162,7 +163,7 @@ class MisSimsViewModel @Inject constructor(
                     val porque = when (x) {
                         is CelularBorrandose -> "Espera un momento."
                         is SimYaEnCola -> "Esta SIM ya tiene una decisión por subir."
-                        else -> "No se guardó. ${x.message.orEmpty()}".trim()
+                        else -> "No se guardó. ${porQueNoSeGuardo(x)}".trim()
                     }
                     if (guardadas == 0) porque else "Se guardaron $guardadas de ${sims.size}; las demás no. $porque"
                 } finally {
@@ -249,7 +250,7 @@ class MisSimsViewModel @Inject constructor(
                 } catch (_: CelularBorrandose) {
                     "Espera un momento."
                 } catch (x: Exception) {
-                    "No se guardó la corrección. ${x.message.orEmpty()}".trim()
+                    "No se guardó la corrección. ${porQueNoSeGuardo(x)}".trim()
                 }
             }
             _estado.update { it.copy(ocupado = false, error = error, corrigiendo = if (error == null) null else it.corrigiendo) }

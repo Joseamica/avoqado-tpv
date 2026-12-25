@@ -14,6 +14,7 @@ import com.jaac.avoqado_campo.cola.SimYaEnCola
 import com.jaac.avoqado_campo.cola.SinEntrada
 import com.jaac.avoqado_campo.cola.VentaNueva
 import com.jaac.avoqado_campo.cola.normalizarSerie
+import com.jaac.avoqado_campo.cola.porQueNoSeGuardo
 import com.jaac.avoqado_campo.copia.ConfigDeSucursal
 import com.jaac.avoqado_campo.copia.LoDelCelular
 import com.jaac.avoqado_campo.copia.MarcaLocal
@@ -217,7 +218,7 @@ class VentaViewModel @Inject constructor(
                 _estado.update { it.copy(registrando = false, error = "Esta SIM ya está vendida (o por subir).") }
                 return@launch
             } catch (x: Exception) {
-                _estado.update { it.copy(registrando = false, error = "No se guardó la venta. ${x.message.orEmpty()}".trim()) }
+                _estado.update { it.copy(registrando = false, error = "No se guardó la venta. ${porQueNoSeGuardo(x)}".trim()) }
                 return@launch
             }
             // Ya está en la cola: desde aquí nada la vuelve a ofrecer, aunque falle la marca o el aviso al Subidor.

@@ -67,8 +67,8 @@ class AvisosDeAnticipoEnLaPaxTest {
 
     private val nombreLargo = aviso("Ana Sofía Hernández", "1300")
 
-    private fun cuenta(falta: String) = textoDeLaCuenta(
-        CuentaDeCitaDto("Ana Sofía Hernández", "2026-12-25T16:00:00.000Z", "RES-12241430", listOf("p-1"), falta), VenueTimeZone.MEXICO,
+    private fun cuenta(falta: String, nombre: String = "Ana Sofía Hernández") = textoDeLaCuenta(
+        CuentaDeCitaDto(nombre, "2026-12-25T16:00:00.000Z", "RES-12241430", listOf("p-1"), falta), VenueTimeZone.MEXICO,
     )!!
 
     /** El más alto de los dos que salen con red: dos renglones y su botón. */
@@ -168,6 +168,17 @@ class AvisosDeAnticipoEnLaPaxTest {
             assertThat(pintados()).contains(cuenta.corto)
             assertThat(textosCortados()).doesNotContain(cuenta.corto)
         }
+    }
+
+    @Test
+    fun `con letra grande y un nombre muy largo se corta el final, nunca No cobres aqui la cita de`() {
+        conLetraGrande()
+        val cuenta = cuenta("1300", nombre = "María Fernanda de los Ángeles Robles")
+        assertThat(altoDeLaTecla(listOf(cuenta), venta = conDescuentoPuesto)).isAtLeast(29f)
+        val (nodo, medida) = textosPintados().single { (_, medida) -> medida.layoutInput.text.text == cuenta.corto }
+        val ultimo = medida.lineCount - 1
+        assertThat(nodo.boundsInRoot.height).isAtLeast(medida.getLineBottom(ultimo))
+        assertThat(cuenta.corto.take(medida.getLineEnd(ultimo, visibleEnd = true))).startsWith("No cobres aquí la cita de María Fernanda")
     }
 
     private fun hoja(anticipos: List<AvisoDeAnticipo>) = nodos {

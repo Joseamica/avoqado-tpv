@@ -90,8 +90,8 @@ class RepositorioDeCopia(
     }
 
     /**
-     * La pantalla, justo después de encolar la venta o la custodia de [seriales] (un lote es UNA escritura), con la [generacion] con la que encoló: la
-     * copia de otra persona (un borrado y otra activación en medio) no se toca. Sin copia vigente no hace nada.
+     * La pantalla, justo después de encolar la venta o la custodia de [seriales] (un lote es UNA escritura), con la [generacion]
+     * con la que encoló: la copia de otra persona (un borrado y otra activación en medio) no se toca. Sin copia vigente no hace nada.
      */
     suspend fun marcar(generacion: String, seriales: List<String>, marca: String) = candado.withLock {
         val yo = quienSoy.instantanea()

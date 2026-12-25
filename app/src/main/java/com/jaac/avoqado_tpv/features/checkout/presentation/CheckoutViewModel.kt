@@ -133,7 +133,7 @@ sealed interface AvisoDescuentoDelCliente {
 /**
  * hz:0e9fdf20:D1 · Un anticipo en línea del cliente elegido: [sinUsar], o ya descontado en la cuenta de su cita. [corto] sale junto al
  * teclado, donde cada renglón le quita alto a las teclas; [completo], en la hoja de la cuenta, y si está sin usar, seguido de qué hacer
- * ([AvisosDeAnticipo]). Con [soloCon], sale sólo mientras la venta traiga uno de esos productos.
+ * ([AvisosDeAnticipo]). Con [soloCon], sale sólo mientras la venta traiga uno de esos productos o un importe suelto, que no dice qué es.
  */
 data class AvisoDeAnticipo(val corto: String, val completo: String, val sinUsar: Boolean = true, val soloCon: List<String>? = null)
 
@@ -168,7 +168,8 @@ private fun horaDeLaCita(startsAt: String, zona: ZoneId): String = Instant.parse
 
 /**
  * hz:0e9fdf20:D1 · Su anticipo ya está descontado en la cuenta de su cita: cobrarle aquí ese servicio sería cobrárselo dos veces. Si falta
- * por cobrar, sale siempre; ya cobrada, sólo si la venta trae un servicio de la cita. `null` como en [textoDelAnticipo].
+ * por cobrar, sale siempre; ya cobrada, sólo si la venta trae un servicio de la cita o un importe suelto. El SERVIDOR también manda «0» si
+ * lo cobrado se reembolsó: por eso dice qué hacer entonces. `null` como en [textoDelAnticipo].
  */
 internal fun textoDeLaCuenta(c: CuentaDeCitaDto, zona: ZoneId): AvisoDeAnticipo? = runCatching {
     val falta = BigDecimal(c.remaining)
@@ -187,7 +188,8 @@ internal fun textoDeLaCuenta(c: CuentaDeCitaDto, zona: ZoneId): AvisoDeAnticipo?
     } else {
         AvisoDeAnticipo(
             corto = "La $cita de hoy ya se cobró.",
-            completo = "La $citaConHora ya se cobró. Si es la que estás cobrando, quítala de esta venta.",
+            completo = "La $citaConHora ya se cobró. Si es la que estás cobrando, quítala de esta venta. " +
+                "Si se la reembolsaron, cobra sólo lo que le devolvieron.",
             sinUsar = false,
             soloCon = c.productIds.orEmpty(),
         )
@@ -304,8 +306,8 @@ class CheckoutViewModel @Inject constructor(
             }
             emitAll(
                 _cartState.map { venta ->
-                    val productos = venta.items.mapNotNull { (it.type as? CartItemType.ProductItem)?.productId }
-                    avisos.filter { it.soloCon == null || it.soloCon.any(productos::contains) }
+                    val productos = venta.items.map { (it.type as? CartItemType.ProductItem)?.productId } // null: importe suelto
+                    avisos.filter { it.soloCon == null || productos.any { id -> id == null || id in it.soloCon } }
                 },
             )
         }

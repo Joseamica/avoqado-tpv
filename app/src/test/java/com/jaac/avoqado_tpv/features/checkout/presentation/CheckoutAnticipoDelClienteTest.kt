@@ -163,7 +163,8 @@ class CheckoutAnticipoDelClienteTest {
     )
     private val yaCobrada = AvisoDeAnticipo(
         corto = "La cita de Ana de hoy ya se cobró.",
-        completo = "La cita de Ana de hoy a las 10:00 a. m. ya se cobró. Si es la que estás cobrando, quítala de esta venta.",
+        completo = "La cita de Ana de hoy a las 10:00 a. m. ya se cobró. Si es la que estás cobrando, quítala de esta venta. Si se la " +
+            "reembolsaron, cobra sólo lo que le devolvieron.",
         sinUsar = false,
         soloCon = listOf("p-1"),
     )
@@ -243,10 +244,10 @@ class CheckoutAnticipoDelClienteTest {
     }
 
     @Test
-    fun `la cuenta ya cobrada lo dice y solo va con los servicios de la cita`() {
+    fun `la cuenta ya cobrada lo dice, con que hacer si se reembolso, y lleva los servicios de la cita`() {
         val zona = VenueTimeZone.MEXICO
         for (cero in listOf("0", "0.00")) assertEquals(yaCobrada, textoDeLaCuenta(cuenta(cero), zona))
-        assertEquals("Sin servicios nunca sale", emptyList<String>(), textoDeLaCuenta(cuenta("0", productos = null), zona)?.soloCon)
+        assertEquals("Sin servicios, sólo con un importe suelto", emptyList<String>(), textoDeLaCuenta(cuenta("0", productos = null), zona)?.soloCon)
         assertEquals("La cita de este cliente de hoy ya se cobró.", textoDeLaCuenta(cuenta("0", nombre = null), zona)?.corto)
     }
 
@@ -279,20 +280,23 @@ class CheckoutAnticipoDelClienteTest {
     }
 
     @Test
-    fun `la cita ya cobrada sale solo mientras la venta traiga su servicio`() = runTest {
+    fun `la cita ya cobrada sale solo mientras la venta traiga su servicio o un importe suelto`() = runTest {
         trae(ana, cuentas = listOf(cuenta("0")))
         val vm = viewModel()
         vm.selectCustomer(ana)
+        fun saleHastaQueSeQuite(que: String, agrega: () -> Unit) {
+            agrega()
+            assertEquals(que, listOf(yaCobrada), vm.avisosDeAnticipo.value)
+            vm.removeItem(vm.cartState.value.items.last().id)
+            assertTrue("se quitó $que", vm.avisosDeAnticipo.value.isEmpty())
+        }
         assertTrue("venta vacía", vm.avisosDeAnticipo.value.isEmpty())
+        saleHastaQueSeQuite("un importe suelto, que puede ser su cita") { vm.addCustomAmount("", 80000) }
+
         vm.addProduct(producto("p-otro"))
-        vm.addCustomAmount("Importe", 5000)
         assertTrue("otro producto", vm.avisosDeAnticipo.value.isEmpty())
-
-        vm.addProduct(producto("p-1"))
-        assertEquals(listOf(yaCobrada), vm.avisosDeAnticipo.value)
-
-        vm.removeItem(vm.cartState.value.items.single { it.type == CartItemType.ProductItem("p-1") }.id)
-        assertTrue("se quitó", vm.avisosDeAnticipo.value.isEmpty())
+        saleHastaQueSeQuite("otro producto y un importe suelto") { vm.addCustomAmount("", 80000) }
+        saleHastaQueSeQuite("otro producto y su servicio") { vm.addProduct(producto("p-1")) }
         coVerify(exactly = 1) { clientes.anticiposSinUsar(any(), any()) }
         vm.viewModelScope.cancel()
     }

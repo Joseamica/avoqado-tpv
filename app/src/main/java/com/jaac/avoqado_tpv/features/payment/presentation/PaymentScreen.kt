@@ -110,6 +110,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.Search
+import com.jaac.avoqado_tpv.core.presentation.theme.LightOnSurfaceVariant
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.runningFold
 
@@ -2255,7 +2256,8 @@ private fun PaymentSuccessContent(
                                             text = "Ticket pendiente",
                                             textAlign = TextAlign.Center,
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            // El cuadro del QR es blanco siempre: de noche, el gris del tema oscuro no se leía.
+                                            color = LightOnSurfaceVariant
                                         )
                                     }
                                 }

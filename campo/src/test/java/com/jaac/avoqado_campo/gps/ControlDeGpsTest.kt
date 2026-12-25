@@ -78,6 +78,12 @@ class ControlDeGpsTest {
     private suspend fun abrirTurno(staffId: String = "s1", haceMs: Long = 60_000L) =
         db.piezaDao().guardarTurno(TurnoLocal(staffId = staffId, llaveEntrada = "e1", timeEntryId = null, venueId = "v1", abiertoAt = AHORA - haceMs))
 
+    @Test fun `con el celular lleno el estado del GPS se ve y la app sigue (D8)`() {
+        estadoAlmacen.fallarAlEscribir = { true }
+        estado.publicar(ResultadoGps.Siguiendo)
+        assertEquals(ResultadoGps.Siguiendo, estado.estado.value)
+    }
+
     @Test fun `sin permiso no arranca nada y dice por que`() = runBlocking<Unit> {
         val r = control().iniciar()
         assertEquals(ResultadoGps.NoSigue("no diste permiso de ubicación"), r)

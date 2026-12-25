@@ -10,6 +10,7 @@ import com.jaac.avoqado_campo.cola.Disparador
 import com.jaac.avoqado_campo.cola.Encolador
 import com.jaac.avoqado_campo.cola.PiezaDao
 import com.jaac.avoqado_campo.cola.TipoPieza
+import com.jaac.avoqado_campo.cola.porQueNoSeGuardo
 import com.jaac.avoqado_campo.copia.RepositorioDeCopia
 import com.jaac.avoqado_campo.gps.ControlDeGps
 import com.jaac.avoqado_campo.gps.EstadoDelGps
@@ -149,11 +150,12 @@ class ChecadaViewModel @Inject constructor(
         _estado.update { it.copy(buscandoUbicacion = false, avisoUbicacion = if (l == null) "Se checa sin ubicación" else null) }
         val fallo = completarAunqueHayaUnBorrado(generacion, apartada, ChecadaNueva(venueId, l?.lat, l?.lon, l?.precision?.toDouble(), l?.falsa, null, ""))
         if (fallo != null) {
-            val error = porque(fallo, tipo)
+            var error = porque(fallo, tipo)
             // r6: no se borra (invariante 2 de BorradoDelCelular). r7: un choque con la marca de un borrado nunca la vuelve
             // RECHAZADA: si el borrado siguió, ya la borró; si no, se queda APARTADA y la completa el arranque. Lo demás queda
             // RECHAZADA en «Mis pendientes», con su foto.
-            if (fallo !is CelularBorrandose) encolador.rechazarApartada(apartada, error)
+            // Si ni eso cabe en el celular, se queda APARTADA y la completa el arranque (D8).
+            if (fallo !is CelularBorrandose && despues { encolador.rechazarApartada(apartada, error) } == null) error = YA_QUEDO
             _estado.update { it.copy(ocupado = false, error = error) }
             return
         }
@@ -198,11 +200,12 @@ class ChecadaViewModel @Inject constructor(
         is CelularBorrandose -> "Espera un momento."
         is IllegalStateException -> if (tipo == TipoChecada.ENTRADA) YA_HAY_ENTRADA else SIN_ENTRADA
         is IllegalArgumentException -> "Tu entrada es de otra sucursal: marca la salida ahí."
-        else -> "No se guardó la checada. ${x.message.orEmpty()}".trim()
+        else -> "No se guardó la checada. ${porQueNoSeGuardo(x)}".trim()
     }
 
     private companion object {
         const val VUELTAS = 10
+        const val YA_QUEDO = "Tu checada ya quedó en el celular; no la repitas. Libera espacio y reinicia el celular para que suba."
         const val ESPERA_DE_LA_MARCA_MS = 60_000L
         const val YA_HAY_ENTRADA = "Ya tienes una entrada abierta"
         const val SIN_ENTRADA = "Marca tu salida donde marcaste la entrada"

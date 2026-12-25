@@ -195,7 +195,8 @@ class QuienSoy(private val almacen: AlmacenSeguro) {
         synchronized(candado) {
             val m = cambios.toMap()
             if (!permitida(m)) return
-            almacen.escribir(m)
+            // Lo que ya está guardado no se vuelve a escribir: con el celular lleno, cada latido sin cambios cerraba la app (R-D · hz:f04f51bf:D8).
+            if (m.any { (k, v) -> almacen.leer(k) != v }) almacen.escribir(m)
             _identidad.value = leerIdentidad()
         }
     }

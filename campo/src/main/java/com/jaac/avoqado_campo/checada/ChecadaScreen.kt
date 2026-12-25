@@ -88,6 +88,7 @@ fun ChecadaContenido(
     PantallaCampo(
         if (conEntrada) "Checar salida" else "Checar entrada", onRegresar = regresar, regresarHabilitado = !e.ocupado,
         abajo = {
+            e.error?.let { Recuadro(it, Tono.ERROR) } // junto al botón, como las demás pantallas (hz:f04f51bf:D8)
             if (obligatoria) Tenue(ACTUALIZA_PARA_SEGUIR)
             // D-2: con una obligatoria pendiente no se abre un turno nuevo; la salida sigue (no dejar un turno atrapado).
             if (conEntrada) BotonPrincipal("Marcar salida", salida, enabled = !e.ocupado, cargando = e.ocupado)
@@ -113,7 +114,6 @@ fun ChecadaContenido(
             }
         }
         e.aviso?.let { Recuadro(it, if (it.startsWith(AVISO_NO_SIGUE)) Tono.AVISO else Tono.OK) }
-        e.error?.let { Recuadro(it, Tono.ERROR) }
         // El GPS en vivo se dice siempre que no sigue, salvo que el aviso de la checada diga EXACTAMENTE lo mismo (Codex D2
         // r3 y la pasada de la familia: tras «Entrada guardada», o si cambió el motivo, Checar dice el de ahora).
         (e.gps as? ResultadoGps.NoSigue)?.takeIf { e.entrada != null && e.aviso != "$AVISO_NO_SIGUE: ${it.motivo}" }?.let {

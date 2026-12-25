@@ -1,6 +1,7 @@
 package com.jaac.avoqado_campo.pendientes
 
 import android.content.Context
+import android.database.sqlite.SQLiteFullException
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
@@ -35,6 +36,7 @@ import io.mockk.just
 import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.runs
+import io.mockk.spyk
 import io.mockk.unmockkObject
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -61,6 +63,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.io.IOException
 import java.math.BigDecimal
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -104,7 +107,7 @@ class PendientesViewModelTest {
 
     private val galeria = mockk<com.jaac.avoqado_campo.fotos.Galeria>()
 
-    private fun nuevoVm() = PendientesViewModel(
+    private fun nuevoVm(dao: PiezaDao = this.dao, encolador: Encolador = this.encolador) = PendientesViewModel(
         dao, encolador, quienSoy, mockk<RepositorioDeCopia>(relaxed = true), conectividad,
         ApplicationProvider.getApplicationContext<Context>(), galeria,
     ).also { vm = it }
@@ -266,6 +269,54 @@ class PendientesViewModelTest {
         assertEquals("SU_VENTA_SE_DESCARTO", ev.rechazoCode)
     }
 
+    // hz:f04f51bf:D8 — con el celular lleno la base no deja escribir: antes la app se cerraba sola.
+    @Test fun `con el celular lleno, quitar dice por que no se guardo y la app sigue`() = runBlocking {
+        val v = ventaRechazada("SIM_YA_VENDIDA", null)
+        val lleno = spyk(dao)
+        coEvery { lleno.descartarConHijos(any(), any()) } throws SQLiteFullException("database or disk is full (code 13 SQLITE_FULL)")
+        val m = nuevoVm(lleno)
+        m.quitar(v.id)
+        esperar { m.estado.value.error != null }
+        assertEquals(SIN_ESPACIO, m.estado.value.error)
+        assertFalse(m.estado.value.ocupado)
+        assertEquals(EstadoPieza.RECHAZADA, dao.porId(v.id)!!.estado)
+    }
+
+    @Test fun `con el celular lleno, corregir el precio dice por que no se guardo y la app sigue`() = runBlocking {
+        val v = ventaRechazada("PRECIO_CAMBIO", """{"code":"PRECIO_CAMBIO","message":"x","precioActual":"150.00"}""")
+        val lleno = spyk(encolador)
+        coEvery { lleno.corregirVenta(any(), any(), any()) } throws SQLiteFullException("database or disk is full (code 13 SQLITE_FULL)")
+        val m = nuevoVm(encolador = lleno)
+        m.corregirPrecio(v.id)
+        esperar { m.estado.value.error != null }
+        assertEquals(SIN_ESPACIO, m.estado.value.error)
+        assertFalse(m.estado.value.ocupado)
+    }
+
+    @Test fun `si la foto no cupo dice que falta espacio, y solo si ya no esta pide tomarla otra vez`() = runBlocking {
+        val llave = encolador.evidenciaSuelta(
+            quienSoy.generacion, EvidenciaSueltaNueva("v1", "pay1", "ver1", "Vinculacion", null, foto(), "SIM 1"),
+        )
+        dao.rechazar(dao.porLlave(llave)!!, "FOTO_NO_SUBIO", "La foto no subió")
+        val lleno = spyk(encolador)
+        coEvery { lleno.corregirEvidencia(any(), any(), any(), any()) } throws IOException("write failed: ENOSPC (No space left on device)")
+        val m = nuevoVm(encolador = lleno)
+        m.empezarCorreccion(dao.porLlave(llave)!!.id)
+        esperar { m.estado.value.let { it.corrigiendo != null && !it.ocupado } }
+        val foto = File(foto())
+        m.alTomarFoto(foto.path)
+        m.enviarCorreccion()
+        esperar { m.estado.value.error != null }
+        assertEquals(SIN_ESPACIO, m.estado.value.error)
+        assertTrue("la foto sigue para reintentar", foto.isFile && m.estado.value.corrigiendo?.foto == foto.path)
+
+        foto.delete()
+        coEvery { lleno.corregirEvidencia(any(), any(), any(), any()) } coAnswers { encolador.corregirEvidencia(arg(0), arg(1), arg(2), arg(3)) }
+        m.enviarCorreccion()
+        esperar { m.estado.value.error.let { it != null && it != SIN_ESPACIO } }
+        assertEquals("No se guardó. La foto ya no está en el celular. Tómala otra vez.", m.estado.value.error)
+    }
+
     // Codex r2: una fila guardada por la 0.4.0 trae «Mis SIMs»; se lee el texto de hoy, que manda a «Mis ventas».
     @Test fun `la correccion sin sesion guardada antes manda a Mis ventas`() {
         val vieja = pieza(TipoPieza.EVIDENCIA, EstadoPieza.RECHAZADA, SubidorDeGracia.CORRECCION_SIN_SESION, "…volver a salir en «Mis SIMs» como «Revisar»…")
@@ -354,5 +405,9 @@ class PendientesViewModelTest {
         assertEquals(noSeSube, filaDe(pendiente, yo(EstadoDelCelular.DESCONOCIDO), true, emptySet()).texto)
         assertEquals(noSeSube, filaDe(pendiente, yo(EstadoDelCelular.DESCONOCIDO), false, emptySet()).texto)
         assertEquals("Se sube para que tu supervisor lo revise", filaDe(pendiente, yo(EstadoDelCelular.DESVINCULADO), true, emptySet()).texto)
+    }
+
+    private companion object {
+        const val SIN_ESPACIO = "No se guardó. El celular no tiene espacio: libera un poco y vuelve a intentar."
     }
 }

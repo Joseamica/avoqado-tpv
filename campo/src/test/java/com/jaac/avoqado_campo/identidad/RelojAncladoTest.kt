@@ -20,6 +20,16 @@ class RelojAncladoTest {
         assertEquals("RELOJ_ANCLADO", h.origen)
     }
 
+    // hz:f04f51bf:D8: con señal y el celular lleno, cada respuesta del SERVIDOR cerraba la app sólo por no poder anotar la hora.
+    @Test fun `con el celular lleno se queda con la hora de antes y la app sigue`() {
+        val r = reloj()
+        r.anclar("2026-11-10T15:00:00Z")
+        almacen.fallarAlEscribir = { true }
+        transcurrido = 61_000
+        r.anclar("2026-11-10T15:01:00Z")
+        assertEquals("RELOJ_ANCLADO", r.ahora().origen)
+    }
+
     @Test fun `otro arranque usa la hora del celular`() {
         val r = reloj()
         r.anclar("2026-11-10T15:00:00Z")

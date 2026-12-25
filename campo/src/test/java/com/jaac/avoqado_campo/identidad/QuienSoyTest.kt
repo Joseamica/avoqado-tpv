@@ -8,6 +8,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -235,5 +236,14 @@ class QuienSoyTest {
         assertTrue(runCatching { guardar(editor, mapOf("x" to "1"), detener) }.exceptionOrNull() is AppDetenida)
         io.mockk.every { editor.commit() } returns true
         guardar(editor, mapOf("limpiando" to null), detener) // guardó: no se detiene
+    }
+
+    // hz:f04f51bf:D8 (r1 #1): con señal y el celular lleno, cada latido volvía a guardar lo mismo y la app se cerraba.
+    @Test fun `con el celular lleno un latido que no cambia nada no cierra la app, y uno que si cambia sigue sin perderse (R-D)`() {
+        val q = activada()
+        almacen.fallarAlEscribir = { true }
+        q.guardarLatido(DatosDeLatido("VINCULADO", null, "Ana", listOf(suc)))
+        assertEquals(EstadoDelCelular.VINCULADO, q.estado)
+        assertThrows(AppDetenida::class.java) { q.guardarLatido(DatosDeLatido("DESVINCULADO", "g", null, emptyList())) }
     }
 }

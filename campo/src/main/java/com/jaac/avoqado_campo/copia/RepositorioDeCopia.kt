@@ -16,11 +16,16 @@ import com.jaac.avoqado_campo.red.GuardiaDeSesion
 import com.jaac.avoqado_campo.red.Llamada
 import com.jaac.avoqado_campo.red.ResultadoConSesion
 import com.jaac.avoqado_campo.red.llamarSeguro
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 
 /**
  * La copia de «Mis SIMs» y de la configuración de la sucursal, en `filesDir/copia.json`. Todo lo que la lee y la escribe va
@@ -86,14 +91,14 @@ class RepositorioDeCopia(
     }
 
     /**
-     * La pantalla, justo después de encolar la venta o la custodia de [serial], con la [generacion] con la que encoló: la
-     * copia de otra persona (un borrado y otra activación en medio) no se toca. Sin copia vigente no hace nada.
+     * La pantalla, justo después de encolar la venta o la custodia de [seriales] (un lote es UNA escritura), con la [generacion]
+     * con la que encoló: la copia de otra persona (un borrado y otra activación en medio) no se toca. Sin copia vigente no hace nada.
      */
-    suspend fun marcar(generacion: String, serial: String, marca: String) = candado.withLock {
+    suspend fun marcar(generacion: String, seriales: List<String>, marca: String) = candado.withLock {
         val yo = quienSoy.instantanea()
         val c = _copia.value?.takeIf { !yo.limpiando && it.generacion == generacion && vigente(it, yo) } ?: return@withLock
-        val s = normalizarSerie(serial)
-        publicar(c.copy(sims = c.sims.map { if (normalizarSerie(it.serialNumber) == s) it.copy(localmente = marca) else it }))
+        val s = seriales.mapTo(HashSet(), ::normalizarSerie)
+        publicar(c.copy(sims = c.sims.map { if (normalizarSerie(it.serialNumber) in s) it.copy(localmente = marca) else it }))
     }
 
     /** Lo llama el borrado del celular (R8-1, R9-1): archivo y `StateFlow`, bajo el mismo candado que las escrituras. */
@@ -106,10 +111,14 @@ class RepositorioDeCopia(
     private fun puedeEscribir(generacion: String, venueId: String) =
         quienSoy.instantanea().let { !it.limpiando && it.generacion == generacion && it.sesion?.venueId == venueId }
 
-    private fun publicar(c: Copia) {
+    /**
+     * Al disco antes de tomar el lugar de la anterior: si no, un apagado de golpe la puede dejar vacía en un celular f2fs, y sin señal no se
+     * vende hasta bajarla otra vez (hz:f04f51bf:D7). Por esa espera va fuera del hilo de la pantalla, y entera aunque quien llama se vaya.
+     */
+    private suspend fun publicar(c: Copia) = withContext(NonCancellable + Dispatchers.IO) {
         val tmp = File(archivo.parentFile, "copia.json.tmp")
-        tmp.writeText(gson.toJson(c))
-        if (!tmp.renameTo(archivo)) { archivo.delete(); tmp.renameTo(archivo) }
+        FileOutputStream(tmp).use { it.write(gson.toJson(c).toByteArray()); it.fd.sync() }
+        if (!tmp.renameTo(archivo)) throw IOException("No se pudo guardar la lista") // la anterior no se toca
         fijar(c)
     }
 

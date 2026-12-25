@@ -24,6 +24,12 @@ import kotlin.system.exitProcess
 interface AlmacenSeguro {
     fun leer(clave: String): String?
     fun escribir(cambios: Map<String, String?>)
+
+    /**
+     * Igual, pero si no cupo en el disco devuelve false y la app sigue (hz:f04f51bf:D8: con el celular lleno se cerraba al vender). Sólo para lo que
+     * no daña si la memoria se adelanta al disco: el número de captura, la hora y el estado del GPS. Quién soy, el PIN y la activación: [escribir].
+     */
+    fun escribirSiCabe(cambios: Map<String, String?>): Boolean { escribir(cambios); return true }
 }
 
 class AlmacenSeguroCifrado(context: Context, private val arranque: Arranque) : AlmacenSeguro {
@@ -37,6 +43,8 @@ class AlmacenSeguroCifrado(context: Context, private val arranque: Arranque) : A
     override fun leer(clave: String): String? = prefs.getString(clave, null)
 
     override fun escribir(cambios: Map<String, String?>) = guardar(prefs.edit(), cambios) { arranque.alNoGuardar(it, ::detenerLaApp) }
+
+    override fun escribirSiCabe(cambios: Map<String, String?>) = seGuardo(prefs.edit(), cambios)
 }
 
 /** r12: una escritura de la recuperación del arranque no se guardó. La atrapa sólo [Arranque.recuperar]. */
@@ -75,13 +83,14 @@ class Arranque @Inject constructor() {
 
 /** UNA escritura con `commit()`. Si no guardó (o la escritura lanzó), [detener]: nada de lo que sigue corre (R-D). */
 internal fun guardar(e: SharedPreferences.Editor, cambios: Map<String, String?>, detener: (String) -> Nothing) {
-    val guardo = try {
-        cambios.forEach { (k, v) -> if (v == null) e.remove(k) else e.putString(k, v) }
-        e.commit()
-    } catch (t: Throwable) {
-        false
-    }
-    if (!guardo) detener("no se guardó en disco: ${cambios.keys}") // sólo las claves: los valores pueden ser secretos
+    if (!seGuardo(e, cambios)) detener("no se guardó en disco: ${cambios.keys}") // sólo las claves: los valores pueden ser secretos
+}
+
+private fun seGuardo(e: SharedPreferences.Editor, cambios: Map<String, String?>) = try {
+    cambios.forEach { (k, v) -> if (v == null) e.remove(k) else e.putString(k, v) }
+    e.commit()
+} catch (t: Throwable) {
+    false
 }
 
 /**

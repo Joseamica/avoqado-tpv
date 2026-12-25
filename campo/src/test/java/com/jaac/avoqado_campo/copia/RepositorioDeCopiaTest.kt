@@ -19,6 +19,9 @@ import com.jaac.avoqado_campo.identidad.Sucursal
 import com.jaac.avoqado_campo.red.CampoApi
 import com.jaac.avoqado_campo.red.GuardiaDeSesion
 import com.jaac.avoqado_campo.red.RedModule
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -29,12 +32,16 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.io.IOException
+import java.io.SyncFailedException
+import java.nio.file.Files
 import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
@@ -172,7 +179,7 @@ class RepositorioDeCopiaTest {
         assertEquals(listOf(hecha.id, entendida.id, aviso.id), r.copia.value!!.yaLlegadas)
         assertFalse(quitada.id in r.copia.value!!.yaLlegadas!!)
         // `marcar` la conserva, y se lee igual del archivo.
-        r.marcar(quienSoy.generacion, "8952140000001", MarcaLocal.VENDIDA_EN_EL_CELULAR)
+        r.marcar(quienSoy.generacion, listOf("8952140000001"), MarcaLocal.VENDIDA_EN_EL_CELULAR)
         assertEquals(listOf(hecha.id, entendida.id, aviso.id), repo().leer()!!.yaLlegadas)
     }
 
@@ -254,7 +261,7 @@ class RepositorioDeCopiaTest {
         assertTrue(r.actualizar("v1"))
         val antes = archivo.readText()
         quienSoy.guardarEntrada(DatosDeEntrada(Sesion("acc2", "2".repeat(64), "v2"), listOf(Sucursal("v2", "Norte", null))))
-        r.marcar(quienSoy.generacion, "8952140000001", MarcaLocal.VENDIDA_EN_EL_CELULAR)
+        r.marcar(quienSoy.generacion, listOf("8952140000001"), MarcaLocal.VENDIDA_EN_EL_CELULAR)
         assertNull(r.copia.value!!.sims.single { it.serialNumber == "8952140000001" }.localmente)
         assertEquals(antes, archivo.readText())
     }
@@ -369,7 +376,7 @@ class RepositorioDeCopiaTest {
         quienSoy.borrarTodo(); activar("s2") // otra persona, misma sucursal
         assertTrue(r.actualizar("v1"))
         val antes = archivo.readText()
-        r.marcar(deAna, "8952140000001", MarcaLocal.VENDIDA_EN_EL_CELULAR) // la venta de Ana, encolada antes del borrado
+        r.marcar(deAna, listOf("8952140000001"), MarcaLocal.VENDIDA_EN_EL_CELULAR) // la venta de Ana, encolada antes del borrado
         assertNull(r.copia.value!!.sims.single { it.serialNumber == "8952140000001" }.localmente)
         assertEquals(antes, archivo.readText())
     }
@@ -377,7 +384,7 @@ class RepositorioDeCopiaTest {
     @Test fun `marcar deja la marca en la copia y en el archivo`() = runBlocking {
         val r = repo()
         assertTrue(r.actualizar("v1"))
-        r.marcar(quienSoy.generacion, "8952 1400 0000 1", MarcaLocal.VENDIDA_EN_EL_CELULAR)
+        r.marcar(quienSoy.generacion, listOf("8952 1400 0000 1"), MarcaLocal.VENDIDA_EN_EL_CELULAR)
         assertEquals(MarcaLocal.VENDIDA_EN_EL_CELULAR, r.copia.value!!.sims.single { it.serialNumber == "8952140000001" }.localmente)
         assertEquals(MarcaLocal.VENDIDA_EN_EL_CELULAR, repo().leer()!!.sims.single { it.serialNumber == "8952140000001" }.localmente)
     }
@@ -386,9 +393,48 @@ class RepositorioDeCopiaTest {
         val r = repo()
         assertTrue(r.actualizar("v1"))
         quienSoy.marcarLimpiando(true)
-        r.marcar(quienSoy.generacion, "8952140000001", MarcaLocal.VENDIDA_EN_EL_CELULAR)
+        r.marcar(quienSoy.generacion, listOf("8952140000001"), MarcaLocal.VENDIDA_EN_EL_CELULAR)
         assertNull(r.copia.value!!.sims.single { it.serialNumber == "8952140000001" }.localmente)
     }
+
+    /**
+     * hz:f04f51bf:D7 — la copia se manda al disco ANTES de tomar el lugar de la anterior: si no, en un celular f2fs un apagado de golpe la puede
+     * dejar vacía. `/dev/null` acepta los bytes y no se puede sincronizar. Sólo en Linux (nube y CI): macOS no contesta error.
+     */
+    @Test fun `si la copia nueva no llega al disco se queda la anterior`() = runBlocking {
+        assumeTrue(System.getProperty("os.name") == "Linux")
+        val r = repo()
+        assertTrue(r.actualizar("v1"))
+        val antes = archivo.readText()
+        val tmp = File(context.filesDir, "copia.json.tmp")
+        Files.createSymbolicLink(tmp.toPath(), File("/dev/null").toPath())
+        val fallo = runCatching { marcar(r, "8952140000001") }.exceptionOrNull()
+        tmp.delete()
+        assertEquals(antes, archivo.readText())
+        assertTrue("$fallo", fallo is SyncFailedException)
+    }
+
+    /** r1 #6: si el cambio de nombre falla no se borra lo que había. Una carpeta en su lugar lo hace fallar. */
+    @Test fun `si la copia nueva no puede tomar su lugar no se borra lo que habia`() = runBlocking {
+        assertTrue(archivo.mkdir())
+        val fallo = runCatching { repo().actualizar("v1") }.exceptionOrNull()
+        File(context.filesDir, "copia.json.tmp").delete()
+        assertTrue("$fallo", fallo is IOException)
+        assertTrue("sigue lo que había", archivo.isDirectory)
+    }
+
+    @Test fun `marcar no escribe en el hilo de la pantalla`() = runBlocking {
+        val r = repo()
+        assertTrue(r.actualizar("v1"))
+        val pantalla = Thread.currentThread()
+        var quien: Thread? = null
+        val oye = launch(Dispatchers.Unconfined) { r.copia.drop(1).collect { quien = Thread.currentThread() } }
+        marcar(r, "8952140000001")
+        oye.cancel()
+        assertTrue("$quien", quien != null && quien != pantalla)
+    }
+
+    private suspend fun marcar(r: RepositorioDeCopia, serie: String) = r.marcar(quienSoy.generacion, listOf(serie), MarcaLocal.VENDIDA_EN_EL_CELULAR)
 
     private companion object {
         val MIS_SIMS = """{"items":[

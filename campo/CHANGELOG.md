@@ -4,13 +4,21 @@ Esta app tiene su propia versión y su propio release firmado (`.github/workflow
 las terminales: por eso sus cambios van aquí y no en el `CHANGELOG.md` de la raíz, que es el de las notas de versión de la
 TPV (`/avoqado:release-production`).
 
-## Sin publicar
+## 0.6.1 (código 7) — lo guardado sin señal
 - **Lo guardado sin señal queda en el disco (hz:f04f51bf:D4)**: una venta, una checada o una evidencia recién guardada podía faltar si el
   celular se apagaba de golpe segundos después (se acabó la pila, se trabó y lo apagaron a la fuerza). Desde Android 9 la base confirmaba
   antes de mandar al disco; ahora lo manda antes de contestar, y la foto se manda al disco antes que su registro, para que no quede una
   venta con su foto vacía (esa foto nunca terminaba de subir y detenía lo que venía detrás). Cerrar la app nunca perdió nada.
 - **Una foto que ya se dañó no detiene lo demás (hz:f04f51bf:D4)**: si un apagado de golpe la dejó vacía con la 0.6.0 o anterior, sale «La foto se
   dañó en el celular» con «Corregir», para tomarla otra vez, y lo que venía detrás sube.
+- **«Mis SIMs» queda en el disco (hz:f04f51bf:D7)**: tras un apagado de golpe la lista podía quedar vacía en celulares con disco f2fs, y sin señal no
+  dejaba vender hasta bajarla otra vez. Ahora la lista nueva se manda al disco antes de tomar el lugar de la anterior. Aceptar un lote la escribe una
+  vez, no una por SIM, y nunca en el hilo de la pantalla.
+- **Con el celular lleno, la app lo dice y no se cierra (hz:f04f51bf:D8)**: en «Ventas pendientes por subir», «Corregir» o «Quitar de mi celular» sin
+  espacio cerraba la app; ahora sale «No se guardó. El celular no tiene espacio: libera un poco y vuelve a intentar.», lo mismo que al vender (ahí también
+  se cerraba), checar y en «Mis SIMs» (salía en inglés). Y si lo que no cupo es la foto, ya no dice que la foto no está. Con señal pasaba más: la app se
+  cerraba sola cada pocos minutos, y al abrir «Mis SIMs» o buscar una SIM que no está en la lista; ahora sigue abierta y dice que la lista nueva no cupo. Sólo se
+  sigue cerrando, a propósito, si lo que no cabe es quién entró (la activación, el PIN o la sesión que se renueva).
 
 ## 0.6.0 (código 6) — lo que pidió el cliente en sus pruebas del 26-nov (Asana 1220750328814319)
 - «Mis ventas» por mes: dentro de «Por revisar», «Exitosas» y «Rechazadas», las ventas van por mes, del más reciente al más

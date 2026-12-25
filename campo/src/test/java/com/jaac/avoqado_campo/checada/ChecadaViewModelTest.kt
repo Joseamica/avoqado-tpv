@@ -1,6 +1,7 @@
 package com.jaac.avoqado_campo.checada
 
 import android.content.Context
+import android.database.sqlite.SQLiteFullException
 import android.util.Log
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
@@ -39,6 +40,7 @@ import io.mockk.just
 import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.runs
+import io.mockk.spyk
 import io.mockk.unmockkObject
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -233,6 +235,17 @@ class ChecadaViewModelTest {
         val p = runBlocking { dao.porId(salida.id) }!!
         assertEquals(EstadoPieza.RECHAZADA, p.estado) // a la vista, con «Quitar»; nunca se borra sola
         assertTrue(File(fotosDe(p.fotosJson).single().archivo).isFile)
+    }
+
+    // hz:f04f51bf:D8 (r1 #5): ya quedó guardada y se termina al reabrir; pedir que la repita dejaba una segunda checada.
+    @Test fun `si el celular se llena mientras busca la ubicacion, dice que la checada ya quedo y no pide repetirla`() {
+        val lleno = spyk(encolador)
+        coEvery { lleno.completarChecada(any(), any(), any()) } throws SQLiteFullException()
+        coEvery { lleno.rechazarApartada(any(), any()) } throws SQLiteFullException()
+        vm = ChecadaViewModel(lleno, ubicacion, gps, estadoDelGps, copia, dao, quienSoy, context)
+        vm.marcarEntrada()
+        assertEquals("Tu checada ya quedó en el celular; no la repitas. Libera espacio y reinicia el celular para que suba.", quieto().error)
+        assertEquals(EstadoPieza.APARTADA, piezas().single().estado)
     }
 
     @Test fun `tras usarEntrada la salida lleva el timeEntryId`() {

@@ -12,12 +12,15 @@ import com.jaac.avoqado_campo.cola.Encolador
 import com.jaac.avoqado_campo.cola.EstadoPieza
 import com.jaac.avoqado_campo.cola.EvidenciaSueltaNueva
 import com.jaac.avoqado_campo.cola.Pieza
+import com.jaac.avoqado_campo.cola.LISTA_SIN_GUARDAR
 import com.jaac.avoqado_campo.cola.PiezaDao
 import com.jaac.avoqado_campo.cola.SimConVersion
 import com.jaac.avoqado_campo.cola.SimYaEnCola
 import com.jaac.avoqado_campo.cola.simsDeCustodia
 import com.jaac.avoqado_campo.cola.TipoPieza
+import com.jaac.avoqado_campo.cola.listaSinGuardar
 import com.jaac.avoqado_campo.cola.normalizarSerie
+import com.jaac.avoqado_campo.cola.porQueNoSeGuardo
 import com.jaac.avoqado_campo.copia.Copia
 import com.jaac.avoqado_campo.copia.LoDelCelular
 import com.jaac.avoqado_campo.copia.loDelCelular
@@ -107,10 +110,14 @@ class MisSimsViewModel @Inject constructor(
         _estado.update { it.copy(actualizando = true) }
         viewModelScope.launch {
             var bajo = false
-            try { bajo = copia.actualizar(venueId) } finally {
+            var sinGuardar: String? = null
+            try { bajo = copia.actualizar(venueId) } catch (c: CancellationException) { throw c } catch (x: Exception) {
+                sinGuardar = listaSinGuardar(x) // también al abrir: con el celular lleno la app se cerraba (hz:f04f51bf:D8)
+            } finally {
                 _estado.update {
                     val error = when {
-                        bajo && it.error == NO_SE_PUDO_ACTUALIZAR -> null
+                        sinGuardar != null -> sinGuardar
+                        bajo && (it.error == NO_SE_PUDO_ACTUALIZAR || it.error?.startsWith(LISTA_SIN_GUARDAR) == true) -> null
                         !bajo && avisar -> NO_SE_PUDO_ACTUALIZAR
                         else -> it.error
                     }
@@ -153,7 +160,7 @@ class MisSimsViewModel @Inject constructor(
                         guardadas += lote.size
                         recienDecididas += lote.map { normalizarSerie(it.serialNumber) }
                         val marca = if (aceptar) MarcaLocal.ACEPTADA_EN_EL_CELULAR else MarcaLocal.RECHAZADA_EN_EL_CELULAR
-                        lote.forEach { despues { copia.marcar(generacion, it.serialNumber, marca) } }
+                        despues { copia.marcar(generacion, lote.map { it.serialNumber }, marca) }
                     }
                     null
                 } catch (c: CancellationException) {
@@ -162,7 +169,7 @@ class MisSimsViewModel @Inject constructor(
                     val porque = when (x) {
                         is CelularBorrandose -> "Espera un momento."
                         is SimYaEnCola -> "Esta SIM ya tiene una decisión por subir."
-                        else -> "No se guardó. ${x.message.orEmpty()}".trim()
+                        else -> "No se guardó. ${porQueNoSeGuardo(x)}".trim()
                     }
                     if (guardadas == 0) porque else "Se guardaron $guardadas de ${sims.size}; las demás no. $porque"
                 } finally {
@@ -249,7 +256,7 @@ class MisSimsViewModel @Inject constructor(
                 } catch (_: CelularBorrandose) {
                     "Espera un momento."
                 } catch (x: Exception) {
-                    "No se guardó la corrección. ${x.message.orEmpty()}".trim()
+                    "No se guardó la corrección. ${porQueNoSeGuardo(x)}".trim()
                 }
             }
             _estado.update { it.copy(ocupado = false, error = error, corrigiendo = if (error == null) null else it.corrigiendo) }

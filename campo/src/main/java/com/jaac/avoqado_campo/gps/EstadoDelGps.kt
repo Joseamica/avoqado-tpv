@@ -15,7 +15,7 @@ class EstadoDelGps(private val almacen: AlmacenSeguro) {
             ResultadoGps.Siguiendo -> SIGUIENDO
             ResultadoGps.NoLoUsaLaTienda -> NO_LO_USA
         }
-        almacen.escribir(mapOf(CLAVE to valor))
+        almacen.escribirSiCabe(mapOf(CLAVE to valor))
         _estado.value = r
     }
 

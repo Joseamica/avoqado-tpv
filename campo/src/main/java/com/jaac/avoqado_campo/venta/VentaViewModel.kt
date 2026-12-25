@@ -13,7 +13,9 @@ import com.jaac.avoqado_campo.cola.PiezaDao
 import com.jaac.avoqado_campo.cola.SimYaEnCola
 import com.jaac.avoqado_campo.cola.SinEntrada
 import com.jaac.avoqado_campo.cola.VentaNueva
+import com.jaac.avoqado_campo.cola.listaSinGuardar
 import com.jaac.avoqado_campo.cola.normalizarSerie
+import com.jaac.avoqado_campo.cola.porQueNoSeGuardo
 import com.jaac.avoqado_campo.copia.ConfigDeSucursal
 import com.jaac.avoqado_campo.copia.LoDelCelular
 import com.jaac.avoqado_campo.copia.MarcaLocal
@@ -63,7 +65,7 @@ data class EstadoVenta(
     val guardada: Boolean = false,
     /** La foto de la galería se está copiando (~1 s): la pantalla queda bloqueada con «Guardando la foto…». */
     val copiandoFoto: Boolean = false,
-    /** El espacio cuya copia de galería falló: su aviso sale junto a esa foto, no sólo arriba (Codex r7 #2). */
+    /** El espacio cuya copia de galería falló: su aviso sale junto a esa foto (Codex r7 #2). */
     val fotoFallida: Slot? = null,
 ) {
     val slots: List<Slot> get() = if (portabilidad) listOf(Slot.VINCULACION, Slot.PORTABILIDAD) else listOf(Slot.VINCULACION)
@@ -112,9 +114,15 @@ class VentaViewModel @Inject constructor(
             val venueId = quienSoy.sesion?.venueId
             var c = copia.leer()
             var sim = c?.sims?.firstOrNull { normalizarSerie(it.serialNumber) == serie }
-            if (sim == null && venueId != null && copia.actualizar(venueId)) {
-                c = copia.leer()
-                sim = c?.sims?.firstOrNull { normalizarSerie(it.serialNumber) == serie }
+            if (sim == null && venueId != null) {
+                val bajo = try { copia.actualizar(venueId) } catch (x: CancellationException) { throw x } catch (x: Exception) {
+                    _estado.value = EstadoVenta(error = listaSinGuardar(x)) // no se sabe si es suya: la lista nueva no cupo (hz:f04f51bf:D8)
+                    return@launch
+                }
+                if (bajo) {
+                    c = copia.leer()
+                    sim = c?.sims?.firstOrNull { normalizarSerie(it.serialNumber) == serie }
+                }
             }
             // D1: la misma regla que «Mis ventas»: lo que hizo ESTE celular con la SIM y la lista todavía no trae.
             val lo = if (c != null && sim != null) loDelCelular(c, dao.conSimsAhora())[serie] else null
@@ -185,9 +193,9 @@ class VentaViewModel @Inject constructor(
         val generacion = yo.generacion
         val venueId = yo.sesion?.venueId
         val falta = e.falta ?: if (venueId == null) "Entra con tu PIN para vender." else null
-        if (falta != null || venueId == null) { _estado.update { it.copy(error = falta) }; return }
+        if (falta != null || venueId == null) { _estado.update { it.copy(error = falta, fotoFallida = null) }; return }
         val sim = e.sim!!
-        _estado.update { it.copy(registrando = true, error = null) }
+        _estado.update { it.copy(registrando = true, error = null, fotoFallida = null) }
         viewModelScope.launch {
             try {
                 // Salir de la pantalla a media transacción no la corta: lo que se tocó se guarda o se deshace entero.
@@ -217,13 +225,13 @@ class VentaViewModel @Inject constructor(
                 _estado.update { it.copy(registrando = false, error = "Esta SIM ya está vendida (o por subir).") }
                 return@launch
             } catch (x: Exception) {
-                _estado.update { it.copy(registrando = false, error = "No se guardó la venta. ${x.message.orEmpty()}".trim()) }
+                _estado.update { it.copy(registrando = false, error = "No se guardó la venta. ${porQueNoSeGuardo(x)}".trim()) }
                 return@launch
             }
             // Ya está en la cola: desde aquí nada la vuelve a ofrecer, aunque falle la marca o el aviso al Subidor.
             _estado.update { it.copy(registrando = false, guardada = true) }
             withContext(NonCancellable) {
-                despues("marcar la SIM") { copia.marcar(generacion, sim.serialNumber, MarcaLocal.VENDIDA_EN_EL_CELULAR) }
+                despues("marcar la SIM") { copia.marcar(generacion, listOf(sim.serialNumber), MarcaLocal.VENDIDA_EN_EL_CELULAR) }
                 despues("despertar al Subidor") { Disparador.ahora(context) }
             }
         }

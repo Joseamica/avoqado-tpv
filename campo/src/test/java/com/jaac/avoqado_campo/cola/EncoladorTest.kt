@@ -256,6 +256,20 @@ class EncoladorTest {
         assertTrue(dirCola.listFiles().isNullOrEmpty())
     }
 
+    // hz:f04f51bf:D8, visto en la SAMSUNG: con el celular lleno el número de captura no cabía y la app se cerraba al vender.
+    @Test fun `con el celular lleno la venta no se guarda, se dice por que y la foto sigue para reintentar`() = runBlocking {
+        val v = ventaNueva()
+        almacen.fallarAlEscribir = { "captura.seq" in it }
+        val x = runCatching { encolador.venta(quienSoy.generacion, v) }.exceptionOrNull()
+        assertEquals("Revisa que el celular tenga espacio y vuelve a intentar.", x?.let(::porQueNoSeGuardo))
+        assertTrue(dao.pendientesDeVer().first().isEmpty())
+        v.evidencias.forEach { assertTrue(File(it.archivoFoto).isFile) }
+        almacen.fallarAlEscribir = { false }
+        encolador.venta(quienSoy.generacion, v)
+        val seqs = dao.pendientesDeVer().first().filter { it.tipo == "EVIDENCIA" }.map { evidencia(it).captureSeq }
+        assertEquals("ningún número se repite", 2, seqs.toSet().size)
+    }
+
     @Test fun `captureSeq crece y sobrevive a un Encolador nuevo`() = runBlocking {
         encolador.venta(quienSoy.generacion, ventaNueva())
         nuevoEncolador().venta(quienSoy.generacion, ventaNueva(serie = "8952 140000 2"))

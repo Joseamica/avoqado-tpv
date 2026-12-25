@@ -251,6 +251,35 @@ class CheckoutAnticipoDelClienteTest {
         assertEquals("La cita de este cliente de hoy ya se cobró.", textoDeLaCuenta(cuenta("0", nombre = null), zona)?.corto)
     }
 
+    /** hz:0e9fdf20:D4 · Con el JSON del SERVIDOR: uno anterior no manda `paidWhenBooking`. */
+    @Test
+    fun `lo pagado al reservar es un deposito, y sin el campo sigue siendo un anticipo`() {
+        fun avisos(campo: String): List<AvisoDeAnticipo> {
+            val cita = """"guestName":"Ana","orderNumber":"RES-12241430","productIds":["p-1"],"startsAt":"2026-12-25T"""
+            val respuesta = Gson().fromJson(
+                """{"deposits":[{${cita}22:00:00.000Z","amount":"300"$campo}],""" +
+                    """"accounts":[{${cita}16:00:00.000Z","remaining":"500"$campo},{${cita}16:00:00.000Z","remaining":"0"$campo}]}""",
+                AnticiposSinUsarResponse::class.java,
+            )
+            val zona = VenueTimeZone.MEXICO
+            return respuesta.deposits!!.map { textoDelAnticipo(it, zona)!! } + respuesta.accounts!!.map { textoDeLaCuenta(it, zona)!! }
+        }
+        for (campo in listOf("", ""","paidWhenBooking":false""", ""","paidWhenBooking":null""")) {
+            assertEquals(campo, listOf(texto("Ana"), faltanQuinientos, yaCobrada), avisos(campo))
+        }
+
+        val (sinUsar, conSaldo, cobrada) = avisos(""","paidWhenBooking":true""")
+        assertEquals("No le cobres completo: Ana trae $300.00 de depósito de su cita de hoy.", sinUsar.corto)
+        assertEquals("Ana trae $300.00 de depósito (cita de hoy, 4:00 p. m.).", sinUsar.completo)
+        assertEquals(faltanQuinientos.corto, conSaldo.corto)
+        assertEquals(
+            "La cuenta de la cita de Ana de hoy a las 10:00 a. m. ya está abierta, con su depósito descontado: faltan $500.00. En el " +
+                "inicio, toca «Cuentas por cobrar» y cóbrala ahí (RES-12241430). Si su servicio está en esta venta, quítalo.",
+            conSaldo.completo,
+        )
+        assertEquals(yaCobrada.corto to yaCobrada.completo, cobrada.corto to cobrada.completo)
+    }
+
     @Test
     fun `una cuenta sin importe o sin hora que se lean no da aviso ni truena`() {
         val zona = VenueTimeZone.MEXICO

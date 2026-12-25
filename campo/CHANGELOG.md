@@ -16,7 +16,9 @@ TPV (`/avoqado:release-production`).
   vez, no una por SIM, y nunca en el hilo de la pantalla.
 - **Con el celular lleno, la app lo dice y no se cierra (hz:f04f51bf:D8)**: en «Ventas pendientes por subir», «Corregir» o «Quitar de mi celular» sin
   espacio cerraba la app; ahora sale «No se guardó. El celular no tiene espacio: libera un poco y vuelve a intentar.», lo mismo que al vender (ahí también
-  se cerraba), checar y en «Mis SIMs» (salía en inglés). Y si lo que no cupo es la foto, ya no dice que la foto no está.
+  se cerraba), checar y en «Mis SIMs» (salía en inglés). Y si lo que no cupo es la foto, ya no dice que la foto no está. Con señal pasaba más: la app se
+  cerraba sola cada pocos minutos, y al abrir «Mis SIMs» o buscar una SIM que no está en la lista; ahora sigue abierta y dice que la lista nueva no cupo. Sólo se
+  sigue cerrando, a propósito, si lo que no cabe es quién entró (la activación, el PIN o la sesión que se renueva).
 
 ## 0.6.0 (código 6) — lo que pidió el cliente en sus pruebas del 26-nov (Asana 1220750328814319)
 - «Mis ventas» por mes: dentro de «Por revisar», «Exitosas» y «Rechazadas», las ventas van por mes, del más reciente al más

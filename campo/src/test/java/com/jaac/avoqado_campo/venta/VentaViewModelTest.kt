@@ -135,6 +135,15 @@ class VentaViewModelTest {
         assertEquals("Esta SIM no está en tu custodia.", v.estado.value.error)
     }
 
+    // hz:f04f51bf:D8 (r1 #2): no se sabe si es suya, porque la lista nueva no cupo; decir «no está en tu custodia» sería falso.
+    @Test fun `con el celular lleno buscar una SIM que no esta en la lista dice que falta espacio`() {
+        val v = vm(copiaCon())
+        coEvery { copia.actualizar("v1") } throws java.io.IOException("write failed: ENOSPC (No space left on device)")
+        v.alEscanear(serie)
+        assertEquals("No se guardó la lista nueva. El celular no tiene espacio: libera un poco y vuelve a intentar.", v.estado.value.error)
+        assertFalse(v.estado.value.buscando)
+    }
+
     @Test fun `con senal la copia refrescada si la trae`() {
         val v = vm(copiaCon())
         coEvery { copia.actualizar("v1") } returns true
@@ -478,6 +487,20 @@ class VentaViewModelTest {
         assertEquals(Slot.VINCULACION, v.estado.value.fotoFallida)
         v.alEscribirNumero(Slot.VINCULACION, "5512345678")
         assertEquals(null, v.estado.value.fotoFallida)
+    }
+
+    // r1 #4 de hz:f04f51bf:D8: el motivo de la venta sale junto al botón, no en la tarjeta de la foto que falló antes.
+    @Test fun `si despues de una foto fallida la venta tampoco se guarda, el motivo no se queda en la foto`() {
+        coEvery { galeria.copiar(any()) } throws com.jaac.avoqado_campo.fotos.ImagenIlegible()
+        coEvery { encolador.venta(any(), any(), any()) } throws java.io.IOException("write failed: ENOSPC (No space left on device)")
+        val v = vm(copiaCon(sim()))
+        v.alEscanear(serie)
+        v.listaParaRegistrar()
+        v.alElegirDeGaleria(Slot.VINCULACION, mockk())
+        assertEquals(Slot.VINCULACION, v.estado.value.fotoFallida)
+        v.registrar()
+        assertTrue("${v.estado.value.error}", v.estado.value.error!!.contains("espacio"))
+        assertNull(v.estado.value.fotoFallida)
     }
 
     @Test fun `mientras se copia la foto no se busca otra SIM (Codex r7 1)`() {

@@ -227,13 +227,14 @@ private fun Fila(f: FilaSim) {
 }
 
 @Composable
-private fun PantallaDeCorreccion(
+internal fun PantallaDeCorreccion(
     e: EstadoMisSims, c: Correccion, foto: () -> Unit, numero: (String) -> Unit, enviar: () -> Unit, cancelar: () -> Unit,
     onGaleria: (Uri) -> Unit = {},
 ) {
     PantallaCampo(
         "Corregir evidencia", onRegresar = cancelar, regresarHabilitado = !e.ocupado,
         abajo = {
+            e.error?.let { Recuadro(it, Tono.ERROR) } // junto al botón: arriba quedaba fuera de la vista en un celular chico
             BotonPrincipal(if (e.ocupado) "Guardando…" else "Enviar corrección", enviar, enabled = !e.ocupado && c.foto != null, cargando = e.ocupado)
             BotonSecundario("Cancelar", cancelar, enabled = !e.ocupado)
         },
@@ -250,7 +251,6 @@ private fun PantallaDeCorreccion(
             label = { Text(if (c.photoLabel == "Portabilidad") "Número portado (si cambia)" else "Número de vinculación (si cambia)") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         )
-        e.error?.let { Recuadro(it, Tono.ERROR) }
     }
 }
 

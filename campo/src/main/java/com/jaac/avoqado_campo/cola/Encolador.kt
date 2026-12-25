@@ -31,6 +31,10 @@ fun porQueNoSeGuardo(x: Throwable): String {
     return if (lleno) "El celular no tiene espacio: libera un poco y vuelve a intentar." else x.message.orEmpty()
 }
 
+/** La lista «Mis SIMs» bajó pero no se pudo guardar: sigue la de antes. */
+const val LISTA_SIN_GUARDAR = "No se guardó la lista nueva."
+fun listaSinGuardar(x: Throwable): String = "$LISTA_SIN_GUARDAR ${porQueNoSeGuardo(x)}".trim()
+
 /** `replaceIndex` sale del `photoLabel` (Vinculacion → 0, Portabilidad → 1), nunca suelto. */
 data class EvidenciaNueva(val photoLabel: String, val numero: String?, val archivoFoto: String)
 

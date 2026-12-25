@@ -150,12 +150,12 @@ class ChecadaViewModel @Inject constructor(
         _estado.update { it.copy(buscandoUbicacion = false, avisoUbicacion = if (l == null) "Se checa sin ubicación" else null) }
         val fallo = completarAunqueHayaUnBorrado(generacion, apartada, ChecadaNueva(venueId, l?.lat, l?.lon, l?.precision?.toDouble(), l?.falsa, null, ""))
         if (fallo != null) {
-            val error = porque(fallo, tipo)
+            var error = porque(fallo, tipo)
             // r6: no se borra (invariante 2 de BorradoDelCelular). r7: un choque con la marca de un borrado nunca la vuelve
             // RECHAZADA: si el borrado siguió, ya la borró; si no, se queda APARTADA y la completa el arranque. Lo demás queda
             // RECHAZADA en «Mis pendientes», con su foto.
             // Si ni eso cabe en el celular, se queda APARTADA y la completa el arranque (D8).
-            if (fallo !is CelularBorrandose) despues { encolador.rechazarApartada(apartada, error) }
+            if (fallo !is CelularBorrandose && despues { encolador.rechazarApartada(apartada, error) } == null) error = YA_QUEDO
             _estado.update { it.copy(ocupado = false, error = error) }
             return
         }
@@ -205,6 +205,7 @@ class ChecadaViewModel @Inject constructor(
 
     private companion object {
         const val VUELTAS = 10
+        const val YA_QUEDO = "Tu checada ya quedó en el celular; no la repitas. Libera espacio, cierra la app y ábrela otra vez para que suba."
         const val ESPERA_DE_LA_MARCA_MS = 60_000L
         const val YA_HAY_ENTRADA = "Ya tienes una entrada abierta"
         const val SIN_ENTRADA = "Marca tu salida donde marcaste la entrada"

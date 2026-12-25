@@ -25,6 +25,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 
 /**
  * La copia de «Mis SIMs» y de la configuración de la sucursal, en `filesDir/copia.json`. Todo lo que la lee y la escribe va
@@ -117,7 +118,7 @@ class RepositorioDeCopia(
     private suspend fun publicar(c: Copia) = withContext(NonCancellable + Dispatchers.IO) {
         val tmp = File(archivo.parentFile, "copia.json.tmp")
         FileOutputStream(tmp).use { it.write(gson.toJson(c).toByteArray()); it.fd.sync() }
-        if (!tmp.renameTo(archivo)) { archivo.delete(); tmp.renameTo(archivo) }
+        if (!tmp.renameTo(archivo)) throw IOException("No se pudo guardar la lista") // la anterior no se toca
         fijar(c)
     }
 

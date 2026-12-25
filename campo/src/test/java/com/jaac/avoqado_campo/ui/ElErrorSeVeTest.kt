@@ -1,6 +1,7 @@
 package com.jaac.avoqado_campo.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -12,14 +13,18 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import com.jaac.avoqado_campo.copia.SimEnCopia
 import com.jaac.avoqado_campo.custodia.AccionesDeMisSims
+import com.jaac.avoqado_campo.custodia.Correccion
 import com.jaac.avoqado_campo.custodia.EstadoFila
 import com.jaac.avoqado_campo.custodia.EstadoMisSims
 import com.jaac.avoqado_campo.custodia.FilaSim
 import com.jaac.avoqado_campo.custodia.MisSimsContenido
+import com.jaac.avoqado_campo.custodia.PantallaDeCorreccion
 import com.jaac.avoqado_campo.pendientes.Accion
 import com.jaac.avoqado_campo.pendientes.Boton
+import com.jaac.avoqado_campo.pendientes.CorreccionDeEvidencia
 import com.jaac.avoqado_campo.pendientes.EstadoPendientes
 import com.jaac.avoqado_campo.pendientes.FilaPendiente
+import com.jaac.avoqado_campo.pendientes.PantallaDeCorreccion
 import com.jaac.avoqado_campo.pendientes.PendientesContenido
 import com.jaac.avoqado_campo.ui.tema.TemaCampo
 import com.jaac.avoqado_campo.venta.AccionesDeVenta
@@ -42,7 +47,7 @@ class ElErrorSeVeTest {
     private var error by mutableStateOf<String?>(null)
 
     private fun seVeTrasBajarA(boton: String, pantalla: @Composable () -> Unit) {
-        compose.setContent { TemaCampo { pantalla() } }
+        compose.setContent { TemaCampo { CompositionLocalProvider(LocalBanda provides SIN_SENAL) { pantalla() } } }
         compose.onAllNodesWithText(boton).onLast().performScrollTo()
         error = "No se guardó. El celular no tiene espacio"
         compose.onNodeWithText("No se guardó. El celular no tiene espacio").assertIsDisplayed()
@@ -62,5 +67,15 @@ class ElErrorSeVeTest {
     @Test fun `al quitar una venta`() = seVeTrasBajarA("Quitar de mi celular") {
         val filas = (1L..12L).map { FilaPendiente(it, "Venta de SIM $it", "Esta SIM ya se vendió.", true, listOf(Boton(Accion.QUITAR, "Quitar de mi celular"))) }
         PendientesContenido(filas, EstadoPendientes(error = error), {}, { _, _ -> })
+    }
+
+    // r1 #3: «Corregir evidencia», desde «Mis ventas» y desde «Ventas pendientes».
+    @Test fun `al corregir desde Mis ventas`() = seVeTrasBajarA("Tomar otra foto") {
+        val f = FilaSim(sim("8952020012345678904F", "SOLD"), EstadoFila.REVISAR, "La foto está borrosa y el número no coincide con el de la SIM")
+        PantallaDeCorreccion(EstadoMisSims(vendidas = listOf(f), sinCopia = false, error = error), Correccion(f.sim.serialNumber, "Vinculacion", foto = "f.jpg"), {}, {}, {}, {})
+    }
+
+    @Test fun `al corregir desde Ventas pendientes`() = seVeTrasBajarA("Tomar otra foto") {
+        PantallaDeCorreccion(EstadoPendientes(error = error), CorreccionDeEvidencia(1, "Vinculacion", pideFoto = true, foto = "f.jpg"), {}, {}, {}, {}, {})
     }
 }

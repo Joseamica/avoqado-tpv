@@ -59,7 +59,7 @@ fun PendientesScreen(vm: PendientesViewModel, onRegresar: () -> Unit, onMisSims:
             onFoto = { camara = false; vm.alTomarFoto(it.absolutePath) }, onCerrar = { camara = false },
         )
         c != null -> Box {
-            Correccion(e, c, { camara = true }, vm::alEscribirNumero, vm::enviarCorreccion, vm::cancelarCorreccion, vm::alElegirDeGaleria)
+            PantallaDeCorreccion(e, c, { camara = true }, vm::alEscribirNumero, vm::enviarCorreccion, vm::cancelarCorreccion, vm::alElegirDeGaleria)
             BloqueoGuardandoFoto(e.copiandoFoto)
         }
         else -> PendientesContenido(filas, e, onRegresar) { id, accion ->
@@ -140,13 +140,14 @@ private fun FilaPorSubir(f: FilaPendiente) {
 }
 
 @Composable
-private fun Correccion(
+internal fun PantallaDeCorreccion(
     e: EstadoPendientes, c: CorreccionDeEvidencia, foto: () -> Unit, numero: (String) -> Unit, enviar: () -> Unit, cancelar: () -> Unit,
     onGaleria: (Uri) -> Unit,
 ) {
     PantallaCampo(
         "Corregir evidencia", onRegresar = cancelar, regresarHabilitado = !e.ocupado,
         abajo = {
+            e.error?.let { Recuadro(it, Tono.AVISO) } // junto al botón: arriba quedaba fuera de la vista en un celular chico
             BotonPrincipal(if (e.ocupado) "Guardando…" else "Guardar corrección", enviar, enabled = !e.ocupado, cargando = e.ocupado)
             BotonSecundario("Cancelar", cancelar, enabled = !e.ocupado)
         },
@@ -161,7 +162,6 @@ private fun Correccion(
             label = { Text(if (c.photoLabel == "Portabilidad") "Número portado" else "Número de vinculación") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         )
-        e.error?.let { Recuadro(it, Tono.AVISO) }
     }
 }
 

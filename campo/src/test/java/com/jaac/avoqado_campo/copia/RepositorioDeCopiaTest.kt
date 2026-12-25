@@ -39,6 +39,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.io.IOException
 import java.io.SyncFailedException
 import java.nio.file.Files
 import java.util.UUID
@@ -411,6 +412,15 @@ class RepositorioDeCopiaTest {
         tmp.delete()
         assertEquals(antes, archivo.readText())
         assertTrue("$fallo", fallo is SyncFailedException)
+    }
+
+    /** r1 #6: si el cambio de nombre falla no se borra lo que había. Una carpeta en su lugar lo hace fallar. */
+    @Test fun `si la copia nueva no puede tomar su lugar no se borra lo que habia`() = runBlocking {
+        assertTrue(archivo.mkdir())
+        val fallo = runCatching { repo().actualizar("v1") }.exceptionOrNull()
+        File(context.filesDir, "copia.json.tmp").delete()
+        assertTrue("$fallo", fallo is IOException)
+        assertTrue("sigue lo que había", archivo.isDirectory)
     }
 
     @Test fun `marcar no escribe en el hilo de la pantalla`() = runBlocking {

@@ -13,6 +13,7 @@ import com.jaac.avoqado_campo.cola.PiezaDao
 import com.jaac.avoqado_campo.cola.SimYaEnCola
 import com.jaac.avoqado_campo.cola.SinEntrada
 import com.jaac.avoqado_campo.cola.VentaNueva
+import com.jaac.avoqado_campo.cola.listaSinGuardar
 import com.jaac.avoqado_campo.cola.normalizarSerie
 import com.jaac.avoqado_campo.cola.porQueNoSeGuardo
 import com.jaac.avoqado_campo.copia.ConfigDeSucursal
@@ -113,9 +114,15 @@ class VentaViewModel @Inject constructor(
             val venueId = quienSoy.sesion?.venueId
             var c = copia.leer()
             var sim = c?.sims?.firstOrNull { normalizarSerie(it.serialNumber) == serie }
-            if (sim == null && venueId != null && copia.actualizar(venueId)) {
-                c = copia.leer()
-                sim = c?.sims?.firstOrNull { normalizarSerie(it.serialNumber) == serie }
+            if (sim == null && venueId != null) {
+                val bajo = try { copia.actualizar(venueId) } catch (x: CancellationException) { throw x } catch (x: Exception) {
+                    _estado.value = EstadoVenta(error = listaSinGuardar(x)) // no se sabe si es suya: la lista nueva no cupo (hz:f04f51bf:D8)
+                    return@launch
+                }
+                if (bajo) {
+                    c = copia.leer()
+                    sim = c?.sims?.firstOrNull { normalizarSerie(it.serialNumber) == serie }
+                }
             }
             // D1: la misma regla que «Mis ventas»: lo que hizo ESTE celular con la SIM y la lista todavía no trae.
             val lo = if (c != null && sim != null) loDelCelular(c, dao.conSimsAhora())[serie] else null
@@ -186,9 +193,9 @@ class VentaViewModel @Inject constructor(
         val generacion = yo.generacion
         val venueId = yo.sesion?.venueId
         val falta = e.falta ?: if (venueId == null) "Entra con tu PIN para vender." else null
-        if (falta != null || venueId == null) { _estado.update { it.copy(error = falta) }; return }
+        if (falta != null || venueId == null) { _estado.update { it.copy(error = falta, fotoFallida = null) }; return }
         val sim = e.sim!!
-        _estado.update { it.copy(registrando = true, error = null) }
+        _estado.update { it.copy(registrando = true, error = null, fotoFallida = null) }
         viewModelScope.launch {
             try {
                 // Salir de la pantalla a media transacción no la corta: lo que se tocó se guarda o se deshace entero.

@@ -126,6 +126,19 @@ class MisSimsViewModelTest {
         assertEquals(null, v.estado.value.error)
     }
 
+    // hz:f04f51bf:D8 (r1 #2): con señal y el celular lleno, abrir «Mis SIMs» cerraba la app.
+    @Test fun `con el celular lleno la lista nueva no se guarda, se dice por que y al lograrlo se quita`() {
+        ponerCopia(sim("S1"))
+        coEvery { copia.actualizar(any()) } throws java.io.IOException("write failed: ENOSPC (No space left on device)")
+        val v = vm()
+        assertEquals("No se guardó la lista nueva. El celular no tiene espacio: libera un poco y vuelve a intentar.", v.estado.value.error)
+        assertEquals("la lista de antes sigue", 1, v.estado.value.porAceptar.size)
+        assertFalse(v.estado.value.actualizando)
+        coEvery { copia.actualizar(any()) } returns true
+        v.actualizar()
+        assertEquals(null, v.estado.value.error)
+    }
+
     @Test fun `rechazar una ya por subir no hace nada`() {
         ponerCopia(sim("S1"))
         cola.value = listOf(custodia(TipoPieza.CUSTODIA_ACEPTAR, """{"sims":[{"serialNumber":"S1","custodyVersion":3}]}"""))

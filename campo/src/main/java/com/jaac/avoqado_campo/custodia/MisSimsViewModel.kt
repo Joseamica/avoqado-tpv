@@ -12,11 +12,13 @@ import com.jaac.avoqado_campo.cola.Encolador
 import com.jaac.avoqado_campo.cola.EstadoPieza
 import com.jaac.avoqado_campo.cola.EvidenciaSueltaNueva
 import com.jaac.avoqado_campo.cola.Pieza
+import com.jaac.avoqado_campo.cola.LISTA_SIN_GUARDAR
 import com.jaac.avoqado_campo.cola.PiezaDao
 import com.jaac.avoqado_campo.cola.SimConVersion
 import com.jaac.avoqado_campo.cola.SimYaEnCola
 import com.jaac.avoqado_campo.cola.simsDeCustodia
 import com.jaac.avoqado_campo.cola.TipoPieza
+import com.jaac.avoqado_campo.cola.listaSinGuardar
 import com.jaac.avoqado_campo.cola.normalizarSerie
 import com.jaac.avoqado_campo.cola.porQueNoSeGuardo
 import com.jaac.avoqado_campo.copia.Copia
@@ -108,10 +110,14 @@ class MisSimsViewModel @Inject constructor(
         _estado.update { it.copy(actualizando = true) }
         viewModelScope.launch {
             var bajo = false
-            try { bajo = copia.actualizar(venueId) } finally {
+            var sinGuardar: String? = null
+            try { bajo = copia.actualizar(venueId) } catch (c: CancellationException) { throw c } catch (x: Exception) {
+                sinGuardar = listaSinGuardar(x) // también al abrir: con el celular lleno la app se cerraba (hz:f04f51bf:D8)
+            } finally {
                 _estado.update {
                     val error = when {
-                        bajo && it.error == NO_SE_PUDO_ACTUALIZAR -> null
+                        sinGuardar != null -> sinGuardar
+                        bajo && (it.error == NO_SE_PUDO_ACTUALIZAR || it.error?.startsWith(LISTA_SIN_GUARDAR) == true) -> null
                         !bajo && avisar -> NO_SE_PUDO_ACTUALIZAR
                         else -> it.error
                     }

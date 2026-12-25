@@ -361,7 +361,7 @@ data class TableCheckoutState(
             isProvisional -> "La mesa aún no se sincroniza"
             pendienteSinSubir != null -> porQueEspera
             cambiosEnCamino > 0 -> CUENTA_SE_ACTUALIZA
-            check == null -> if (esperaLaCuenta) "Cargando la cuenta…" else "No se pudo cargar la cuenta"
+            check == null -> if (esperaLaCuenta) "Cargando la cuenta…" else NO_SE_PUDO_CARGAR
             else -> null
         }
 
@@ -699,7 +699,7 @@ class TableCheckoutViewModel @Inject constructor(
             return if (reproducir) preguntarPorLaSeparacion(session) else null
         }
         val vId = venueId ?: run {
-            _state.update { it.copy(isLoading = false, errorMessage = "No hay sucursal configurada en esta terminal") }
+            _state.update { it.copy(isLoading = false, errorMessage = SIN_SUCURSAL) }
             return null
         }
         val marcaDeEntrega = marcaDeSaldo
@@ -828,7 +828,8 @@ class TableCheckoutViewModel @Inject constructor(
                             cobroQuedoEn = quedoEn,
                             selectedItemIds = it.selectedItemIds intersect detail.renglonesPorCobrar(),
                             remaining = freshRemaining,
-                            errorMessage = null,
+                            // hz:0e9fdf20:D12: sólo el suyo; el «no» de un descuento tocado mientras esta lectura viajaba se queda hasta que se lee.
+                            errorMessage = it.errorMessage.takeUnless { error -> error == NO_SE_PUDO_CARGAR || error == SIN_SUCURSAL },
                             pendienteSinSubir = pendiente,
                             efectivoPorConfirmar = porConfirmar ?: BigDecimal.ZERO,
                             // D9: sólo una lectura que empezó con la pantalla ya de vuelta confirma (Codex r2).
@@ -884,7 +885,7 @@ class TableCheckoutViewModel @Inject constructor(
                                 isLoading = false,
                                 revisandoSaldo = revisando,
                                 // Los reintentos solos no repiten el aviso: el pie ya lo dice.
-                                errorMessage = if (relecturasSeguidas == 0) "No se pudo cargar la cuenta" else current.errorMessage,
+                                errorMessage = if (relecturasSeguidas == 0) NO_SE_PUDO_CARGAR else current.errorMessage,
                                 pendienteSinSubir = pendienteAntes ?: current.pendienteSinSubir,
                             )
                         }
@@ -1810,7 +1811,7 @@ class TableCheckoutViewModel @Inject constructor(
         }
         val vId = venueId
         if (vId == null) {
-            _state.update { it.copy(errorMessage = "No hay sucursal configurada en esta terminal") }
+            _state.update { it.copy(errorMessage = SIN_SUCURSAL) }
             return
         }
         // hz:f0b1dac7:D1: $0 sólo cierra una cuenta regalada completa ([TableCheckoutState.cierraEnCero]), y sólo con red (Codex r1 #4/#5).
@@ -1873,8 +1874,8 @@ class TableCheckoutViewModel @Inject constructor(
                 alTerminarElCobro()
                 return@launch
             }
-            // D49: otro aparato pudo cambiar la cuenta después de la última lectura. El aviso va en `avisoDelCobro` (Codex r1 #4): una
-            // relectura que viajaba borra `errorMessage` antes de que se vea.
+            // D49: otro aparato pudo cambiar la cuenta después de la última lectura. El aviso va en `avisoDelCobro` (Codex r1 #4):
+            // cambiar la forma de dividir borra `errorMessage`.
             val cambio = cuentaCambioAntesDeCobrar(vId, session, amount, remainingBeforeThisPayment, epocaAlTocar)
             if (cambio != null) {
                 _state.update { it.copy(isProcessingCash = false, avisoDelCobro = cambio) }
@@ -2616,6 +2617,10 @@ internal val PARTES = 2..20
 /** D6: lo que ve la cajera si el efectivo de Mesas se rechaza por número (la cola no pudo renumerarlo con seguridad). */
 internal const val RECHAZO_POR_NUMERO =
     "No se registró el cobro: la terminal perdió su numeración (¿se reinstaló la app?). Avisa al gerente: queda en «Acciones rechazadas» de Mesas."
+
+/** hz:0e9fdf20:D12: los dos errores que pone la lectura de la cuenta; la siguiente que sí llega borra éstos y ningún otro. */
+private const val NO_SE_PUDO_CARGAR = "No se pudo cargar la cuenta"
+private const val SIN_SUCURSAL = "No hay sucursal configurada en esta terminal"
 
 /** D92: se mandó un cambio de dinero (descuento o cargo) y la cuenta todavía no se vuelve a leer: no se cobra con la de antes. */
 internal const val CUENTA_POR_CONFIRMAR =

@@ -321,6 +321,9 @@ sealed class NavRoute(val route: String) {
      */
     data object PorPagar : NavRoute("por_pagar")
 
+    /** hz:0e9fdf20:D11: «Cuentas por cobrar»: la cuenta de una cita que ya llegó y las de «Pagar después». Se entra por el inicio. */
+    data object CuentasPorCobrar : NavRoute("cuentas_por_cobrar")
+
     /**
      * Tienda híbrida, parte 2 (P2): «Saldo o tarjeta de regalo» al cobrar un folio. Lo abre «Pedidos por pagar» con el folio releído
      * (llave `aperturaDeSaldo` en su entrada); al pagar todo vuelve a la lista y, si falta, abre el cobro de siempre por lo que falta.

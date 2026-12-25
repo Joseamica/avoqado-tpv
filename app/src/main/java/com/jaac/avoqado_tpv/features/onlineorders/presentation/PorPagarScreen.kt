@@ -1058,7 +1058,7 @@ private fun TextoDeVencimiento(v: Vencimiento) {
 }
 
 @Composable
-private fun Tarjeta(onClick: (() -> Unit)?, content: @Composable ColumnScope.() -> Unit) {
+internal fun Tarjeta(onClick: (() -> Unit)?, content: @Composable ColumnScope.() -> Unit) {
     Column(
         Modifier
             .padding(horizontal = 16.dp, vertical = 4.dp)
@@ -1072,19 +1072,24 @@ private fun Tarjeta(onClick: (() -> Unit)?, content: @Composable ColumnScope.() 
 }
 
 @Composable
-private fun Buscador(texto: String, onBuscar: (String) -> Unit) {
+internal fun Buscador(
+    texto: String,
+    onBuscar: (String) -> Unit,
+    pista: String = TextosPorPagar.BUSCAR,
+    // El folio va en mayúsculas y números («W7K3P»).
+    mayusculas: KeyboardCapitalization = KeyboardCapitalization.Characters,
+) {
     val foco = LocalFocusManager.current
     OutlinedTextField(
         value = texto,
         onValueChange = onBuscar,
         singleLine = true,
-        placeholder = { Text(TextosPorPagar.BUSCAR) },
+        placeholder = { Text(pista) },
         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
         trailingIcon = if (texto.isEmpty()) null else {
             { IconButton(onClick = { onBuscar("") }, modifier = Modifier.size(48.dp)) { Icon(Icons.Filled.Close, contentDescription = "Borrar búsqueda") } }
         },
-        // El folio va en mayúsculas y números («W7K3P»).
-        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, imeAction = ImeAction.Search),
+        keyboardOptions = KeyboardOptions(capitalization = mayusculas, imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { foco.clearFocus() }),
         shape = RoundedCornerShape(24.dp),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -1093,7 +1098,7 @@ private fun Buscador(texto: String, onBuscar: (String) -> Unit) {
 
 /** El aviso del diseño (§11) tal cual. La lista de abajo se sigue leyendo: nada se pone en gris. */
 @Composable
-private fun AvisoSinConexion(cuerpo: String) {
+internal fun AvisoSinConexion(cuerpo: String, titulo: String = TextosPorPagar.SIN_CONEXION_TITULO) {
     Row(
         Modifier
             .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)
@@ -1107,7 +1112,7 @@ private fun AvisoSinConexion(cuerpo: String) {
         Text(
             buildAnnotatedString {
                 withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)) {
-                    append(TextosPorPagar.SIN_CONEXION_TITULO)
+                    append(titulo)
                 }
                 append(" ")
                 append(cuerpo)
@@ -1157,7 +1162,7 @@ private fun TextoDeSeccion(texto: String) {
 }
 
 @Composable
-private fun Vacio(titulo: String, ayuda: String) {
+internal fun Vacio(titulo: String, ayuda: String) {
     Column(Modifier.fillMaxWidth().padding(start = 28.dp, end = 28.dp, top = 60.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(titulo, fontSize = 18.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         Spacer(Modifier.height(6.dp))
@@ -1170,16 +1175,16 @@ private fun SinResultados(texto: String, hayMas: Boolean) =
     Vacio(TextosPorPagar.sinResultados(texto), if (hayMas) TextosPorPagar.PUEDE_HABER_MAS else TextosPorPagar.SIN_RESULTADOS_AYUDA)
 
 @Composable
-private fun Cargando() {
+internal fun Cargando(texto: String = TextosPorPagar.LEYENDO) {
     Column(Modifier.fillMaxWidth().padding(top = 100.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         CircularProgressIndicator()
         Spacer(Modifier.height(16.dp))
-        Text(TextosPorPagar.LEYENDO, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(texto, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
-private fun NoSePudoCargar(onReintentar: () -> Unit, texto: String = TextosPorPagar.NO_SE_PUDO_CARGAR) {
+internal fun NoSePudoCargar(onReintentar: () -> Unit, texto: String = TextosPorPagar.NO_SE_PUDO_CARGAR) {
     Column(Modifier.fillMaxWidth().padding(top = 80.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(texto, fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(12.dp))

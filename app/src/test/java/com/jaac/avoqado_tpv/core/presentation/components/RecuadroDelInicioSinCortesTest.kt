@@ -73,6 +73,7 @@ class RecuadroDelInicioSinCortesTest {
     private val letras = mapOf("PAX y Nexgo" to listOf("dmsans_regular", "dmsans_medium", "dmsans_bold"))
 
     private var caso by mutableStateOf(casos[0])
+    private var sinCaja by mutableStateOf(false)
     private var escala by mutableStateOf(1f)
     private var letra by mutableStateOf("PAX y Nexgo")
 
@@ -112,6 +113,14 @@ class RecuadroDelInicioSinCortesTest {
                             ),
                             ActionButton(icon = Icons.Default.Receipt, label = "Reportes", onClick = {}),
                             ActionButton(icon = Icons.Default.Receipt, label = "Caja", onClick = {}),
+                            // hz:0e9fdf20:D11: con la caja cerrada decía «Cuentas por cob…» (N86).
+                            ActionButton(
+                                icon = Icons.Default.Receipt,
+                                label = "Cuentas por cobrar",
+                                enabled = !sinCaja,
+                                badge = "Abre la caja primero".takeIf { sinCaja },
+                                onClick = {}
+                            ),
                         )
                     )
                     }
@@ -129,11 +138,11 @@ class RecuadroDelInicioSinCortesTest {
     private fun alto(texto: String) = compose.onNodeWithText(texto).getUnclippedBoundsInRoot().height.value
 
     /** null = se lee completo y dentro de su tarjeta. */
-    private fun corte(texto: String): String? {
+    private fun corte(texto: String, nombre: String = "Pedidos por pagar"): String? {
         val nodo = compose.onNodeWithText(texto, useUnmergedTree = true)
         val r = nodo.acomodo()
         val caja = nodo.getUnclippedBoundsInRoot()
-        val tarjeta = compose.onNodeWithText("Pedidos por pagar").getUnclippedBoundsInRoot()
+        val tarjeta = compose.onNodeWithText(nombre).getUnclippedBoundsInRoot()
         val px = compose.density.density
         return when {
             (0 until r.lineCount).any { r.isLineEllipsized(it) } -> "con puntos suspensivos"
@@ -159,6 +168,19 @@ class RecuadroDelInicioSinCortesTest {
             assertWithMessage("$donde · misma altura en el renglón").that(alto("Cobrar")).isEqualTo(alto("Pedidos por pagar"))
         }
         assertWithMessage(cortes.joinToString("\n")).that(cortes).isEmpty()
+    }
+
+    @Test
+    fun `Cuentas por cobrar se lee completo con y sin la caja abierta`() {
+        pintar()
+        for (e in listOf(1f, 1.15f, 1.3f)) for (cerrada in listOf(false, true)) {
+            escala = e; sinCaja = cerrada
+            compose.waitForIdle()
+            val textos = listOfNotNull("Cuentas por cobrar", "Abre la caja primero".takeIf { cerrada })
+            val cortes = textos.mapNotNull { t -> corte(t, "Cuentas por cobrar")?.let { "«$t» $it" } }
+            println("letra $e · caja cerrada=$cerrada: tarjeta ${alto("Cuentas por cobrar")} dp, otra ${alto("Caja")} dp ${cortes.ifEmpty { "completo" }}")
+            assertWithMessage("letra $e · caja cerrada=$cerrada").that(cortes).isEmpty()
+        }
     }
 
     @Test

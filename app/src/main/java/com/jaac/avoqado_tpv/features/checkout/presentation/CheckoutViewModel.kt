@@ -46,6 +46,7 @@ import com.jaac.avoqado_tpv.features.checkout.domain.repository.MosaicRepository
 import com.jaac.avoqado_tpv.features.checkout.domain.repository.SavedCartsRepository
 import com.jaac.avoqado_tpv.features.checkout.domain.repository.VentaSinRedRepository
 import com.jaac.avoqado_tpv.features.ordering.data.dto.AnticipoSinUsarDto
+import com.jaac.avoqado_tpv.features.ordering.data.dto.CuentaDeCitaDto
 import com.jaac.avoqado_tpv.features.ordering.domain.Customer
 import com.jaac.avoqado_tpv.features.ordering.domain.CustomerRepository
 import com.jaac.avoqado_tpv.features.ordering.domain.DescuentoDelCliente
@@ -83,6 +84,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -129,10 +131,11 @@ sealed interface AvisoDescuentoDelCliente {
 }
 
 /**
- * hz:0e9fdf20:D1 · Un anticipo en línea sin usar del cliente elegido. [corto] sale junto al teclado, donde cada renglón le quita alto a
- * las teclas; [completo], en la hoja de la cuenta, seguido de qué hacer ([AvisosDeAnticipo]).
+ * hz:0e9fdf20:D1 · Un anticipo en línea del cliente elegido: [sinUsar], o ya descontado en la cuenta de su cita. [corto] sale junto al
+ * teclado, donde cada renglón le quita alto a las teclas; [completo], en la hoja de la cuenta, y si está sin usar, seguido de qué hacer
+ * ([AvisosDeAnticipo]). Con [soloCon], sale sólo mientras la venta traiga uno de esos productos o un importe suelto, que no dice qué es.
  */
-data class AvisoDeAnticipo(val corto: String, val completo: String)
+data class AvisoDeAnticipo(val corto: String, val completo: String, val sinUsar: Boolean = true, val soloCon: List<String>? = null)
 
 /** `<Nombre>` de los textos del descuento del cliente: su nombre de pila; si está en blanco, su apellido, teléfono o correo; si nada, «El cliente». */
 internal fun nombreParaElDescuento(c: Customer?): String =
@@ -150,14 +153,47 @@ fun textoDelValor(d: DescuentoDelCliente): String = when (d.tipo) {
  */
 internal fun textoDelAnticipo(a: AnticipoSinUsarDto, zona: ZoneId): AvisoDeAnticipo? = runCatching {
     val importe = ReportPaymentBlock.money(BigDecimal(a.amount))
-    val cita = Instant.parse(a.startsAt).atZone(zona)
-    // A mano: el «p. m.» de Android cambia de una versión a otra.
-    val hora = "${(cita.hour + 11) % 12 + 1}:${cita.minute.toString().padStart(2, '0')} ${if (cita.hour < 12) "a. m." else "p. m."}"
+    val hora = horaDeLaCita(a.startsAt, zona)
     val nombre = a.guestName?.trim()?.takeIf { it.isNotEmpty() }
     AvisoDeAnticipo(
         corto = "No le cobres completo: ${nombre ?: "este cliente"} trae $importe de anticipo de su cita de hoy.",
         completo = "${nombre ?: "Este cliente"} trae $importe de anticipo (cita de hoy, $hora).",
     )
+}.getOrNull()
+
+/** «4:00 p. m.», a mano: el «p. m.» de Android cambia de una versión a otra. */
+private fun horaDeLaCita(startsAt: String, zona: ZoneId): String = Instant.parse(startsAt).atZone(zona).run {
+    "${(hour + 11) % 12 + 1}:${minute.toString().padStart(2, '0')} ${if (hour < 12) "a. m." else "p. m."}"
+}
+
+/**
+ * hz:0e9fdf20:D1 · Su anticipo ya está descontado en la cuenta de su cita: cobrarle aquí ese servicio sería cobrárselo dos veces. Si falta
+ * por cobrar, sale siempre; ya cobrada, sólo si la venta trae un servicio de la cita o un importe suelto. El SERVIDOR también manda «0» si
+ * lo cobrado se reembolsó: por eso dice qué hacer entonces. `null` como en [textoDelAnticipo].
+ */
+internal fun textoDeLaCuenta(c: CuentaDeCitaDto, zona: ZoneId): AvisoDeAnticipo? = runCatching {
+    val falta = BigDecimal(c.remaining)
+    val hora = horaDeLaCita(c.startsAt, zona)
+    val cita = "cita de ${c.guestName?.trim()?.takeIf { it.isNotEmpty() } ?: "este cliente"}"
+    val citaConHora = "$cita de hoy ${if (hora.startsWith("1:")) "a la" else "a las"} $hora"
+    if (falta.signum() > 0) {
+        val donde = if (c.isTableOrder == true) "«Mesas»" else "«Cuentas por cobrar»"
+        val folio = c.orderNumber?.trim()?.takeIf { it.isNotEmpty() }?.let { " ($it)" }.orEmpty()
+        AvisoDeAnticipo(
+            corto = "No cobres aquí la $cita: su cuenta está en $donde.",
+            completo = "La cuenta de la $citaConHora ya está abierta, con su anticipo descontado: faltan ${ReportPaymentBlock.money(falta)}. " +
+                "En el inicio, toca $donde y cóbrala ahí$folio. Si su servicio está en esta venta, quítalo.",
+            sinUsar = false,
+        )
+    } else {
+        AvisoDeAnticipo(
+            corto = "La $cita de hoy ya se cobró.",
+            completo = "La $citaConHora ya se cobró. Si es la que estás cobrando, quítala de esta venta. " +
+                "Si se la reembolsaron, cobra sólo lo que le devolvieron.",
+            sinUsar = false,
+            soloCon = c.productIds.orEmpty(),
+        )
+    }
 }.getOrNull()
 
 @HiltViewModel
@@ -245,9 +281,10 @@ class CheckoutViewModel @Inject constructor(
     val avisoDescuentoDelCliente: StateFlow<AvisoDescuentoDelCliente?> = _avisoDescuentoDelCliente.asStateFlow()
 
     /**
-     * hz:0e9fdf20:D1 · Los anticipos en línea sin usar del cliente elegido, ya en texto. Sale de [_selectedCustomer], así que cubre
-     * también la venta a medias que vuelve; al cambiar de cliente se vacía al instante y la consulta anterior se cancela. Es sólo un
-     * aviso: sin red no se pregunta, y un fallo o más de 5 s no enseñan nada.
+     * hz:0e9fdf20:D1 · Los anticipos en línea del cliente elegido, ya en texto y en el orden en que importan: sin usar, con cuenta por
+     * cobrar y con cuenta ya cobrada. Sale de [_selectedCustomer], así que cubre también la venta a medias que vuelve; al cambiar de
+     * cliente se vacía al instante y la consulta anterior se cancela. Es sólo un aviso: sin red no se pregunta, y un fallo o más de 5 s
+     * no enseñan nada.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     val avisosDeAnticipo: StateFlow<List<AvisoDeAnticipo>> = _selectedCustomer
@@ -258,14 +295,21 @@ class CheckoutViewModel @Inject constructor(
             val venueId = secureStorage.getVenueId()
             if (clienteId == null || venueId == null || !connectionStateManager.hasInternet()) return@transformLatest
             val avisos = try {
-                withTimeoutOrNull(5_000) { customerRepository.anticiposSinUsar(venueId, clienteId) }?.getOrNull().orEmpty()
-                    .mapNotNull { textoDelAnticipo(it, VenueTimeZone.get(secureStorage)) }
+                val citas = withTimeoutOrNull(5_000) { customerRepository.anticiposSinUsar(venueId, clienteId) }?.getOrNull()
+                val zona = VenueTimeZone.get(secureStorage)
+                citas?.deposits.orEmpty().mapNotNull { textoDelAnticipo(it, zona) } +
+                    citas?.accounts.orEmpty().mapNotNull { textoDeLaCuenta(it, zona) }.sortedBy { it.soloCon != null }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 emptyList() // un aviso no puede tirar la pantalla de cobro
             }
-            emit(avisos)
+            emitAll(
+                _cartState.map { venta ->
+                    val productos = venta.items.map { (it.type as? CartItemType.ProductItem)?.productId } // null: importe suelto
+                    avisos.filter { it.soloCon == null || productos.any { id -> id == null || id in it.soloCon } }
+                },
+            )
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 

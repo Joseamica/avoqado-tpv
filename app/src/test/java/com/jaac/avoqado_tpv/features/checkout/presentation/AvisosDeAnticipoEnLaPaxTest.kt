@@ -27,6 +27,7 @@ import com.jaac.avoqado_tpv.features.checkout.presentation.components.cart.CartP
 import com.jaac.avoqado_tpv.features.checkout.presentation.components.shortcuts.CouponSubView
 import com.jaac.avoqado_tpv.features.checkout.presentation.components.shortcuts.PayLaterSubView
 import com.jaac.avoqado_tpv.features.ordering.data.dto.AnticipoSinUsarDto
+import com.jaac.avoqado_tpv.features.ordering.data.dto.CuentaDeCitaDto
 import com.jaac.avoqado_tpv.features.ordering.domain.Customer
 import com.jaac.avoqado_tpv.features.ordering.domain.Discount
 import com.jaac.avoqado_tpv.features.ordering.domain.DiscountScope
@@ -65,6 +66,10 @@ class AvisosDeAnticipoEnLaPaxTest {
         textoDelAnticipo(AnticipoSinUsarDto("r-1", nombre, "2026-12-25T22:00:00.000Z", "Corte", importe), VenueTimeZone.MEXICO)!!
 
     private val nombreLargo = aviso("Ana Sofía Hernández", "1300")
+
+    private fun cuenta(falta: String, nombre: String = "Ana Sofía Hernández") = textoDeLaCuenta(
+        CuentaDeCitaDto(nombre, "2026-12-25T16:00:00.000Z", "RES-12241430", listOf("p-1"), falta), VenueTimeZone.MEXICO,
+    )!!
 
     /** El más alto de los dos que salen con red: dos renglones y su botón. */
     private val sinPermiso = AvisoDescuentoDelCliente.SinPermiso("Ana", "10 %", puedePedirPin = true)
@@ -139,7 +144,7 @@ class AvisosDeAnticipoEnLaPaxTest {
 
     @Test
     fun `con el descuento ya puesto el aviso cabe entero y las teclas quedan en 43 dp, tambien con un nombre completo`() {
-        for (anticipo in listOf(aviso(), nombreLargo)) {
+        for (anticipo in listOf(aviso(), nombreLargo, cuenta("1300"), cuenta("0"))) {
             assertThat(altoDeLaTecla(listOf(anticipo), venta = conDescuentoPuesto)).isAtLeast(43f) // 62 sin el anticipo
             assertThat(pintados()).containsAtLeast(anticipo.corto, "Quitar") // el descuento ya cambió el total: no se esconde
             assertThat(textosCortados()).doesNotContain(anticipo.corto)
@@ -156,30 +161,82 @@ class AvisosDeAnticipoEnLaPaxTest {
     }
 
     @Test
+    fun `con letra grande la cuenta de la cita se lee entera`() {
+        conLetraGrande()
+        for (cuenta in listOf(cuenta("1300"), cuenta("0"))) {
+            assertThat(altoDeLaTecla(listOf(cuenta), venta = conDescuentoPuesto)).isAtLeast(29f) // 58 sin el aviso
+            assertThat(pintados()).contains(cuenta.corto)
+            assertThat(textosCortados()).doesNotContain(cuenta.corto)
+        }
+    }
+
+    @Test
+    fun `con letra grande y un nombre muy largo se corta el final, nunca No cobres aqui la cita de`() {
+        conLetraGrande()
+        val cuenta = cuenta("1300", nombre = "María Fernanda de los Ángeles Robles")
+        assertThat(altoDeLaTecla(listOf(cuenta), venta = conDescuentoPuesto)).isAtLeast(29f)
+        val (nodo, medida) = textosPintados().single { (_, medida) -> medida.layoutInput.text.text == cuenta.corto }
+        val ultimo = medida.lineCount - 1
+        assertThat(nodo.boundsInRoot.height).isAtLeast(medida.getLineBottom(ultimo))
+        assertThat(cuenta.corto.take(medida.getLineEnd(ultimo, visibleEnd = true))).startsWith("No cobres aquí la cita de María Fernanda")
+    }
+
+    private fun hoja(anticipos: List<AvisoDeAnticipo>) = nodos {
+        CartDetailsSheet(
+            cartState = venta, customerName = "Ana", onCustomerTap = {}, onClose = {}, onClearCart = {}, onRemoveItem = {},
+            onIncrementQuantity = {}, onDecrementQuantity = {}, onAddNote = {}, onApplyTax = null, onCharge = {},
+            avisoDescuentoDelCliente = sinPermiso, avisosDeAnticipo = anticipos,
+        )
+    }
+
+    /** Con el aviso de su descuento arriba, que es el caso con menos lugar. */
+    @Test
+    fun `en la hoja, la cita ya cobrada se lee entera sin deslizar, tambien con letra grande`() {
+        for (letraGrande in listOf(false, true)) {
+            if (letraGrande) conLetraGrande()
+            hoja(listOf(cuenta("0")))
+            val completo = pintados().single { "ya se cobró" in it }
+            assertThat(completo).endsWith("quítala de esta venta. Si se la reembolsaron, cobra sólo lo que le devolvieron.")
+            assertWithMessage("letra grande: $letraGrande").that(textosCortados()).doesNotContain(completo)
+        }
+    }
+
+    @Test
+    fun `con anticipo y cuentas, abajo sale el anticipo, y la hoja trae todo con que hacer una vez, en el anticipo`() {
+        val cuentas = listOf(cuenta("1300"), cuenta("0"))
+        altoDeLaTecla(listOf(aviso()) + cuentas)
+        assertThat(pintados()).contains(aviso().corto)
+        assertThat(pintados()).containsNoneOf(cuentas[0].corto, cuentas[1].corto)
+
+        hoja(listOf(aviso()) + cuentas)
+        assertThat(pintados()).containsAtLeastElementsIn(cuentas.map { it.completo })
+        val conQueHacer = pintados().filter { "Pide que marquen su llegada" in it }
+        assertThat(conQueHacer).hasSize(1)
+        assertThat(conQueHacer.single()).startsWith(aviso().completo)
+
+        hoja(cuentas)
+        assertThat(pintados()).containsAtLeastElementsIn(cuentas.map { it.completo })
+        assertThat(pintados().filter { "Pide que marquen su llegada" in it }).isEmpty()
+    }
+
+    @Test
     fun `con varios anticipos y el aviso del descuento, abajo sale solo el primer anticipo y la hoja trae todo`() {
         val anticipos = listOf(aviso(), aviso("Luis", "80.5"), nombreLargo)
         assertThat(altoDeLaTecla(anticipos, descuento = sinPermiso)).isAtLeast(55f)
         assertThat(pintados()).contains(anticipos[0].corto)
         assertThat(pintados()).containsNoneOf(anticipos[1].corto, anticipos[2].corto, "Pedir autorización")
 
-        fun hoja(anticipos: List<AvisoDeAnticipo>) = nodos {
-            CartDetailsSheet(
-                cartState = venta, customerName = "Ana", onCustomerTap = {}, onClose = {}, onClearCart = {}, onRemoveItem = {},
-                onIncrementQuantity = {}, onDecrementQuantity = {}, onAddNote = {}, onApplyTax = null, onCharge = {},
-                avisoDescuentoDelCliente = sinPermiso, avisosDeAnticipo = anticipos,
-            )
-        }
         hoja(anticipos)
         assertThat(pintados()).contains("Pedir autorización")
         val todo = pintados().joinToString("\n")
         anticipos.forEach { assertThat(todo).contains(it.completo) }
-        assertWithMessage("qué hacer, una sola vez").that(todo.split("Si también cobran en tablet")).hasSize(2)
+        assertWithMessage("qué hacer, una sola vez").that(todo.split("Pide que marquen su llegada")).hasSize(2)
 
         hoja(anticipos.take(1))
         assertThat(pintados()).contains(
-            "Ana trae $300.00 de anticipo (cita de hoy, 4:00 p. m.). Si también cobran en tablet o en Windows, pide que marquen su " +
-                "llegada y cobra ahí su cuenta, ya con el anticipo descontado. Si sólo cobran con la terminal, cóbrale lo que falta y pide " +
-                "que en el panel contesten «Le cobramos sólo lo que faltaba».",
+            "Ana trae $300.00 de anticipo (cita de hoy, 4:00 p. m.). Pide que marquen su llegada; luego cobra su cuenta " +
+                "en «Cuentas por cobrar» (o en «Mesas», si es de una mesa), ya con el anticipo descontado. Si no pueden marcarla, cóbrale " +
+                "lo que falta y pide que en el panel contesten «Le cobramos sólo lo que faltaba».",
         )
     }
 

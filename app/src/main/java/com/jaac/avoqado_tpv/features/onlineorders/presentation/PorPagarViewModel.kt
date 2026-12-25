@@ -26,6 +26,8 @@ import com.jaac.avoqado_tpv.features.onlineorders.domain.SeccionDeFolios
 import com.jaac.avoqado_tpv.features.onlineorders.domain.TarjetaPorAbrir
 import com.jaac.avoqado_tpv.features.payment.domain.model.SplitType
 import com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository
+import com.jaac.avoqado_tpv.features.payment.data.DineroSinConfirmar
+import com.jaac.avoqado_tpv.features.payment.data.dineroSinConfirmar
 import com.jaac.avoqado_tpv.features.permissions.presentation.PermisoDeCobrar
 import com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizacion
 import com.jaac.avoqado_tpv.features.permissions.presentation.override.AutorizacionDeGerente
@@ -1218,27 +1220,18 @@ class PorPagarViewModel @Inject constructor(
     }
 
     /**
-     * R89: el ÚNICO lugar que responde «¿esta terminal tiene dinero de esta cuenta que el SERVIDOR todavía no confirma?» — si
-     * sí, cobrar el folio otra vez sería cobrarle dos veces a la clienta. null = nada; si no, el aviso de la fuente que lo tiene:
-     *  (b) un cobro con tarjeta en curso o registrándose en esta terminal ([PaymentStateHolder.isCharging]);
-     *  (a) la cola de la terminal: rechazado sin revisar, o todavía subiendo (el mismo predicado que frena el cierre de caja);
-     *  (c) la libreta (PAX y Nexgo): un cobro con tarjeta aprobado y sin registrar, aunque ya no tenga fila en la cola.
-     * Falla CERRADO: si una fuente no se puede leer, tampoco se arriesga un segundo cobro.
+     * R89: si esta terminal ya tiene dinero de esta cuenta ([dineroSinConfirmar], la misma pregunta que hace «Cuentas por cobrar»),
+     * cobrar el folio otra vez sería cobrarle dos veces a la clienta. null = nada; si no, el aviso de la fuente que lo tiene.
      */
-    private suspend fun dineroSinConfirmar(venueId: String, orderId: String): AvisoDeFolio? = try {
-        when {
-            cobroEnCurso.isCharging() -> TextosPorPagar.COBRO_EN_CURSO
-            cola.hayCobroSinRegistrar(venueId, orderId) -> TextosPorPagar.COBRO_SIN_REGISTRAR
-            cola.hayCobroSubiendose(venueId, orderId) -> TextosPorPagar.COBRO_SUBIENDOSE
-            libreta.hayDineroEnJuegoDeLaVenta(orderId) -> TextosPorPagar.COBRO_CON_TARJETA_SIN_REGISTRAR
-            else -> null
+    private suspend fun dineroSinConfirmar(venueId: String, orderId: String): AvisoDeFolio? =
+        when (dineroSinConfirmar(cobroEnCurso, cola, libreta, venueId, orderId)) {
+            null -> null
+            DineroSinConfirmar.EN_CURSO -> TextosPorPagar.COBRO_EN_CURSO
+            DineroSinConfirmar.SIN_REGISTRAR -> TextosPorPagar.COBRO_SIN_REGISTRAR
+            DineroSinConfirmar.SUBIENDOSE -> TextosPorPagar.COBRO_SUBIENDOSE
+            DineroSinConfirmar.TARJETA_SIN_REGISTRAR -> TextosPorPagar.COBRO_CON_TARJETA_SIN_REGISTRAR
+            DineroSinConfirmar.NO_SE_PUDO_LEER -> TextosPorPagar.noSePudoRevisar(sinRed = false)
         }
-    } catch (e: kotlinx.coroutines.CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        timber.log.Timber.e(e, "🧾 [Folios] No se pudo leer la cola de cobros de la terminal: no se abre el cobro")
-        TextosPorPagar.noSePudoRevisar(sinRed = false)
-    }
 
     fun cancelar(folio: Folio) {
         // D12 r4 (Codex r3 #2): el diálogo pudo abrirse antes de que el folio quedara en duda; se revisa otra vez justo antes de

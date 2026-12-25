@@ -1512,6 +1512,7 @@ fun AppNavigation(
                 onRefreshConnection = { connectionViewModel.forceCheck() },
                 estadoDeFolios = estadoDeFolios,
                 onNavigateToFolios = { navController.navigate(NavRoute.PorPagar.route) { launchSingleTop = true } },
+                onNavigateToCuentas = { navController.navigate(NavRoute.CuentasPorCobrar.route) { launchSingleTop = true } },
                 onStartPaymentWithAmount = { amount ->
                     // D667: la hoja de Pago rápido del Inicio tenía el mismo hueco (otro «Cobrar» mientras se prepara la PAX).
                     val soloEfectivo = pagoRapidoVaEnSoloEfectivo()
@@ -1718,6 +1719,29 @@ fun AppNavigation(
                     navController.navigate(NavRoute.SaldoDeRegalo.route)
                 },
                 viewModel = porPagarViewModel,
+            )
+        }
+
+        // hz:0e9fdf20:D11: «Cuentas por cobrar». Abre el cobro de siempre de una cuenta que ya existe, como Mesas: por TODO lo que falta. Sin
+        // `skipLocalOrderValidation`: sin `folio`, esa llave la marcaría como venta de una SIM.
+        composable(NavRoute.CuentasPorCobrar.route) {
+            com.jaac.avoqado_tpv.features.cuentas.presentation.CuentasPorCobrarScreen(
+                onBack = { navController.safePopBackStack() },
+                onCobrar = abrir@{ cuenta ->
+                    if (!awaitPaxPaymentReady(context, initializationManager, "Cuenta por cobrar")) return@abrir
+                    // Se salió de la lista mientras se preparaba el lector: no se abre el cobro encima de otra pantalla.
+                    if (navController.currentDestination?.route != NavRoute.CuentasPorCobrar.route) return@abrir
+                    navController.currentBackStackEntry?.savedStateHandle?.let { handle ->
+                        clearPaymentArgs(handle)
+                        handle["initialAmount"] = cuenta.falta.toPlainString()
+                        handle["orderId"] = cuenta.id
+                        handle["orderNumber"] = cuenta.orderNumber
+                        handle["splitType"] = com.jaac.avoqado_tpv.features.payment.domain.model.SplitType.FULLPAYMENT.value
+                        handle["entryPoint"] = ENTRADA_CUENTAS
+                    }
+                    Timber.i("🧾 [Cuentas] Cobro de la cuenta ${cuenta.id}: falta ${cuenta.falta}")
+                    navController.navigate(getPaymentRoute())
+                },
             )
         }
 
@@ -2115,6 +2139,7 @@ fun AppNavigation(
             // "Nueva Orden"/"Continuar pagando" must return to the Mesas module,
             // never the unified Cart or legacy Menu — see the two branches below.
             val cameFromTables = entryPoint == "tables"
+            val cameFromCuentas = entryPoint == ENTRADA_CUENTAS  // hz:0e9fdf20:D11: al terminar se vuelve a su lista, que se relee
             // 📱 SERIALIZED SALE: Skip local order validation (order exists only on backend)
             val skipLocalOrderValidation = argumentosDelCobro.get<Boolean>("skipLocalOrderValidation") ?: false
             // 📱 PORTABILIDAD: Controls 1 vs 2 proof-of-sale photos
@@ -2244,7 +2269,7 @@ fun AppNavigation(
                 socketProcessedByStaffId = socketProcessedByStaffId,
                 soloEfectivo = soloEfectivo,  // 💵 D2 «Cobrar sin red»
                 ventaLocalJson = argumentosDelCobro.get<String>("ventaLocalJson"),
-                newOrderLabel = if (folio != null) "Pedidos por pagar" else null,
+                newOrderLabel = if (folio != null) "Pedidos por pagar" else if (cameFromCuentas) "Cuentas por cobrar" else null,
                 folio = folio,
                 // 🥝 KIOSK MODE PARAMS
                 isKioskPayment = isKioskPayment,
@@ -2297,6 +2322,8 @@ fun AppNavigation(
                 onNavigateToNewOrder = {
                     if (folio != null) {
                         volverALosFolios(navController, vigiaDeFolios, cobrado = true)
+                    } else if (cameFromCuentas) {
+                        volverALasCuentas(navController)
                     } else if (cameFromTables) {
                         // 🪑 Mesas, Task 8 — the "Nueva Orden" button only shows
                         // here when the card charge paid the FULL remaining
@@ -2425,6 +2452,8 @@ fun AppNavigation(
                         // 🧾 Un folio nunca abre «Órdenes» (dejaría imprimir su comanda sin pagar): vuelve a su pantalla, que relee
                         // lo que falta al tocar «Cobrar».
                         volverALosFolios(navController, vigiaDeFolios, cobrado = false)
+                    } else if (cameFromCuentas) {
+                        volverALasCuentas(navController)
                     } else if (cameFromTables) {
                         // 🪑 Mesas, Task 8 — TableSession already holds the order/table
                         // context (never cleared mid-checkout), so no args needed. A
@@ -3272,6 +3301,7 @@ fun AppNavigation(
             // not assumed), so a card charge here is always the whole remaining
             // balance and "start new payment" always means "release the table".
             val cameFromTables = entryPoint == "tables"
+            val cameFromCuentas = entryPoint == ENTRADA_CUENTAS  // hz:0e9fdf20:D11: al terminar se vuelve a su lista, que se relee
             val angelPayContext = LocalContext.current
 
             // 📸 Serialized inventory (SIM) sale — set by SerializedSaleScreen's
@@ -3331,6 +3361,8 @@ fun AppNavigation(
                     }
                     if (folio != null) {
                         volverALosFolios(navController, vigiaDeFolios, cobrado = false)
+                    } else if (cameFromCuentas) {
+                        volverALasCuentas(navController)
                     } else if (cobroDeMesa?.salirSinCobrar() != true) {
                         val popped = navController.safePopBackStack()
                         if (!popped) {
@@ -3372,6 +3404,11 @@ fun AppNavigation(
                     {
                         paymentArgsHandle?.let(::clearPaymentArgs)
                         volverALosFolios(navController, vigiaDeFolios, cobrado = true)
+                    }
+                } else if (cameFromCuentas) {
+                    {
+                        paymentArgsHandle?.let(::clearPaymentArgs)
+                        volverALasCuentas(navController)
                     }
                 } else if (cameFromTables) {
                     {
@@ -3441,7 +3478,7 @@ fun AppNavigation(
                 // mesa decia eso y te mandaba al PLANO DE MESAS. ("Nueva Venta" del caso
                 // serializado la resuelve la pantalla, que es quien conoce isSerializedFlow;
                 // el carrito se queda en "Nuevo Pago", igual que Blumon.)
-                newPaymentLabel = if (folio != null) "Pedidos por pagar" else if (cameFromTables) "Nueva venta" else "Nuevo Pago",
+                newPaymentLabel = if (folio != null) "Pedidos por pagar" else if (cameFromCuentas) "Cuentas por cobrar" else if (cameFromTables) "Nueva venta" else "Nuevo Pago",
             )
         }
 
@@ -3926,6 +3963,9 @@ internal val CLAVES_DE_COBRO: List<String> = listOf(
 
 internal const val CLAVE_ARGUMENTOS_CONGELADOS = "paymentArgsFrozen"
 
+/** hz:0e9fdf20:D11: el `entryPoint` de un cobro que empezó en «Cuentas por cobrar». */
+private const val ENTRADA_CUENTAS = "cuentas"
+
 /** Marca en la entrada de «Pedidos por pagar»: el cobro del folio terminó (se vuelve a la lista, no al folio). */
 private const val FOLIO_COBRADO = "folioCobrado"
 
@@ -3946,6 +3986,11 @@ private fun volverALosFolios(navController: NavHostController, vigia: com.jaac.a
             .onSuccess { it.savedStateHandle[FOLIO_COBRADO] = true }
     }
     if (!navController.popBackStack(NavRoute.PorPagar.route, inclusive = false)) navController.safePopBackStack()
+}
+
+/** Cobrada o no, se vuelve a «Cuentas por cobrar» (que se relee al verse) o, si ya no está en la pila, al Inicio. */
+private fun volverALasCuentas(navController: NavHostController) {
+    if (!navController.popBackStack(NavRoute.CuentasPorCobrar.route, inclusive = false)) navController.popAlInicio()
 }
 
 /**

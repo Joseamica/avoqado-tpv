@@ -25,6 +25,7 @@ import com.jaac.avoqado_tpv.features.tables.presentation.MesaDePrueba.Companion.
 import com.jaac.avoqado_tpv.features.tables.presentation.MesaDePrueba.Companion.cuentaSeparada
 import io.mockk.coEvery
 import io.mockk.coVerify
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -250,6 +251,35 @@ class CambiosConCobroPorSubirTest {
         assertThat(m.servidor.cambios).isEmpty()
         assertThat(m.tiposEnLaCola()).containsExactly(PAY_CASH)
         assertThat(cobrar.state.value.remaining.toPlainString()).isEqualTo("197.50")
+    }
+
+    /** hz:0e9fdf20:D12: una lectura que ya viajaba terminaba después del «no» y lo borraba antes de que la CAJERA lo leyera. */
+    @Test
+    fun `P1 una lectura que termina después del aviso no lo borra`() {
+        val m = otraMesa()
+        m.servidor.enCurso = { true }
+        m.tocarEnElPlano()
+        val cobrar = m.entrarACobrar()
+        m.hasta("lee la cuenta") { cobrar.state.value.check != null }
+        m.yaCobro(EN_ESPERA)
+        val contesta = CompletableDeferred<Unit>()
+        var viajando = false
+        var leidas = 0
+        m.servidor.alLeer = { viajando = true; contesta.await(); leidas++ }
+        cobrar.loadCheck()
+        m.hasta("la lectura va en camino") { viajando }
+
+        cobrar.applyDiscount("d-1")
+        m.hasta("contesta") { cobrar.state.value.errorMessage != null }
+        contesta.complete(Unit)
+        m.hasta("la lectura termina") { leidas > 0 }
+        m.pasan(1)
+        assertThat(cobrar.state.value.errorMessage).isEqualTo(ESPERA)
+
+        cobrar.consumeError(ESPERA) // la pantalla ya lo enseñó
+        m.pasan(6)
+        assertThat(cobrar.state.value.errorMessage).isNull()
+        assertThat(m.salieron()).isEqualTo(0)
     }
 
     // ── Una acción nueva ────────────────────────────────────────────────────

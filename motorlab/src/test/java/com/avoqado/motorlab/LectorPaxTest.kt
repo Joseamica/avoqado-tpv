@@ -1,6 +1,7 @@
 package com.avoqado.motorlab
 
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.CausaDelChip
 import com.avoqado.cobropropio.dominio.CierreDelLector
 import com.avoqado.cobropropio.dominio.Cvm
 import com.avoqado.cobropropio.dominio.Entrada
@@ -10,6 +11,7 @@ import com.avoqado.cobropropio.dominio.Red
 import com.avoqado.cobropropio.dominio.ResultadoDeLectura
 import com.avoqado.cobropropio.dominio.ResultadoKernel
 import com.pax.jemv.clcommon.KernType
+import com.pax.jemv.clcommon.RetCode
 import com.paxsz.module.emv.process.enums.CvmResultEnum
 import com.paxsz.module.emv.process.enums.TransResultEnum
 import kotlinx.coroutines.CoroutineStart
@@ -300,20 +302,20 @@ class LectorPaxTest {
             Caso(
                 "kernel con codigo", Operacion.VENTA,
                 { it.kernel = Kernel(KernType.KERNTYPE_VIS, -8, TransResultEnum.RESULT_OFFLINE_DENIED, CvmResultEnum.CVM_NO_CVM) },
-                ResultadoDeLectura.Cortada(-8, Cierre.ACREDITADO), Causa.KERNEL, -8, Cierre.ACREDITADO, conKernel,
+                ResultadoDeLectura.Cortada(-8, Cierre.ACREDITADO, CausaDelChip.SIN_CONTACTO_NEGADO), Causa.KERNEL, -8, Cierre.ACREDITADO, conKernel,
             ),
-            Caso("el -27 en una venta", Operacion.VENTA, { it.kernel = DECLINADA }, ResultadoDeLectura.Cortada(-27, Cierre.ACREDITADO), Causa.KERNEL, -27, Cierre.ACREDITADO, conKernel),
+            Caso("el -27 en una venta", Operacion.VENTA, { it.kernel = DECLINADA }, ResultadoDeLectura.Cortada(-27, Cierre.ACREDITADO, CausaDelChip.SIN_CONTACTO_NEGADO), Causa.KERNEL, -27, Cierre.ACREDITADO, conKernel),
             Caso(
                 "al devolver, el -27 de otro kernel", Operacion.CANCELACION,
                 { it.kernel = Kernel(KernType.KERNTYPE_AE, -27, TransResultEnum.RESULT_OFFLINE_DENIED, CvmResultEnum.CVM_NO_CVM) },
-                ResultadoDeLectura.Cortada(-27, Cierre.ACREDITADO), Causa.KERNEL, -27, Cierre.ACREDITADO, paraDevolver,
+                ResultadoDeLectura.Cortada(-27, Cierre.ACREDITADO, CausaDelChip.SIN_CONTACTO_NEGADO), Causa.KERNEL, -27, Cierre.ACREDITADO, paraDevolver,
             ),
             Caso(
                 "al devolver, otro codigo", Operacion.CANCELACION,
                 { it.kernel = Kernel(KernType.KERNTYPE_VIS, -8, TransResultEnum.RESULT_OFFLINE_DENIED, CvmResultEnum.CVM_NO_CVM) },
-                ResultadoDeLectura.Cortada(-8, Cierre.ACREDITADO), Causa.KERNEL, -8, Cierre.ACREDITADO, paraDevolver,
+                ResultadoDeLectura.Cortada(-8, Cierre.ACREDITADO, CausaDelChip.SIN_CONTACTO_NEGADO), Causa.KERNEL, -8, Cierre.ACREDITADO, paraDevolver,
             ),
-            Caso("sin banda", Operacion.VENTA, { it.tags = VISA - 0x57 }, ResultadoDeLectura.Cortada(0, Cierre.ACREDITADO), Causa.SIN_BANDA, 0, Cierre.ACREDITADO, conKernel),
+            Caso("sin banda", Operacion.VENTA, { it.tags = VISA - 0x57 }, ResultadoDeLectura.Cortada(0, Cierre.ACREDITADO, CausaDelChip.SIN_CONTACTO_NEGADO), Causa.SIN_BANDA, 0, Cierre.ACREDITADO, conKernel),
         )
         for (c in casos) {
             val pax = PaxDeMentira().also(c.arma)
@@ -339,6 +341,28 @@ class LectorPaxTest {
         assertEquals(ResultadoDeLectura.Cancelada(Cierre.NO_SE_ABRIO), usado.leerYa())
         assertEquals(Causa.SIN_FOLIO, usado.informes.value!!.causa)
         assertEquals(listOf("preparar 2550", "sondear 30000", "kernel", "pararSondeo", "cerrarPicc"), pax.pasos())
+    }
+
+    /**
+     * hz:6e9bf65f:D13: cuando el kernel pide acercarla otra vez, o confirmar en el teléfono, no se afirma que haya que insertarla: quien paga
+     * con el celular no trae qué meter en la ranura. Mastercard lo dice en el resultado y con código 0 (`ClssPayPassProcess.java:162-175`).
+     */
+    @Test fun `el que pide otro toque o el telefono sale sin causa`() {
+        fun otra(codigo: Int, resultado: TransResultEnum) = Kernel(KernType.KERNTYPE_MC, codigo, resultado, CvmResultEnum.CVM_CONSUMER_DEVICE)
+        val casos = listOf(
+            otra(RetCode.ICC_RESET_ERR, TransResultEnum.RESULT_OFFLINE_DENIED), otra(RetCode.ICC_CMD_ERR, TransResultEnum.RESULT_OFFLINE_DENIED),
+            otra(RetCode.CLSS_TRY_AGAIN, TransResultEnum.RESULT_OFFLINE_DENIED), otra(RetCode.CLSS_REFER_CONSUMER_DEVICE, TransResultEnum.RESULT_OFFLINE_DENIED),
+            otra(RetCode.CLSS_AUTH_CONSUMER_DEVICE, TransResultEnum.RESULT_OFFLINE_DENIED), otra(0, TransResultEnum.RESULT_TRY_AGAIN),
+            otra(0, TransResultEnum.RESULT_CLSS_SEE_PHONE), otra(RetCode.CLSS_DECLINE, TransResultEnum.RESULT_CLSS_SEE_PHONE),
+        )
+        for (kernel in casos) {
+            val caso = "${kernel.codigo} ${kernel.resultado}"
+            val pax = PaxDeMentira().also { it.kernel = kernel }
+            val lector = lector(pax)
+            assertEquals(caso, ResultadoDeLectura.Cortada(kernel.codigo, Cierre.ACREDITADO), lector.leerYa())
+            assertEquals(caso, Causa.KERNEL, lector.informes.value!!.causa)
+            assertFalse(caso, "tag" in pax.llamadas)
+        }
     }
 
     /**

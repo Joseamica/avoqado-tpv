@@ -87,6 +87,53 @@ class ActualizadorTest {
         coVerify(exactly = 0) { instalador.instalar(any()) }
     }
 
+    private val sinEspacio = PasoDeActualizacion.Fallo("El celular no tiene espacio: libera un poco y vuelve a intentar.")
+
+    @Test fun `no cupo al bajar lo dice, no la marca invalida y el mismo boton vuelve a intentar`() = runBlocking {
+        coEvery { descargador.bajar(any()) } returnsMany listOf(Bajada.SinEspacio, Bajada.Lista(archivo))
+        every { comprobador.comprobar(archivo, any()) } returns Bajada.Lista(archivo)
+        coEvery { instalador.instalar(archivo) } returns ResultadoInstalacion.Enviado
+        act.actualizar()
+        assertEquals(sinEspacio, act.paso.value)
+        assertEquals(5, revisor.nueva.value?.versionCode)
+        act.actualizar()
+        assertEquals(PasoDeActualizacion.Instalando, act.paso.value)
+    }
+
+    @Test fun `no cupo al preparar la instalacion - los textos de Android dicen que no hay espacio`() = runBlocking {
+        coEvery { descargador.bajar(any()) } returns Bajada.Lista(archivo)
+        every { comprobador.comprobar(archivo, any()) } returns Bajada.Lista(archivo)
+        listOf(
+            "Requested internal only, but not enough space",
+            "Not enough space on existing volume null for com.jaac.avoqado_tpv.campo upgrade",
+            "Failed to allocate 30000000 because only 1000 allocatable",
+            "Well this is embarassing; we can't allocate 30000000 for /data/app/vmdl1.tmp/campo.apk",
+            "write failed: ENOSPC (No space left on device)",
+        ).forEach { texto ->
+            coEvery { instalador.instalar(archivo) } returns ResultadoInstalacion.Fallo(texto)
+            act.actualizar()
+            assertEquals(texto, sinEspacio, act.paso.value)
+        }
+        assertEquals(5, revisor.nueva.value?.versionCode)
+    }
+
+    @Test fun `el sistema avisa que no cupo - lo dice`() {
+        act.alFallarLaInstalacion(ResultadoInstalacion.Fallo("INSTALL_FAILED_INSUFFICIENT_STORAGE: Failed to extract native libraries"))
+        assertEquals(sinEspacio, act.paso.value)
+    }
+
+    @Test fun `una excepcion por disco lleno dice que no hay espacio, cualquier otra lo de hoy`() = runBlocking {
+        io.mockk.mockkStatic(android.util.Log::class)
+        every { android.util.Log.w(any(), any<String>(), any()) } returns 0
+        coEvery { descargador.bajar(any()) } throws java.io.IOException("open failed: ENOSPC (No space left on device)")
+        act.actualizar()
+        assertEquals(sinEspacio, act.paso.value)
+        coEvery { descargador.bajar(any()) } throws java.io.IOException("unexpected end of stream")
+        act.actualizar()
+        assertEquals(PasoDeActualizacion.Fallo(NO_SE_PUDO_BAJAR), act.paso.value)
+        io.mockk.unmockkStatic(android.util.Log::class)
+    }
+
     @Test fun `buena se manda a instalar`() = runBlocking {
         coEvery { descargador.bajar(any()) } returns Bajada.Lista(archivo)
         every { comprobador.comprobar(archivo, any()) } returns Bajada.Lista(archivo)

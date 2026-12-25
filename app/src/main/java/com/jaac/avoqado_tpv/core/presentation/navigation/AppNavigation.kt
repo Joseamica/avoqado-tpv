@@ -1906,7 +1906,7 @@ fun AppNavigation(
                 },
                 // hz:80ad6cb1:D2 (dirección A tras Codex c-r7, founder 14-dic): «Tarjeta» no espera al sistema de pagos de la PAX. Si no
                 // está listo, la pantalla avisa y lo prepara en segundo plano (sin el aviso «Preparando…», que ya lo dice ella).
-                terminalLista = { !BuildConfig.ENABLE_PAX_SDK || initializationManager.isInitialized.value },
+                terminalLista = { !hayLectorQueEsperar(BuildConfig.ENABLE_PAX_SDK, cuentasDePago) || initializationManager.isInitialized.value },
                 prepararTerminal = {
                     awaitPaxPaymentReady(
                         context,
@@ -1928,7 +1928,7 @@ fun AppNavigation(
                         try {
                             // hz:80ad6cb1:D2 (Codex c-r5 #4, c-r7 #4): sólo con la terminal lista y «Cobrar mesa» al frente (la pantalla
                             // ya avisó si el sistema de pagos se cayó al revisar; esto es el último candado, en el mismo instante).
-                            if ((BuildConfig.ENABLE_PAX_SDK && !initializationManager.isInitialized.value) ||
+                            if ((hayLectorQueEsperar(BuildConfig.ENABLE_PAX_SDK, cuentasDePago) && !initializationManager.isInitialized.value) ||
                                 navController.currentBackStackEntry != entradaDeCobrar ||
                                 !entradaDeCobrar.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
                             ) {

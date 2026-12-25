@@ -10,6 +10,9 @@ import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentFlowOrigin
  */
 const val MOTIVO_SIN_TARJETA = "Necesita internet. Cobra en efectivo; la venta se guarda en la terminal."
 
+/** hz:24d26862:D6: la terminal no tiene ninguna cuenta de pago. No es falta de red: el efectivo se cobra como siempre. */
+const val MOTIVO_SIN_CUENTA = "Esta terminal no tiene cuenta para cobrar con tarjeta. Cobra en efectivo."
+
 /** Una venta de $0 hecha en la terminal (el regalo de una SIM) no va al banco: se cierra en efectivo, como en la PAX. */
 const val MOTIVO_MONTO_CERO = "Una venta de \$0 se registra en efectivo."
 

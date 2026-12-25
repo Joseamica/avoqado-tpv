@@ -13,6 +13,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
+import java.io.OutputStream
+import java.nio.file.FileSystemException
 
 class DescargadorTest {
     @get:Rule val tmp = TemporaryFolder()
@@ -44,6 +47,34 @@ class DescargadorTest {
     @Test fun `un archivo de otro tamano que el anunciado no se queda (SinRed)`() = runBlocking {
         server.enqueue(MockResponse().setBody(Buffer().write(bytes.copyOf(1000))))
         assertEquals(Bajada.SinRed, Descargador(carpeta(), soloHttps = false).bajar(version()))
+        assertEquals(emptyList<String>(), archivos())
+    }
+
+    @Test fun `disco lleno al escribir es SinEspacio y no deja parcial`() = runBlocking {
+        server.enqueue(MockResponse().setBody(Buffer().write(bytes)))
+        val lleno = Descargador(carpeta(), soloHttps = false, escribir = { f ->
+            f.writeText("a medias")
+            object : OutputStream() {
+                override fun write(b: Int) = throw IOException("write failed: ENOSPC (No space left on device)")
+            }
+        })
+        assertEquals(Bajada.SinEspacio, lleno.bajar(version()))
+        assertEquals(emptyList<String>(), archivos())
+    }
+
+    @Test fun `disco lleno al renombrar es SinEspacio y no deja parcial`() = runBlocking {
+        server.enqueue(MockResponse().setBody(Buffer().write(bytes)))
+        val lleno = Descargador(carpeta(), soloHttps = false, renombrar = { de, a ->
+            throw FileSystemException(de.path, a.path, "No space left on device")
+        })
+        assertEquals(Bajada.SinEspacio, lleno.bajar(version()))
+        assertEquals(emptyList<String>(), archivos())
+    }
+
+    @Test fun `otra falla al renombrar sigue siendo SinRed`() = runBlocking {
+        server.enqueue(MockResponse().setBody(Buffer().write(bytes)))
+        val roto = Descargador(carpeta(), soloHttps = false, renombrar = { _, _ -> throw IOException("I/O error") })
+        assertEquals(Bajada.SinRed, roto.bajar(version()))
         assertEquals(emptyList<String>(), archivos())
     }
 

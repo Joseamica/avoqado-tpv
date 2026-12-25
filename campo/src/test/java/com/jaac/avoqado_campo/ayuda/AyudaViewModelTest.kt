@@ -129,6 +129,16 @@ class AyudaViewModelTest {
         io.mockk.unmockkStatic(android.util.Log::class)
     }
 
+    @Test fun `actualizar datos con el celular lleno lo dice`() = runBlocking {
+        io.mockk.mockkStatic(android.util.Log::class)
+        every { android.util.Log.w(any(), any<String>(), any()) } returns 0
+        coEvery { copia.actualizar(any()) } throws java.io.IOException("write failed: ENOSPC (No space left on device)")
+        vm.actualizarDatos()
+        esperarQueTermine()
+        assertEquals("El celular no tiene espacio: libera un poco y vuelve a intentar.", vm.estado.value.mensaje)
+        io.mockk.unmockkStatic(android.util.Log::class)
+    }
+
     @Test fun `cerrar sesion bloquea pero no borra los tokens`() {
         vm.cerrarSesion()
         assertTrue(quienSoy.bloqueada)

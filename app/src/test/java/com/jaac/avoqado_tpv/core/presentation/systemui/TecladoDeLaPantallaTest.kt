@@ -54,6 +54,14 @@ class TecladoDeLaPantallaTest {
         assertThat(actividad).contains("android:windowSoftInputMode=\"adjustPan\"")
     }
 
+    /** hz:52f9dbb7:D2: sin `uiMode`, el cambio solo de noche a día destruye la pantalla y cierra la hoja de la mesa. */
+    @Test
+    fun `el manifiesto no vuelve a crear la pantalla al cambiar el modo noche`() {
+        val actividad = File("src/main/AndroidManifest.xml").readText().substringAfter("android:name=\".MainActivity\"").substringBefore("<intent-filter>")
+
+        assertThat(actividad.substringAfter("android:configChanges=\"").substringBefore("\"").split("|")).contains("uiMode")
+    }
+
     @Test
     fun `la pantalla al frente pide su modo de teclado y al irse lo regresa, sin quitarselo a la que llego`() {
         val seVa = Pantalla()

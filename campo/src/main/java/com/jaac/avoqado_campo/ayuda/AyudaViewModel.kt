@@ -4,6 +4,8 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.jaac.avoqado_campo.cola.PiezaDao
+import com.jaac.avoqado_campo.cola.SIN_ESPACIO
+import com.jaac.avoqado_campo.cola.esPorEspacio
 import com.jaac.avoqado_campo.copia.RepositorioDeCopia
 import com.jaac.avoqado_campo.identidad.BorradoDelCelular
 import com.jaac.avoqado_campo.identidad.QuienSoy
@@ -111,7 +113,7 @@ class AyudaViewModel @Inject constructor(
                 throw e
             } catch (e: Exception) {
                 Log.w("Ayuda", "acción de Ayuda", e)
-                m = "No se pudo, intenta otra vez"
+                m = if (esPorEspacio(e)) SIN_ESPACIO else "No se pudo, intenta otra vez"
             } finally {
                 _estado.update { it.copy(trabajando = false, mensaje = m) }
             }

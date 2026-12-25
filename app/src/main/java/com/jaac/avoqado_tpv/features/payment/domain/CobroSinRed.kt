@@ -23,16 +23,19 @@ fun tarjetaSinRed(
  *  - Un cobro que mandó el POS no ofrece efectivo ([ofreceEfectivo] = false): «sólo efectivo» lo dejaría sin salida y
  *    sin el reloj de abandono H.3, que sólo arma un `Error`. Ahí se conservan los caminos de antes (sin motivo).
  *  - Si no, sin red para la tarjeta o con las cuentas de respaldo sin refrescar (con ésas nunca se cobra con tarjeta).
+ *  - Con red pero sin ninguna cuenta de pago en la terminal ([sinCuentas], hz:24d26862:D6), lo mismo con su propio texto.
  */
 fun decidirMotivoSinTarjeta(
     soloEfectivo: Boolean,
     ofreceEfectivo: Boolean,
     tarjetaSinRed: Boolean,
     cuentasDeRespaldo: Boolean,
+    sinCuentas: Boolean = false,
 ): String? = when {
     soloEfectivo -> MOTIVO_SIN_TARJETA
     !ofreceEfectivo -> null
     tarjetaSinRed || cuentasDeRespaldo -> MOTIVO_SIN_TARJETA
+    sinCuentas -> MOTIVO_SIN_CUENTA
     else -> null
 }
 
@@ -55,6 +58,13 @@ fun rutaDePagoEsperaAlLector(hayLectorBlumon: Boolean, lectorListo: Boolean, sol
 /** ¿La pantalla de cobro ya cobró? Su recibo, su impresión o la verificación de la venta: el dinero ya entró. */
 fun PaymentState.yaCobro(): Boolean =
     this is PaymentState.Success || this is PaymentState.Printing || this is PaymentState.PrintError || this is PaymentState.Verifying
+
+/**
+ * ¿Hay un lector que esperar? Sin ninguna cuenta de pago (el SERVIDOR contestó «0 cuentas»; `null` = todavía no se sabe) la tarjeta no puede
+ * cobrar, y en producción el lector nunca termina de prepararse (Blumon no conoce la serie de respaldo): esperarlo tapaba el Inicio y no
+ * dejaba cobrar ni en efectivo (hz:24d26862:D6, auditoría r1 #1).
+ */
+fun hayLectorQueEsperar(hayLectorBlumon: Boolean, cuentas: List<*>?): Boolean = hayLectorBlumon && cuentas?.isEmpty() != true
 
 /** El lector no debe impedir entrar a las funciones locales del Inicio. */
 internal fun inicioEsperaAlLector(hayLectorBlumon: Boolean, lectorPendiente: Boolean, sinConexion: Boolean): Boolean =

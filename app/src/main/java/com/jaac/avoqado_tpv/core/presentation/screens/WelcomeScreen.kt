@@ -97,6 +97,7 @@ import com.jaac.avoqado_tpv.core.presentation.viewmodels.HomeViewModel
 import com.jaac.avoqado_tpv.features.authentication.domain.models.StaffRole
 import com.jaac.avoqado_tpv.features.authentication.domain.models.VenueStatus
 import com.jaac.avoqado_tpv.features.modules.domain.repository.ModulesRepository
+import com.jaac.avoqado_tpv.features.payment.domain.hayLectorQueEsperar
 import com.jaac.avoqado_tpv.features.payment.domain.inicioEsperaAlLector
 import com.jaac.avoqado_tpv.features.payment.domain.model.shouldShowTablesTile
 import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
@@ -216,6 +217,7 @@ fun WelcomeScreen(
     // ═══════════════════════════════════════════════════════════════════════════
     val isBlumonInitializing by viewModel.isBlumonInitializing.collectAsStateWithLifecycle()
     val isBlumonReady by viewModel.isBlumonReady.collectAsStateWithLifecycle()
+    val cuentasDePago by viewModel.cuentasDePago.collectAsStateWithLifecycle(initialValue = null)
     val blumonInitError by viewModel.blumonInitError.collectAsStateWithLifecycle()
     val blumonInitElapsedSeconds by viewModel.blumonInitElapsedSeconds.collectAsStateWithLifecycle()
 
@@ -354,7 +356,7 @@ fun WelcomeScreen(
     // Progressive warnings: 0-15s normal, 15-30s slow hint, 30s+ warning + cancel
     // ═══════════════════════════════════════════════════════════════════════════
     val shouldBlockForBlumon = inicioEsperaAlLector(
-        hayLectorBlumon = BuildConfig.ENABLE_PAX_SDK,
+        hayLectorBlumon = hayLectorQueEsperar(BuildConfig.ENABLE_PAX_SDK, cuentasDePago),
         lectorPendiente = isBlumonInitializing || blumonInitError != null || !isBlumonReady,
         sinConexion = isOffline,
     )

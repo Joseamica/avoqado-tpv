@@ -83,6 +83,8 @@
 
 ### **Fixed**
 - **Atajos: «Confirmar Pagar después» y «Aplicar cupón» siempre se alcanzan (hz:0e9fdf20:D1)**: las dos formas se deslizan, como ya lo hacía «Descuento». Con varios productos o con los avisos del cliente abajo, el botón se quedaba sin lugar y la cuenta no se podía guardar.
+- **PAX sin cuenta para tarjeta: el efectivo ya se cobra sin pasar por «Error en el Pago» (hz:24d26862:D6)**: «Tarjeta» sale apagada con «Esta terminal no tiene cuenta para cobrar con tarjeta. Cobra en efectivo.» y «Efectivo» queda listo. Tampoco se queda en «Error de Inicialización» al entrar: sin cuentas de pago, el Inicio ya no espera al lector. Un cobro que manda la tablet a esa terminal sigue avisando el error, como antes.
+- **Mesas: la hoja abierta ya no se cierra cuando Android cambia solo de noche a día (hz:52f9dbb7:D2)**: en una terminal con el modo noche en «automático», la pantalla se volvía a crear y se cerraba lo que estuviera abierto. Ahora se queda donde estaba.
 - **Pedidos por pagar: repetir el toque tampoco contesta las preguntas (hz:24d26862:D5)**: «Cobrar» el total nuevo, después de «Ya llegó», y «Sí, cancelar» un folio cuentan tras medio segundo de verse; un segundo toque ya no los contesta sin que nadie los lea.
 - **Pedidos por pagar y saldo: «el cliente» en lugar de «la clienta» (hz:24d26862:D2)**: los avisos ya sirven igual para una cafetería, una tienda o un estudio.
 - **Pedidos por pagar: un pedido pagado otro día dice qué día (hz:24d26862:D3)**: «Pagado el 23 dic a las 18:40»; antes sólo la hora, como si fuera de hoy.

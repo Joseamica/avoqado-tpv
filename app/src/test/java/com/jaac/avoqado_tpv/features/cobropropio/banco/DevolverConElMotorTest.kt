@@ -238,8 +238,8 @@ class DevolverConElMotorTest {
             hasta("pide la tarjeta") { vm.state.value is PaymentState.DetectingCard }
             salida()
             hasta("la pantalla se fue") { vm.state.value == PaymentState.Cancelled }
+            hasta("se cortó") { b.fila(AttemptId(folio))!!.estado == EstadoDelIntento.NO_SALIO } // el motor lo escribe un instante después
             assertEquals(0, alBanco(b))
-            assertEquals(EstadoDelIntento.NO_SALIO, b.fila(AttemptId(folio))!!.estado)
             assertNull(renglon(b, folio))
         }
         lector.alDevolver = {}

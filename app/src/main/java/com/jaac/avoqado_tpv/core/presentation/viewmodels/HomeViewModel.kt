@@ -158,6 +158,9 @@ class HomeViewModel @Inject constructor(
     private val _isBlumonReady = MutableStateFlow(false)
     val isBlumonReady: StateFlow<Boolean> = _isBlumonReady.asStateFlow()
 
+    /** Vacía = el SERVIDOR contestó que esta terminal no tiene cuentas de pago: el Inicio no espera al lector. */
+    val cuentasDePago by lazy { merchantRepository.getMerchants() }
+
     // Error message if initialization failed (null if no error)
     private val _blumonInitError = MutableStateFlow<String?>(null)
     val blumonInitError: StateFlow<String?> = _blumonInitError.asStateFlow()
@@ -1027,9 +1030,9 @@ class HomeViewModel @Inject constructor(
             connectionEventManager.connectionRestoredEvents.collect { event ->
                 Timber.i("🔄 [HomeViewModel] Connection restored (after ${event.attemptsBeforeReconnection} attempts)")
 
-                // Re-fetch merchants if still using fallback
-                if (merchantRepository.isUsingFallback()) {
-                    Timber.i("🔄 [HomeViewModel] Merchants are fallback - re-fetching from backend...")
+                // Re-fetch merchants if still using fallback, or with none: the business may have just assigned one (hz:24d26862:D6)
+                if (merchantRepository.isUsingFallback() || cuentasDePago.firstOrNull()?.isEmpty() == true) {
+                    Timber.i("🔄 [HomeViewModel] Merchants are fallback or none - re-fetching from backend...")
                     retryFetchMerchantsAndReinitSDK()
                 } else if (!_isBlumonReady.value && !_isBlumonInitializing.value) {
                     Timber.i("🔄 [HomeViewModel] SDK not ready after reconnection - retrying init...")

@@ -16,9 +16,11 @@ import com.jaac.avoqado_tpv.features.ordering.domain.OrderType
 import com.jaac.avoqado_tpv.features.ordering.domain.PaymentStatus
 import com.jaac.avoqado_tpv.features.payment.data.InitializationManager
 import com.jaac.avoqado_tpv.features.payment.data.ledger.CercaDeSolicitud
+import com.jaac.avoqado_tpv.features.payment.domain.MOTIVO_SIN_CUENTA
 import com.jaac.avoqado_tpv.features.payment.domain.MOTIVO_SIN_TARJETA
 import com.jaac.avoqado_tpv.features.payment.domain.PaymentState
 import com.jaac.avoqado_tpv.features.payment.domain.cobrarSaltaElLector
+import com.jaac.avoqado_tpv.features.payment.domain.hayLectorQueEsperar
 import com.jaac.avoqado_tpv.features.payment.domain.decidirMotivoSinTarjeta
 import com.jaac.avoqado_tpv.features.payment.domain.rutaDePagoEsperaAlLector
 import com.jaac.avoqado_tpv.features.payment.domain.yaCobro
@@ -321,6 +323,44 @@ class SoloEfectivoSinRedTest {
             }
             assertThat(contexto.captured.merchantAccountId).isNull()
             coVerify(exactly = 0) { cuentas.refreshMerchants() }
+        } finally {
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
+    // ── hz:24d26862:D6: la terminal no tiene ninguna cuenta de pago
+
+    @Test
+    fun `sin ninguna cuenta de pago ⇒ sólo efectivo con su propio motivo, y el efectivo se registra`() = runTest {
+        every { obtenerCuentas.invoke() } returns flowOf(emptyList())
+        val viewModel = blumon()
+        try {
+            viewModel.submitAmountDirectToMerchant("100.00")
+
+            val estado = esperarMetodoDePago(viewModel)
+            assertThat(estado).isInstanceOf(PaymentState.SelectingMerchant::class.java)
+            assertThat((estado as PaymentState.SelectingMerchant).motivoSinTarjeta).isEqualTo(MOTIVO_SIN_CUENTA)
+
+            viewModel.processCashPayment("100.00")
+            coVerify(timeout = 5000) {
+                registrarPago(context = any(), cardDetails = any(), authorizationNumber = any(), referenceNumber = any())
+            }
+        } finally {
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `cobro que mandó el POS sin ninguna cuenta ⇒ Error como antes, no ofrece efectivo`() = runTest {
+        every { obtenerCuentas.invoke() } returns flowOf(emptyList())
+        val viewModel = blumon()
+        try {
+            viewModel.setSocketPaymentSource("SOCKET", "req-sin-cuenta")
+            viewModel.submitAmountDirectToMerchant("100.00")
+
+            val estado = esperarMetodoDePago(viewModel)
+            assertThat(estado).isInstanceOf(PaymentState.Error::class.java)
+            assertThat((estado as PaymentState.Error).message).startsWith("No hay cuentas de pago configuradas.")
         } finally {
             viewModel.viewModelScope.cancel()
         }
@@ -816,6 +856,15 @@ class SoloEfectivoSinRedTest {
         assertThat(cobrarSaltaElLector(hayLectorBlumon = true, lectorListo = true, tarjetaSinRed = true)).isFalse()
         // Nexgo no tiene lector Blumon.
         assertThat(cobrarSaltaElLector(hayLectorBlumon = false, lectorListo = false, tarjetaSinRed = true)).isFalse()
+    }
+
+    @Test
+    fun `sin ninguna cuenta de pago no hay lector que esperar`() {
+        assertThat(hayLectorQueEsperar(hayLectorBlumon = true, cuentas = emptyList<Any>())).isFalse()
+        assertThat(hayLectorQueEsperar(hayLectorBlumon = true, cuentas = listOf("una"))).isTrue()
+        // Todavía no se sabe: se espera, como siempre.
+        assertThat(hayLectorQueEsperar(hayLectorBlumon = true, cuentas = null)).isTrue()
+        assertThat(hayLectorQueEsperar(hayLectorBlumon = false, cuentas = listOf("una"))).isFalse()
     }
 
     @Test

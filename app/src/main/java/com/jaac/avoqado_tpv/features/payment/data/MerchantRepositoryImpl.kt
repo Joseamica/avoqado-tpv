@@ -103,14 +103,11 @@ class MerchantRepositoryImpl @Inject constructor(
             val configResult = terminalConfigRepository.fetchConfig(serialNumber)
             configResult.fold(
                 onSuccess = { (_, merchantAccounts) ->
-                    if (merchantAccounts.isEmpty()) {
-                        Timber.w("⚠️ [MerchantRepository] Backend returned 0 merchants")
-                        Result.failure(IllegalStateException("Backend returned 0 merchants"))
-                    } else {
-                        updateMerchants(merchantAccounts)
-                        Timber.i("✅ [MerchantRepository] Refreshed ${merchantAccounts.size} merchants from backend")
-                        Result.success(Unit)
-                    }
+                    // «0 cuentas» también es una respuesta, igual que al arrancar (MainActivity): conservar las de respaldo decía
+                    // «Necesita internet» con internet y dejaba el Inicio esperando a un lector que no se puede preparar (hz:24d26862:D6).
+                    updateMerchants(merchantAccounts)
+                    Timber.i("✅ [MerchantRepository] Refreshed ${merchantAccounts.size} merchants from backend")
+                    Result.success(Unit)
                 },
                 onFailure = { error ->
                     Timber.w(error, "⚠️ [MerchantRepository] Failed to refresh merchants from backend")

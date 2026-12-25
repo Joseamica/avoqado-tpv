@@ -21,5 +21,6 @@ data class VersionNueva(
 sealed interface Bajada {
     data class Lista(val archivo: File) : Bajada
     object SinRed : Bajada
+    object SinEspacio : Bajada
     data class Mala(val motivo: String) : Bajada
 }

@@ -2,6 +2,8 @@ package com.jaac.avoqado_campo.version
 
 import android.util.Log
 import com.jaac.avoqado_campo.AlcanceDeLaApp
+import com.jaac.avoqado_campo.cola.SIN_ESPACIO
+import com.jaac.avoqado_campo.cola.esPorEspacio
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -57,13 +59,13 @@ class Actualizador @Inject constructor(
             _paso.value = when (val r = instalador.instalar(archivo)) {
                 ResultadoInstalacion.FaltaPermiso -> PasoDeActualizacion.FaltaPermiso
                 ResultadoInstalacion.Enviado -> PasoDeActualizacion.Instalando
-                is ResultadoInstalacion.Fallo -> PasoDeActualizacion.Fallo("No se instaló: ${r.motivo}")
+                is ResultadoInstalacion.Fallo -> noSeInstalo(r)
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "actualizar", e)
-            _paso.value = PasoDeActualizacion.Fallo(NO_SE_PUDO_BAJAR)
+            _paso.value = PasoDeActualizacion.Fallo(if (esPorEspacio(e)) SIN_ESPACIO else NO_SE_PUDO_BAJAR)
         } finally {
             candado.unlock()
         }
@@ -78,6 +80,10 @@ class Actualizador @Inject constructor(
                 return null
             }
             is Bajada.Mala -> return invalida(v, b.motivo)
+            Bajada.SinEspacio -> {
+                _paso.value = PasoDeActualizacion.Fallo(SIN_ESPACIO)
+                return null
+            }
         }
         return when (val c = comprobador.comprobar(archivo, v)) {
             is Bajada.Mala -> {
@@ -106,8 +112,11 @@ class Actualizador @Inject constructor(
     }
 
     fun alFallarLaInstalacion(f: ResultadoInstalacion.Fallo) {
-        _paso.value = PasoDeActualizacion.Fallo("No se instaló: ${f.motivo}")
+        _paso.value = noSeInstalo(f)
     }
+
+    private fun noSeInstalo(f: ResultadoInstalacion.Fallo) =
+        PasoDeActualizacion.Fallo(if (esPorEspacio(f.motivo)) SIN_ESPACIO else "No se instaló: ${f.motivo}")
 
     /** Al arrancar el proceso: lo que quedó a medias de una instalación o una bajada anterior se descarta. */
     fun alArrancar() {

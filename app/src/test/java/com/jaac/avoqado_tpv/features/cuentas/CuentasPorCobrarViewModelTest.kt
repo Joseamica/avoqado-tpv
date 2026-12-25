@@ -4,6 +4,7 @@ import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.local.dao.PendingPaymentDao
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
+import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.features.cuentas.data.CuentaPorCobrar
 import com.jaac.avoqado_tpv.features.cuentas.data.CuentasPorCobrarRepository
 import com.jaac.avoqado_tpv.features.cuentas.data.PaginaDeCuentas
@@ -62,7 +63,8 @@ class CuentasPorCobrarViewModelTest {
 
     @After fun despues() = soltarMain()
 
-    private fun vm() = CuentasPorCobrarViewModel(repo, storage, cola, enCurso, libreta)
+    private val conexion = ConnectionStateManager()
+    private fun vm() = CuentasPorCobrarViewModel(repo, storage, cola, enCurso, libreta, conexion)
 
     @Test fun `al verse lee las cuentas de la sucursal`() = runTest(dispatcher) {
         val vm = vm()
@@ -102,6 +104,23 @@ class CuentasPorCobrarViewModelTest {
         assertThat(vm.ui.value.cuentas).containsExactly(ana)
         advanceTimeBy(1_001)
         assertThat(vm.ui.value.cuentas).containsExactly(beto, ana)
+        viendo.cancel()
+    }
+
+    @Test fun `si la conexión se va o vuelve, la lee en ese momento`() = runTest(dispatcher) {
+        coEvery { repo.listar("v1", any()) } returns Result.success(PaginaDeCuentas(listOf(ana), 1))
+        val vm = vm()
+        val viendo = launch { vm.mantenerAlDia() }
+
+        coEvery { repo.listar("v1", any()) } returns Result.failure(IOException("sin red"))
+        conexion.setInternetConnected(false)
+        advanceTimeBy(1)
+        assertThat(vm.ui.value.falla).isEqualTo(TextosDeCuentas.SIN_CONEXION)
+
+        coEvery { repo.listar("v1", any()) } returns Result.success(PaginaDeCuentas(listOf(ana), 1))
+        conexion.setInternetConnected(true)
+        advanceTimeBy(1)
+        assertThat(vm.ui.value.falla).isNull()
         viendo.cancel()
     }
 

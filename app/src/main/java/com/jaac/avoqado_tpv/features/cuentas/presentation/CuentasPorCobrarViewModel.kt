@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.local.dao.PendingPaymentDao
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
+import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.VenueTimeZone
 import com.jaac.avoqado_tpv.features.cuentas.data.CuentaPorCobrar
 import com.jaac.avoqado_tpv.features.cuentas.data.CuentasPorCobrarRepository
@@ -20,8 +21,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.time.Instant
 import java.time.ZoneId
@@ -85,6 +88,7 @@ class CuentasPorCobrarViewModel @Inject constructor(
     private val cola: PendingPaymentDao,
     private val cobroEnCurso: PaymentStateHolder,
     private val libreta: PaymentAttemptLedger,
+    private val conexion: ConnectionStateManager,
 ) : ViewModel() {
 
     private val _ui = MutableStateFlow(CuentasUi())
@@ -94,13 +98,17 @@ class CuentasPorCobrarViewModel @Inject constructor(
 
     /**
      * Mientras se ve: la lee al entrar, luego cada 30 s (una cita que acaba de llegar aparece sola) y cada 5 s sin conexión, para que
-     * «Cobrar» regrese con ella sin salir de la pantalla.
+     * «Cobrar» regrese con ella sin salir de la pantalla. Si la conexión se va o vuelve, la lee en ese momento: en la PAX la barra
+     * «Sin internet» ya se veía y «Cobrar» seguía encendido hasta 30 s. Lo que se dice lo sigue decidiendo la lectura.
      */
     suspend fun mantenerAlDia() {
         while (true) {
+            val conectada = conexion.connectionState.value.isFullyConnected
             cargar()
             lectura?.join()
-            delay(if (_ui.value.falla == TextosDeCuentas.SIN_CONEXION) SIN_CONEXION_MS else SE_LEE_CADA_MS)
+            withTimeoutOrNull(if (_ui.value.falla == TextosDeCuentas.SIN_CONEXION) SIN_CONEXION_MS else SE_LEE_CADA_MS) {
+                conexion.connectionState.first { it.isFullyConnected != conectada }
+            }
         }
     }
 

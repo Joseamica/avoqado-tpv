@@ -154,7 +154,7 @@ class MisSimsViewModel @Inject constructor(
                         guardadas += lote.size
                         recienDecididas += lote.map { normalizarSerie(it.serialNumber) }
                         val marca = if (aceptar) MarcaLocal.ACEPTADA_EN_EL_CELULAR else MarcaLocal.RECHAZADA_EN_EL_CELULAR
-                        lote.forEach { despues { copia.marcar(generacion, it.serialNumber, marca) } }
+                        despues { copia.marcar(generacion, lote.map { it.serialNumber }, marca) }
                     }
                     null
                 } catch (c: CancellationException) {

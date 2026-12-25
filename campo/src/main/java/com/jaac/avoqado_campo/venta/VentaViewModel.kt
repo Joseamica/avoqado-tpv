@@ -224,7 +224,7 @@ class VentaViewModel @Inject constructor(
             // Ya está en la cola: desde aquí nada la vuelve a ofrecer, aunque falle la marca o el aviso al Subidor.
             _estado.update { it.copy(registrando = false, guardada = true) }
             withContext(NonCancellable) {
-                despues("marcar la SIM") { copia.marcar(generacion, sim.serialNumber, MarcaLocal.VENDIDA_EN_EL_CELULAR) }
+                despues("marcar la SIM") { copia.marcar(generacion, listOf(sim.serialNumber), MarcaLocal.VENDIDA_EN_EL_CELULAR) }
                 despues("despertar al Subidor") { Disparador.ahora(context) }
             }
         }

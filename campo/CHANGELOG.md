@@ -11,6 +11,9 @@ TPV (`/avoqado:release-production`).
   venta con su foto vacía (esa foto nunca terminaba de subir y detenía lo que venía detrás). Cerrar la app nunca perdió nada.
 - **Una foto que ya se dañó no detiene lo demás (hz:f04f51bf:D4)**: si un apagado de golpe la dejó vacía con la 0.6.0 o anterior, sale «La foto se
   dañó en el celular» con «Corregir», para tomarla otra vez, y lo que venía detrás sube.
+- **«Mis SIMs» queda en el disco (hz:f04f51bf:D7)**: tras un apagado de golpe la lista podía quedar vacía en celulares con disco f2fs, y sin señal no
+  dejaba vender hasta bajarla otra vez. Ahora la lista nueva se manda al disco antes de tomar el lugar de la anterior. Aceptar un lote la escribe una
+  vez, no una por SIM, y nunca en el hilo de la pantalla.
 - **Con el celular lleno, la app lo dice y no se cierra (hz:f04f51bf:D8)**: en «Ventas pendientes por subir», «Corregir» o «Quitar de mi celular» sin
   espacio cerraba la app; ahora sale «No se guardó. El celular no tiene espacio: libera un poco y vuelve a intentar.», lo mismo que al vender, checar
   y en «Mis SIMs» (ahí salía en inglés). Y si lo que no cupo es la foto, ya no dice que la foto no está.

@@ -109,7 +109,8 @@ class MisSimsViewModelTest {
         vm().aceptarTodas()
         assertEquals(listOf(50, 10), lotes.map { it.size })
         assertEquals(SimConVersion("S59", 59), lotes[1].last())
-        coVerify(exactly = 60) { copia.marcar(any(), any(), MarcaLocal.ACEPTADA_EN_EL_CELULAR) }
+        coVerify(exactly = 2) { copia.marcar(any(), any(), MarcaLocal.ACEPTADA_EN_EL_CELULAR) } // una escritura por lote
+        coVerify { copia.marcar(any(), List(50) { "S$it" }, any()) }
         io.mockk.verify(exactly = 1) { Disparador.ahora(any()) }
     }
 
@@ -138,7 +139,7 @@ class MisSimsViewModelTest {
         ponerCopia(sim("S1", version = 7))
         vm().rechazar("S1")
         coVerify { encolador.rechazarCustodia(quienSoy.generacion, SimConVersion("S1", 7), "v1", emptyList()) }
-        coVerify { copia.marcar(any(), "S1", MarcaLocal.RECHAZADA_EN_EL_CELULAR) }
+        coVerify { copia.marcar(any(), listOf("S1"), MarcaLocal.RECHAZADA_EN_EL_CELULAR) }
     }
 
     @Test fun `dos toques a aceptar son una pieza`() {

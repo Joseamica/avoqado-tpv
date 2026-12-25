@@ -330,7 +330,7 @@ class VentaViewModelTest {
         val v = vm(copiaCon(sim()))
         v.alEscanear(serie)
         v.listaParaRegistrar().registrar()
-        coVerify { copia.marcar(any(), serie, MarcaLocal.VENDIDA_EN_EL_CELULAR) }
+        coVerify { copia.marcar(any(), listOf(serie), MarcaLocal.VENDIDA_EN_EL_CELULAR) }
         verify { Disparador.ahora(context) }
         assertTrue(v.estado.value.guardada)
         assertFalse(v.estado.value.registrando)

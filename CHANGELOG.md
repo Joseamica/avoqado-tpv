@@ -8,6 +8,7 @@
 ## [Unreleased]
 
 ### **Added**
+- **Cobrar: avisa si el cliente trae un anticipo sin usar (hz:0e9fdf20:D1)**: al elegir a un cliente que ya pagó en línea el anticipo de su cita de hoy, sale «Ana trae $300.00 de anticipo (cita de hoy, 4:00 p. m.). No le cobres aquí: marca su llegada en el panel o la tablet y su cuenta sale con el anticipo descontado.», uno por cita. Es sólo un aviso: no cambia la venta ni frena el cobro. Sin internet no pregunta, y si el SERVIDOR falla, tarda más de 5 s o todavía no lo sabe contestar, no sale nada.
 - **Pedidos ya pagados en línea que se preparan al llegar (hz:be9ff982:D1)**: en «Se prepara al llegar» salen también los que la clienta ya pagó con tarjeta, con «Pagado» (o «Confirmando el pago» si el banco todavía no contesta) y sólo «Ya llegó»: pasan a «Por entregar» sin cobrarse. No se cobran ni se cancelan en la terminal; uno vencido lo resuelve el dueño desde el panel. «Ya llegó» de uno pagado necesita internet.
 - **Mesas: ticket en papel del cobro en efectivo (hz:9a3fa1e1:D4)**: el recibo trae «Imprimir ticket» y el QR del ticket digital; antes sólo la tarjeta imprimía, y «Compartir» pedía permiso de Bluetooth. Los productos salen sólo si el cobro pagó la cuenta entera; en un abono, lo que pagó esa persona. Con «Opciones de ticket» apagado no salen, igual que con tarjeta.
 - **Mesas: corregir la ronda antes de mandarla (hz:9a3fa1e1:D4)**: cada producto de «Por enviar» trae −, + y «Quitar»; antes había que salirse de la mesa y perder toda la ronda.

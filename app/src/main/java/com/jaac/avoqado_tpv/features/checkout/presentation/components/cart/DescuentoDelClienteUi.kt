@@ -65,6 +65,23 @@ fun AvisoDescuentoDelClienteCard(
         AvisoDescuentoDelCliente.SinRedParaPin ->
             "Sin conexión: no se puede pedir autorización ahora." to ("Pedir autorización" to onPedirAutorizacion)
     }
+    CajaDeAviso(texto, modifier) {
+        if (boton != null) {
+            OutlinedButton(onClick = boton.second) { Text(boton.first) }
+        }
+    }
+}
+
+/** hz:0e9fdf20:D1 · Uno por cada cita de hoy con anticipo sin usar. Sin botón: se resuelve marcando su llegada, no aquí. */
+@Composable
+fun AvisosDeAnticipo(avisos: List<String>, modifier: Modifier = Modifier) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        avisos.forEach { CajaDeAviso(it) }
+    }
+}
+
+@Composable
+private fun CajaDeAviso(texto: String, modifier: Modifier = Modifier, boton: @Composable () -> Unit = {}) {
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
@@ -73,9 +90,7 @@ fun AvisoDescuentoDelClienteCard(
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(text = texto, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
-            if (boton != null) {
-                OutlinedButton(onClick = boton.second) { Text(boton.first) }
-            }
+            boton()
         }
     }
 }

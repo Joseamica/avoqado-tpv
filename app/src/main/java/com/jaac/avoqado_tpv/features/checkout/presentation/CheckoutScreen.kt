@@ -117,6 +117,7 @@ fun CheckoutScreen(
 ) {
     val cartState by viewModel.cartState.collectAsState()
     val avisoDescuentoDelCliente by viewModel.avisoDescuentoDelCliente.collectAsState()
+    val avisosDeAnticipo by viewModel.avisosDeAnticipo.collectAsState()
     val products by viewModel.products.collectAsState()
     val familias by viewModel.familias.collectAsState()
     val categories by viewModel.categories.collectAsState()
@@ -388,6 +389,7 @@ fun CheckoutScreen(
                 onQuitarDescuentoDelCliente = { viewModel.quitarDescuentoDelCliente() },
                 onPedirAutorizacionDescuento = { viewModel.pedirAutorizacionDescuentoDelCliente() },
                 onUsarDescuentoDelCliente = { viewModel.usarDescuentoDelCliente() },
+                avisosDeAnticipo = avisosDeAnticipo,
             )
         }
     }
@@ -452,6 +454,7 @@ fun CheckoutScreen(
                 onQuitarDescuentoDelCliente = { viewModel.quitarDescuentoDelCliente() },
                 onPedirAutorizacionDescuento = { viewModel.pedirAutorizacionDescuentoDelCliente() },
                 onUsarDescuentoDelCliente = { viewModel.usarDescuentoDelCliente() },
+                avisosDeAnticipo = avisosDeAnticipo,
                 onClose = { showCartDetailsSheet = false },
                 onClearCart = {
                     if (!ventaEnPreparacion) {

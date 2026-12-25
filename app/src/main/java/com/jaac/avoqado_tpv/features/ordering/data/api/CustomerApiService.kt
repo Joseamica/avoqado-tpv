@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.ordering.data.api
 
 import com.jaac.avoqado_tpv.features.ordering.data.dto.AddCustomerToOrderRequest
+import com.jaac.avoqado_tpv.features.ordering.data.dto.AnticiposSinUsarResponse
 import com.jaac.avoqado_tpv.features.ordering.data.dto.CreateAndAddCustomerRequest
 import com.jaac.avoqado_tpv.features.ordering.data.dto.CustomerResponse
 import com.jaac.avoqado_tpv.features.ordering.data.dto.CustomerSearchResponse
@@ -203,6 +204,13 @@ interface CustomerApiService {
         @Path("venueId") venueId: String,
         @Body request: QuickCreateCustomerRequest
     ): Response<CustomerResponse>
+
+    /** hz:0e9fdf20:D1 · Los anticipos de las citas de hoy de este cliente que nadie le ha descontado; lista vacía si no trae. */
+    @GET("mobile/venues/{venueId}/customers/{customerId}/unused-deposits")
+    suspend fun anticiposSinUsar(
+        @Path("venueId") venueId: String,
+        @Path("customerId") customerId: String
+    ): Response<AnticiposSinUsarResponse>
 
     // ========================================================================
     // ORDER-CUSTOMER ENDPOINTS (Multi-Customer per Order)

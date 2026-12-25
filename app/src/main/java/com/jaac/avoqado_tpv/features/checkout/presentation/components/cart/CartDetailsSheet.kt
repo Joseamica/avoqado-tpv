@@ -110,6 +110,7 @@ fun CartDetailsSheet(
     onQuitarDescuentoDelCliente: (() -> Unit)? = null,
     onPedirAutorizacionDescuento: () -> Unit = {},
     onUsarDescuentoDelCliente: () -> Unit = {},
+    avisosDeAnticipo: List<String> = emptyList(),
 ) {
     var showMenu by remember { mutableStateOf(false) }
 
@@ -233,6 +234,11 @@ fun CartDetailsSheet(
                     onPedirAutorizacion = onPedirAutorizacionDescuento,
                     onUsarDescuento = onUsarDescuentoDelCliente,
                 )
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+
+            if (avisosDeAnticipo.isNotEmpty()) {
+                AvisosDeAnticipo(avisosDeAnticipo)
                 Spacer(modifier = Modifier.height(12.dp))
             }
 

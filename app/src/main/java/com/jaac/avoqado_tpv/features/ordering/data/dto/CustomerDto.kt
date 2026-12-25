@@ -209,3 +209,19 @@ data class OrderCustomersResponse(
     @SerializedName("message")
     val message: String?
 )
+
+/**
+ * hz:0e9fdf20:D1 · Un anticipo pagado en línea de una cita de hoy, sin usar. [amount] llega como TEXTO en pesos («300») y [startsAt] en
+ * UTC. [guestName] es el nombre de la cita: con un teléfono compartido puede no ser el del cliente elegido.
+ */
+data class AnticipoSinUsarDto(
+    @SerializedName("reservationId") val reservationId: String,
+    @SerializedName("guestName") val guestName: String?,
+    @SerializedName("startsAt") val startsAt: String,
+    @SerializedName("serviceName") val serviceName: String?,
+    @SerializedName("amount") val amount: String
+)
+
+data class AnticiposSinUsarResponse(
+    @SerializedName("deposits") val deposits: List<AnticipoSinUsarDto>?
+)

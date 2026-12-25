@@ -4,8 +4,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -42,6 +45,7 @@ fun CartPanelView(
     onQuitarDescuentoDelCliente: (() -> Unit)? = null,
     onPedirAutorizacionDescuento: () -> Unit = {},
     onUsarDescuentoDelCliente: () -> Unit = {},
+    avisosDeAnticipo: List<String> = emptyList(),
 ) {
     Column(
         modifier = modifier
@@ -55,6 +59,16 @@ fun CartPanelView(
                 onPedirAutorizacion = onPedirAutorizacionDescuento,
                 onUsarDescuento = onUsarDescuentoDelCliente,
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
+            )
+        }
+        if (avisosDeAnticipo.isNotEmpty()) {
+            // Con tope: uno cabe entero; con varios se desliza, para no tapar los productos ni empujar «Cobrar» fuera de la PAX.
+            AvisosDeAnticipo(
+                avisos = avisosDeAnticipo,
+                modifier = Modifier
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp)
+                    .heightIn(max = 160.dp)
+                    .verticalScroll(rememberScrollState()),
             )
         }
         if (cartState.descuentoEsDelCliente && cartState.orderDiscount != null && cartState.discountCents > 0 && onQuitarDescuentoDelCliente != null) {
@@ -111,6 +125,25 @@ private fun CartBarWithItemsPreview() {
                 ),
             ),
             onTap = {},
+        )
+    }
+}
+
+/** En la PAX (640 dp de alto), los dos avisos a la vez: «Cobrar» sigue abajo y arriba queda lugar para los productos. */
+@Preview(name = "Cart bar - Descuento y anticipo", widthDp = 360, heightDp = 640, showBackground = true)
+@Composable
+private fun CartBarConDosAvisosPreview() {
+    AvoqadoTheme {
+        CartPanelView(
+            cartState = CartState(
+                items = listOf(CartItem(type = CartItemType.ProductItem("p-1"), name = "Corte", unitPriceCents = 25000)),
+            ),
+            onTap = {},
+            avisoDescuentoDelCliente = AvisoDescuentoDelCliente.YaHayOtro("Ana", "10 %"),
+            avisosDeAnticipo = listOf(
+                "Ana trae $300.00 de anticipo (cita de hoy, 4:00 p. m.). No le cobres aquí: marca su llegada en el panel o la tablet y su " +
+                    "cuenta sale con el anticipo descontado.",
+            ),
         )
     }
 }

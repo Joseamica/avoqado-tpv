@@ -517,6 +517,7 @@ private fun FilaAlLlegar(
         }
     }
     if (confirmar) {
+        val tocar = sinToqueRepetido(g.clave)
         AlertDialog(
             onDismissRequest = { confirmar = false },
             text = { Text(TextosPorPagar.cancelarGuardadoPregunta(g.folio, g.nombre)) },
@@ -528,8 +529,10 @@ private fun FilaAlLlegar(
                     TextButton(
                         // Lee el estado al TOCAR: si la red cayó con el diálogo abierto, el botón ya está en gris.
                         onClick = {
-                            confirmar = false
-                            onCancelarGuardado(g)
+                            tocar {
+                                confirmar = false
+                                onCancelarGuardado(g)
+                            }
                         },
                         enabled = !sinRed,
                         modifier = Modifier.heightIn(min = 48.dp),

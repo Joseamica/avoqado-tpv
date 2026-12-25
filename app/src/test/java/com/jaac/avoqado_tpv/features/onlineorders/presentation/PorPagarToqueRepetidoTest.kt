@@ -16,6 +16,7 @@ import com.jaac.avoqado_tpv.features.onlineorders.domain.EstadoDeFolios
 import com.jaac.avoqado_tpv.features.onlineorders.domain.Folio
 import com.jaac.avoqado_tpv.features.onlineorders.domain.Guardado
 import com.jaac.avoqado_tpv.features.onlineorders.domain.PaginaDeFolios
+import com.jaac.avoqado_tpv.features.onlineorders.domain.ResultadoCancelarGuardado
 import com.jaac.avoqado_tpv.features.onlineorders.domain.ResultadoYaLlego
 import com.jaac.avoqado_tpv.features.onlineorders.domain.Salida
 import com.jaac.avoqado_tpv.features.onlineorders.domain.TarjetaPorAbrir
@@ -83,6 +84,10 @@ class PorPagarToqueRepetidoTest {
             else ResultadoYaLlego.ConfirmandoPago.also { sale("cobrar ${thirdArg<String>()}") }
         }
         coEvery { cancelar("v1", any(), any()) } coAnswers { sale("cancelar ${secondArg<String>()}") }
+        coEvery { cancelarGuardado("v1", any(), any()) } coAnswers {
+            sale("cancelar guardado ${secondArg<String>()}")
+            ResultadoCancelarGuardado.CANCELADO
+        }
         coEvery { yaLlegoPagado("v1", any(), any()) } coAnswers {
             sale("llegó ${secondArg<String>()}")
             ResultadoYaLlego.ConfirmandoPago
@@ -371,6 +376,17 @@ class PorPagarToqueRepetidoTest {
         esperarMs(500)
         enLaVentana("Cobrar $90.00")
         assertThat(mandados).containsExactly("cobrar 90.00")
+    }
+
+    @Test
+    fun `dos toques en Cancelar pedido solo preguntan`() {
+        abrir(sinNadie.copy(alLlegar = listOf(alLlegar("a").copy(guardadoId = "g1", orderId = null, pagado = false))))
+        tocarConElDedo(donde("Cancelar pedido"))
+        enLaVentana("Cancelar pedido")
+        assertThat(mandados).isEmpty()
+        esperarMs(500)
+        enLaVentana("Cancelar pedido")
+        assertThat(mandados).containsExactly("cancelar guardado g1")
     }
 
     @Test

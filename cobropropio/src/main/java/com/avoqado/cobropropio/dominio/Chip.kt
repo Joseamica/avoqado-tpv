@@ -83,5 +83,8 @@ public data class EvidenciaDelChip(val entrega: EntregaAlChip, val regreso: Regr
 /** `evidencia = null`: el chip terminó antes de `Leida`; sólo trae el cierre real de la ranura. */
 public data class EvidenciaCapturada(val folio: AttemptId, val evidencia: EvidenciaDelChip?, val cierre: CierreDelLector)
 
-/** Por qué se cortó una lectura por chip (viaja en `ResultadoDeLectura.Cortada`). */
-public enum class CausaDelChip { NIP_NO_TECLEADO, NIP_INCORRECTO, TARJETA_RETIRADA }
+/**
+ * Por qué se cortó una lectura (viaja en `ResultadoDeLectura.Cortada`). Las tres primeras son del chip; `SIN_CONTACTO_NEGADO`, de la
+ * antena: acercada no pasa, y volver a acercarla daría lo mismo.
+ */
+public enum class CausaDelChip { NIP_NO_TECLEADO, NIP_INCORRECTO, TARJETA_RETIRADA, SIN_CONTACTO_NEGADO }

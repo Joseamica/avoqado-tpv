@@ -18,7 +18,10 @@ class TextosDelChipTest {
             CausaDelNoSeCobro.NIP_NO_TECLEADO to "No se cobró: no se tecleó el NIP",
             CausaDelNoSeCobro.NIP_INCORRECTO to "No se cobró: NIP incorrecto o bloqueado",
             CausaDelNoSeCobro.TARJETA_RETIRADA to "No se cobró: se retiró la tarjeta",
-            CausaDelNoSeCobro.ACERCA_LA_TARJETA to "No se cobró: toca «Reintentar» y acerca la tarjeta",
+            // «o usa otra»: la que no pasa ni por el chip ni por la antena no se queda dando vueltas entre los dos textos.
+            CausaDelNoSeCobro.ACERCA_LA_TARJETA to "No se cobró: toca «Reintentar» y acerca la tarjeta, o usa otra",
+            // Aquí también: quien paga con el celular no tiene qué insertar.
+            CausaDelNoSeCobro.INSERTA_LA_TARJETA to "No se cobró: toca «Reintentar» e inserta la tarjeta, o usa otra",
             CausaDelNoSeCobro.REINICIAR to "No se cobró: la terminal necesita reiniciarse",
         )
         assertEquals(textos, CausaDelNoSeCobro.entries.associateWith(::textoDeLaCausa))

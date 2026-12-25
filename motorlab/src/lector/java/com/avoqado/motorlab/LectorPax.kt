@@ -1051,9 +1051,11 @@ internal class LectorPax(
         // anterior (`ClssProcess.java:115-119`, `:206-211`): no se leen tags. Toda venta medida trae 0 (`Perfiles.kt`). La única salvedad es
         // devolver a una Visa de celular: su kernel ya corrió y contesta CLSS_DECLINE con todos los datos (medido el 10-nov).
         val visaQueDevuelve = operacion == Operacion.CANCELACION && k.codigo == RetCode.CLSS_DECLINE && k.tipo == KernType.KERNTYPE_VIS
-        if (k.codigo != RetCode.EMV_OK && !visaQueDevuelve) {
+        val otroToque = pideOtroToque(k)
+        if (otroToque || (k.codigo != RetCode.EMV_OK && !visaQueDevuelve)) {
             if (pasoSuTope(t, espera, h)) return sale(Causa.VENCIDA, ResultadoDeLectura::Vencida)
-            return sale(Causa.KERNEL) { ResultadoDeLectura.Cortada(k.codigo, it) }
+            val causa = CausaDelChip.SIN_CONTACTO_NEGADO.takeUnless { otroToque }
+            return sale(Causa.KERNEL) { ResultadoDeLectura.Cortada(k.codigo, it, causa) }
         }
         h.marca = marcaDe(k.tipo)
         h.entrada = Entrada.SIN_CONTACTO // ganó la antena
@@ -1064,7 +1066,7 @@ internal class LectorPax(
         h.tagsPresentes = tags.keys.toSet()
         h.importeDelKernel = tags[0x9F02]?.toLongOrNull()
         if (pasoSuTope(t, espera, h)) return sale(Causa.VENCIDA, ResultadoDeLectura::Vencida)
-        if (0x57 !in tags) return sale(Causa.SIN_BANDA) { ResultadoDeLectura.Cortada(k.codigo, it) }
+        if (0x57 !in tags) return sale(Causa.SIN_BANDA) { ResultadoDeLectura.Cortada(k.codigo, it, CausaDelChip.SIN_CONTACTO_NEGADO) }
         val lectura = Lectura(h.marca, h.entrada!!, h.resultado!!, k.codigo, h.cvm!!, tags)
         return sale(Causa.LEIDA) { ResultadoDeLectura.Leida(lectura, it) }
     }
@@ -1345,6 +1347,17 @@ internal fun marcaDe(tipo: Int?): Marca? = when (tipo) {
     KernType.KERNTYPE_AE -> Marca.AMEX
     else -> null
 }
+
+/**
+ * El kernel pide acercarla otra vez, o confirmar en el teléfono y volver a acercarlo: no es una tarjeta que no pase por la antena, y quien
+ * paga con el celular no trae qué insertar. Mastercard lo dice en el resultado, también con código 0 (`ClssPayPassProcess.java:162-175`).
+ */
+private fun pideOtroToque(k: Kernel): Boolean =
+    k.resultado == TransResultEnum.RESULT_TRY_AGAIN || k.resultado == TransResultEnum.RESULT_CLSS_SEE_PHONE || k.codigo in OTRO_TOQUE
+
+private val OTRO_TOQUE = setOf(
+    RetCode.ICC_RESET_ERR, RetCode.ICC_CMD_ERR, RetCode.CLSS_TRY_AGAIN, RetCode.CLSS_REFER_CONSUMER_DEVICE, RetCode.CLSS_AUTH_CONSUMER_DEVICE,
+)
 
 internal fun resultadoDe(r: TransResultEnum?): ResultadoKernel = when (r) {
     TransResultEnum.RESULT_REQ_ONLINE -> ResultadoKernel.PIDE_BANCO

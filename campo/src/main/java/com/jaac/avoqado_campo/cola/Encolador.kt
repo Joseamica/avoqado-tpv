@@ -8,6 +8,7 @@ import com.jaac.avoqado_campo.identidad.QuienSoy
 import com.jaac.avoqado_campo.identidad.RelojAnclado
 import com.jaac.avoqado_campo.red.objetoJson
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.math.BigDecimal
 import java.time.Instant
@@ -411,7 +412,8 @@ class Encolador(
 
     private fun copiar(o: File, d: File) {
         dirCola.mkdirs()
-        o.copyTo(d, overwrite = true)
+        // Al disco antes que su fila (el commit va después): si no, tras un apagón queda la fila con su foto vacía (hz:f04f51bf:D4).
+        o.inputStream().use { de -> FileOutputStream(d).use { a -> de.copyTo(a); a.fd.sync() } }
         if (d.length() != o.length()) throw IOException("La foto no se guardó completa")
     }
 

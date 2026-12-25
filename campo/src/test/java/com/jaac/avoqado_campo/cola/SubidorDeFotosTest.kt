@@ -80,4 +80,13 @@ class SubidorDeFotosTest {
         assertEquals(ResultadoFoto.Definitiva("La foto ya no está en el celular"), fotos.subir(f))
         assertEquals(0, server.requestCount)
     }
+
+    /** hz:f04f51bf:D4: así la dejó un apagado de golpe con la 0.6.0 o anterior. Reintentarla detenía lo que venía detrás para siempre. */
+    @Test fun `la foto que un apagado de golpe dejo vacia o cortada es Definitiva sin llamar`() = runBlocking {
+        listOf(0, 4).forEach { quedaron ->
+            val f = foto(5).also { java.io.File(it.archivo).writeBytes(ByteArray(quedaron)) }
+            assertEquals(ResultadoFoto.Definitiva("La foto se dañó en el celular"), fotos.subir(f))
+        }
+        assertEquals(0, server.requestCount)
+    }
 }

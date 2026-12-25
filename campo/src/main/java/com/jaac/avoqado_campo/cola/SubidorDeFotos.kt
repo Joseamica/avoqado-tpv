@@ -25,6 +25,8 @@ class SubidorDeFotos(private val cliente: OkHttpClient, private val baseStorage:
     suspend fun subir(f: FotoPorSubir): ResultadoFoto = withContext(Dispatchers.IO) {
         val archivo = File(f.archivo)
         if (!archivo.isFile) return@withContext ResultadoFoto.Definitiva("La foto ya no está en el celular")
+        // Un apagado de golpe con la 0.6.0 o anterior pudo dejarla vacía: nunca va a cuadrar, y reintentarla detiene la cola (hz:f04f51bf:D4).
+        if (archivo.length() != f.bytes) return@withContext ResultadoFoto.Definitiva("La foto se dañó en el celular")
         val pedido = Request.Builder()
             .url("${baseStorage}v0/b/$BUCKET/o?name=${codificar(f.ruta)}")
             .post(archivo.asRequestBody(JPEG))

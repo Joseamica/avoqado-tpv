@@ -11,6 +11,8 @@ import com.jaac.avoqado_campo.identidad.RelojAnclado
 import com.jaac.avoqado_campo.identidad.Sesion
 import com.jaac.avoqado_campo.identidad.Sucursal
 import com.jaac.avoqado_campo.red.PorSubir
+import io.mockk.coEvery
+import io.mockk.spyk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -23,6 +25,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -31,7 +34,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.io.SyncFailedException
 import java.math.BigDecimal
+import java.nio.file.Files
 import java.time.Instant
 
 @RunWith(RobolectricTestRunner::class)
@@ -226,6 +231,29 @@ class EncoladorTest {
         encolador.venta(quienSoy.generacion, v) // el reintento encuentra sus fotos
         assertEquals(3, dao.pendientesDeVer().first().size)
         v.evidencias.forEach { assertFalse(File(it.archivoFoto).exists()) } // tras el commit, el original se borra
+    }
+
+    /**
+     * hz:f04f51bf:D4 — la foto se fuerza al disco ANTES de confirmar la fila. El destino se cambia por `/dev/null`, que acepta los bytes
+     * y no se puede sincronizar: si `Encolador` no lo pide, la venta pasa. Sólo en Linux (nube y CI): macOS no contesta error.
+     */
+    @Test fun `si la foto no se puede forzar al disco no se guarda la venta`() = runBlocking {
+        assumeTrue(System.getProperty("os.name") == "Linux")
+        dirCola.mkdirs()
+        val conDestino = spyk(dao)
+        coEvery { conDestino.insertar(match { it.tipo == TipoPieza.EVIDENCIA }) } coAnswers {
+            fotosDe(firstArg<Pieza>().fotosJson).forEach { Files.createSymbolicLink(File(it.archivo).toPath(), File("/dev/null").toPath()) }
+            callOriginal()
+        }
+        val v = ventaNueva()
+        try {
+            Encolador(conDestino, quienSoy, reloj, SecuenciaDeCaptura(almacen), dirCola, env = "dev").venta(quienSoy.generacion, v)
+            fail("la venta se guardó sin su foto en el disco")
+        } catch (_: SyncFailedException) {
+        }
+        assertTrue(dao.pendientesDeVer().first().isEmpty())
+        v.evidencias.forEach { assertTrue("la foto sigue para reintentar", File(it.archivoFoto).isFile) }
+        assertTrue(dirCola.listFiles().isNullOrEmpty())
     }
 
     @Test fun `captureSeq crece y sobrevive a un Encolador nuevo`() = runBlocking {

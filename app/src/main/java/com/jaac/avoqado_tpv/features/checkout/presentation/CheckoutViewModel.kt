@@ -21,6 +21,7 @@ import com.jaac.avoqado_tpv.core.data.local.mappers.toDomain
 import com.jaac.avoqado_tpv.core.domain.variantes.EntradaDeCatalogo
 import com.jaac.avoqado_tpv.core.domain.variantes.Familia
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
+import com.jaac.avoqado_tpv.core.util.VenueTimeZone
 import com.jaac.avoqado_tpv.features.checkout.data.ActiveCartState
 import com.jaac.avoqado_tpv.features.checkout.data.ImpresoraDeVentaGuardada
 import com.jaac.avoqado_tpv.features.checkout.data.VentaLocalYaGuardadaException
@@ -44,6 +45,7 @@ import com.jaac.avoqado_tpv.features.checkout.domain.model.hasProductItems
 import com.jaac.avoqado_tpv.features.checkout.domain.repository.MosaicRepository
 import com.jaac.avoqado_tpv.features.checkout.domain.repository.SavedCartsRepository
 import com.jaac.avoqado_tpv.features.checkout.domain.repository.VentaSinRedRepository
+import com.jaac.avoqado_tpv.features.ordering.data.dto.AnticipoSinUsarDto
 import com.jaac.avoqado_tpv.features.ordering.domain.Customer
 import com.jaac.avoqado_tpv.features.ordering.domain.CustomerRepository
 import com.jaac.avoqado_tpv.features.ordering.domain.DescuentoDelCliente
@@ -71,6 +73,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
@@ -79,14 +82,19 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import java.math.BigDecimal
+import java.time.Instant
+import java.time.ZoneId
 import java.util.UUID
 import javax.inject.Inject
 
@@ -120,6 +128,12 @@ sealed interface AvisoDescuentoDelCliente {
     data object SinRedParaPin : AvisoDescuentoDelCliente
 }
 
+/**
+ * hz:0e9fdf20:D1 · Un anticipo en línea sin usar del cliente elegido. [corto] sale junto al teclado, donde cada renglón le quita alto a
+ * las teclas; [completo], en la hoja de la cuenta, seguido de qué hacer ([AvisosDeAnticipo]).
+ */
+data class AvisoDeAnticipo(val corto: String, val completo: String)
+
 /** `<Nombre>` de los textos del descuento del cliente: su nombre de pila; si está en blanco, su apellido, teléfono o correo; si nada, «El cliente». */
 internal fun nombreParaElDescuento(c: Customer?): String =
     listOfNotNull(c?.firstName, c?.lastName, c?.phone, c?.email).map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: "El cliente"
@@ -129,6 +143,22 @@ fun textoDelValor(d: DescuentoDelCliente): String = when (d.tipo) {
     DiscountType.PERCENTAGE -> BigDecimal.valueOf(d.valor).stripTrailingZeros().toPlainString() + " %"
     DiscountType.FIXED -> ReportPaymentBlock.money(BigDecimal.valueOf(d.valor))
 }
+
+/**
+ * hz:0e9fdf20:D1 · Lo que lee quien va a cobrarle a un cliente que ya pagó en línea el anticipo de su cita de hoy, con la hora del
+ * negocio. `null` si el importe o la hora no se leen (Gson deja en null lo que no venga): sin dato seguro no hay aviso.
+ */
+internal fun textoDelAnticipo(a: AnticipoSinUsarDto, zona: ZoneId): AvisoDeAnticipo? = runCatching {
+    val importe = ReportPaymentBlock.money(BigDecimal(a.amount))
+    val cita = Instant.parse(a.startsAt).atZone(zona)
+    // A mano: el «p. m.» de Android cambia de una versión a otra.
+    val hora = "${(cita.hour + 11) % 12 + 1}:${cita.minute.toString().padStart(2, '0')} ${if (cita.hour < 12) "a. m." else "p. m."}"
+    val nombre = a.guestName?.trim()?.takeIf { it.isNotEmpty() }
+    AvisoDeAnticipo(
+        corto = "No le cobres completo: ${nombre ?: "este cliente"} trae $importe de anticipo de su cita de hoy.",
+        completo = "${nombre ?: "Este cliente"} trae $importe de anticipo (cita de hoy, $hora).",
+    )
+}.getOrNull()
 
 @HiltViewModel
 class CheckoutViewModel @Inject constructor(
@@ -213,6 +243,31 @@ class CheckoutViewModel @Inject constructor(
 
     private val _avisoDescuentoDelCliente = MutableStateFlow<AvisoDescuentoDelCliente?>(null)
     val avisoDescuentoDelCliente: StateFlow<AvisoDescuentoDelCliente?> = _avisoDescuentoDelCliente.asStateFlow()
+
+    /**
+     * hz:0e9fdf20:D1 · Los anticipos en línea sin usar del cliente elegido, ya en texto. Sale de [_selectedCustomer], así que cubre
+     * también la venta a medias que vuelve; al cambiar de cliente se vacía al instante y la consulta anterior se cancela. Es sólo un
+     * aviso: sin red no se pregunta, y un fallo o más de 5 s no enseñan nada.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val avisosDeAnticipo: StateFlow<List<AvisoDeAnticipo>> = _selectedCustomer
+        .map { it?.id }
+        .distinctUntilChanged()
+        .transformLatest { clienteId ->
+            emit(emptyList())
+            val venueId = secureStorage.getVenueId()
+            if (clienteId == null || venueId == null || !connectionStateManager.hasInternet()) return@transformLatest
+            val avisos = try {
+                withTimeoutOrNull(5_000) { customerRepository.anticiposSinUsar(venueId, clienteId) }?.getOrNull().orEmpty()
+                    .mapNotNull { textoDelAnticipo(it, VenueTimeZone.get(secureStorage)) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                emptyList() // un aviso no puede tirar la pantalla de cobro
+            }
+            emit(avisos)
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /** «Quitar»: vale para esta venta y este cliente; aunque la cajera lo vuelva a elegir, el suyo no se pone solo (el de otro sí). */
     fun quitarDescuentoDelCliente() {

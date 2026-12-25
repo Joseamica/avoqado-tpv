@@ -1,5 +1,7 @@
 package com.jaac.avoqado_tpv.features.ordering.domain
 
+import com.jaac.avoqado_tpv.features.ordering.data.dto.AnticipoSinUsarDto
+
 /**
  * CustomerRepository - Repository interface for customer operations
  *
@@ -115,4 +117,7 @@ interface CustomerRepository {
         phone: String?,
         email: String?
     ): Result<Customer>
+
+    /** hz:0e9fdf20:D1 · Los anticipos de sus citas de hoy que nadie le ha descontado al cliente; lista vacía si no trae. */
+    suspend fun anticiposSinUsar(venueId: String, customerId: String): Result<List<AnticipoSinUsarDto>>
 }

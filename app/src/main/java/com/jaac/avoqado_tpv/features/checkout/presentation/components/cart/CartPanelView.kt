@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.jaac.avoqado_tpv.features.checkout.presentation.AvisoDeAnticipo
 import com.jaac.avoqado_tpv.features.checkout.presentation.AvisoDescuentoDelCliente
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItem
@@ -42,6 +43,7 @@ fun CartPanelView(
     onQuitarDescuentoDelCliente: (() -> Unit)? = null,
     onPedirAutorizacionDescuento: () -> Unit = {},
     onUsarDescuentoDelCliente: () -> Unit = {},
+    avisosDeAnticipo: List<AvisoDeAnticipo> = emptyList(),
 ) {
     Column(
         modifier = modifier
@@ -49,7 +51,12 @@ fun CartPanelView(
             .background(MaterialTheme.colorScheme.surface),
     ) {
         HorizontalDivider()
-        if (avisoDescuentoDelCliente != null) {
+        // Aquí sale un solo aviso, y corto: cada renglón le quita 5 dp a cada tecla del teclado. Gana el del anticipo («No le cobres
+        // completo»); los demás anticipos y el aviso del descuento, con su botón, salen en la hoja que abre «Cobrar».
+        val anticipo = avisosDeAnticipo.firstOrNull()
+        if (anticipo != null) {
+            CajaDeAviso(anticipo.corto, Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp), maxLines = 3)
+        } else if (avisoDescuentoDelCliente != null) {
             AvisoDescuentoDelClienteCard(
                 aviso = avisoDescuentoDelCliente,
                 onPedirAutorizacion = onPedirAutorizacionDescuento,
@@ -111,6 +118,24 @@ private fun CartBarWithItemsPreview() {
                 ),
             ),
             onTap = {},
+        )
+    }
+}
+
+/** Con anticipo y aviso del descuento, aquí sale sólo el del anticipo; los dos, en la hoja. */
+@Preview(name = "Cart bar - Descuento y anticipo", widthDp = 360, heightDp = 180, showBackground = true)
+@Composable
+private fun CartBarConDosAvisosPreview() {
+    AvoqadoTheme {
+        CartPanelView(
+            cartState = CartState(
+                items = listOf(CartItem(type = CartItemType.ProductItem("p-1"), name = "Corte", unitPriceCents = 25000)),
+            ),
+            onTap = {},
+            avisoDescuentoDelCliente = AvisoDescuentoDelCliente.YaHayOtro("Ana", "10 %"),
+            avisosDeAnticipo = listOf(
+                AvisoDeAnticipo(corto = "No le cobres completo: Ana trae $300.00 de anticipo de su cita de hoy.", completo = ""),
+            ),
         )
     }
 }

@@ -1,11 +1,13 @@
 package com.jaac.avoqado_tpv.features.ordering.data.repository
 
 import com.jaac.avoqado_tpv.features.ordering.data.api.CustomerApiService
+import com.jaac.avoqado_tpv.features.ordering.data.dto.AnticipoSinUsarDto
 import com.jaac.avoqado_tpv.features.ordering.data.dto.QuickCreateCustomerRequest
 import com.jaac.avoqado_tpv.features.ordering.data.mappers.toCustomer
 import com.jaac.avoqado_tpv.features.ordering.data.mappers.toCustomers
 import com.jaac.avoqado_tpv.features.ordering.domain.Customer
 import com.jaac.avoqado_tpv.features.ordering.domain.CustomerRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import timber.log.Timber
@@ -207,4 +209,23 @@ class CustomerRepositoryImpl @Inject constructor(
             Result.failure(e)
         }
     }
+
+    // Al log, sólo el código o la clase del error: ni el nombre ni el importe.
+    override suspend fun anticiposSinUsar(venueId: String, customerId: String): Result<List<AnticipoSinUsarDto>> =
+        withContext(Dispatchers.IO) {
+            try {
+                val respuesta = apiService.anticiposSinUsar(venueId, customerId)
+                if (respuesta.isSuccessful) {
+                    Result.success(respuesta.body()?.deposits.orEmpty())
+                } else {
+                    Timber.d("Anticipos sin usar: HTTP ${respuesta.code()}")
+                    Result.failure(Exception("HTTP ${respuesta.code()}"))
+                }
+            } catch (e: CancellationException) {
+                throw e // se cambió de cliente o se acabó el plazo
+            } catch (e: Exception) {
+                Timber.d("Anticipos sin usar: ${e.javaClass.simpleName}")
+                Result.failure(e)
+            }
+        }
 }

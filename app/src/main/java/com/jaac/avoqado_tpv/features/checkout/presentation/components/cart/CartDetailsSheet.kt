@@ -56,6 +56,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import com.jaac.avoqado_tpv.features.checkout.presentation.AvisoDeAnticipo
 import com.jaac.avoqado_tpv.features.checkout.presentation.AvisoDescuentoDelCliente
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.PopupProperties
@@ -110,6 +111,7 @@ fun CartDetailsSheet(
     onQuitarDescuentoDelCliente: (() -> Unit)? = null,
     onPedirAutorizacionDescuento: () -> Unit = {},
     onUsarDescuentoDelCliente: () -> Unit = {},
+    avisosDeAnticipo: List<AvisoDeAnticipo> = emptyList(),
 ) {
     var showMenu by remember { mutableStateOf(false) }
 
@@ -233,6 +235,11 @@ fun CartDetailsSheet(
                     onPedirAutorizacion = onPedirAutorizacionDescuento,
                     onUsarDescuento = onUsarDescuentoDelCliente,
                 )
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+
+            if (avisosDeAnticipo.isNotEmpty()) {
+                AvisosDeAnticipo(avisosDeAnticipo)
                 Spacer(modifier = Modifier.height(12.dp))
             }
 

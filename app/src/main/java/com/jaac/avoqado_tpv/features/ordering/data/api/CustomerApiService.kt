@@ -1,6 +1,8 @@
 package com.jaac.avoqado_tpv.features.ordering.data.api
 
+import com.jaac.avoqado_tpv.core.data.network.interceptors.TokenAuthenticator
 import com.jaac.avoqado_tpv.features.ordering.data.dto.AddCustomerToOrderRequest
+import com.jaac.avoqado_tpv.features.ordering.data.dto.AnticiposSinUsarResponse
 import com.jaac.avoqado_tpv.features.ordering.data.dto.CreateAndAddCustomerRequest
 import com.jaac.avoqado_tpv.features.ordering.data.dto.CustomerResponse
 import com.jaac.avoqado_tpv.features.ordering.data.dto.CustomerSearchResponse
@@ -10,6 +12,7 @@ import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
+import retrofit2.http.Headers
 import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
@@ -203,6 +206,15 @@ interface CustomerApiService {
         @Path("venueId") venueId: String,
         @Body request: QuickCreateCustomerRequest
     ): Response<CustomerResponse>
+
+    /** hz:0e9fdf20:D1 · Los anticipos de las citas de hoy de este cliente que nadie le ha descontado; lista vacía si no trae. */
+    // Nadie la pidió en pantalla: con la sesión vencida no enseña «Verificando sesión…» ni manda al PIN a media venta.
+    @Headers("${TokenAuthenticator.SEGUNDO_PLANO}: 1")
+    @GET("mobile/venues/{venueId}/customers/{customerId}/unused-deposits")
+    suspend fun anticiposSinUsar(
+        @Path("venueId") venueId: String,
+        @Path("customerId") customerId: String
+    ): Response<AnticiposSinUsarResponse>
 
     // ========================================================================
     // ORDER-CUSTOMER ENDPOINTS (Multi-Customer per Order)

@@ -16,10 +16,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Warning
+import com.jaac.avoqado_tpv.features.checkout.presentation.AvisoDeAnticipo
 import com.jaac.avoqado_tpv.features.checkout.presentation.AvisoDescuentoDelCliente
 
 /** D1 · «Descuento (<nombre>)  −$10.00  Quitar»: el descuento que el negocio le asignó al cliente. */
@@ -65,6 +67,30 @@ fun AvisoDescuentoDelClienteCard(
         AvisoDescuentoDelCliente.SinRedParaPin ->
             "Sin conexión: no se puede pedir autorización ahora." to ("Pedir autorización" to onPedirAutorizacion)
     }
+    CajaDeAviso(texto, modifier) {
+        if (boton != null) {
+            OutlinedButton(onClick = boton.second) { Text(boton.first) }
+        }
+    }
+}
+
+// La cuenta que abre una llegada sin mesa no sale en la terminal. Marcarla y contestar piden `reservations:update`: por eso «pide que…».
+private const val QUE_HACER_CON_EL_ANTICIPO =
+    "Si también cobran en tablet o en Windows, pide que marquen su llegada y cobra ahí su cuenta, ya con el anticipo descontado. Si sólo " +
+        "cobran con la terminal, cóbrale lo que falta y pide que en el panel contesten «Le cobramos sólo lo que faltaba»."
+
+/** hz:0e9fdf20:D1 · En la hoja, uno por cada cita de hoy con anticipo sin usar; qué hacer se dice una sola vez, en el último. */
+@Composable
+fun AvisosDeAnticipo(avisos: List<AvisoDeAnticipo>) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        avisos.forEachIndexed { i, aviso ->
+            CajaDeAviso(if (i == avisos.lastIndex) "${aviso.completo} $QUE_HACER_CON_EL_ANTICIPO" else aviso.completo)
+        }
+    }
+}
+
+@Composable
+internal fun CajaDeAviso(texto: String, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE, boton: @Composable () -> Unit = {}) {
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
@@ -72,10 +98,14 @@ fun AvisoDescuentoDelClienteCard(
         border = BorderStroke(1.dp, Warning),
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(text = texto, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
-            if (boton != null) {
-                OutlinedButton(onClick = boton.second) { Text(boton.first) }
-            }
+            Text(
+                text = texto,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = maxLines,
+                overflow = TextOverflow.Ellipsis,
+            )
+            boton()
         }
     }
 }

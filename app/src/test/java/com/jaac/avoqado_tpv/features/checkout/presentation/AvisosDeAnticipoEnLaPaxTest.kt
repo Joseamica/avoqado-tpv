@@ -1,0 +1,206 @@
+package com.jaac.avoqado_tpv.features.checkout.presentation
+
+import android.app.Application
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.AnnotatedString
+import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
+import com.jaac.avoqado_tpv.core.util.VenueTimeZone
+import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItem
+import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItemType
+import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
+import com.jaac.avoqado_tpv.features.checkout.presentation.components.NumericKeypadView
+import com.jaac.avoqado_tpv.features.checkout.presentation.components.SearchBarView
+import com.jaac.avoqado_tpv.features.checkout.presentation.components.TabSelectorView
+import com.jaac.avoqado_tpv.features.checkout.presentation.components.cart.CartDetailsSheet
+import com.jaac.avoqado_tpv.features.checkout.presentation.components.cart.CartPanelView
+import com.jaac.avoqado_tpv.features.checkout.presentation.components.shortcuts.CouponSubView
+import com.jaac.avoqado_tpv.features.checkout.presentation.components.shortcuts.PayLaterSubView
+import com.jaac.avoqado_tpv.features.ordering.data.dto.AnticipoSinUsarDto
+import com.jaac.avoqado_tpv.features.ordering.domain.Customer
+import com.jaac.avoqado_tpv.features.ordering.domain.Discount
+import com.jaac.avoqado_tpv.features.ordering.domain.DiscountScope
+import com.jaac.avoqado_tpv.features.ordering.domain.DiscountType
+import com.jaac.avoqado_tpv.features.tables.presentation.TAMANO_DE_LA_TERMINAL
+import com.jaac.avoqado_tpv.features.tables.presentation.cerrarPantallas
+import com.jaac.avoqado_tpv.features.tables.presentation.conLetraGrande
+import com.jaac.avoqado_tpv.features.tables.presentation.dice
+import com.jaac.avoqado_tpv.features.tables.presentation.esperar
+import com.jaac.avoqado_tpv.features.tables.presentation.laPantallaAhora
+import com.jaac.avoqado_tpv.features.tables.presentation.nodos
+import com.jaac.avoqado_tpv.features.tables.presentation.textosCortados
+import com.jaac.avoqado_tpv.features.tables.presentation.textosPintados
+import com.jaac.avoqado_tpv.features.tables.presentation.tocarConElDedo
+import org.junit.After
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.math.BigDecimal
+
+/**
+ * hz:0e9fdf20:D1 · Con las letras medidas: los avisos no sacan «Cobrar» de la terminal, ni aplastan el teclado, ni dejan sin lugar los botones de
+ * Atajos. Aquí quedan 360 × 584 dp: la prueba pinta una barra de título de 56 que la PAX (640) no tiene; allá cada tecla mide 14 más.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, application = Application::class, sdk = [28], qualifiers = TAMANO_DE_LA_TERMINAL)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class AvisosDeAnticipoEnLaPaxTest {
+
+    @After
+    fun cerrar() = cerrarPantallas()
+
+    private fun aviso(nombre: String = "Ana", importe: String = "300") =
+        textoDelAnticipo(AnticipoSinUsarDto("r-1", nombre, "2026-12-25T22:00:00.000Z", "Corte", importe), VenueTimeZone.MEXICO)!!
+
+    private val nombreLargo = aviso("Ana Sofía Hernández", "1300")
+
+    /** El más alto de los dos que salen con red: dos renglones y su botón. */
+    private val sinPermiso = AvisoDescuentoDelCliente.SinPermiso("Ana", "10 %", puedePedirPin = true)
+
+    private val venta = CartState(items = listOf(CartItem(type = CartItemType.ProductItem("p-1"), name = "Corte", unitPriceCents = 25000)))
+
+    private val cliente = Customer(
+        id = "c-ana", firstName = "Ana", lastName = null, email = null, phone = null, loyaltyPoints = 0, totalVisits = 0,
+        totalSpent = BigDecimal.ZERO, customerGroup = null, descuentoDelCliente = null,
+    )
+
+    /** Con «Descuento (Ana)  −$25.00  Quitar» abajo. */
+    private val conDescuentoPuesto = venta.copy(
+        orderDiscount = Discount(
+            id = "d-1", name = "Ana", type = DiscountType.PERCENTAGE, value = BigDecimal.TEN, scope = DiscountScope.ORDER, conditions = null,
+            active = true, requiresAuthorization = false, maxDiscountAmount = null, couponCode = null,
+        ),
+        descuentoEsDelCliente = true,
+    )
+
+    private fun enCobrar(
+        anticipos: List<AvisoDeAnticipo>, descuento: AvisoDescuentoDelCliente?, venta: CartState, pestana: @Composable () -> Unit,
+    ): List<SemanticsNode> {
+        val pantalla = nodos {
+            Column(Modifier.fillMaxSize()) {
+                SearchBarView(isLoading = false, onSearchTap = {}, onRefresh = {}, onBarcodeScan = {})
+                TabSelectorView(selectedTab = InputTab.KEYPAD, onTabSelected = {})
+                Box(Modifier.fillMaxWidth().weight(1f)) { pestana() }
+                CartPanelView(
+                    cartState = venta,
+                    onTap = {},
+                    avisoDescuentoDelCliente = descuento,
+                    onQuitarDescuentoDelCliente = {},
+                    avisosDeAnticipo = anticipos,
+                )
+            }
+        }
+        val cobrar = pantalla.first { it.dice("Cobrar ${venta.totalDisplay}") }.boundsInRoot
+        assertWithMessage("«Cobrar» cabe entero").that(cobrar.bottom).isAtMost(1280f)
+        assertThat(cobrar.height).isAtLeast(104f) // 52 dp a 2 px por dp
+        return pantalla
+    }
+
+    /** El alto en dp de una tecla del teclado, con el botón «Cobrar» entero dentro de la pantalla. */
+    private fun altoDeLaTecla(anticipos: List<AvisoDeAnticipo>, descuento: AvisoDescuentoDelCliente? = null, venta: CartState = this.venta) =
+        enCobrar(anticipos, descuento, venta) {
+            NumericKeypadView(amountCents = 0, onAmountChange = {}, onAddToCart = {}, useCompactSizing = true)
+        }.first { it.dice("5") }.boundsInRoot.height / 2
+
+    /** Con el anticipo, con el descuento del cliente además, y con sólo el aviso de su descuento: así ya se perdía «Pagar después» (r1, 5). */
+    private fun conCadaAviso(revisa: (List<AvisoDeAnticipo>, AvisoDescuentoDelCliente?, CartState) -> Unit) {
+        val productos = List(3) { CartItem(type = CartItemType.ProductItem("p-$it"), name = "Corte $it", unitPriceCents = 25000) }
+        revisa(listOf(aviso()), null, venta.copy(items = productos))
+        revisa(listOf(aviso()), null, conDescuentoPuesto.copy(items = productos))
+        revisa(emptyList(), sinPermiso, venta.copy(items = productos))
+    }
+
+    /** Se desliza hasta abajo y se toca con el dedo: el botón tiene que estar entero y a la vista. */
+    @OptIn(ExperimentalComposeUiApi::class)
+    private fun deslizarYTocar(boton: String) {
+        val forma = laPantallaAhora().firstOrNull { it.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange) != null }
+        forma?.config?.getOrNull(SemanticsActions.ScrollBy)?.action?.invoke(0f, 5_000f)
+        esperar()
+        forma?.root?.measureAndLayoutForTest() // aquí nada se dibuja: lo deslizado no se acomoda solo
+        val donde = laPantallaAhora().first { it.dice(boton) }.boundsInRoot
+        assertWithMessage("alto de «$boton», en pixeles").that(donde.height).isAtLeast(80f) // 40 dp
+        tocarConElDedo(donde.center)
+        esperar()
+    }
+
+    private fun pintados() = textosPintados().map { (_, medida) -> medida.layoutInput.text.text }
+
+    @Test
+    fun `con el descuento ya puesto el aviso cabe entero y las teclas quedan en 43 dp, tambien con un nombre completo`() {
+        for (anticipo in listOf(aviso(), nombreLargo)) {
+            assertThat(altoDeLaTecla(listOf(anticipo), venta = conDescuentoPuesto)).isAtLeast(43f) // 62 sin el anticipo
+            assertThat(pintados()).containsAtLeast(anticipo.corto, "Quitar") // el descuento ya cambió el total: no se esconde
+            assertThat(textosCortados()).doesNotContain(anticipo.corto)
+        }
+    }
+
+    @Test
+    fun `con letra grande y nombre completo se lee No le cobres completo`() {
+        conLetraGrande()
+        assertThat(altoDeLaTecla(listOf(nombreLargo), venta = conDescuentoPuesto)).isAtLeast(29f) // 58 sin el anticipo
+        val (nodo, medida) = textosPintados().single { (_, medida) -> medida.layoutInput.text.text == nombreLargo.corto }
+        assertThat(nombreLargo.corto.take(medida.getLineEnd(0))).startsWith("No le cobres completo")
+        assertThat(nodo.boundsInRoot.height).isAtLeast(medida.getLineBottom(0))
+    }
+
+    @Test
+    fun `con varios anticipos y el aviso del descuento, abajo sale solo el primer anticipo y la hoja trae todo`() {
+        val anticipos = listOf(aviso(), aviso("Luis", "80.5"), nombreLargo)
+        assertThat(altoDeLaTecla(anticipos, descuento = sinPermiso)).isAtLeast(55f)
+        assertThat(pintados()).contains(anticipos[0].corto)
+        assertThat(pintados()).containsNoneOf(anticipos[1].corto, anticipos[2].corto, "Pedir autorización")
+
+        fun hoja(anticipos: List<AvisoDeAnticipo>) = nodos {
+            CartDetailsSheet(
+                cartState = venta, customerName = "Ana", onCustomerTap = {}, onClose = {}, onClearCart = {}, onRemoveItem = {},
+                onIncrementQuantity = {}, onDecrementQuantity = {}, onAddNote = {}, onApplyTax = null, onCharge = {},
+                avisoDescuentoDelCliente = sinPermiso, avisosDeAnticipo = anticipos,
+            )
+        }
+        hoja(anticipos)
+        assertThat(pintados()).contains("Pedir autorización")
+        val todo = pintados().joinToString("\n")
+        anticipos.forEach { assertThat(todo).contains(it.completo) }
+        assertWithMessage("qué hacer, una sola vez").that(todo.split("Si también cobran en tablet")).hasSize(2)
+
+        hoja(anticipos.take(1))
+        assertThat(pintados()).contains(
+            "Ana trae $300.00 de anticipo (cita de hoy, 4:00 p. m.). Si también cobran en tablet o en Windows, pide que marquen su " +
+                "llegada y cobra ahí su cuenta, ya con el anticipo descontado. Si sólo cobran con la terminal, cóbrale lo que falta y pide " +
+                "que en el panel contesten «Le cobramos sólo lo que faltaba».",
+        )
+    }
+
+    @Test
+    fun `Pagar despues con tres productos se alcanza a confirmar`() = conCadaAviso { anticipos, descuento, venta ->
+        var confirmado = 0
+        enCobrar(anticipos, descuento, venta) {
+            PayLaterSubView(venta, cliente, onSelectCustomer = {}, onConfirm = { confirmado++; Result.success(Unit) }, onBack = {})
+        }
+        deslizarYTocar("Confirmar Pagar después")
+        assertThat(confirmado).isEqualTo(1)
+    }
+
+    @Test
+    fun `el cupon se alcanza a aplicar`() = conCadaAviso { anticipos, descuento, venta ->
+        val codigos = mutableListOf<String>()
+        enCobrar(anticipos, descuento, venta) {
+            CouponSubView(venta, onValidate = { codigos += it; Result.success(Unit) }, onClear = {}, onBack = {})
+        }
+        laPantallaAhora().firstNotNullOf { it.config.getOrNull(SemanticsActions.SetText) }.action!!(AnnotatedString("PROMO5"))
+        deslizarYTocar("Aplicar cupón")
+        assertThat(codigos).containsExactly("PROMO5")
+    }
+}

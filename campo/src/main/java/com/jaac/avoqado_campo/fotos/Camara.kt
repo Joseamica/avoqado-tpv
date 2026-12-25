@@ -58,6 +58,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -157,7 +158,7 @@ fun Camara(
                                 alcance.launch {
                                     runCatching { tomarYComprimir(context, captura) }
                                         .onSuccess(onFoto)
-                                        .onFailure { error = "No se tomó la foto. Intenta otra vez." }
+                                        .onFailure { error = porQueNoHayFoto(it) }
                                     tomando = false
                                 }
                             },
@@ -185,6 +186,11 @@ private fun Ovalo(modifier: Modifier) {
         )
     }
 }
+
+/** Si lo que falló fue escribir el archivo, casi siempre es el celular lleno: el mismo aviso que la galería (hz:f04f51bf:D8). */
+internal fun porQueNoHayFoto(x: Throwable): String =
+    if ((x as? ImageCaptureException)?.imageCaptureError == ImageCapture.ERROR_FILE_IO || x is IOException) NO_SE_GUARDO_LA_FOTO
+    else "No se tomó la foto. Intenta otra vez."
 
 private suspend fun tomarYComprimir(context: android.content.Context, captura: ImageCapture): File {
     val (dir, nombre, cruda) = fotoCruda(context)

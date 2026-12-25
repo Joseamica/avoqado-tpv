@@ -16,6 +16,8 @@ import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import com.jaac.avoqado_campo.checada.ChecadaContenido
+import com.jaac.avoqado_campo.checada.EstadoChecada
 import com.jaac.avoqado_campo.copia.SimEnCopia
 import com.jaac.avoqado_campo.custodia.AccionesDeMisSims
 import com.jaac.avoqado_campo.custodia.Correccion
@@ -75,13 +77,21 @@ class ElErrorSeVeTest {
     }
 
     // r1 #3: «Corregir evidencia», desde «Mis ventas» y desde «Ventas pendientes».
+    // Más baja que un celular chico: en la prueba las letras miden poco y a 640 el aviso cabía también en su lugar viejo (r2 #3).
+    @Config(qualifiers = "w360dp-h480dp")
     @Test fun `al corregir desde Mis ventas`() = seVeTrasBajarA("Tomar otra foto") {
         val f = FilaSim(sim("8952020012345678904F", "SOLD"), EstadoFila.REVISAR, "La foto está borrosa y el número no coincide con el de la SIM")
         PantallaDeCorreccion(EstadoMisSims(vendidas = listOf(f), sinCopia = false, error = error), Correccion(f.sim.serialNumber, "Vinculacion", foto = "f.jpg"), {}, {}, {}, {})
     }
 
+    @Config(qualifiers = "w360dp-h480dp")
     @Test fun `al corregir desde Ventas pendientes`() = seVeTrasBajarA("Tomar otra foto") {
         PantallaDeCorreccion(EstadoPendientes(error = error), CorreccionDeEvidencia(1, "Vinculacion", pideFoto = true, foto = "f.jpg"), {}, {}, {}, {}, {})
+    }
+
+    @Config(qualifiers = "w360dp-h480dp")
+    @Test fun `al checar`() = seVeTrasBajarA("Permitir la ubicación") {
+        ChecadaContenido(EstadoChecada(error = error), conUbicacion = false, {}, {}, {}, {})
     }
 
     // Visto en la SAMSUNG: el teclado tapaba lo que contesta la búsqueda.

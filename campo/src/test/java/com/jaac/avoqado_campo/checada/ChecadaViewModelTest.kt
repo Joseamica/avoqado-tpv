@@ -244,7 +244,7 @@ class ChecadaViewModelTest {
         coEvery { lleno.rechazarApartada(any(), any()) } throws SQLiteFullException()
         vm = ChecadaViewModel(lleno, ubicacion, gps, estadoDelGps, copia, dao, quienSoy, context)
         vm.marcarEntrada()
-        assertEquals("Tu checada ya quedó en el celular; no la repitas. Libera espacio, cierra la app y ábrela otra vez para que suba.", quieto().error)
+        assertEquals("Tu checada ya quedó en el celular; no la repitas. Libera espacio y reinicia el celular para que suba.", quieto().error)
         assertEquals(EstadoPieza.APARTADA, piezas().single().estado)
     }
 

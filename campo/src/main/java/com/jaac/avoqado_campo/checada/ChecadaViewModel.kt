@@ -205,7 +205,7 @@ class ChecadaViewModel @Inject constructor(
 
     private companion object {
         const val VUELTAS = 10
-        const val YA_QUEDO = "Tu checada ya quedó en el celular; no la repitas. Libera espacio, cierra la app y ábrela otra vez para que suba."
+        const val YA_QUEDO = "Tu checada ya quedó en el celular; no la repitas. Libera espacio y reinicia el celular para que suba."
         const val ESPERA_DE_LA_MARCA_MS = 60_000L
         const val YA_HAY_ENTRADA = "Ya tienes una entrada abierta"
         const val SIN_ENTRADA = "Marca tu salida donde marcaste la entrada"

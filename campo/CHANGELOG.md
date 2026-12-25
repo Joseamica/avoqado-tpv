@@ -5,6 +5,9 @@ las terminales: por eso sus cambios van aquí y no en el `CHANGELOG.md` de la ra
 TPV (`/avoqado:release-production`).
 
 ## 0.6.1 (código 7) — lo guardado sin señal
+- **Si la versión nueva no cabe, «Actualizar» lo dice (hz:ae1ef5f1:D2)**: con el celular lleno salía «No se pudo bajar la versión nueva. Intenta
+  otra vez con señal.» (o el texto de Android en inglés al instalar). Ahora dice «El celular no tiene espacio: libera un poco y vuelve a
+  intentar.», y con espacio libre el mismo botón funciona. «Actualizar datos», en Ayuda, también lo dice.
 - **Lo guardado sin señal queda en el disco (hz:f04f51bf:D4)**: una venta, una checada o una evidencia recién guardada podía faltar si el
   celular se apagaba de golpe segundos después (se acabó la pila, se trabó y lo apagaron a la fuerza). Desde Android 9 la base confirmaba
   antes de mandar al disco; ahora lo manda antes de contestar, y la foto se manda al disco antes que su registro, para que no quede una

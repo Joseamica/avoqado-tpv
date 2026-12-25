@@ -25,11 +25,20 @@ class SimYaEnCola : Exception("Esta SIM ya está vendida (o por subir)")
 /** 0.6.0: sin entrada vigente en el celular (o con la que el SERVIDOR rechazó) no se vende. No se escribió nada. */
 class SinEntrada : Exception("Checa tu entrada para vender")
 
+const val SIN_ESPACIO = "El celular no tiene espacio: libera un poco y vuelve a intentar."
+
+// Cómo dice «no cabe» el sistema al escribir, renombrar o instalar (AOSP android-14: InstallLocationUtils,
+// StorageManagerService.allocateBytes, StorageManager.allocateBytes y PackageManager.installStatusToString).
+private val TEXTOS_DE_SIN_ESPACIO =
+    listOf("ENOSPC", "No space left on device", "not enough space", "allocatable", "we can't allocate", "INSUFFICIENT_STORAGE")
+
+fun esPorEspacio(mensaje: String): Boolean = TEXTOS_DE_SIN_ESPACIO.any { mensaje.contains(it, ignoreCase = true) }
+
+fun esPorEspacio(x: Throwable): Boolean =
+    generateSequence(x) { it.cause }.any { it is SQLiteFullException || esPorEspacio(it.message.orEmpty()) }
+
 /** Lo que se le dice a la persona cuando no se guardó. Con el celular lleno el sistema contesta en inglés (hz:f04f51bf:D8). */
-fun porQueNoSeGuardo(x: Throwable): String {
-    val lleno = generateSequence(x) { it.cause }.any { it is SQLiteFullException || "ENOSPC" in it.message.orEmpty() }
-    return if (lleno) "El celular no tiene espacio: libera un poco y vuelve a intentar." else x.message.orEmpty()
-}
+fun porQueNoSeGuardo(x: Throwable): String = if (esPorEspacio(x)) SIN_ESPACIO else x.message.orEmpty()
 
 /** La lista «Mis SIMs» bajó pero no se pudo guardar: sigue la de antes. */
 const val LISTA_SIN_GUARDAR = "No se guardó la lista nueva."

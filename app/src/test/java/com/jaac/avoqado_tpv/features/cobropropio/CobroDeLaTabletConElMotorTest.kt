@@ -28,7 +28,9 @@ import io.mockk.verify
 import java.math.BigDecimal
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -235,7 +237,9 @@ class CobroDeLaTabletConElMotorTest {
     @Test fun `la pantalla que se va espera el corte antes de contestarle a la tablet`() = conArmado {
         val corte = CompletableDeferred<ResultadoDelCorte>()
         coEvery { cobro.cortar() } coAnswers { corte.await() }
-        elMotorTermina(FinalDelMotor.NoSeCobro, EstadoDelIntento.NO_SALIO) { corte.await() }
+        // Como la lectura real: cerrar la pantalla no la termina, la termina el corte. Sin esto, en la prueba (Main = Unconfined)
+        // el flujo cancelado a veces acababa antes de que `onCleared` lo mirara y la sonda no esperaba (hz:99798b09:D2).
+        elMotorTermina(FinalDelMotor.NoSeCobro, EstadoDelIntento.NO_SALIO) { withContext(NonCancellable) { corte.await() } }
         val antesDeLaSonda = slot<suspend () -> Unit>()
         every { socket.alMorirUnaPantallaDeCobro(any(), any(), capture(antesDeLaSonda)) } returns Unit
         cobraLaTablet()

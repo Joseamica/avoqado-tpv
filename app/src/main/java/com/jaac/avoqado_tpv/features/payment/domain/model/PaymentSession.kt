@@ -81,7 +81,6 @@ enum class PaymentFeature {
     SPLIT,
     PAY_LATER,
     TIP_COLLECTION,
-    RATING_COLLECTION,
     PRE_VERIFICATION,
     PROOF_OF_SALE
 }

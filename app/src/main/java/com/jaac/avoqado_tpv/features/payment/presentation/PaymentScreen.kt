@@ -312,26 +312,19 @@ fun PaymentScreen(
     }
 
     // 📊 Dynamic step counter based on TPV settings
-    // PRE-PAYMENT screens: Review? → Tip? → Payment (always)
+    // PRE-PAYMENT screens: Tip? → Payment (always)
     // POST-PAYMENT: Verification? (separate, after success)
-    val showReview = tpvSettings?.showReviewScreen ?: false
     val showTip = tpvSettings?.showTipScreen ?: false
     val showVerification = tpvSettings?.showVerificationScreen ?: false
 
     // Only count PRE-PAYMENT steps (verification is post-payment)
-    val prePaymentSteps = listOf(showReview, showTip, true /* payment */).count { it }
+    val prePaymentSteps = listOf(showTip, true /* payment */).count { it }
 
     // Calculate current step number based on state and enabled screens
     fun getCurrentStep(currentState: PaymentState): Int {
         return when (currentState) {
-            is PaymentState.CollectingRating -> 1
-            is PaymentState.CollectingTip -> if (showReview) 2 else 1
-            is PaymentState.SelectingMerchant -> {
-                var step = 1
-                if (showReview) step++
-                if (showTip) step++
-                step
-            }
+            is PaymentState.CollectingTip -> 1
+            is PaymentState.SelectingMerchant -> prePaymentSteps
             else -> 0 // No step indicator for other states
         }
     }
@@ -339,10 +332,6 @@ fun PaymentScreen(
     // Dynamic topBar titles based on payment state
     // Note: EnteringAmount removed - amount now comes from WelcomeScreen modal
     val (topBarTitle, topBarSubtitle) = when (val currentState = state) {
-        is PaymentState.CollectingRating -> {
-            val step = getCurrentStep(currentState)
-            "Calificación" to "Paso $step de $prePaymentSteps · $${importeConDosDecimales(currentState.amount)}"
-        }
         is PaymentState.CollectingTip -> {
             val step = getCurrentStep(currentState)
             val tipAmount = currentState.tipAmount.toBigDecimalOrNull() ?: java.math.BigDecimal.ZERO
@@ -442,34 +431,6 @@ fun PaymentScreen(
                     // Show loading while navigating (prevents flash)
                     AvoqadoLoadingOverlay(
                         message = "Regresando..."
-                    )
-                }
-
-                is PaymentState.CollectingRating -> {
-                    ReviewScreen(
-                        currentReview = currentState.rating,
-                        amount = currentState.amount,
-                        onReviewChange = { rating ->
-                            // ⭐ NEW: Use combined function to avoid state race condition
-                            // This ensures correct rating value when auto-advancing
-                            viewModel.selectRatingAndProceed(currentState.amount, rating)
-                        },
-                        onContinue = {
-                            // This is now only called by "Saltar" button (kept for backward compatibility)
-                            viewModel.submitRating(currentState.amount, currentState.rating)
-                        },
-                        onSkip = {
-                            viewModel.skipRating(currentState.amount)
-                        },
-                        onNavigateBack = {
-                            // ✅ NEW: goBackOneStep() returns false (first step)
-                            // Navigate back to WelcomeScreen
-                            if (!viewModel.goBackOneStep()) {
-                                // 🔧 FIX: Reset ViewModel to Idle so next payment uses new initialAmount
-                                viewModel.resetPayment()
-                                navigateBack()
-                            }
-                        }
                     )
                 }
 

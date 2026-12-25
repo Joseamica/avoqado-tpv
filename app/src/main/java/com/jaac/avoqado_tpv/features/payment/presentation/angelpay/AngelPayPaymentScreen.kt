@@ -100,9 +100,9 @@ private const val PAX_A910S = "spec:width=720px,height=1280px,dpi=320"
  * Uses its own ViewModel (AngelPayPaymentViewModel) and state machine.
  *
  * **Flow:**
- * Idle → [Rating] → [Tip] → Merchant Selection → Card/Cash → Success
+ * Idle → [Tip] → Merchant Selection → Card/Cash → Success
  *
- * Reuses: ReviewScreen, TipScreen, MerchantSelectionContent, PaymentApprovedScreen.
+ * Reuses: TipScreen, MerchantSelectionContent, PaymentApprovedScreen.
  */
 @Composable
 fun AngelPayPaymentScreen(
@@ -549,7 +549,6 @@ fun AngelPayPaymentScreen(
 
     // ── Top bar title based on state ─────────────────────────────────
     val topBarTitle = when (val estadoDelTitulo = state) {
-        is AngelPayPaymentState.CollectingRating -> "Calificación"
         is AngelPayPaymentState.CollectingTip -> "Propina"
         is AngelPayPaymentState.SelectingMerchant -> "Forma de pago"
         is AngelPayPaymentState.WaitingForResult,
@@ -578,8 +577,7 @@ fun AngelPayPaymentScreen(
     BackHandler(
         // f84e3a: después de un cobro, nunca (lo atiende el manejador del tramo del éxito, arriba).
         enabled = atrasDelSistemaComoLaFlecha && !huboExito && (
-            state is AngelPayPaymentState.CollectingRating ||
-                state is AngelPayPaymentState.CollectingTip ||
+            state is AngelPayPaymentState.CollectingTip ||
                 state is AngelPayPaymentState.SelectingMerchant ||
                 state is AngelPayPaymentState.Error ||
                 state is AngelPayPaymentState.Cancelled ||
@@ -587,7 +585,6 @@ fun AngelPayPaymentScreen(
             ),
     ) {
         when (state) {
-            is AngelPayPaymentState.CollectingRating,
             is AngelPayPaymentState.CollectingTip,
             is AngelPayPaymentState.SelectingMerchant ->
                 if (preparandoLaTarjeta) puerta.soltar() else if (!viewModel.goBackOneStep()) onNavigateBack()
@@ -606,7 +603,6 @@ fun AngelPayPaymentScreen(
                     title = topBarTitle,
                     onNavigationClick = {
                         when (state) {
-                            is AngelPayPaymentState.CollectingRating,
                             is AngelPayPaymentState.CollectingTip,
                             is AngelPayPaymentState.SelectingMerchant -> {
                                 if (preparandoLaTarjeta) {
@@ -673,24 +669,6 @@ fun AngelPayPaymentScreen(
                     } else {
                         AvoqadoBrandLoader(size = 72.dp)
                     }
-                }
-
-                is AngelPayPaymentState.CollectingRating -> {
-                    ReviewScreen(
-                        currentReview = currentState.rating,
-                        amount = currentState.amount,
-                        onReviewChange = { rating ->
-                            // Auto-advance on star tap (matching Blumon behavior)
-                            viewModel.selectRatingAndProceed(currentState.amount, rating)
-                        },
-                        onContinue = {
-                            viewModel.selectRatingAndProceed(currentState.amount, currentState.rating)
-                        },
-                        onSkip = {
-                            viewModel.skipRating(currentState.amount)
-                        },
-                        onNavigateBack = null, // Back handled by Scaffold top bar
-                    )
                 }
 
                 is AngelPayPaymentState.CollectingTip -> {

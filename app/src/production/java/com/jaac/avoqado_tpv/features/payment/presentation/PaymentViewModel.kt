@@ -2347,7 +2347,6 @@ class PaymentViewModel @Inject constructor(
         if (effectiveSplitContext != null) features += PaymentFeature.SPLIT
         // 🪑 D9: con la propina de la mesa ya elegida no hay pantalla de propina (ni de ida ni de regreso).
         if (settings.showTipScreen && propinaYaElegida == null) features += PaymentFeature.TIP_COLLECTION
-        if (settings.showReviewScreen) features += PaymentFeature.RATING_COLLECTION
         if (settings.showVerificationScreen || effectiveVerificationContext != null) features += PaymentFeature.PRE_VERIFICATION
         if (_isSerializedInventoryActive.value) features += PaymentFeature.PROOF_OF_SALE
 
@@ -2567,9 +2566,6 @@ class PaymentViewModel @Inject constructor(
     private fun hasFeature(feature: PaymentFeature): Boolean =
         sessionSnapshot.features.contains(feature)
 
-    private fun shouldShowRatingScreen(): Boolean =
-        hasFeature(PaymentFeature.RATING_COLLECTION)
-
     private fun shouldShowTipScreen(): Boolean =
         hasFeature(PaymentFeature.TIP_COLLECTION)
 
@@ -2622,9 +2618,6 @@ class PaymentViewModel @Inject constructor(
         skipLog: String
     ) {
         when (nextStep) {
-            PrePaymentNextStep.COLLECT_RATING -> {
-                _state.value = PaymentState.CollectingRating(amount = amount, rating = rating ?: 0)
-            }
             PrePaymentNextStep.COLLECT_TIP -> {
                 Timber.d("➡️ [Payment Flow] Moving to tip screen")
                 showTipScreen(amount, rating, settings)
@@ -2821,7 +2814,7 @@ class PaymentViewModel @Inject constructor(
      * Initiate payment flow - Start with amount input
      *
      * **New Flow (Phase 4):**
-     * EnteringAmount → CollectingRating → CollectingTip → SelectingMerchant → Payment
+     * EnteringAmount → CollectingTip → SelectingMerchant → Payment
      */
     fun initiatePaymentFlow() {
         Timber.d("🎯 [Payment Flow] Initiating new payment flow")
@@ -2959,7 +2952,7 @@ class PaymentViewModel @Inject constructor(
 
         // ⚙️ TPV Settings: Check which screens to show in payment flow
         val tpvSettings = tpvSettingsRepository.getCurrentSettings()
-        Timber.d("⚙️ [Payment Flow] showReview=${shouldShowRatingScreen()}, showTip=${shouldShowTipScreen()}, showPreVerification=${shouldShowPreVerification()}")
+        Timber.d("⚙️ [Payment Flow] showTip=${shouldShowTipScreen()}, showPreVerification=${shouldShowPreVerification()}")
 
         handlePrePaymentGate(
             nextStep = PaymentFlowGate.nextAfterAmount(sessionSnapshot.features),
@@ -3258,73 +3251,6 @@ class PaymentViewModel @Inject constructor(
     }
 
     /**
-     * Update rating when user taps a star
-     */
-    fun updateRating(amount: String, rating: Int) {
-        Timber.d("⭐ [Payment Flow] Rating updated: $rating stars")
-        _state.value = PaymentState.CollectingRating(amount = amount, rating = rating)
-    }
-
-    /**
-     * Submit rating and proceed to tip screen (or skip if disabled)
-     */
-    fun submitRating(amount: String, rating: Int) {
-        Timber.d("⭐ [Payment Flow] Rating submitted: $rating stars")
-        updateSessionSnapshot(reason = "submitRating", amountOverride = amount, ratingOverride = rating)
-
-        // ⚙️ TPV Settings: Check if tip screen should be shown
-        val tpvSettings = tpvSettingsRepository.getCurrentSettings()
-
-        handlePrePaymentGate(
-            nextStep = PaymentFlowGate.nextAfterRating(sessionSnapshot.features),
-            amount = amount,
-            rating = rating,
-            settings = tpvSettings,
-            skipReason = "submitRating-skipTip",
-            verificationSource = " (from submitRating)",
-            skipLog = "tip screen"
-        )
-    }
-
-    /**
-     * Skip rating and proceed to tip screen (or skip if disabled)
-     */
-    fun skipRating(amount: String) {
-        Timber.d("⏭️  [Payment Flow] Rating skipped")
-        updateSessionSnapshot(reason = "skipRating", amountOverride = amount, ratingOverride = null)
-
-        // ⚙️ TPV Settings: Check if tip screen should be shown
-        val tpvSettings = tpvSettingsRepository.getCurrentSettings()
-
-        handlePrePaymentGate(
-            nextStep = PaymentFlowGate.nextAfterRating(sessionSnapshot.features),
-            amount = amount,
-            rating = null,
-            settings = tpvSettings,
-            skipReason = "skipRating-skipTip",
-            verificationSource = " (from skipRating)",
-            skipLog = "tip screen"
-        )
-    }
-
-    /**
-     * ⭐ NEW: Select rating and proceed automatically to tip screen
-     *
-     * This function combines updateRating + submitRating to avoid state race condition
-     * when auto-advancing from ReviewScreen after user selects stars.
-     *
-     * **Why needed:**
-     * When ReviewScreen calls updateRating() + onContinue() sequentially,
-     * onContinue() uses the OLD rating value before recomposition happens.
-     * This function ensures the correct rating value is used when advancing.
-     */
-    fun selectRatingAndProceed(amount: String, rating: Int) {
-        Timber.d("⭐ [Payment Flow] Rating selected and proceeding: $rating stars")
-        // Call submitRating directly with the rating value (skip intermediate state update)
-        submitRating(amount, rating)
-    }
-
-    /**
      * ⭐ TEST PAYMENT / SERIALIZED SALE: Submit amount and skip directly to merchant selection
      *
      * Used for test payments from SuperAdmin screen and serialized sales.
@@ -3395,30 +3321,12 @@ class PaymentViewModel @Inject constructor(
             updateSessionSnapshot(reason = "submitAmountWithExternalInputs-sinPropinaDeMesa")
         }
         val settings = tpvSettingsRepository.getCurrentSettings()
-        val needsRating = shouldShowRatingScreen()
         val needsTip = shouldShowTipScreen()
 
-        val missingRating = needsRating && rating == null && !skipReview
         val missingTip = needsTip && tipCents == null && !skipReview
 
-        if (missingRating || missingTip) {
-            Timber.w("⚠️ [External Payment] Missing rating/tip for enabled screens - falling back to on-device flow")
-            // 💵 D10 (Codex r2): falta sólo la calificación y la pantalla de propina está apagada → se califica aquí y se cobra
-            // la propina del POS (mismo camino que la propina de Mesas, D9). Con submitAmount salía en $0 tras calificar.
-            if (!missingTip && !needsTip && tipCents != null && tipCents > 0L) {
-                submitAmountConPropinaYaElegida(
-                    amount = amount,
-                    propinaCents = tipCents,
-                    orderId = orderId,
-                    orderNumber = orderNumber,
-                    splitType = splitType,
-                    equalPartsPartySize = equalPartsPartySize,
-                    equalPartsPayedFor = equalPartsPayedFor,
-                    paidProductIds = paidProductIds,
-                    skipLocalOrderValidation = skipLocalOrderValidation
-                )
-                return
-            }
+        if (missingTip) {
+            Timber.w("⚠️ [External Payment] Missing tip for enabled screen - falling back to on-device flow")
             submitAmount(
                 amount = amount,
                 orderId = orderId,
@@ -3438,7 +3346,7 @@ class PaymentViewModel @Inject constructor(
         // salta la pregunta en la terminal; antes también tiraba el monto y la PAX cobraba sólo el subtotal (desde 2.7.1).
         // La Nexgo ya la conservaba (`pendingTip`).
         val resolvedTip = if (tipCents != null && tipCents > 0L) formatCentsToAmountString(tipCents) else "0.00"
-        val resolvedRating = if (needsRating) rating else null
+        val resolvedRating = if (settings.showReviewScreen) rating else null
 
         startPaymentWithResolvedInputs(
             amount = amount,
@@ -3480,7 +3388,7 @@ class PaymentViewModel @Inject constructor(
 
         // 📸 PRE-PAYMENT VERIFICATION: Check if verification is enabled
         // ⚠️ CRITICAL: Use synchronous getCurrentSettings(), NOT async _tpvSettings.value
-        // (same pattern as submitRating - _tpvSettings.value might be null due to async load)
+        // (_tpvSettings.value might be null due to async load)
         val settings = tpvSettingsRepository.getCurrentSettings()
         if (routeToPreVerificationOrMerchant(
                 subtotal = subtotal,
@@ -3517,7 +3425,7 @@ class PaymentViewModel @Inject constructor(
 
         // 📸 PRE-PAYMENT VERIFICATION: Check if verification is enabled
         // ⚠️ CRITICAL: Use synchronous getCurrentSettings(), NOT async _tpvSettings.value
-        // (same pattern as submitRating - _tpvSettings.value might be null due to async load)
+        // (_tpvSettings.value might be null due to async load)
         val settings = tpvSettingsRepository.getCurrentSettings()
         if (routeToPreVerificationOrMerchant(
                 subtotal = subtotal,
@@ -8193,8 +8101,6 @@ class PaymentViewModel @Inject constructor(
      *
      * **Flow:**
      * - EnteringAmount → NO back (return false, caller should navigate to home)
-     * - CollectingRating → EnteringAmount(preserve amount)
-     * - CollectingTip → CollectingRating(preserve amount + rating)
      * - SelectingMerchant → CollectingTip(preserve amount + rating + tip)
      * - Processing states → NO back (return false, transaction in progress)
      *
@@ -8211,30 +8117,13 @@ class PaymentViewModel @Inject constructor(
                 false
             }
 
-            is PaymentState.CollectingRating -> {
-                // ✅ NEW FLOW: Amount comes from WelcomeScreen modal, not EnteringAmount screen
-                // Return false to let PaymentScreen navigate back to WelcomeScreen
-                Timber.d("⬅️  [Payment Flow] Back from CollectingRating → Return to home (WelcomeScreen)")
+            is PaymentState.CollectingTip -> {
+                // First step - caller should navigate to home
+                Timber.d("⬅️  [Payment Flow] Back from CollectingTip → Home")
                 false
             }
 
-            is PaymentState.CollectingTip -> {
-                if (shouldShowRatingScreen()) {
-                    // Go back to rating
-                    Timber.d("⬅️  [Payment Flow] Back from CollectingTip → CollectingRating")
-                    _state.value = PaymentState.CollectingRating(
-                        amount = currentState.amount,
-                        rating = currentState.rating ?: 0
-                    )
-                    true
-                } else {
-                    // Review screen disabled - go back to home
-                    Timber.d("⬅️  [Payment Flow] Back from CollectingTip → Home (review disabled)")
-                    false
-                }
-            }
-
-            // 📸 PRE-payment verification: Go back to tip (or rating if tip disabled)
+            // 📸 PRE-payment verification: Go back to tip
             is PaymentState.VerifyingPrePayment -> {
                 if (isSkipReviewFlow) {
                     Timber.d("⬅️  [Payment Flow] Back from VerifyingPrePayment → Home (skip review flow)")
@@ -8251,18 +8140,9 @@ class PaymentViewModel @Inject constructor(
                         )
                         true
                     }
-                    shouldShowRatingScreen() -> {
-                        // Tip disabled, go back to rating
-                        Timber.d("⬅️  [Payment Flow] Back from VerifyingPrePayment → CollectingRating (tip disabled)")
-                        _state.value = PaymentState.CollectingRating(
-                            amount = currentState.amount,
-                            rating = currentState.rating ?: 0
-                        )
-                        true
-                    }
                     else -> {
-                        // Both disabled - go back to home
-                        Timber.d("⬅️  [Payment Flow] Back from VerifyingPrePayment → Home (tip & review disabled)")
+                        // Tip disabled - go back to home
+                        Timber.d("⬅️  [Payment Flow] Back from VerifyingPrePayment → Home (tip disabled)")
                         false
                     }
                 }
@@ -8310,18 +8190,9 @@ class PaymentViewModel @Inject constructor(
                         )
                         true
                     }
-                    shouldShowRatingScreen() -> {
-                        // Tip disabled, go back to rating
-                        Timber.d("⬅️  [Payment Flow] Back from SelectingMerchant → CollectingRating (tip disabled)")
-                        _state.value = PaymentState.CollectingRating(
-                            amount = currentState.subtotal,
-                            rating = currentState.rating ?: 0
-                        )
-                        true
-                    }
                     else -> {
-                        // Both disabled - go back to home
-                        Timber.d("⬅️  [Payment Flow] Back from SelectingMerchant → Home (tip & review disabled)")
+                        // Tip disabled - go back to home
+                        Timber.d("⬅️  [Payment Flow] Back from SelectingMerchant → Home (tip disabled)")
                         false
                     }
                 }
@@ -10405,7 +10276,7 @@ class PaymentViewModel @Inject constructor(
      * 📸 Go back from PRE-payment verification to previous step.
      *
      * Called when user taps back button in VerifyingPrePayment screen.
-     * Returns to CollectingTip (or CollectingRating if tip is disabled).
+     * Returns to CollectingTip.
      */
     fun goBackFromPrePaymentVerification() {
         val currentState = _state.value
@@ -10424,17 +10295,9 @@ class PaymentViewModel @Inject constructor(
                     tipAmount = currentState.tipAmount
                 )
             }
-            shouldShowRatingScreen() -> {
-                // Tip disabled, go back to rating
-                Timber.d("📸 [PRE-Verification] Back → CollectingRating (tip disabled)")
-                _state.value = PaymentState.CollectingRating(
-                    amount = currentState.amount,
-                    rating = currentState.rating ?: 0
-                )
-            }
             else -> {
-                // Both disabled - go back to home (return to EnteringAmount)
-                Timber.d("📸 [PRE-Verification] Back → EnteringAmount (tip & review disabled)")
+                // Tip disabled - go back to home (return to EnteringAmount)
+                Timber.d("📸 [PRE-Verification] Back → EnteringAmount (tip disabled)")
                 _state.value = PaymentState.EnteringAmount(amount = currentState.amount)
             }
         }

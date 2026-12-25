@@ -152,8 +152,13 @@ New repository secret**, con el nombre exacto `DEBUG_KEYSTORE_BASE64`.
 ⚠️ **Esa llave privada es la identidad de la app en cada terminal instalada.** Que la contraseña
 sea pública no la vuelve inofensiva: quien la tenga puede firmar un APK que las terminales
 aceptarán como actualización legítima de Avoqado. Va como secreto de repositorio (no de entorno ni
-de organización), y el repo es privado. **Nunca se imprime, nunca se commitea, y si se rota, la
+de organización). El repo es **público** (los secretos no llegan a los PR de un fork). **Nunca se imprime, nunca se commitea, y si se rota, la
 flota entera deja de poder actualizarse** — habría que reinstalar terminal por terminal.
+
+### Cuándo firma el CI
+
+Lo llama `ci.yml` (job «Firmado») en `main`, sólo cuando salen verdes las pruebas de Sandbox, Nexgo y el motor propio. No
+corre solo ni repite las pruebas (hz:52f9dbb7:D6).
 
 ### El candado que impide que vuelva a pasar
 

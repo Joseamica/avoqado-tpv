@@ -9,6 +9,7 @@
 
 ### **Changed**
 - **CI: las pruebas corren en 2 procesos (sólo CI y pruebas; hz:99798b09:D2)**: en GitHub las pruebas de cada variante pasan de un proceso a dos. Con eso se destapó una prueba que dependía del orden de dos hilos («la pantalla que se va espera el corte»), que se arregla: la app no cambia.
+- **CI: el APK firmado vuelve a salir (sólo CI; hz:52f9dbb7:D6)**: el firmado repetía las pruebas de `ci.yml` y desde el 24-dic pasaba de su tope de 60 min, así que no publicaba nada. Ahora `ci.yml` lo llama al final, sólo en `main` y con las pruebas en verde; el tope del CI sube de 45 a 75 min.
 
 ### **Added**
 - **Cobrar: avisa si el cliente trae un anticipo sin usar (hz:0e9fdf20:D1)**: al elegir a un cliente que ya pagó en línea el anticipo de su cita de hoy, sale abajo «No le cobres completo: Ana trae $300.00 de anticipo de su cita de hoy.»; la hoja de la cuenta lo dice con la hora, uno por cita, y qué hacer: con tablet o Windows, que marquen su llegada y se cobre ahí su cuenta; sólo con la terminal, cobrar lo que falta y que en el panel contesten «Le cobramos sólo lo que faltaba». Si además hay aviso de su descuento, abajo sale sólo el del anticipo, para no aplastar el teclado, y los dos en la hoja. Es sólo un aviso: no cambia la venta ni frena el cobro. Sin internet no pregunta, y si el SERVIDOR falla, tarda más de 5 s o todavía no lo sabe contestar, no sale nada.
@@ -182,6 +183,7 @@
 ---
 - **«Ver detalles de la venta» ya no le resta los extras al producto (hz:16b4e757:D2)**: en una cuenta de Mesas o un pedido en línea, una hamburguesa de $100 con tocino de $20 salía en $80 (se cobraban bien los $120). Ahora el producto y sus extras suman lo que costó el renglón; un producto por peso enseña lo que costó la pesada y no el precio del kilo, y una cortesía de «Cobrar» dice «Cortesía» en $0.00 aunque lleve extras de precio. Sólo cambia esa hoja: el cobro y el ticket ya estaban bien.
 - **Un reembolso ya hecho que Avoqado no alcanza a registrar ya no dice «Cobro aprobado» (hz:52f9dbb7:D3)**: con la red mala, la terminal decía «Cobro aprobado» y «en cuanto Avoqado registre el pago» en un reembolso. Ahora dice «Reembolso aprobado» y «registre el reembolso». Con el motor propio y con el SDK de Blumon TPV.
+- **«Ticket pendiente» ya se lee en la PAX (hz:6e9bf65f:D11)**: si Avoqado no contesta justo al aprobarse la tarjeta, ese texto salía en gris claro sobre el cuadro blanco del QR. Ahora va en gris oscuro, porque el cuadro es blanco también de noche.
 
 ## [2.25.0] - 2026-12-17
 

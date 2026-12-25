@@ -246,6 +246,8 @@ internal fun PorPagarContenido(
     // «Cambió desde la noche»: nunca se cobra otro total sin que la cajera lo confirme.
     ui.cambioDeTotal?.let { pendiente ->
         val sinRed = ui.folios.sinConexion
+        // Llega cuando el SERVIDOR contesta: el toque que se repite en «Ya llegó» cobraría el total nuevo sin que se leyera.
+        val tocar = sinToqueRepetido(pendiente)
         AlertDialog(
             onDismissRequest = onNoCobrarElTotalNuevo,
             title = { Text(TextosPorPagar.tituloFolio(pendiente.guardado.folio)) },
@@ -258,7 +260,7 @@ internal fun PorPagarContenido(
             confirmButton = {
                 Column(horizontalAlignment = Alignment.End) {
                     TextButton(
-                        onClick = { onCobrarConElTotalNuevo(pendiente) },
+                        onClick = { tocar { onCobrarConElTotalNuevo(pendiente) } },
                         enabled = !sinRed && !yaLlegoEnVuelo(ui),
                         modifier = Modifier.heightIn(min = 48.dp).testTag("cambio-de-total-cobrar"),
                     ) { Text(TextosPorPagar.cobrar(pesosDelServidor(pendiente.cambio.ahora))) }
@@ -560,7 +562,7 @@ private fun FilaPorEntregar(
         if (estaListo(folio)) MarcaListo(Modifier.padding(top = 6.dp))
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             // El que espera lo dice abajo: «Pagado · sale sola mañana a las 08:45» no cabe junto a «1 producto».
-            if (sale == null) Text(textoDePago(folio, zona).orEmpty(), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (sale == null) Text(textoDePago(folio, ahora, zona).orEmpty(), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(TextosPorPagar.productos(cuantos(folio)), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         sale?.let { EstadoDeLaEspera(it, ui.folios, ahora, zona, Modifier.padding(top = 6.dp)) }
@@ -778,7 +780,7 @@ private fun FolioDetalle(
                 Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp)) {
                     Text(folio.nombre.orEmpty(), fontSize = 24.sp, fontWeight = FontWeight.Bold)
                     if (estaListo(folio)) MarcaListo(Modifier.padding(top = 6.dp))
-                    val cuando = if (pagado) textoDePago(folio, zona)?.let { Vencimiento(it, pronto = false) } else vencimiento(folio, ahora, sinConexion, zona)
+                    val cuando = if (pagado) textoDePago(folio, ahora, zona)?.let { Vencimiento(it, pronto = false) } else vencimiento(folio, ahora, sinConexion, zona)
                     Row(Modifier.padding(top = 4.dp)) {
                         folio.creadoEn?.let { Text(TextosPorPagar.pidioALas(hora(it, zona)), fontSize = 14.sp, color = apagado) }
                         if (folio.creadoEn != null && cuando != null) Text(" · ", fontSize = 14.sp, color = apagado)
@@ -909,6 +911,7 @@ private fun FolioDetalle(
     }
 
     if (confirmarCancelar) {
+        val confirmar = sinToqueRepetido(folio.orderId)
         AlertDialog(
             onDismissRequest = { confirmarCancelar = false },
             title = { Text(TextosPorPagar.cancelarTitulo(folio.folio)) },
@@ -919,8 +922,10 @@ private fun FolioDetalle(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        confirmarCancelar = false
-                        onCancelar(folio)
+                        confirmar {
+                            confirmarCancelar = false
+                            onCancelar(folio)
+                        }
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) { Text(TextosPorPagar.SI_CANCELAR, color = MaterialTheme.colorScheme.error) }

@@ -77,6 +77,12 @@ class PorPagarToqueRepetidoTest {
         coEvery { entregado("v1", any(), any()) } coAnswers { sale("entregado ${secondArg<String>()}") }
         coEvery { prepararYa("v1", any(), any()) } coAnswers { sale("preparar ${secondArg<String>()}") }
         coEvery { aceptar("v1", any(), true) } coAnswers { sale("abrir ${secondArg<String>()}") }
+        // Sin total aceptado, el SERVIDOR cotiza otro: sale la pregunta.
+        coEvery { yaLlego("v1", any(), any(), any(), any()) } coAnswers {
+            if (thirdArg<String?>() == null) ResultadoYaLlego.CambioDeTotal("84.00", "90.00", listOf("PUNTOS"), fichaInactiva = false)
+            else ResultadoYaLlego.ConfirmandoPago.also { sale("cobrar ${thirdArg<String>()}") }
+        }
+        coEvery { cancelar("v1", any(), any()) } coAnswers { sale("cancelar ${secondArg<String>()}") }
         coEvery { yaLlegoPagado("v1", any(), any()) } coAnswers {
             sale("llegó ${secondArg<String>()}")
             ResultadoYaLlego.ConfirmandoPago
@@ -347,5 +353,35 @@ class PorPagarToqueRepetidoTest {
         esperarMs(500)
         siPreparar()
         assertThat(mandados).containsExactly("preparar a")
+    }
+
+    /** Lo que se manda desde la pantalla sale en el cuadro que sigue: 60 ms. */
+    private fun enLaVentana(boton: String) {
+        laVentanaAhora(espera = false).queSeTocan().single { it.dice(boton) }.tocar()
+        esperarMs(60)
+    }
+
+    /** hz:24d26862:D5: la pregunta del total nuevo sale cuando el SERVIDOR contesta, con el dedo todavía repitiendo «Ya llegó». */
+    @Test
+    fun `dos toques en Ya llego no cobran el total nuevo sin leerlo`() {
+        abrir(sinNadie.copy(alLlegar = listOf(alLlegar("a").copy(guardadoId = "g1", orderId = null, pagado = false))))
+        tocarConElDedo(donde("Ya llegó"))
+        enLaVentana("Cobrar $90.00")
+        assertThat(mandados).isEmpty()
+        esperarMs(500)
+        enLaVentana("Cobrar $90.00")
+        assertThat(mandados).containsExactly("cobrar 90.00")
+    }
+
+    @Test
+    fun `dos toques en Cancelar folio solo preguntan`() {
+        val vm = abrir(sinNadie.copy(porPagar = listOf(porPagar("a"))))
+        vm.abrir(porPagar("a"))
+        tocarConElDedo(donde("Cancelar folio"))
+        enLaVentana("Sí, cancelar")
+        assertThat(mandados).isEmpty()
+        esperarMs(500)
+        enLaVentana("Sí, cancelar")
+        assertThat(mandados).containsExactly("cancelar a")
     }
 }

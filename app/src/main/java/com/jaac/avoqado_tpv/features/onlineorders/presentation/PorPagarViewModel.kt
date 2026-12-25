@@ -104,7 +104,7 @@ object TextosPorPagar {
     fun venceEn(minutos: Long) = "Vence en $minutos min"
     fun venceALas(hora: String) = "Vence a las $hora"
     fun vencioALas(hora: String) = "Venció a las $hora"
-    fun pagadoALas(hora: String) = "Pagado a las $hora"
+    fun pagado(cuando: String) = "Pagado $cuando"
     fun pidioALas(hora: String) = "Pidió a las $hora"
     fun faltaDe(falta: String, total: String) = "Falta $falta de $total"
     fun yaPago(monto: String) = "Ya pagó $monto"
@@ -222,7 +222,7 @@ object TextosPorPagar {
         "revisa en el panel si ya está pagado."
     /** Full-testing H5 (mockup 2e·3): arriba del monto, cuando ya hubo un abono. */
     const val FALTA = "Falta"
-    val YA_CAMBIO = AvisoDeFolio("Este folio ya cambió", "Otra caja, el panel o la clienta lo cambió. La lista se está actualizando.")
+    val YA_CAMBIO = AvisoDeFolio("Este folio ya cambió", "Otra caja, el panel o el cliente lo cambió. La lista se está actualizando.")
     val SIN_PAGAR = AvisoDeFolio("Este folio no está pagado", "Cóbralo antes de entregarlo.")
 
     // D661: pagados con tarjeta en línea en «No, entran solos». Abrir = cobrar (lo cobra el SERVIDOR). Los mismos textos del POS.
@@ -277,9 +277,9 @@ object TextosPorPagar {
 
     // «Se prepara al llegar» (pedir sin caja prendida): la tabla «Textos fijos», igual que en ANDROID. iOS los copia igual.
     fun seccionAlLlegar(n: Int) = "Se prepara al llegar · $n"
-    const val NOTA_AL_LLEGAR = "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue y los cobres."
+    const val NOTA_AL_LLEGAR = "Los pidieron antes de que abrieras caja. No van a cocina hasta que el cliente llegue y los cobres."
     /** hz:be9ff982:D1: con alguno ya pagado en línea a la vista: a ésos no se les cobra. */
-    const val NOTA_AL_LLEGAR_CON_PAGADOS = "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue."
+    const val NOTA_AL_LLEGAR_CON_PAGADOS = "Los pidieron antes de que abrieras caja. No van a cocina hasta que el cliente llegue."
     const val PAGADO = "Pagado"
     const val CONFIRMANDO_PAGO_EN_LINEA = "Confirmando el pago"
     /** El aviso al tocar «Ya llegó» (la marca del renglón se queda corta). */
@@ -369,7 +369,7 @@ object TextosPorPagar {
         "Ya llegó el pedido $folio · hasta $hasta" + if (sin.isEmpty()) "" else " · sin ${sin.joinToString(" / ")}"
     /** Lo que se quita en «Ya llegó» (`quitar` del SERVIDOR), como lo lee el gerente en el diálogo del PIN. */
     val BENEFICIO_QUE_SE_QUITA = mapOf("CUPON" to "cupón", "PREMIO" to "premio", "PUNTOS" to "puntos")
-    const val CLIENTA_YA_CANCELO = "La clienta ya lo había cancelado"
+    const val CLIENTA_YA_CANCELO = "El cliente ya lo había cancelado"
     fun yaLlegoComoFolio(folio: String) = "Este pedido ya llegó a caja como folio $folio. Pide a un gerente que lo revise."
     const val GUARDADO_YA_VENCIO = "Este pedido ya venció"
     /** Cancelar contestó algo que esta versión no conoce: no se dice que se canceló. */
@@ -1790,8 +1790,8 @@ private fun motivoDeYaLlego(g: Guardado, totalAceptado: String?, quitar: List<St
     quitar.orEmpty().distinct().sorted().mapNotNull { TextosPorPagar.BENEFICIO_QUE_SE_QUITA[it] },
 )
 
-/** «Pagado a las HH:MM» en «Por entregar»; null si el SERVIDOR no manda la hora. */
-fun textoDePago(folio: Folio, zona: ZoneId): String? = folio.pagadoEn?.let { TextosPorPagar.pagadoALas(hora(it, zona)) }
+/** «Pagado a las 10:05» en «Por entregar»; el de otro día dice cuál («Pagado el 23 dic a las 10:05»). null si el SERVIDOR no manda la hora. */
+fun textoDePago(folio: Folio, ahora: Instant, zona: ZoneId): String? = folio.pagadoEn?.let { TextosPorPagar.pagado(cuandoSale(it, ahora, zona)) }
 
 /** [pronto] = 5 min o menos: se pinta en ámbar (nunca en rojo). */
 data class Vencimiento(val texto: String, val pronto: Boolean)

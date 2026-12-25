@@ -79,7 +79,7 @@ class SaldoDeRegaloViewModelTest {
         vm.teclear(malTecleado)
 
         assertThat(vm.ui.value.codigoInvalido).isTrue()
-        assertThat(TextosDeSaldo.CODIGO_NO_VALIDO).isEqualTo("Código no válido: revísalo con la clienta.")
+        assertThat(TextosDeSaldo.CODIGO_NO_VALIDO).isEqualTo("Código no válido: revísalo con el cliente.")
         coVerify(exactly = 0) { repo.consultar(any()) }
     }
 

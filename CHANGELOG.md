@@ -7,6 +7,10 @@
 
 ## [Unreleased]
 
+---
+
+## [2.25.1] - 2026-12-25
+
 ### **Added**
 - **Mesas: ticket en papel del cobro en efectivo (hz:9a3fa1e1:D4)**: el recibo trae «Imprimir ticket» y el QR del ticket digital; antes sólo la tarjeta imprimía, y «Compartir» pedía permiso de Bluetooth. Los productos salen sólo si el cobro pagó la cuenta entera; en un abono, lo que pagó esa persona. Con «Opciones de ticket» apagado no salen, igual que con tarjeta.
 - **Mesas: corregir la ronda antes de mandarla (hz:9a3fa1e1:D4)**: cada producto de «Por enviar» trae −, + y «Quitar»; antes había que salirse de la mesa y perder toda la ronda.
@@ -139,9 +143,9 @@
 - **Mesas: en «Por producto» cada quien paga lo suyo ya con su descuento (hz:2c97a6ba:D1)**: con 10 % en una cuenta de $60, el primero pagaba $30 por un café de $27 y el último pagaba de menos. Ahora cada producto sale y se cobra con su parte de los descuentos y cargos de la cuenta, y entre todos suman lo que se debe. La rebaja de un solo producto se queda en ese producto (lo manda el SERVIDOR nuevo en `items[].chargedTotal`; con uno viejo se reparte según el precio), y un abono sin producto ya no abarata los demás: si lo marcado pasa de lo que falta, la pantalla dice «Se cobra sólo lo que falta de la cuenta.». La suma de los precios de la lista es siempre lo que cobra el botón, al centavo.
 - **Mesas: «Efectivo» de «Forma de pago» revisa la cuenta antes de preguntar (hz:2c97a6ba:D2)**: si otra caja abonó, agregó o canceló algo mientras el cliente elegía propina, la PAX y la Nexgo cobraban el importe de antes (la tarjeta sí lo revisaba). Ahora «Efectivo» dice «Revisando la cuenta…», 3 segundos a lo más, y luego pregunta «¿Confirmas que el cliente pagará $X en efectivo?» con lo que de verdad se debe; «Confirmar» registra en el acto, como siempre. Si la cuenta cambió, regresa a «Cobrar mesa» con «La cuenta cambió: ahora falta $65.00» y la propina escrita; si cambia con la pregunta abierta, se revisa otra vez. Sin red, o si el servidor no contesta, pregunta con lo último que se vio. Si la pantalla se apaga antes de «Confirmar», la pregunta se quita y no se cobra nada. «Cobrar en Efectivo» tras un error de la tarjeta de una mesa también revisa y pregunta. «Confirmar» se enciende al segundo, para que un toque de más no cobre. Fuera de Mesas no cambia.
 - **Importes con coma de miles (hz:d5513640:D4)**: «Cobrar», el teclado de Pago rápido, Pagos con su «RESUMEN DE PAGOS», los avisos de descuento y el ticket (PAX y Nexgo) ya dicen «$1,250.00» en vez de «$1250.00». En el papel, un importe grande ya no se sale del renglón. Lo que se manda al servidor y al banco no cambia.
+- **«Ver detalles de la venta» ya no le resta los extras al producto (hz:16b4e757:D2)**: en una cuenta de Mesas o un pedido en línea, una hamburguesa de $100 con tocino de $20 salía en $80 (se cobraban bien los $120). Ahora el producto y sus extras suman lo que costó el renglón; un producto por peso enseña lo que costó la pesada y no el precio del kilo, y una cortesía de «Cobrar» dice «Cortesía» en $0.00 aunque lleve extras de precio. Sólo cambia esa hoja: el cobro y el ticket ya estaban bien.
 
 ---
-- **«Ver detalles de la venta» ya no le resta los extras al producto (hz:16b4e757:D2)**: en una cuenta de Mesas o un pedido en línea, una hamburguesa de $100 con tocino de $20 salía en $80 (se cobraban bien los $120). Ahora el producto y sus extras suman lo que costó el renglón; un producto por peso enseña lo que costó la pesada y no el precio del kilo, y una cortesía de «Cobrar» dice «Cortesía» en $0.00 aunque lleve extras de precio. Sólo cambia esa hoja: el cobro y el ticket ya estaban bien.
 
 ## [2.25.0] - 2026-12-17
 

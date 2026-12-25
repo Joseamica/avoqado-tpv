@@ -17,6 +17,7 @@ import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
 import com.jaac.avoqado_tpv.features.ordering.data.api.CustomerApiService
 import com.jaac.avoqado_tpv.features.ordering.data.dto.AnticipoSinUsarDto
 import com.jaac.avoqado_tpv.features.ordering.data.dto.AnticiposSinUsarResponse
+import com.jaac.avoqado_tpv.features.ordering.data.dto.CuentaDeCitaDto
 import com.jaac.avoqado_tpv.features.ordering.data.repository.CustomerRepositoryImpl
 import com.jaac.avoqado_tpv.features.ordering.domain.Customer
 import com.jaac.avoqado_tpv.features.ordering.domain.CustomerRepository
@@ -26,6 +27,7 @@ import com.jaac.avoqado_tpv.features.ordering.domain.OrderRepository
 import com.jaac.avoqado_tpv.features.ordering.domain.OrderStatus
 import com.jaac.avoqado_tpv.features.ordering.domain.OrderType
 import com.jaac.avoqado_tpv.features.ordering.domain.PaymentStatus
+import com.jaac.avoqado_tpv.features.ordering.domain.Product
 import com.jaac.avoqado_tpv.features.ordering.domain.TpvCreateOrderWithItemsRequest
 import com.jaac.avoqado_tpv.soltarMain
 import io.mockk.Called
@@ -60,8 +62,8 @@ import java.math.BigDecimal
 import java.util.TimeZone
 
 /**
- * hz:0e9fdf20:D1 · Al elegir en «Cobrar» a un cliente que ya pagó en línea el anticipo de su cita de hoy, la terminal lo avisa. Es sólo
- * un aviso: sin red no pregunta, si falla o tarda no enseña nada, y nunca toca el carrito, la llave de la venta ni el cobro.
+ * hz:0e9fdf20:D1 · Al elegir en «Cobrar» a un cliente que ya pagó en línea el anticipo de su cita de hoy, la terminal lo avisa, y también
+ * si la cuenta de esa cita ya está abierta o ya se cobró. Es sólo un aviso: sin red no pregunta, si falla o tarda no enseña nada, y nunca toca el carrito, la llave de la venta ni el cobro.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class CheckoutAnticipoDelClienteTest {
@@ -83,7 +85,7 @@ class CheckoutAnticipoDelClienteTest {
         CheckoutViewModel.despachadorDelCatalogo = Dispatchers.Unconfined
         VenueTimeZone.invalidateCache()
         clientes = mockk(relaxed = true)
-        coEvery { clientes.anticiposSinUsar(any(), any()) } returns Result.success(emptyList())
+        coEvery { clientes.anticiposSinUsar(any(), any()) } returns Result.success(AnticiposSinUsarResponse())
         ordenes = mockk(relaxed = true)
         coEvery { ordenes.createOrderWithItems(any(), capture(enviados), any()) } returns Result.success(orden())
         pagos = mockk(relaxed = true) {
@@ -143,9 +145,33 @@ class CheckoutAnticipoDelClienteTest {
         completo = "$quien trae $importe de anticipo (cita de hoy, $hora).",
     )
 
-    private fun trae(cliente: Customer, vararg anticipos: AnticipoSinUsarDto) {
-        coEvery { clientes.anticiposSinUsar("venue-1", cliente.id) } returns Result.success(anticipos.toList())
+    private fun trae(cliente: Customer, vararg anticipos: AnticipoSinUsarDto, cuentas: List<CuentaDeCitaDto> = emptyList()) {
+        coEvery { clientes.anticiposSinUsar("venue-1", cliente.id) } returns Result.success(AnticiposSinUsarResponse(anticipos.toList(), cuentas))
     }
+
+    /** La cuenta de su corte (p-1), de hoy a las 10:00 a. m. */
+    private fun cuenta(
+        falta: String, nombre: String? = "Ana", inicia: String = "2026-12-25T16:00:00.000Z", folio: String? = "RES-12241430",
+        productos: List<String>? = listOf("p-1"),
+    ) = CuentaDeCitaDto(guestName = nombre, startsAt = inicia, orderNumber = folio, productIds = productos, remaining = falta)
+
+    private val faltanQuinientos = AvisoDeAnticipo(
+        corto = "La cuenta de la cita de Ana ya está abierta: faltan $500.00.",
+        completo = "La cuenta de la cita de Ana de hoy a las 10:00 a. m. ya está abierta, con su anticipo descontado: faltan $500.00. Cóbrala en la " +
+            "tablet o en Windows (RES-12241430), o pregunta en recepción. Si su servicio está en esta venta, quítalo.",
+        sinUsar = false,
+    )
+    private val yaCobrada = AvisoDeAnticipo(
+        corto = "La cita de Ana de hoy ya se cobró.",
+        completo = "La cita de Ana de hoy a las 10:00 a. m. ya se cobró. Si es la que estás cobrando, quítala de esta venta.",
+        sinUsar = false,
+        soloCon = listOf("p-1"),
+    )
+
+    private fun producto(id: String) = Product(
+        id = id, name = "Servicio $id", sku = id, price = BigDecimal("800.00"), categoryId = "cat-1", categoryName = "Servicios",
+        description = null, emoji = "", imageUrl = null, available = true, catalogAt = null,
+    )
 
     private fun carrito() = CartState(
         items = listOf(CartItem(type = CartItemType.ProductItem("p-1"), name = "Corte", unitPriceCents = 10000)),
@@ -198,6 +224,103 @@ class CheckoutAnticipoDelClienteTest {
         assertNull(textoDelAnticipo(Gson().fromJson("""{"reservationId":"r-1","guestName":"Ana"}""", AnticipoSinUsarDto::class.java), zona))
     }
 
+    @Test
+    fun `la cuenta con saldo dice cuanto falta y donde cobrarla, con y sin folio y con y sin nombre`() {
+        val zona = VenueTimeZone.MEXICO
+        assertEquals(faltanQuinientos, textoDeLaCuenta(cuenta("500"), zona))
+        val sinFolio = faltanQuinientos.copy(completo = faltanQuinientos.completo.replace(" (RES-12241430)", ""))
+        assertEquals(sinFolio, textoDeLaCuenta(cuenta("500", folio = null), zona))
+        assertEquals(sinFolio, textoDeLaCuenta(cuenta("500", folio = " "), zona))
+
+        val sinNombre = textoDeLaCuenta(cuenta("1250.5", nombre = " ", inicia = "2026-12-25T19:05:00.000Z"), zona)!!
+        assertEquals("La cuenta de la cita de este cliente ya está abierta: faltan $1,250.50.", sinNombre.corto)
+        assertTrue(sinNombre.completo, sinNombre.completo.startsWith("La cuenta de la cita de este cliente de hoy a la 1:05 p. m. ya está abierta, "))
+    }
+
+    @Test
+    fun `la cuenta ya cobrada lo dice y solo va con los servicios de la cita`() {
+        val zona = VenueTimeZone.MEXICO
+        for (cero in listOf("0", "0.00")) assertEquals(yaCobrada, textoDeLaCuenta(cuenta(cero), zona))
+        assertEquals("Sin servicios nunca sale", emptyList<String>(), textoDeLaCuenta(cuenta("0", productos = null), zona)?.soloCon)
+        assertEquals("La cita de este cliente de hoy ya se cobró.", textoDeLaCuenta(cuenta("0", nombre = null), zona)?.corto)
+    }
+
+    @Test
+    fun `una cuenta sin importe o sin hora que se lean no da aviso ni truena`() {
+        val zona = VenueTimeZone.MEXICO
+        assertNull(textoDeLaCuenta(cuenta("quinientos"), zona))
+        assertNull(textoDeLaCuenta(cuenta(""), zona))
+        assertNull(textoDeLaCuenta(cuenta("500", inicia = "hoy a las 10"), zona))
+        assertNull(textoDeLaCuenta(Gson().fromJson("""{"guestName":"Ana"}""", CuentaDeCitaDto::class.java), zona))
+    }
+
+    // ── La cuenta de la cita ─────────────────────────────────────────────
+
+    @Test
+    fun `la cuenta con saldo sale con la venta vacia, con otro producto y con el suyo, y no toca la venta`() = runTest {
+        trae(ana, cuentas = listOf(cuenta("no se lee"), cuenta("500")))
+        val vm = viewModel()
+        vm.selectCustomer(ana)
+        assertEquals(listOf(faltanQuinientos), vm.avisosDeAnticipo.value)
+
+        for (id in listOf("p-otro", "p-1")) {
+            vm.addProduct(producto(id))
+            assertEquals(id, listOf(faltanQuinientos), vm.avisosDeAnticipo.value)
+        }
+        assertEquals("El aviso no quita nada", 2, vm.cartState.value.items.size)
+        assertTrue(vm.prepareForPayment().isSuccess)
+        coVerify(exactly = 1) { clientes.anticiposSinUsar(any(), any()) }
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `la cita ya cobrada sale solo mientras la venta traiga su servicio`() = runTest {
+        trae(ana, cuentas = listOf(cuenta("0")))
+        val vm = viewModel()
+        vm.selectCustomer(ana)
+        assertTrue("venta vacía", vm.avisosDeAnticipo.value.isEmpty())
+        vm.addProduct(producto("p-otro"))
+        vm.addCustomAmount("Importe", 5000)
+        assertTrue("otro producto", vm.avisosDeAnticipo.value.isEmpty())
+
+        vm.addProduct(producto("p-1"))
+        assertEquals(listOf(yaCobrada), vm.avisosDeAnticipo.value)
+
+        vm.removeItem(vm.cartState.value.items.single { it.type == CartItemType.ProductItem("p-1") }.id)
+        assertTrue("se quitó", vm.avisosDeAnticipo.value.isEmpty())
+        coVerify(exactly = 1) { clientes.anticiposSinUsar(any(), any()) }
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `primero el anticipo sin usar, luego la cuenta con saldo y al final la ya cobrada`() = runTest {
+        trae(ana, anticipo("Ana"), cuentas = listOf(cuenta("0"), cuenta("500")))
+        val vm = viewModel()
+        vm.addProduct(producto("p-1"))
+        vm.selectCustomer(ana)
+
+        assertEquals(listOf(texto("Ana"), faltanQuinientos, yaCobrada), vm.avisosDeAnticipo.value)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `cambiar o quitar al cliente borra tambien sus cuentas, aunque el siguiente no conteste`() = runTest {
+        trae(ana, cuentas = listOf(cuenta("500"), cuenta("0")))
+        coEvery { clientes.anticiposSinUsar("venue-1", "c-beto") } coAnswers { awaitCancellation() }
+        val vm = viewModel()
+        vm.addProduct(producto("p-1"))
+
+        for (siguiente in listOf(beto, null)) {
+            vm.selectCustomer(ana)
+            assertEquals(listOf(faltanQuinientos, yaCobrada), vm.avisosDeAnticipo.value)
+            vm.selectCustomer(siguiente)
+            assertTrue(vm.avisosDeAnticipo.value.isEmpty())
+            vm.addProduct(producto("p-1"))
+            assertTrue("Lo que se agregue ya no es de Ana", vm.avisosDeAnticipo.value.isEmpty())
+        }
+        vm.viewModelScope.cancel()
+    }
+
     // ── Elegir, cambiar y quitar al cliente ──────────────────────────────
 
     @Test
@@ -219,17 +342,17 @@ class CheckoutAnticipoDelClienteTest {
 
     @Test
     fun `cambiar de cliente con la consulta en el aire deja solo lo del segundo`() = runTest {
-        val deAna = CompletableDeferred<Result<List<AnticipoSinUsarDto>>>()
-        val deBeto = CompletableDeferred<Result<List<AnticipoSinUsarDto>>>()
+        val deAna = CompletableDeferred<Result<AnticiposSinUsarResponse>>()
+        val deBeto = CompletableDeferred<Result<AnticiposSinUsarResponse>>()
         coEvery { clientes.anticiposSinUsar("venue-1", "c-ana") } coAnswers { deAna.await() }
         coEvery { clientes.anticiposSinUsar("venue-1", "c-beto") } coAnswers { deBeto.await() }
         val vm = viewModel()
 
         vm.selectCustomer(ana)
         vm.selectCustomer(beto)
-        deAna.complete(Result.success(listOf(anticipo("Ana"))))
+        deAna.complete(Result.success(AnticiposSinUsarResponse(listOf(anticipo("Ana")))))
         assertTrue("El de Ana llegó tarde", vm.avisosDeAnticipo.value.isEmpty())
-        deBeto.complete(Result.success(listOf(anticipo("Beto"))))
+        deBeto.complete(Result.success(AnticiposSinUsarResponse(listOf(anticipo("Beto")))))
 
         assertEquals(listOf(texto("Beto")), vm.avisosDeAnticipo.value)
         vm.viewModelScope.cancel()
@@ -291,7 +414,7 @@ class CheckoutAnticipoDelClienteTest {
     @Test
     fun `un elemento nulo en la lista no truena y el siguiente cliente si pregunta`() = runTest {
         val respuesta = Gson().fromJson("""{"deposits":[null]}""", AnticiposSinUsarResponse::class.java)
-        coEvery { clientes.anticiposSinUsar("venue-1", "c-ana") } returns Result.success(respuesta.deposits.orEmpty())
+        coEvery { clientes.anticiposSinUsar("venue-1", "c-ana") } returns Result.success(respuesta)
         trae(beto, anticipo("Beto"))
         val vm = viewModel()
 
@@ -304,8 +427,8 @@ class CheckoutAnticipoDelClienteTest {
 
     @Test
     fun `a los 5 segundos deja de esperar`() = runTest {
-        coEvery { clientes.anticiposSinUsar("venue-1", "c-ana") } coAnswers { delay(4_900); Result.success(listOf(anticipo("Ana"))) }
-        coEvery { clientes.anticiposSinUsar("venue-1", "c-beto") } coAnswers { delay(5_100); Result.success(listOf(anticipo("Beto"))) }
+        coEvery { clientes.anticiposSinUsar("venue-1", "c-ana") } coAnswers { delay(4_900); Result.success(AnticiposSinUsarResponse(listOf(anticipo("Ana")))) }
+        coEvery { clientes.anticiposSinUsar("venue-1", "c-beto") } coAnswers { delay(5_100); Result.success(AnticiposSinUsarResponse(listOf(anticipo("Beto")))) }
         val vm = viewModel()
 
         vm.selectCustomer(ana)
@@ -340,18 +463,21 @@ class CheckoutAnticipoDelClienteTest {
         try {
             val api = NetworkModule.provideRetrofit(OkHttpClient(), servidor.url("/api/v1/").toString()).create(CustomerApiService::class.java)
             val repo = CustomerRepositoryImpl(api)
-            fun pedir(codigo: Int, cuerpo: String): Result<List<AnticipoSinUsarDto>> {
+            fun pedir(codigo: Int, cuerpo: String): Result<AnticiposSinUsarResponse> {
                 servidor.enqueue(MockResponse().setResponseCode(codigo).setBody(cuerpo))
                 return runBlocking { repo.anticiposSinUsar("venue-1", "c-ana") }
             }
 
             val cita = """{"reservationId":"r-1","guestName":null,"startsAt":"2026-12-25T22:00:00.000Z","serviceName":null,"amount":"300"}"""
-            assertEquals(listOf(anticipo(null).copy(serviceName = null)), pedir(200, """{"deposits":[$cita]}""").getOrThrow())
+            // Un SERVIDOR anterior no manda `accounts`.
+            assertEquals(AnticiposSinUsarResponse(listOf(anticipo(null).copy(serviceName = null))), pedir(200, """{"deposits":[$cita]}""").getOrThrow())
             val peticion = servidor.takeRequest()
             assertEquals("/api/v1/mobile/venues/venue-1/customers/c-ana/unused-deposits", peticion.path)
             assertEquals("Nadie la pidió en pantalla", "1", peticion.getHeader(TokenAuthenticator.SEGUNDO_PLANO))
-            assertEquals(emptyList<AnticipoSinUsarDto>(), pedir(200, """{"deposits":[]}""").getOrThrow())
-            assertEquals(emptyList<AnticipoSinUsarDto>(), pedir(200, "{}").getOrThrow())
+            val cuenta = """{"reservationId":"r-2","guestName":"Ana","startsAt":"2026-12-25T16:00:00.000Z","serviceName":"Corte","orderId":"o-1",""" +
+                """"orderNumber":"RES-12241430","isTableOrder":false,"productIds":["p-1"],"amount":"300","remaining":"500"}"""
+            assertEquals(AnticiposSinUsarResponse(emptyList(), listOf(cuenta("500"))), pedir(200, """{"deposits":[],"accounts":[$cuenta]}""").getOrThrow())
+            assertEquals(AnticiposSinUsarResponse(), pedir(200, "{}").getOrThrow())
 
             for (codigo in listOf(403, 404, 500)) assertTrue("HTTP $codigo", pedir(codigo, """{"message":"no"}""").isFailure)
             assertTrue("cuerpo ilegible", pedir(200, "<html>portal del WiFi</html>").isFailure)

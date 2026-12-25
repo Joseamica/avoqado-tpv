@@ -207,7 +207,7 @@ interface CustomerApiService {
         @Body request: QuickCreateCustomerRequest
     ): Response<CustomerResponse>
 
-    /** hz:0e9fdf20:D1 · Los anticipos de las citas de hoy de este cliente que nadie le ha descontado; lista vacía si no trae. */
+    /** hz:0e9fdf20:D1 · De las citas de hoy de este cliente: los anticipos que nadie le ha descontado y las cuentas que ya los descuentan. */
     // Nadie la pidió en pantalla: con la sesión vencida no enseña «Verificando sesión…» ni manda al PIN a media venta.
     @Headers("${TokenAuthenticator.SEGUNDO_PLANO}: 1")
     @GET("mobile/venues/{venueId}/customers/{customerId}/unused-deposits")

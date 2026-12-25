@@ -51,8 +51,8 @@ fun CartPanelView(
             .background(MaterialTheme.colorScheme.surface),
     ) {
         HorizontalDivider()
-        // Aquí sale un solo aviso, y corto: cada renglón le quita 5 dp a cada tecla del teclado. Gana el del anticipo («No le cobres
-        // completo»); los demás anticipos y el aviso del descuento, con su botón, salen en la hoja que abre «Cobrar».
+        // Aquí sale un solo aviso, y corto: cada renglón le quita 5 dp a cada tecla del teclado. Gana el primero de los del
+        // anticipo («No le cobres completo»); los demás y el aviso del descuento, con su botón, salen en la hoja que abre «Cobrar».
         val anticipo = avisosDeAnticipo.firstOrNull()
         if (anticipo != null) {
             CajaDeAviso(anticipo.corto, Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp), maxLines = 3)

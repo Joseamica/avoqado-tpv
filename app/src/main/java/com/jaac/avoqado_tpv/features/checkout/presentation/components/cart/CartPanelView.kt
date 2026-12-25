@@ -53,7 +53,9 @@ fun CartPanelView(
             .background(MaterialTheme.colorScheme.surface),
     ) {
         HorizontalDivider()
-        if (avisoDescuentoDelCliente != null) {
+        // Aquí cabe un solo aviso: con los dos, las teclas del teclado quedan en 12 dp. Gana el del anticipo («No le cobres aquí»);
+        // el del descuento sale con su botón en la hoja que abre «Cobrar».
+        if (avisoDescuentoDelCliente != null && avisosDeAnticipo.isEmpty()) {
             AvisoDescuentoDelClienteCard(
                 aviso = avisoDescuentoDelCliente,
                 onPedirAutorizacion = onPedirAutorizacionDescuento,
@@ -62,12 +64,12 @@ fun CartPanelView(
             )
         }
         if (avisosDeAnticipo.isNotEmpty()) {
-            // Con tope: uno cabe entero; con varios se desliza, para no tapar los productos ni empujar «Cobrar» fuera de la PAX.
+            // Con tope: uno cabe entero y las teclas no bajan de 44 dp; con varios se desliza, y en la hoja salen completos.
             AvisosDeAnticipo(
                 avisos = avisosDeAnticipo,
                 modifier = Modifier
                     .padding(start = 16.dp, end = 16.dp, top = 12.dp)
-                    .heightIn(max = 160.dp)
+                    .heightIn(max = 108.dp)
                     .verticalScroll(rememberScrollState()),
             )
         }

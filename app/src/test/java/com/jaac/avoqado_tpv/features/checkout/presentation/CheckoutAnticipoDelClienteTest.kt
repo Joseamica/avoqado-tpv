@@ -4,7 +4,9 @@ import androidx.lifecycle.viewModelScope
 import com.google.gson.Gson
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.local.dao.PendingPaymentDao
+import com.jaac.avoqado_tpv.core.data.network.interceptors.TokenAuthenticator
 import com.jaac.avoqado_tpv.core.di.NetworkModule
+import com.jaac.avoqado_tpv.core.session.SessionManager
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.VenueTimeZone
 import com.jaac.avoqado_tpv.features.checkout.VentaSinRedEnMemoria
@@ -14,6 +16,7 @@ import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItemType
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
 import com.jaac.avoqado_tpv.features.ordering.data.api.CustomerApiService
 import com.jaac.avoqado_tpv.features.ordering.data.dto.AnticipoSinUsarDto
+import com.jaac.avoqado_tpv.features.ordering.data.dto.AnticiposSinUsarResponse
 import com.jaac.avoqado_tpv.features.ordering.data.repository.CustomerRepositoryImpl
 import com.jaac.avoqado_tpv.features.ordering.domain.Customer
 import com.jaac.avoqado_tpv.features.ordering.domain.CustomerRepository
@@ -25,10 +28,12 @@ import com.jaac.avoqado_tpv.features.ordering.domain.OrderType
 import com.jaac.avoqado_tpv.features.ordering.domain.PaymentStatus
 import com.jaac.avoqado_tpv.features.ordering.domain.TpvCreateOrderWithItemsRequest
 import com.jaac.avoqado_tpv.soltarMain
+import io.mockk.Called
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -283,6 +288,20 @@ class CheckoutAnticipoDelClienteTest {
     }
 
     @Test
+    fun `un elemento nulo en la lista no truena y el siguiente cliente si pregunta`() = runTest {
+        val respuesta = Gson().fromJson("""{"deposits":[null]}""", AnticiposSinUsarResponse::class.java)
+        coEvery { clientes.anticiposSinUsar("venue-1", "c-ana") } returns Result.success(respuesta.deposits.orEmpty())
+        trae(beto, anticipo("Beto"))
+        val vm = viewModel()
+
+        vm.selectCustomer(ana)
+        assertTrue(vm.avisosDeAnticipo.value.isEmpty())
+        vm.selectCustomer(beto)
+        assertEquals(listOf(texto("Beto")), vm.avisosDeAnticipo.value)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
     fun `a los 5 segundos deja de esperar`() = runTest {
         coEvery { clientes.anticiposSinUsar("venue-1", "c-ana") } coAnswers { delay(4_900); Result.success(listOf(anticipo("Ana"))) }
         coEvery { clientes.anticiposSinUsar("venue-1", "c-beto") } coAnswers { delay(5_100); Result.success(listOf(anticipo("Beto"))) }
@@ -327,12 +346,33 @@ class CheckoutAnticipoDelClienteTest {
 
             val cita = """{"reservationId":"r-1","guestName":null,"startsAt":"2026-12-25T22:00:00.000Z","serviceName":null,"amount":"300"}"""
             assertEquals(listOf(anticipo(null).copy(serviceName = null)), pedir(200, """{"deposits":[$cita]}""").getOrThrow())
-            assertEquals("/api/v1/mobile/venues/venue-1/customers/c-ana/unused-deposits", servidor.takeRequest().path)
+            val peticion = servidor.takeRequest()
+            assertEquals("/api/v1/mobile/venues/venue-1/customers/c-ana/unused-deposits", peticion.path)
+            assertEquals("Nadie la pidió en pantalla", "1", peticion.getHeader(TokenAuthenticator.SEGUNDO_PLANO))
             assertEquals(emptyList<AnticipoSinUsarDto>(), pedir(200, """{"deposits":[]}""").getOrThrow())
             assertEquals(emptyList<AnticipoSinUsarDto>(), pedir(200, "{}").getOrThrow())
 
             for (codigo in listOf(403, 404, 500)) assertTrue("HTTP $codigo", pedir(codigo, """{"message":"no"}""").isFailure)
             assertTrue("cuerpo ilegible", pedir(200, "<html>portal del WiFi</html>").isFailure)
+        } finally {
+            servidor.shutdown()
+        }
+    }
+
+    /** Con la sesión vencida, renovarla desde aquí taparía «Cobrar» con «Verificando sesión…» o mandaría al PIN a media venta. */
+    @Test
+    fun `un 401 no renueva la sesion ni tapa Cobrar, solo no hay aviso`() {
+        val servidor = MockWebServer()
+        try {
+            val sesion = mockk<SessionManager>(relaxed = true)
+            val conSesion = OkHttpClient.Builder().authenticator(TokenAuthenticator(almacen, { mockk(relaxed = true) }, sesion)).build()
+            val api = NetworkModule.provideRetrofit(conSesion, servidor.url("/api/v1/").toString()).create(CustomerApiService::class.java)
+            servidor.enqueue(MockResponse().setResponseCode(401))
+
+            assertTrue(runBlocking { CustomerRepositoryImpl(api).anticiposSinUsar("venue-1", "c-ana") }.isFailure)
+
+            verify { sesion wasNot Called }
+            assertEquals("No se reintenta", 1, servidor.requestCount)
         } finally {
             servidor.shutdown()
         }

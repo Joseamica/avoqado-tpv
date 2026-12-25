@@ -249,14 +249,15 @@ class CheckoutViewModel @Inject constructor(
             emit(emptyList())
             val venueId = secureStorage.getVenueId()
             if (clienteId == null || venueId == null || !connectionStateManager.hasInternet()) return@transformLatest
-            val anticipos = try {
+            val avisos = try {
                 withTimeoutOrNull(5_000) { customerRepository.anticiposSinUsar(venueId, clienteId) }?.getOrNull().orEmpty()
+                    .mapNotNull { textoDelAnticipo(it, VenueTimeZone.get(secureStorage)) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 emptyList() // un aviso no puede tirar la pantalla de cobro
             }
-            emit(anticipos.mapNotNull { textoDelAnticipo(it, VenueTimeZone.get(secureStorage)) })
+            emit(avisos)
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 

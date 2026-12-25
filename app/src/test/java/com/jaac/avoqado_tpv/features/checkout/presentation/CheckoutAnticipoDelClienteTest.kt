@@ -156,9 +156,9 @@ class CheckoutAnticipoDelClienteTest {
     ) = CuentaDeCitaDto(guestName = nombre, startsAt = inicia, orderNumber = folio, productIds = productos, remaining = falta)
 
     private val faltanQuinientos = AvisoDeAnticipo(
-        corto = "No cobres aquí la cita de Ana: su cuenta se cobra en la tablet o en Windows.",
-        completo = "La cuenta de la cita de Ana de hoy a las 10:00 a. m. ya está abierta, con su anticipo descontado: faltan $500.00. Cóbrala en la " +
-            "tablet o en Windows (RES-12241430), o pregunta en recepción. Si su servicio está en esta venta, quítalo.",
+        corto = "No cobres aquí la cita de Ana: su cuenta está en «Cuentas por cobrar».",
+        completo = "La cuenta de la cita de Ana de hoy a las 10:00 a. m. ya está abierta, con su anticipo descontado: faltan $500.00. En el " +
+            "inicio, toca «Cuentas por cobrar» y cóbrala ahí (RES-12241430). Si su servicio está en esta venta, quítalo.",
         sinUsar = false,
     )
     private val yaCobrada = AvisoDeAnticipo(
@@ -233,9 +233,13 @@ class CheckoutAnticipoDelClienteTest {
         assertEquals(sinFolio, textoDeLaCuenta(cuenta("500", folio = " "), zona))
 
         val sinNombre = textoDeLaCuenta(cuenta("1250.5", nombre = " ", inicia = "2026-12-25T19:05:00.000Z"), zona)!!
-        assertEquals("No cobres aquí la cita de este cliente: su cuenta se cobra en la tablet o en Windows.", sinNombre.corto)
+        assertEquals("No cobres aquí la cita de este cliente: su cuenta está en «Cuentas por cobrar».", sinNombre.corto)
         assertTrue(sinNombre.completo, sinNombre.completo.startsWith("La cuenta de la cita de este cliente de hoy a la 1:05 p. m. ya está abierta, "))
         assertTrue(sinNombre.completo, "faltan $1,250.50." in sinNombre.completo)
+
+        val deMesa = textoDeLaCuenta(cuenta("500").copy(isTableOrder = true), zona)!!
+        assertEquals("No cobres aquí la cita de Ana: su cuenta está en «Mesas».", deMesa.corto)
+        assertTrue(deMesa.completo, "En el inicio, toca «Mesas» y cóbrala ahí (RES-12241430)." in deMesa.completo)
     }
 
     @Test

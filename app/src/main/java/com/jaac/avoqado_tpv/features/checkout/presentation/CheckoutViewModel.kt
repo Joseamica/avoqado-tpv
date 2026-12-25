@@ -176,11 +176,12 @@ internal fun textoDeLaCuenta(c: CuentaDeCitaDto, zona: ZoneId): AvisoDeAnticipo?
     val cita = "cita de ${c.guestName?.trim()?.takeIf { it.isNotEmpty() } ?: "este cliente"}"
     val citaConHora = "$cita de hoy ${if (hora.startsWith("1:")) "a la" else "a las"} $hora"
     if (falta.signum() > 0) {
+        val donde = if (c.isTableOrder == true) "«Mesas»" else "«Cuentas por cobrar»"
         val folio = c.orderNumber?.trim()?.takeIf { it.isNotEmpty() }?.let { " ($it)" }.orEmpty()
         AvisoDeAnticipo(
-            corto = "No cobres aquí la $cita: su cuenta se cobra en la tablet o en Windows.",
+            corto = "No cobres aquí la $cita: su cuenta está en $donde.",
             completo = "La cuenta de la $citaConHora ya está abierta, con su anticipo descontado: faltan ${ReportPaymentBlock.money(falta)}. " +
-                "Cóbrala en la tablet o en Windows$folio, o pregunta en recepción. Si su servicio está en esta venta, quítalo.",
+                "En el inicio, toca $donde y cóbrala ahí$folio. Si su servicio está en esta venta, quítalo.",
             sinUsar = false,
         )
     } else {

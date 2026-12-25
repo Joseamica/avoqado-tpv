@@ -198,13 +198,13 @@ class AvisosDeAnticipoEnLaPaxTest {
 
         hoja(listOf(aviso()) + cuentas)
         assertThat(pintados()).containsAtLeastElementsIn(cuentas.map { it.completo })
-        val conQueHacer = pintados().filter { "Si también cobran en tablet" in it }
+        val conQueHacer = pintados().filter { "Pide que marquen su llegada" in it }
         assertThat(conQueHacer).hasSize(1)
         assertThat(conQueHacer.single()).startsWith(aviso().completo)
 
         hoja(cuentas)
         assertThat(pintados()).containsAtLeastElementsIn(cuentas.map { it.completo })
-        assertThat(pintados().filter { "Si también cobran en tablet" in it }).isEmpty()
+        assertThat(pintados().filter { "Pide que marquen su llegada" in it }).isEmpty()
     }
 
     @Test
@@ -218,13 +218,13 @@ class AvisosDeAnticipoEnLaPaxTest {
         assertThat(pintados()).contains("Pedir autorización")
         val todo = pintados().joinToString("\n")
         anticipos.forEach { assertThat(todo).contains(it.completo) }
-        assertWithMessage("qué hacer, una sola vez").that(todo.split("Si también cobran en tablet")).hasSize(2)
+        assertWithMessage("qué hacer, una sola vez").that(todo.split("Pide que marquen su llegada")).hasSize(2)
 
         hoja(anticipos.take(1))
         assertThat(pintados()).contains(
-            "Ana trae $300.00 de anticipo (cita de hoy, 4:00 p. m.). Si también cobran en tablet o en Windows, pide que marquen su " +
-                "llegada y cobra ahí su cuenta, ya con el anticipo descontado. Si sólo cobran con la terminal, cóbrale lo que falta y pide " +
-                "que en el panel contesten «Le cobramos sólo lo que faltaba».",
+            "Ana trae $300.00 de anticipo (cita de hoy, 4:00 p. m.). Pide que marquen su llegada; luego cobra su cuenta " +
+                "en «Cuentas por cobrar» (o en «Mesas», si es de una mesa), ya con el anticipo descontado. Si no pueden marcarla, cóbrale " +
+                "lo que falta y pide que en el panel contesten «Le cobramos sólo lo que faltaba».",
         )
     }
 

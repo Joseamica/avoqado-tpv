@@ -59,6 +59,13 @@ fun rutaDePagoEsperaAlLector(hayLectorBlumon: Boolean, lectorListo: Boolean, sol
 fun PaymentState.yaCobro(): Boolean =
     this is PaymentState.Success || this is PaymentState.Printing || this is PaymentState.PrintError || this is PaymentState.Verifying
 
+/**
+ * ¿Hay un lector que esperar? Sin ninguna cuenta de pago (el SERVIDOR contestó «0 cuentas»; `null` = todavía no se sabe) la tarjeta no puede
+ * cobrar, y en producción el lector nunca termina de prepararse (Blumon no conoce la serie de respaldo): esperarlo tapaba el Inicio y no
+ * dejaba cobrar ni en efectivo (hz:24d26862:D6, auditoría r1 #1).
+ */
+fun hayLectorQueEsperar(hayLectorBlumon: Boolean, cuentas: List<*>?): Boolean = hayLectorBlumon && cuentas?.isEmpty() != true
+
 /** El lector no debe impedir entrar a las funciones locales del Inicio. */
 internal fun inicioEsperaAlLector(hayLectorBlumon: Boolean, lectorPendiente: Boolean, sinConexion: Boolean): Boolean =
     hayLectorBlumon && lectorPendiente && !sinConexion

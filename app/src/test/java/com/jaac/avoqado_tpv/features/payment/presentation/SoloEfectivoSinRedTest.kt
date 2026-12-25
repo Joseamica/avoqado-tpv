@@ -20,6 +20,7 @@ import com.jaac.avoqado_tpv.features.payment.domain.MOTIVO_SIN_CUENTA
 import com.jaac.avoqado_tpv.features.payment.domain.MOTIVO_SIN_TARJETA
 import com.jaac.avoqado_tpv.features.payment.domain.PaymentState
 import com.jaac.avoqado_tpv.features.payment.domain.cobrarSaltaElLector
+import com.jaac.avoqado_tpv.features.payment.domain.hayLectorQueEsperar
 import com.jaac.avoqado_tpv.features.payment.domain.decidirMotivoSinTarjeta
 import com.jaac.avoqado_tpv.features.payment.domain.rutaDePagoEsperaAlLector
 import com.jaac.avoqado_tpv.features.payment.domain.yaCobro
@@ -855,6 +856,15 @@ class SoloEfectivoSinRedTest {
         assertThat(cobrarSaltaElLector(hayLectorBlumon = true, lectorListo = true, tarjetaSinRed = true)).isFalse()
         // Nexgo no tiene lector Blumon.
         assertThat(cobrarSaltaElLector(hayLectorBlumon = false, lectorListo = false, tarjetaSinRed = true)).isFalse()
+    }
+
+    @Test
+    fun `sin ninguna cuenta de pago no hay lector que esperar`() {
+        assertThat(hayLectorQueEsperar(hayLectorBlumon = true, cuentas = emptyList<Any>())).isFalse()
+        assertThat(hayLectorQueEsperar(hayLectorBlumon = true, cuentas = listOf("una"))).isTrue()
+        // Todavía no se sabe: se espera, como siempre.
+        assertThat(hayLectorQueEsperar(hayLectorBlumon = true, cuentas = null)).isTrue()
+        assertThat(hayLectorQueEsperar(hayLectorBlumon = false, cuentas = listOf("una"))).isFalse()
     }
 
     @Test

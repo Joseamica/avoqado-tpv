@@ -158,6 +158,9 @@ class HomeViewModel @Inject constructor(
     private val _isBlumonReady = MutableStateFlow(false)
     val isBlumonReady: StateFlow<Boolean> = _isBlumonReady.asStateFlow()
 
+    /** Vacía = el SERVIDOR contestó que esta terminal no tiene cuentas de pago: el Inicio no espera al lector. */
+    val cuentasDePago by lazy { merchantRepository.getMerchants() }
+
     // Error message if initialization failed (null if no error)
     private val _blumonInitError = MutableStateFlow<String?>(null)
     val blumonInitError: StateFlow<String?> = _blumonInitError.asStateFlow()

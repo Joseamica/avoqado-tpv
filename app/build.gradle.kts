@@ -460,9 +460,6 @@ android {
         unitTests.isReturnDefaultValues = true
         unitTests.all {
             it.jvmArgs("-Xmx2g")
-            // Sólo en CI (hz:52f9dbb7:D6): ~7,800 pruebas en un solo proceso tardaban más de 30 min. Dos procesos aparte
-            // caben en el runner (16 GB); en la Mac del founder sigue en uno.
-            if (System.getenv("CI") == "true") it.maxParallelForks = 2
             // Robolectric registra Conscrypt como proveedor GLOBAL de la JVM (en Linux; en macOS no carga). Con unas pruebas
             // en ON y otras en OFF en el mismo proceso, OkHttp se queda con la plataforma de Conscrypt y, al quitarlo la
             // siguiente, todo OkHttpClient truena («Not a Conscrypt trust manager»). Apagado para todas: una sola respuesta.

@@ -128,6 +128,12 @@ sealed interface AvisoDescuentoDelCliente {
     data object SinRedParaPin : AvisoDescuentoDelCliente
 }
 
+/**
+ * hz:0e9fdf20:D1 · Un anticipo en línea sin usar del cliente elegido. [corto] sale junto al teclado, donde cada renglón le quita alto a
+ * las teclas; [completo], en la hoja de la cuenta.
+ */
+data class AvisoDeAnticipo(val corto: String, val completo: String)
+
 /** `<Nombre>` de los textos del descuento del cliente: su nombre de pila; si está en blanco, su apellido, teléfono o correo; si nada, «El cliente». */
 internal fun nombreParaElDescuento(c: Customer?): String =
     listOfNotNull(c?.firstName, c?.lastName, c?.phone, c?.email).map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: "El cliente"
@@ -142,14 +148,17 @@ fun textoDelValor(d: DescuentoDelCliente): String = when (d.tipo) {
  * hz:0e9fdf20:D1 · Lo que lee quien va a cobrarle a un cliente que ya pagó en línea el anticipo de su cita de hoy, con la hora del
  * negocio. `null` si el importe o la hora no se leen (Gson deja en null lo que no venga): sin dato seguro no hay aviso.
  */
-internal fun textoDelAnticipo(a: AnticipoSinUsarDto, zona: ZoneId): String? = runCatching {
+internal fun textoDelAnticipo(a: AnticipoSinUsarDto, zona: ZoneId): AvisoDeAnticipo? = runCatching {
     val importe = ReportPaymentBlock.money(BigDecimal(a.amount))
     val cita = Instant.parse(a.startsAt).atZone(zona)
     // A mano: el «p. m.» de Android cambia de una versión a otra.
     val hora = "${(cita.hour + 11) % 12 + 1}:${cita.minute.toString().padStart(2, '0')} ${if (cita.hour < 12) "a. m." else "p. m."}"
-    val quien = a.guestName?.trim()?.takeIf { it.isNotEmpty() } ?: "Este cliente"
-    "$quien trae $importe de anticipo (cita de hoy, $hora). No le cobres aquí: marca su llegada en el panel o la tablet y su cuenta " +
-        "sale con el anticipo descontado."
+    val nombre = a.guestName?.trim()?.takeIf { it.isNotEmpty() }
+    AvisoDeAnticipo(
+        corto = "No le cobres aquí: ${nombre ?: "este cliente"} trae $importe de anticipo. Marca su llegada en el panel o la tablet.",
+        completo = "${nombre ?: "Este cliente"} trae $importe de anticipo (cita de hoy, $hora). No le cobres aquí: marca su llegada en el " +
+            "panel o la tablet y su cuenta sale con el anticipo descontado.",
+    )
 }.getOrNull()
 
 @HiltViewModel
@@ -242,7 +251,7 @@ class CheckoutViewModel @Inject constructor(
      * aviso: sin red no se pregunta, y un fallo o más de 5 s no enseñan nada.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    val avisosDeAnticipo: StateFlow<List<String>> = _selectedCustomer
+    val avisosDeAnticipo: StateFlow<List<AvisoDeAnticipo>> = _selectedCustomer
         .map { it?.id }
         .distinctUntilChanged()
         .transformLatest { clienteId ->

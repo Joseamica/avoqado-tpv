@@ -16,10 +16,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Warning
+import com.jaac.avoqado_tpv.features.checkout.presentation.AvisoDeAnticipo
 import com.jaac.avoqado_tpv.features.checkout.presentation.AvisoDescuentoDelCliente
 
 /** D1 · «Descuento (<nombre>)  −$10.00  Quitar»: el descuento que el negocio le asignó al cliente. */
@@ -72,16 +74,16 @@ fun AvisoDescuentoDelClienteCard(
     }
 }
 
-/** hz:0e9fdf20:D1 · Uno por cada cita de hoy con anticipo sin usar. Sin botón: se resuelve marcando su llegada, no aquí. */
+/** hz:0e9fdf20:D1 · En la hoja, uno por cada cita de hoy con anticipo sin usar. Sin botón: se resuelve marcando su llegada, no aquí. */
 @Composable
-fun AvisosDeAnticipo(avisos: List<String>, modifier: Modifier = Modifier) {
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        avisos.forEach { CajaDeAviso(it) }
+fun AvisosDeAnticipo(avisos: List<AvisoDeAnticipo>) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        avisos.forEach { CajaDeAviso(it.completo) }
     }
 }
 
 @Composable
-private fun CajaDeAviso(texto: String, modifier: Modifier = Modifier, boton: @Composable () -> Unit = {}) {
+internal fun CajaDeAviso(texto: String, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE, boton: @Composable () -> Unit = {}) {
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
@@ -89,7 +91,13 @@ private fun CajaDeAviso(texto: String, modifier: Modifier = Modifier, boton: @Co
         border = BorderStroke(1.dp, Warning),
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(text = texto, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+            Text(
+                text = texto,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = maxLines,
+                overflow = TextOverflow.Ellipsis,
+            )
             boton()
         }
     }

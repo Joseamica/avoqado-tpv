@@ -138,9 +138,12 @@ class CheckoutAnticipoDelClienteTest {
     private fun anticipo(nombre: String?, importe: String = "300", inicia: String = "2026-12-25T22:00:00.000Z") =
         AnticipoSinUsarDto(reservationId = "r-1", guestName = nombre, startsAt = inicia, serviceName = "Corte", amount = importe)
 
-    private fun texto(quien: String, importe: String = "$300.00", hora: String = "4:00 p. m.") =
-        "$quien trae $importe de anticipo (cita de hoy, $hora). No le cobres aquí: marca su llegada en el panel o la tablet y su cuenta " +
-            "sale con el anticipo descontado."
+    private fun texto(quien: String, importe: String = "$300.00", hora: String = "4:00 p. m.") = AvisoDeAnticipo(
+        corto = "No le cobres aquí: ${if (quien == "Este cliente") "este cliente" else quien} trae $importe de anticipo. " +
+            "Marca su llegada en el panel o la tablet.",
+        completo = "$quien trae $importe de anticipo (cita de hoy, $hora). No le cobres aquí: marca su llegada en el panel o la tablet y su " +
+            "cuenta sale con el anticipo descontado.",
+    )
 
     private fun trae(cliente: Customer, vararg anticipos: AnticipoSinUsarDto) {
         coEvery { clientes.anticiposSinUsar("venue-1", cliente.id) } returns Result.success(anticipos.toList())

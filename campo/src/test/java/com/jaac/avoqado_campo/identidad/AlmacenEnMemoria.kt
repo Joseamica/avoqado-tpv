@@ -21,6 +21,8 @@ class AlmacenEnMemoria(val datos: MutableMap<String, String> = mutableMapOf()) :
         if (fallarAlEscribir(cambios)) throw AppDetenida()
         cambios.forEach { (k, v) -> if (v == null) datos.remove(k) else datos[k] = v }
     }
+
+    override fun escribirSiCabe(cambios: Map<String, String?>) = !fallarAlEscribir(cambios).also { if (!it) escribir(cambios) }
 }
 
 /** Lo que en la app es `Process.killProcess` (R-D): un `Error`, que ningún `catch (e: Exception)` atrapa. */

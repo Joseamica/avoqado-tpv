@@ -15,8 +15,8 @@ TPV (`/avoqado:release-production`).
   dejaba vender hasta bajarla otra vez. Ahora la lista nueva se manda al disco antes de tomar el lugar de la anterior. Aceptar un lote la escribe una
   vez, no una por SIM, y nunca en el hilo de la pantalla.
 - **Con el celular lleno, la app lo dice y no se cierra (hz:f04f51bf:D8)**: en «Ventas pendientes por subir», «Corregir» o «Quitar de mi celular» sin
-  espacio cerraba la app; ahora sale «No se guardó. El celular no tiene espacio: libera un poco y vuelve a intentar.», lo mismo que al vender, checar
-  y en «Mis SIMs» (ahí salía en inglés). Y si lo que no cupo es la foto, ya no dice que la foto no está.
+  espacio cerraba la app; ahora sale «No se guardó. El celular no tiene espacio: libera un poco y vuelve a intentar.», lo mismo que al vender (ahí también
+  se cerraba), checar y en «Mis SIMs» (salía en inglés). Y si lo que no cupo es la foto, ya no dice que la foto no está.
 
 ## 0.6.0 (código 6) — lo que pidió el cliente en sus pruebas del 26-nov (Asana 1220750328814319)
 - «Mis ventas» por mes: dentro de «Por revisar», «Exitosas» y «Rechazadas», las ventas van por mes, del más reciente al más

@@ -154,7 +154,8 @@ class ChecadaViewModel @Inject constructor(
             // r6: no se borra (invariante 2 de BorradoDelCelular). r7: un choque con la marca de un borrado nunca la vuelve
             // RECHAZADA: si el borrado siguió, ya la borró; si no, se queda APARTADA y la completa el arranque. Lo demás queda
             // RECHAZADA en «Mis pendientes», con su foto.
-            if (fallo !is CelularBorrandose) encolador.rechazarApartada(apartada, error)
+            // Si ni eso cabe en el celular, se queda APARTADA y la completa el arranque (D8).
+            if (fallo !is CelularBorrandose) despues { encolador.rechazarApartada(apartada, error) }
             _estado.update { it.copy(ocupado = false, error = error) }
             return
         }

@@ -17,7 +17,7 @@ class RelojAnclado(
 ) {
     fun anclar(horaDelServidorIso: String) {
         val ms = Instant.parse(horaDelServidorIso).toEpochMilli()
-        almacen.escribir(mapOf(CLAVE to "$ms|${transcurrido()}|${arranque()}"))
+        almacen.escribirSiCabe(mapOf(CLAVE to "$ms|${transcurrido()}|${arranque()}"))
     }
 
     fun ahora(): HoraDeCampo {

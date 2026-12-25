@@ -179,6 +179,7 @@
 ---
 - **«Ver detalles de la venta» ya no le resta los extras al producto (hz:16b4e757:D2)**: en una cuenta de Mesas o un pedido en línea, una hamburguesa de $100 con tocino de $20 salía en $80 (se cobraban bien los $120). Ahora el producto y sus extras suman lo que costó el renglón; un producto por peso enseña lo que costó la pesada y no el precio del kilo, y una cortesía de «Cobrar» dice «Cortesía» en $0.00 aunque lleve extras de precio. Sólo cambia esa hoja: el cobro y el ticket ya estaban bien.
 - **Un reembolso ya hecho que Avoqado no alcanza a registrar ya no dice «Cobro aprobado» (hz:52f9dbb7:D3)**: con la red mala, la terminal decía «Cobro aprobado» y «en cuanto Avoqado registre el pago» en un reembolso. Ahora dice «Reembolso aprobado» y «registre el reembolso». Con el motor propio y con el SDK de Blumon TPV.
+- **«Ticket pendiente» ya se lee en la PAX (hz:6e9bf65f:D11)**: si Avoqado no contesta justo al aprobarse la tarjeta, ese texto salía en gris claro sobre el cuadro blanco del QR. Ahora va en gris oscuro, porque el cuadro es blanco también de noche.
 
 ## [2.25.0] - 2026-12-17
 

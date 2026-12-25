@@ -21,6 +21,7 @@ import com.jaac.avoqado_tpv.features.onlineorders.domain.Folio
 import com.jaac.avoqado_tpv.features.onlineorders.domain.FolioProducto
 import com.jaac.avoqado_tpv.features.onlineorders.domain.Guardado
 import com.jaac.avoqado_tpv.features.onlineorders.domain.PaginaDeFolios
+import com.jaac.avoqado_tpv.features.onlineorders.domain.ResultadoYaLlego
 import com.jaac.avoqado_tpv.features.onlineorders.domain.Salida
 import com.jaac.avoqado_tpv.features.onlineorders.domain.SeccionDeFolios
 import com.jaac.avoqado_tpv.features.onlineorders.domain.TarjetaPorAbrir
@@ -1390,6 +1391,18 @@ class VigiaDeFoliosTest {
         }
     }
 
+    /** hz:be9ff982:D1: un guardado y varios pagados con el MISMO folio: cada uno es su renglón, también en «Cargar más». */
+    @Test
+    fun cargarMasNoTapaDosRenglonesConElMismoFolio() = runTest {
+        fun pagado(orderId: String) = guardado("1").copy(guardadoId = null, orderId = orderId, pagado = true)
+        respuesta = { Result.success(conGuardados(listOf(guardado("1"), pagado("o1")), conteo = 3, siguiente = "c9")) }
+        conVigia { vigia ->
+            coEvery { folios.cargarMasAlLlegar("v1", "c9", null) } returns Result.success(conGuardados(listOf(pagado("o1"), pagado("o2"))))
+            assertThat(vigia.cargarMasAlLlegar()).isTrue()
+            assertThat(vigia.estado.value.alLlegar.map { it.clave }).containsExactly("g:1", "p:o1", "p:o2").inOrder()
+        }
+    }
+
     @Test
     fun marcaDelRecuadroSeEscribeSoloAlCambiar() = runTest {
         // M4: dos lecturas buenas con el mismo valor escriben una sola vez.
@@ -1570,6 +1583,17 @@ class VigiaDeFoliosTest {
         }
     }
 
+    /** «Pedidos por pagar» de verdad con este vigía. [conPin]: quien tiene la sesión no puede, y pone su PIN un gerente. */
+    private fun pantalla(vigia: VigiaDeFolios, conPin: Boolean = false) = PorPagarViewModel(
+        vigia, folios,
+        permisos = mockk { coEvery { hasPermission(any()) } returns !conPin },
+        storage = mockk(relaxed = true) { every { getVenueId() } returns "v1" },
+        cola = mockk(), cobroEnCurso = PaymentStateHolder(), libreta = mockk(),
+        saldo = mockk { every { pendientes() } returns emptyList() },
+        despuesDeCobrar = mockk(),
+        autorizacionDeGerente = mockk { coEvery { paraPermiso(any(), any(), any(), any(), any(), any()) } returns Autorizacion.ConPin("tok") },
+    )
+
     /**
      * Lo que avisa la banda tras adelantar AQUÍ, con «Preparar ya», uno que cobró otra caja: la pantalla, el vigía y la comanda son los de
      * verdad (sólo el SERVIDOR y la impresora son falsos). [conPin]: recepción lo adelanta con el PIN de un gerente, y con su sesión el
@@ -1593,15 +1617,7 @@ class VigiaDeFoliosTest {
         conVigia { vigia ->
             Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
             try {
-                PorPagarViewModel(
-                    vigia, folios,
-                    permisos = mockk { coEvery { hasPermission(any()) } returns !conPin },
-                    storage = mockk(relaxed = true) { every { getVenueId() } returns "v1" },
-                    cola = mockk(), cobroEnCurso = PaymentStateHolder(), libreta = mockk(),
-                    saldo = mockk { every { pendientes() } returns emptyList() },
-                    despuesDeCobrar = mockk(),
-                    autorizacionDeGerente = mockk { coEvery { paraPermiso(any(), any(), any(), any(), any(), any()) } returns Autorizacion.ConPin("tok") },
-                ).prepararYa(esperando)
+                pantalla(vigia, conPin).prepararYa(esperando)
                 coVerify(exactly = 1) { folios.reclamarImpresion("v1", "s") }
                 avisadas = vigia.estado.value.comandasSinSalir
             } finally {
@@ -2423,6 +2439,131 @@ class VigiaDeFoliosTest {
             assertThat(vigia.pregunta(170_000)).isEmpty() // ya no se acuerda: cuenta desde aquí
             assertThat(vigia.pregunta(320_000)).containsExactly("s")
         }
+    }
+
+    // endregion
+
+    // region — hz:be9ff982:D1 (N86, 24-dic): «Ya llegó» de uno que la clienta ya pagó, y la red se corta antes de que salga su comanda
+
+    /** Lo que contesta el SERVIDOR [ms] después de las 8:45: los [ids] ya llegaron, y de [pide] nadie ha sacado el papel. */
+    private fun llegaron(ms: Long, ids: List<String>, pide: List<String> = ids) = Result.success(
+        pagina(
+            porPagar = emptyList(), porEntregar = ids.map { cobrado(it).copy(necesitaImprimir = it in pide) }, serverTime = ocho45.plusMillis(ms),
+            comandas = pide.map { ComandaPorImprimir(it, "W$it") },
+        ),
+    )
+
+    /** «Pedidos por pagar» de verdad, con impresora y a las 8:45. En [prueba], `yaLlego(id, lista)` lo toca, y [lista] es la que se lee enseguida. */
+    private fun conYaLlego(prueba: suspend (VigiaDeFolios, yaLlego: suspend (String, Result<PaginaDeFolios>) -> Unit) -> Unit) = runTest {
+        conPapel(Result.success(Unit))
+        conVigia { vigia ->
+            vigia.pregunta(0, llegaron(0, emptyList()))
+            Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+            try {
+                val vm = pantalla(vigia)
+                prueba(vigia) { id, lista ->
+                    coEvery { folios.yaLlegoPagado("v1", id, null) } answers {
+                        respuesta = { lista }
+                        ResultadoYaLlego.Entregar(id, "W$id", enCero = false)
+                    }
+                    vm.yaLlego(guardado(id).copy(guardadoId = null, orderId = id, pagado = true))
+                    coVerify(exactly = 1) { folios.yaLlegoPagado("v1", id, null) }
+                }
+            } finally {
+                soltarMain()
+            }
+        }
+    }
+
+    @Test
+    fun siLaRedSeCortaTrasYaLlegoSeAvisaPasadaLaEspera() = conYaLlego { vigia, yaLlego ->
+        yaLlego("s", sinRed)
+        assertThat(vigia.pregunta(44_999, sinRed)).isEmpty()
+        assertThat(vigia.pregunta(45_000, sinRed)).containsExactly("s")
+        assertThat(vigia.pregunta(90_000, sinRed)).containsExactly("s")
+        assertThat(vigia.estado.value.comandasSinSalir).containsExactly(ComandaPorImprimir("s", "Ws"))
+        intentosDePapel(0)
+    }
+
+    @Test
+    fun siNoHuboRedParaReclamarloTambienSeAvisa() = conYaLlego { vigia, yaLlego ->
+        coEvery { folios.reclamarImpresion("v1", "s") } returns Result.failure(IOException("sin red"))
+        yaLlego("s", llegaron(0, listOf("s")))
+        // La espera corre desde que no se puede leer la lista, no desde «Ya llegó».
+        assertThat(vigia.pregunta(1_000, sinRed)).isEmpty()
+        assertThat(vigia.pregunta(45_999, sinRed)).isEmpty()
+        assertThat(vigia.pregunta(46_000, sinRed)).containsExactly("s")
+        intentosDePapel(0)
+    }
+
+    @Test
+    fun alVolverLaRedSaleUnaVezYElAvisoSeQuita() = conYaLlego { vigia, yaLlego ->
+        yaLlego("s", sinRed)
+        assertThat(vigia.pregunta(45_000, sinRed)).containsExactly("s")
+        vigia.pregunta(60_000, llegaron(60_000, listOf("s")))
+        assertThat(vigia.pregunta(90_000, llegaron(90_000, listOf("s"), pide = emptyList()))).isEmpty()
+        for (ms in listOf(100_000L, 200_000L)) assertWithMessage("$ms ms").that(vigia.pregunta(ms, sinRed)).isEmpty()
+        intentosDePapel(1)
+    }
+
+    @Test
+    fun conEntendidoElDeYaLlegoNoRegresa() = conYaLlego { vigia, yaLlego ->
+        yaLlego("s", sinRed)
+        assertThat(vigia.pregunta(45_000, sinRed)).containsExactly("s")
+        vigia.descartarComandasSinSalir(vigia.franja())
+        for (ms in listOf(60_000L, 400_000L)) assertWithMessage("$ms ms").that(vigia.pregunta(ms, sinRed)).isEmpty()
+    }
+
+    /** Ninguna lista lo dijo todavía: que el primero ya salió sólo lo sabe esta terminal. */
+    @Test
+    fun enElCorteNoSeAvisaDelQueYaSalioAqui() = conYaLlego { vigia, yaLlego ->
+        yaLlego("s", llegaron(0, listOf("s")))
+        intentosDePapel(1)
+        yaLlego("t", sinRed)
+        for (ms in listOf(45_000L, 7_200_000L)) assertWithMessage("$ms ms").that(vigia.pregunta(ms, sinRed)).containsExactly("t")
+    }
+
+    @Test
+    fun enElCorteNoSeAvisaDelQueLaListaYaNoPide() = conYaLlego { vigia, yaLlego ->
+        coEvery { folios.reclamarImpresion("v1", "s") } returns Result.success(ReclamoDeComanda(false)) // la está sacando otra
+        yaLlego("s", llegaron(0, listOf("s")))
+        assertThat(vigia.pregunta(30_000, llegaron(30_000, listOf("s"), pide = emptyList()))).isEmpty()
+        yaLlego("t", sinRed)
+        for (ms in listOf(75_000L, 7_200_000L)) assertWithMessage("$ms ms").that(vigia.pregunta(ms, sinRed)).containsExactly("t")
+        intentosDePapel(0)
+    }
+
+    @Test
+    fun siLaRedVuelveAntesDeLaEsperaEseYaNoSeAvisa() = conYaLlego { vigia, yaLlego ->
+        yaLlego("s", sinRed)
+        assertThat(vigia.pregunta(30_000, llegaron(30_000, listOf("s")))).isEmpty()
+        intentosDePapel(1)
+        yaLlego("t", sinRed)
+        assertThat(vigia.pregunta(74_999, sinRed)).isEmpty()
+        assertThat(vigia.pregunta(75_000, sinRed)).containsExactly("t")
+    }
+
+    @Test
+    fun laListaQueSePidioAntesDeQueLlegaraNoLoDaPorSalido() = conYaLlego { vigia, yaLlego ->
+        val vieja = CompletableDeferred<Result<PaginaDeFolios>>()
+        respuesta = { vieja.await() }
+        vigia.sondearYa()
+        hora += 1_000
+        yaLlego("s", sinRed)
+        vieja.complete(llegaron(0, emptyList()))
+        assertThat(vigia.pregunta(45_999, sinRed)).isEmpty()
+        assertThat(vigia.pregunta(46_000, sinRed)).containsExactly("s")
+    }
+
+    /** De «t» no se sabe si entró: la pantalla ya pidió tocarlo otra vez. */
+    @Test
+    fun conLaRespuestaPerdidaNoSeAvisa() = conYaLlego { vigia, yaLlego ->
+        val perdida = CompletableDeferred<ResultadoYaLlego>()
+        coEvery { folios.yaLlegoPagado("v1", "t", null) } coAnswers { perdida.await() }
+        pantalla(vigia).yaLlego(guardado("t").copy(guardadoId = null, orderId = "t", pagado = true))
+        yaLlego("s", sinRed)
+        perdida.complete(ResultadoYaLlego.SinRespuesta)
+        assertThat(vigia.pregunta(45_000, sinRed)).containsExactly("s")
     }
 
     // endregion

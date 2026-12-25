@@ -59,6 +59,19 @@ class AprobacionSinGuardarFuenteTest {
         assertEquals("production y sandbox divergen en el aviso de D13", textos[0], textos[1])
     }
 
+    /** hz:6e9bf65f:D8: el comportamiento lo prueba `SinFilaDeLaAppTest`, que sólo corre SANDBOX. */
+    @Test
+    fun `el Ticket pendiente del motor se completa igual en las dos variantes`() {
+        val textos = variantes.map { (nombre, archivo) ->
+            val fuente = archivo.readText()
+            val funcion = entre(fuente, "private fun handlePaymentSuccess(", "private fun extractCardDetailsFromBlumonResponse(", nombre)
+            entre(funcion, "if (aprobadoDelMotor != null) {", "if (!hasAuth || !hasStaffId || !hasVenueId) {", nombre) to
+                entre(fuente, "private var esperaDelReciboDelMotor", "private fun exitoConAvisoDeLaLibreta(", nombre)
+        }
+        assertTrue("la rama del motor no espera el recibo", textos[0].first.contains("esperarElReciboDelMotor("))
+        assertEquals("production y sandbox divergen en el Ticket pendiente del motor", textos[0], textos[1])
+    }
+
     @Test
     fun `P1 Codex r2-3 el primer Aprobado ya sale con el aviso - chip y contactless`() {
         for ((nombre, archivo) in variantes) {

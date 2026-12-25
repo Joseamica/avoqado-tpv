@@ -52,7 +52,8 @@ class BandejaServerRecovery @Inject constructor(
 
     /**
      * El SERVIDOR ya registró el cobro de una venta del motor que aquí quedó en duda: la solicitud se cierra con él y el folio guarda su pago, así
-     * no lo vuelve a mandar ni estorba en Caja. 1 = cerrada. Sin una venta del motor, 0: la resuelve la libreta por intento, como hoy.
+     * no lo vuelve a mandar ni estorba en Caja (la que sí se oyó aprobar se manda igual, hasta tener su recibo: `Libreta.faltaSuRegistro`).
+     * 1 = cerrada. Sin una venta del motor, 0: la resuelve la libreta por intento, como hoy.
      */
     private suspend fun cerrarConElCobroDelServidor(venueId: String, requestId: String, paymentId: String, now: Long): Int {
         val folios = dao.foliosDelMotor(requestId)

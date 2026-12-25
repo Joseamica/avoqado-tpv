@@ -17,6 +17,8 @@ class LlavesDeAutorizacionTest {
         assertEquals("pedido-en-linea:entregado:$orden", LlavesDeAutorizacion.deFolio(AccionDeFolio.ENTREGADO, orden))
         assertEquals("pedido-en-linea:cancelar:$orden", LlavesDeAutorizacion.deFolio(AccionDeFolio.CANCELAR, orden))
         assertEquals("pedido-en-linea:preparar:$orden", LlavesDeAutorizacion.deFolio(AccionDeFolio.PREPARAR, orden))
+        // hz:be9ff982:D1: «Ya llegó» de uno que ya se pagó en línea va por su cuenta, sin total ni beneficios.
+        assertEquals("pedido-en-linea:ya-llego:$orden", LlavesDeAutorizacion.deFolio(AccionDeFolio.YA_LLEGO, orden))
     }
 
     @Test

@@ -175,9 +175,12 @@ enum class DesenlaceDeGuardado { VENCIDO, CANCELADO }
 /**
  * «Se prepara al llegar»: un pedido guardado antes de abrir caja, sin cuenta todavía. Va aparte de [Folio] (no tiene `orderId`) y NO
  * entra a [SeccionDeFolios]: el vigía recorre sus valores y un guardado ahí rompería `de(seccion)`. [total] en pesos, 2 decimales.
+ *
+ * hz:be9ff982:D1: también uno que la clienta YA pagó con tarjeta en línea y espera a que llegue. Ése trae [orderId] (su cuenta) y no
+ * [guardadoId]; uno guardado, al revés. Qué renglón es lo dice [orderId], nunca [pagado]: con cuenta no se cobra ni se cancela en caja.
  */
 data class Guardado(
-    val guardadoId: String,
+    val guardadoId: String?,
     val folio: String,
     val nombre: String?,
     val total: BigDecimal,
@@ -188,7 +191,13 @@ data class Guardado(
     val desenlace: DesenlaceDeGuardado?,
     /** hz:a5bfc2b4:D1: para qué salida de clase lo pidió; null en uno para cuando llegue. */
     val salida: Salida? = null,
-)
+    val orderId: String? = null,
+    /** Sólo con el cargo ya cobrado. Con [orderId] y `false`, el banco todavía no lo confirma. */
+    val pagado: Boolean = false,
+) {
+    /** La llave del renglón, la misma `clave` del SERVIDOR: [folio] se puede repetir y [guardadoId] falta en uno pagado. */
+    val clave: String get() = if (orderId != null) "p:$orderId" else "g:$guardadoId"
+}
 
 /** Lo que pasó al tocar «Ya llegó». Sólo [Cobrar], [Entregar] y [EnEspera] llevan cuenta: ninguna otra rama invita a cobrar una venta nueva si pudo nacer la cuenta. */
 sealed interface ResultadoYaLlego {
@@ -204,6 +213,12 @@ sealed interface ResultadoYaLlego {
     data object YaEntregado : ResultadoYaLlego
     data object SeCancelo : ResultadoYaLlego
     data object Vencido : ResultadoYaLlego
+    /** hz:be9ff982:D1 · `VENCIDO_PAGADO`: pasó su hora y ya está pagado: lo resuelve el dueño desde el panel. */
+    data object VencidoPagado : ResultadoYaLlego
+    /** hz:be9ff982:D1 · `CONFIRMANDO_PAGO`: el banco todavía no contesta; se puede volver a tocar. */
+    data object ConfirmandoPago : ResultadoYaLlego
+    /** hz:be9ff982:D1 · 409 `PAYMENT_REQUIRED`: su cuenta cambió. [mensaje] es el del SERVIDOR y se enseña tal cual; nunca se cobra en caja. */
+    data class FaltaUnPago(val mensaje: String) : ResultadoYaLlego
     /** [antes] y [ahora] llegan como texto en pesos y se reenvían tal cual; [quitar] = beneficios que ya no aplican. */
     data class CambioDeTotal(val antes: String, val ahora: String, val quitar: List<String>, val fichaInactiva: Boolean) : ResultadoYaLlego
     data class NoDisponible(val productos: List<String>) : ResultadoYaLlego
@@ -212,7 +227,8 @@ sealed interface ResultadoYaLlego {
     data object Desconocido : ResultadoYaLlego
     data object YaNoEsta : ResultadoYaLlego
     data object SinRespuesta : ResultadoYaLlego
-    data object SinPermiso : ResultadoYaLlego
+    /** 403 de permiso. [conPin]: el negocio tiene prendido el PIN de gerente (el SERVIDOR lo dice en ese mismo 403); sin él no se promete. */
+    data class SinPermiso(val conPin: Boolean) : ResultadoYaLlego
     data class Rechazo(val mensaje: String) : ResultadoYaLlego
     /** Permisos 4d-2: el PIN del gerente ya no sirve (vencido, usado, de otro gerente que ya no puede); [texto] es el del SERVIDOR. */
     data class NoSirveElPin(val texto: String) : ResultadoYaLlego
@@ -226,7 +242,8 @@ sealed interface ResultadoCancelarGuardado {
     data object VENCIDO : ResultadoCancelarGuardado
     data object YA_NO_ESTA : ResultadoCancelarGuardado
     data object SIN_RESPUESTA : ResultadoCancelarGuardado
-    data object SIN_PERMISO : ResultadoCancelarGuardado
+    /** Como [ResultadoYaLlego.SinPermiso]. */
+    data class SIN_PERMISO(val conPin: Boolean) : ResultadoCancelarGuardado
     data object RECHAZO : ResultadoCancelarGuardado
     data class NoSirveElPin(val texto: String) : ResultadoCancelarGuardado
 }

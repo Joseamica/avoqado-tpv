@@ -1,10 +1,12 @@
 package com.jaac.avoqado_tpv.features.onlineorders.presentation
 
 import android.app.Application
+import android.app.Dialog
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.res.Resources
 import android.os.Looper
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
@@ -21,6 +23,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.features.onlineorders.domain.ComandaPorImprimir
+import com.jaac.avoqado_tpv.features.onlineorders.domain.DesenlaceDeGuardado
 import com.jaac.avoqado_tpv.features.onlineorders.domain.EstadoDeFolios
 import com.jaac.avoqado_tpv.features.onlineorders.domain.Folio
 import com.jaac.avoqado_tpv.features.onlineorders.domain.FolioProducto
@@ -82,6 +85,9 @@ class PorPagarDeSalidaPantallaTest {
     /** Los folios que la cajera mandó a preparar, ya confirmados. */
     private val adelantados = mutableListOf<String>()
 
+    /** Cada cierre de un aviso: con su botón principal, o sólo cerrarlo. */
+    private val cierres = mutableListOf<Boolean>()
+
     private fun textos(ui: PorPagarUi, relojDelAparato: Instant = ahora): List<String> = nodos(pantalla(ui, relojDelAparato).window).textos()
 
     private fun pantalla(
@@ -93,7 +99,7 @@ class PorPagarDeSalidaPantallaTest {
             CompositionLocalProvider(LocalContext provides sinRecursos(activity)) {
                 MaterialTheme {
                     PorPagarContenido(
-                        ui, relojDelAparato.toEpochMilli(), ZoneOffset.ofHours(-6), {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
+                        ui, relojDelAparato.toEpochMilli(), ZoneOffset.ofHours(-6), {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, { cierres += it }, {},
                         onAbrirYCobrar = {}, onYaLlego = {}, onCancelarGuardado = {}, onCargarMasAlLlegar = {},
                         onCobrarConElTotalNuevo = { _ -> }, onNoCobrarElTotalNuevo = {}, onPrepararYa = { adelantados += it.folio },
                     )
@@ -187,6 +193,126 @@ class PorPagarDeSalidaPantallaTest {
         assertThat(notas(guardado("W3G4D"))).containsExactly(deAntesDeAbrir)
         assertThat(notas(guardado("W3G4D", deManana))).containsExactly(paraSuSalida)
         assertThat(notas(guardado("W3G4D"), guardado("W4G5D", deManana))).containsExactly(deAntesDeAbrir, paraSuSalida)
+    }
+
+    /** hz:be9ff982:D1: el que la clienta ya pagó en línea y se prepara cuando llegue. */
+    private fun pagadoAlLlegar(folio: String, confirmado: Boolean = true, desenlace: DesenlaceDeGuardado? = null) =
+        guardado(folio).copy(guardadoId = null, orderId = "o$folio", pagado = confirmado, desenlace = desenlace)
+
+    /** Lo que se lee de la sección, de su encabezado al de «Por pagar» (la barra con el título se lee al final). */
+    private fun seccionAlLlegar(ui: PorPagarUi) =
+        textos(ui).dropWhile { !it.startsWith("Se prepara al llegar ·") }.takeWhile { !it.startsWith("Por pagar ·") && it != TextosPorPagar.TITULO }
+
+    @Test
+    fun `un pagado dice Pagado con su monto y no ofrece cancelarlo ni cobrarlo`() {
+        assertThat(seccionAlLlegar(lista(alLlegar = listOf(pagadoAlLlegar("W3G4D"))))).containsExactly(
+            "Se prepara al llegar · 1", "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue.",
+            "W3G4D", "Leo", "$84.00", "2 × Café", "Pagado", "Ya llegó",
+        ).inOrder()
+    }
+
+    @Test
+    fun `uno que el banco no confirma dice Confirmando el pago y nunca Pagado`() {
+        assertThat(seccionAlLlegar(lista(alLlegar = listOf(pagadoAlLlegar("W3G4D", confirmado = false))))).containsExactly(
+            "Se prepara al llegar · 1", "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue.",
+            "W3G4D", "Leo", "$84.00", "2 × Café", "Confirmando el pago", "Ya llegó",
+        ).inOrder()
+    }
+
+    @Test
+    fun `un pagado que vencio dice quien lo resuelve y no trae botones`() {
+        val vencido = pagadoAlLlegar("W3G4D", desenlace = DesenlaceDeGuardado.VENCIDO)
+        assertThat(seccionAlLlegar(lista(alLlegar = listOf(vencido)))).containsExactly(
+            "Se prepara al llegar · 1", "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue.",
+            "W3G4D", "Leo", "$84.00", "2 × Café", "Pagado", "Venció: el dueño lo devuelve o lo marca entregado desde el panel. No lo cobres.",
+        ).inOrder()
+    }
+
+    @Test
+    fun `uno que vencio sin que el banco confirme solo dice Confirmando el pago`() {
+        val vencido = pagadoAlLlegar("W3G4D", confirmado = false, desenlace = DesenlaceDeGuardado.VENCIDO)
+        assertThat(seccionAlLlegar(lista(alLlegar = listOf(vencido)))).containsExactly(
+            "Se prepara al llegar · 1", "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue.",
+            "W3G4D", "Leo", "$84.00", "2 × Café", "Confirmando el pago",
+        ).inOrder()
+    }
+
+    @Test
+    fun `sin red el pagado dice que Ya llego necesita internet y el guardado lo de hoy`() {
+        val ui = lista(alLlegar = listOf(pagadoAlLlegar("W3G4D"), guardado("W4G5D")))
+        val textos = seccionAlLlegar(ui.copy(folios = ui.folios.copy(sinConexion = true)))
+        assertThat(textos).containsAtLeast(
+            "W3G4D", "Pagado", "Ya llegó", "Sin conexión: «Ya llegó» necesita internet", "W4G5D", "Necesita conexión",
+        ).inOrder()
+        assertThat(textos.count { it == "Sin conexión: «Ya llegó» necesita internet" }).isEqualTo(1)
+    }
+
+    @Test
+    fun `un guardado y un pagado con el mismo folio salen los dos y solo el guardado se cancela`() {
+        val textos = seccionAlLlegar(lista(alLlegar = listOf(guardado("W3G4D"), pagadoAlLlegar("W3G4D"))))
+        assertThat(listOf("W3G4D", "Ya llegó", "Pagado", "Cancelar pedido").map { t -> textos.count { it == t } }).containsExactly(2, 2, 1, 1).inOrder()
+        assertThat(textos.filter { "los cobres" in it }).isEmpty()
+    }
+
+    private fun dialogo(
+        aviso: AvisoDeFolio,
+        dePagado: Boolean,
+        activity: ComponentActivity = Robolectric.buildActivity(SinTextosDeLibrerias::class.java).setup().get(),
+    ): Dialog {
+        pantalla(lista(alLlegar = listOf(pagadoAlLlegar("W3G4D"))).copy(aviso = aviso, avisoDePagado = dePagado), activity = activity)
+        return ShadowDialog.getLatestDialog()
+    }
+
+    private fun pasan(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(ms))
+
+    @Test
+    fun `un doble toque en el aviso de un pagado no cierra el que sigue`() {
+        fun entregalo(folio: String) = AvisoDeFolio("Folio $folio", "Ya está pagado: entrégalo", boton = "Ver en «Por entregar»", irAPorEntregar = true)
+        val activity = Robolectric.buildActivity(SinTextosDeLibrerias::class.java).setup().get()
+        val primero = dialogo(entregalo("W3G4D"), dePagado = true, activity)
+        pasan(500)
+        tocar(primero.window!!, "Entendido")
+        assertThat(cierres).containsExactly(false)
+
+        // El que sigue sale en la misma ventana y con los botones en el mismo lugar: el segundo toque del doble cae en él.
+        val segundo = dialogo(entregalo("W5M2D"), dePagado = true, activity)
+        assertThat(segundo).isSameInstanceAs(primero)
+        pasan(50)
+        assertThat(nodos(segundo.window!!).textos()).contains("Folio W5M2D")
+        tocar(segundo.window!!, "Entendido")
+        tocar(segundo.window!!, "Ver en «Por entregar»")
+        assertThat(cierres).containsExactly(false)
+
+        pasan(500)
+        tocar(segundo.window!!, "Ver en «Por entregar»")
+        assertThat(cierres).containsExactly(false, true).inOrder()
+    }
+
+    @Test
+    fun `el aviso de un pagado no se cierra con un toque fuera y Entendido no manda a Por entregar`() {
+        fun Dialog.tocarFuera() = listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP).forEach { onTouchEvent(MotionEvent.obtain(0, 0, it, -50f, -50f, 0)) }
+        val entregalo = AvisoDeFolio("Folio W3G4D", "Ya está pagado: entrégalo", boton = "Ver en «Por entregar»", irAPorEntregar = true)
+
+        // Los demás, como siempre: un botón, y un toque fuera es ese botón.
+        val deSiempre = dialogo(entregalo, dePagado = false)
+        assertThat(nodos(deSiempre.window!!).textos()).containsExactly("Folio W3G4D", "Ya está pagado: entrégalo", "Ver en «Por entregar»")
+        deSiempre.tocarFuera()
+        assertThat(cierres).containsExactly(true)
+        cierres.clear()
+
+        val dePagado = dialogo(entregalo, dePagado = true)
+        assertThat(nodos(dePagado.window!!).textos())
+            .containsExactly("Folio W3G4D", "Ya está pagado: entrégalo", "Entendido", "Ver en «Por entregar»")
+        pasan(500)
+        dePagado.tocarFuera()
+        assertThat(cierres).isEmpty()
+        tocar(dePagado.window!!, "Entendido")
+        tocar(dePagado.window!!, "Ver en «Por entregar»")
+        assertThat(cierres).containsExactly(false, true).inOrder()
+
+        // Los que no mandan a ningún lado siguen con su único botón.
+        val vencio = dialogo(AvisoDeFolio("Folio W3G4D", TextosPorPagar.VENCIO_PAGADO), dePagado = true)
+        assertThat(nodos(vencio.window!!).textos()).containsExactly("Folio W3G4D", TextosPorPagar.VENCIO_PAGADO, "Entendido")
     }
 
     @Test
@@ -311,6 +437,7 @@ class PorPagarDeSalidaPantallaTest {
         val ventana = pantalla(lista(porEntregar = listOf(espera("W1P2G"))), activity = activity).window
         fun dialogo() = ShadowDialog.getLatestDialog().window!!
 
+        pasan(500)
         tocar(ventana, "Preparar ya")
         assertThat(adelantados).isEmpty()
         assertThat(nodos(dialogo()).textos()).containsExactly(
@@ -319,7 +446,9 @@ class PorPagarDeSalidaPantallaTest {
         tocar(dialogo(), "No")
         assertThat(adelantados).isEmpty()
 
+        pasan(500)
         tocar(ventana, "Preparar ya")
+        pasan(500)
         tocar(dialogo(), "Sí, preparar")
         assertThat(adelantados).containsExactly("W1P2G")
     }

@@ -7,6 +7,10 @@
 
 ## [Unreleased]
 
+## [2.25.2] - 2026-12-25 · sólo para la PAX del piloto (hz:52f9dbb7:D4)
+
+No es una versión para todos: sale de `b337a6c55` con otro número, para probar el motor propio en una terminal. La siguiente pública va en `versionCode` 146 o más.
+
 ### **Added**
 - **Pedidos ya pagados en línea que se preparan al llegar (hz:be9ff982:D1)**: en «Se prepara al llegar» salen también los que la clienta ya pagó con tarjeta, con «Pagado» (o «Confirmando el pago» si el banco todavía no contesta) y sólo «Ya llegó»: pasan a «Por entregar» sin cobrarse. No se cobran ni se cancelan en la terminal; uno vencido lo resuelve el dueño desde el panel. «Ya llegó» de uno pagado necesita internet.
 - **Mesas: ticket en papel del cobro en efectivo (hz:9a3fa1e1:D4)**: el recibo trae «Imprimir ticket» y el QR del ticket digital; antes sólo la tarjeta imprimía, y «Compartir» pedía permiso de Bluetooth. Los productos salen sólo si el cobro pagó la cuenta entera; en un abono, lo que pagó esa persona. Con «Opciones de ticket» apagado no salen, igual que con tarjeta.

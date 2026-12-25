@@ -193,8 +193,11 @@ class PorPagarViewModelTest {
     @Test
     fun `Por entregar dice a que hora se pago`() {
         val leo = folio("m2c", falta = "0.00", pagadoEn = Instant.parse("2026-11-06T16:05:00Z"))
-        assertThat(textoDePago(leo, mexico)).isEqualTo("Pagado a las 10:05")
-        assertThat(textoDePago(leo.copy(pagadoEn = null), mexico)).isNull()
+        val eseDia = Instant.parse("2026-11-06T18:00:00Z")
+        assertThat(textoDePago(leo, eseDia, mexico)).isEqualTo("Pagado a las 10:05")
+        // hz:24d26862:D3: uno que nadie recogió ayer no parece de hoy.
+        assertThat(textoDePago(leo, Instant.parse("2026-11-07T18:00:00Z"), mexico)).isEqualTo("Pagado el 6 nov a las 10:05")
+        assertThat(textoDePago(leo.copy(pagadoEn = null), eseDia, mexico)).isNull()
     }
 
     // endregion
@@ -1918,7 +1921,7 @@ class PorPagarViewModelTest {
 
         // Los demás desenlaces.
         val casos = listOf(
-            ResultadoCancelarGuardado.CANCELADO_POR_CLIENTA to "La clienta ya lo había cancelado",
+            ResultadoCancelarGuardado.CANCELADO_POR_CLIENTA to "El cliente ya lo había cancelado",
             ResultadoCancelarGuardado.VENCIDO to "Este pedido ya venció",
             ResultadoCancelarGuardado.YA_NO_ESTA to "Este pedido ya no está en la lista",
             ResultadoCancelarGuardado.SIN_RESPUESTA to "No se pudo confirmar si se canceló",
@@ -3038,7 +3041,7 @@ class PorPagarViewModelTest {
 
     @Test
     fun `la nota de Se prepara al llegar depende de si los hay para su salida`() {
-        val deAntesDeAbrir = "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue y los cobres."
+        val deAntesDeAbrir = "Los pidieron antes de que abrieras caja. No van a cocina hasta que el cliente llegue y los cobres."
         val paraSuSalida = "Los pidieron para cuando termine su clase: cóbralos cuando pasen y salen solos a su hora."
         val normal = guardado("g1")
         val deSalida = guardado("g2").copy(salida = salidaDeManana)

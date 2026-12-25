@@ -2472,6 +2472,7 @@ class PaymentViewModel @Inject constructor(
         ofreceEfectivo = CobroRemotoDelPos.permiteEfectivoYCripto(_paymentSource),
         tarjetaSinRed = cardPreflightBlocked(),
         cuentasDeRespaldo = merchantRepository.isUsingFallback(),
+        sinCuentas = merchantsLoadingDeferred.isCompleted && _merchants.value.isEmpty(),
     )
 
     /**
@@ -3086,8 +3087,9 @@ class PaymentViewModel @Inject constructor(
 
             val merchants = _merchants.value
 
-            // ❌ NO MERCHANTS: Show error and block payment
-            if (merchants.isEmpty()) {
+            // ❌ Sin cuentas y sin efectivo que ofrecer (cobro que mandó el POS): error. Si hay efectivo, sale en sólo efectivo
+            // (`MOTIVO_SIN_CUENTA`): no usa cuentas de pago (hz:24d26862:D6).
+            if (merchants.isEmpty() && !ofreceEfectivo) {
                 Timber.e("❌ [Payment Flow] No merchants available - cannot proceed with payment")
                 _state.value = PaymentState.Error(
                     message = "No hay cuentas de pago configuradas.\n\n" +
@@ -3157,6 +3159,7 @@ class PaymentViewModel @Inject constructor(
             val autoSelectId = routingEligibility.autoSelectMerchantAccountId
             val autoSelected = autoSelectId?.let { id -> selectableMerchants.find { it.merchantAccountId == id } }
             when {
+                selectableMerchants.isEmpty() -> Unit // sólo efectivo: no hay cuenta que elegir
                 autoSelected != null -> {
                     Timber.i("🧭 [Payment Flow] Rules auto-selected: ${autoSelected.displayName} (only eligible account)")
                     _currentMerchant.value = autoSelected

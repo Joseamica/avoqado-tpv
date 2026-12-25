@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -186,12 +187,13 @@ private fun Buscar(e: EstadoVenta, a: AccionesDeVenta, bloqueado: Boolean) {
             }
         }
     }
+    val foco = LocalFocusManager.current // el teclado tapaba lo que contesta la búsqueda
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
             escrito, { escrito = it }, Modifier.weight(1f), singleLine = true, shape = MaterialTheme.shapes.small,
             label = { Text("O escribe el ${e.config?.etiquetaCodigo ?: "ICCID"}") },
         )
-        BotonSecundario("Buscar", { a.buscar(escrito) }, enabled = puede && escrito.isNotBlank(), lleno = false)
+        BotonSecundario("Buscar", { foco.clearFocus(); a.buscar(escrito) }, enabled = puede && escrito.isNotBlank(), lleno = false)
     }
 }
 

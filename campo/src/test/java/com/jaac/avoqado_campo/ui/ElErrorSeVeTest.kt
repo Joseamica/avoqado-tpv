@@ -11,6 +11,11 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import com.jaac.avoqado_campo.copia.SimEnCopia
 import com.jaac.avoqado_campo.custodia.AccionesDeMisSims
 import com.jaac.avoqado_campo.custodia.Correccion
@@ -77,5 +82,15 @@ class ElErrorSeVeTest {
 
     @Test fun `al corregir desde Ventas pendientes`() = seVeTrasBajarA("Tomar otra foto") {
         PantallaDeCorreccion(EstadoPendientes(error = error), CorreccionDeEvidencia(1, "Vinculacion", pideFoto = true, foto = "f.jpg"), {}, {}, {}, {}, {})
+    }
+
+    // Visto en la SAMSUNG: el teclado tapaba lo que contesta la búsqueda.
+    @Test fun `al buscar una SIM escrita se quita el teclado`() {
+        compose.setContent { TemaCampo { VentaContenido(EstadoVenta(), AccionesDeVenta({}, {}, {}, { _, _ -> }, {}, {}, {}, {}, {})) } }
+        val campo = compose.onNode(hasSetTextAction())
+        campo.performTextInput("89520200")
+        campo.assertIsFocused()
+        compose.onNodeWithText("Buscar").performClick()
+        campo.assertIsNotFocused()
     }
 }

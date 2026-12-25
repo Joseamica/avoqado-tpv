@@ -100,9 +100,9 @@ fun MisSimsContenido(
                 Text(if (e.actualizando) "Actualizando…" else "Actualizar", color = if (e.actualizando) ColoresCampo.Gris400 else ColoresCampo.VerdeTexto, fontWeight = FontWeight.Bold)
             }
         },
+        abajo = e.error?.let { { Recuadro(it, Tono.ERROR) } }, // fijo: «Aceptar todas» está al final de la lista (D8)
     ) {
         if (e.sinCopia) Recuadro("Todavía no están tus SIMs en el celular. Conéctate a internet una vez para bajarlas.", Tono.AVISO)
-        e.error?.let { Recuadro(it, Tono.ERROR) }
         if (ventas) {
             // Codex r3 (parada): sin señal la lista puede ir atrasada; se dice de qué hora es en vez de fingir que está al día.
             e.bajadaAt?.takeIf { it > 0 }?.let { Tenue("La revisión de tu supervisor es de las ${horaCorta(it)}. Con señal, toca «Actualizar».") }

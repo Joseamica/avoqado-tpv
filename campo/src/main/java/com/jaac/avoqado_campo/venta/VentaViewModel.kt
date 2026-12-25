@@ -64,7 +64,7 @@ data class EstadoVenta(
     val guardada: Boolean = false,
     /** La foto de la galería se está copiando (~1 s): la pantalla queda bloqueada con «Guardando la foto…». */
     val copiandoFoto: Boolean = false,
-    /** El espacio cuya copia de galería falló: su aviso sale junto a esa foto, no sólo arriba (Codex r7 #2). */
+    /** El espacio cuya copia de galería falló: su aviso sale junto a esa foto (Codex r7 #2). */
     val fotoFallida: Slot? = null,
 ) {
     val slots: List<Slot> get() = if (portabilidad) listOf(Slot.VINCULACION, Slot.PORTABILIDAD) else listOf(Slot.VINCULACION)

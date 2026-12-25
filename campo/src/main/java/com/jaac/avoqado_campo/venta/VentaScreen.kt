@@ -122,6 +122,8 @@ private fun PantallaDeVenta(e: EstadoVenta, a: AccionesDeVenta, obligatoria: Boo
         "Vender $articulo", onRegresar = a.regresar, regresarHabilitado = !e.registrando,
         abajo = {
             if (sim != null) {
+                // Junto al botón: arriba queda fuera de la vista de quien ya bajó hasta la foto (D8). El de la galería sale junto a su foto.
+                e.error?.takeIf { e.fotoFallida == null }?.let { Recuadro(it, Tono.ERROR) }
                 e.falta?.takeIf { e.error == null }?.let { Tenue(it, Modifier.fillMaxWidth()) }
                 BotonPrincipal(if (e.registrando) "Guardando…" else "Registrar venta", a.registrar, enabled = !e.registrando && e.falta == null, cargando = e.registrando)
             }
@@ -131,8 +133,7 @@ private fun PantallaDeVenta(e: EstadoVenta, a: AccionesDeVenta, obligatoria: Boo
         // estaba elegida sí se termina, porque ya pasó en la calle.
         Buscar(e, a, bloqueado = obligatoria)
         if (obligatoria && sim == null) Recuadro(ACTUALIZA_PARA_SEGUIR, Tono.AVISO)
-        e.error?.let { Recuadro(it, Tono.ERROR) }
-        if (sim == null) return@PantallaCampo
+        if (sim == null) { e.error?.let { Recuadro(it, Tono.ERROR) }; return@PantallaCampo }
         Tarjeta {
             Text(enGrupos(sim.serialNumber), fontWeight = FontWeight.Bold, fontSize = 16.sp)
             // El ViewModel sólo deja aquí una SIM en custodia y aceptada (o con su aceptación por subir).

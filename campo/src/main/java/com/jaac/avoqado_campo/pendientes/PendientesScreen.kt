@@ -90,8 +90,8 @@ fun PendientesScreen(vm: PendientesViewModel, onRegresar: () -> Unit, onMisSims:
 @Composable
 fun PendientesContenido(filas: List<FilaPendiente>, e: EstadoPendientes, onRegresar: () -> Unit, onAccion: (Long, Accion) -> Unit) {
     val (atender, porSubir) = filas.partition { it.problema }
-    PantallaCampo("Ventas pendientes por subir", onRegresar = onRegresar) {
-        e.error?.let { Recuadro(it, Tono.AVISO) }
+    // El error, fijo abajo: arriba queda fuera de la vista de quien ya bajó en la lista (D8).
+    PantallaCampo("Ventas pendientes por subir", onRegresar = onRegresar, abajo = e.error?.let { { Recuadro(it, Tono.AVISO) } }) {
         if (filas.isEmpty()) {
             Column(Modifier.fillMaxWidth().padding(top = 32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(Modifier.size(64.dp).background(ColoresCampo.VerdeClaro, CircleShape), contentAlignment = Alignment.Center) {

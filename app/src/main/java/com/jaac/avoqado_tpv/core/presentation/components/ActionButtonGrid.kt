@@ -111,18 +111,16 @@ fun StaticActionButtonGrid(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         buttons.chunked(columns).forEach { rowButtons ->
-            // hz:16b4e757:D5: el renglón de abajo no siempre cabe en el 1.5:1 (PAX y N86, 360 dp). Sólo esa fila puede crecer, y sus
-            // tarjetas crecen juntas; las demás filas quedan como siempre.
-            // hz:0e9fdf20:D11: ni un nombre de dos renglones con su motivo («Cuentas por cobrar» + «Abre la caja primero»).
-            val puedeCrecer = rowButtons.any { it.subtitle != null || (!it.enabled && it.badge != null) }
+            // hz:16b4e757:D5 y hz:0e9fdf20:D11: el renglón de abajo, el motivo o un nombre de dos renglones con letra grande no siempre
+            // caben en el 1.5:1 (PAX y N86, 360 dp). Esa fila crece, con sus tarjetas parejas; si todo cabe, se queda en 1.5:1.
             Row(
-                modifier = Modifier.fillMaxWidth().then(if (puedeCrecer) Modifier.height(IntrinsicSize.Max) else Modifier),
+                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 rowButtons.forEach { button ->
-                    Box(modifier = Modifier.weight(1f).then(if (puedeCrecer) Modifier.fillMaxHeight() else Modifier)) {
-                        // Invisible: deja el 1.5:1 como alto MÍNIMO de la fila que puede crecer.
-                        if (puedeCrecer) Spacer(Modifier.fillMaxWidth().aspectRatio(1.5f))
+                    Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        // Invisible: deja el 1.5:1 como alto MÍNIMO de la fila.
+                        Spacer(Modifier.fillMaxWidth().aspectRatio(1.5f))
                         ActionButtonItem(
                             icon = button.icon,
                             label = button.label,
@@ -134,7 +132,7 @@ fun StaticActionButtonGrid(
                             onClick = button.onClick,
                             iconSize = 32.dp,
                             spacing = sizes.spacingSmall,
-                            modifier = if (puedeCrecer) Modifier.fillMaxSize() else Modifier.aspectRatio(1.5f)
+                            modifier = Modifier.fillMaxSize()
                         )
                     }
                 }

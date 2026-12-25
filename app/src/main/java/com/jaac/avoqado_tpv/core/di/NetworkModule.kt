@@ -303,6 +303,12 @@ object NetworkModule {
     fun provideOnlineOrdersApiService(retrofit: Retrofit): com.jaac.avoqado_tpv.features.onlineorders.data.OnlineOrdersApiService =
         retrofit.create(com.jaac.avoqado_tpv.features.onlineorders.data.OnlineOrdersApiService::class.java)
 
+    /** hz:0e9fdf20:D11: «Cuentas por cobrar» (`features/cuentas/`). */
+    @Provides
+    @Singleton
+    fun provideCuentasPorCobrarApi(retrofit: Retrofit): com.jaac.avoqado_tpv.features.cuentas.data.CuentasPorCobrarApi =
+        retrofit.create(com.jaac.avoqado_tpv.features.cuentas.data.CuentasPorCobrarApi::class.java)
+
     /**
      * Tienda híbrida, parte 2: las CONSULTAS de saldo y de la llave de un cobro (`GiftCardsTpvApi`) van por el Retrofit de siempre, que
      * reintenta en una conexión nueva si la del pool estaba muerta (full-testing H1: «Sin conexión» falso tras unos minutos sin uso).

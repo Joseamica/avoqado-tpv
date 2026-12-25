@@ -27,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Help
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.filled.BarChart
@@ -150,6 +151,7 @@ fun WelcomeScreen(
     onNavigateToCheckout: () -> Unit = {},  // 🆕 Unified Checkout (Cobrar) — additive rollout
     estadoDeFolios: EstadoDeFolios = EstadoDeFolios(),  // «Pedidos por pagar» (lo decide el vigía)
     onNavigateToFolios: () -> Unit = {},
+    onNavigateToCuentas: () -> Unit = {},
     onNavigateToReports: () -> Unit = {},
     onNavigateToPayments: () -> Unit = {},  // ⭐ NEW: Navigate to Payments screen
     onNavigateToSupport: () -> Unit = {},  // ⭐ NEW: Navigate to Support screen
@@ -319,6 +321,7 @@ fun WelcomeScreen(
         onNavigateToCheckout = onNavigateToCheckout,  // 🆕 Pass Checkout navigation
         estadoDeFolios = estadoDeFolios,
         onNavigateToFolios = onNavigateToFolios,
+        onNavigateToCuentas = onNavigateToCuentas,
         onNavigateToReports = onNavigateToReports,
         onNavigateToPayments = onNavigateToPayments,  // ⭐ NEW: Pass payments navigation
         onNavigateToSupport = onNavigateToSupport,  // ⭐ NEW: Pass support navigation
@@ -547,6 +550,7 @@ internal fun WelcomeScreenContent(
     onNavigateToCheckout: () -> Unit = {},  // 🆕 Unified Checkout (Cobrar)
     estadoDeFolios: EstadoDeFolios = EstadoDeFolios(),
     onNavigateToFolios: () -> Unit = {},
+    onNavigateToCuentas: () -> Unit = {},
     onNavigateToReports: () -> Unit,
     onNavigateToPayments: () -> Unit,  // ⭐ NEW: Navigate to Payments screen
     onNavigateToSupport: () -> Unit,  // ⭐ NEW: Navigate to Support screen
@@ -917,6 +921,16 @@ internal fun WelcomeScreenContent(
                     enabled = checkoutEnabled,
                     badge = checkoutBadge,
                     onClick = onNavigateToCheckout
+                )
+            )
+            // hz:0e9fdf20:D11: siempre junto a «Cobrar» y sin número: sin tablet ni computadora, aquí se cobra la cita que ya llegó.
+            allButtons.add(
+                ActionButton(
+                    icon = Icons.AutoMirrored.Filled.ReceiptLong,
+                    label = "Cuentas por cobrar",
+                    enabled = checkoutEnabled,
+                    badge = checkoutBadge,
+                    onClick = onNavigateToCuentas
                 )
             )
         }

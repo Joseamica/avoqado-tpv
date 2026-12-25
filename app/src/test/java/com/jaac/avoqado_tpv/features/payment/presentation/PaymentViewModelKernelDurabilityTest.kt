@@ -1107,7 +1107,7 @@ class PaymentViewModelKernelDurabilityTest {
         val db = baseEnMemoria()
         mockPaymentAttemptLedger = PaymentAttemptLedger(db.paymentAttemptDao(), mockTpvSettingsRepository)
         val efectivo = java.util.concurrent.atomic.AtomicReference<String?>("376")
-        val eventos = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val eventos = java.util.concurrent.CopyOnWriteArrayList<String>()
         sdkConCuentaEfectiva(efectivo, eventos)
         val vm = createViewModel(startDetectCardUseCase = lectorQueAnota(efectivo, eventos))
         try {
@@ -1125,7 +1125,7 @@ class PaymentViewModelKernelDurabilityTest {
         val db = baseEnMemoria()
         mockPaymentAttemptLedger = PaymentAttemptLedger(db.paymentAttemptDao(), mockTpvSettingsRepository)
         val efectivo = java.util.concurrent.atomic.AtomicReference<String?>("5729")
-        val eventos = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val eventos = java.util.concurrent.CopyOnWriteArrayList<String>()
         sdkConCuentaEfectiva(efectivo, eventos)
         val vm = createViewModel(startDetectCardUseCase = lectorQueAnota(efectivo, eventos))
         try {
@@ -1144,7 +1144,7 @@ class PaymentViewModelKernelDurabilityTest {
         val dao = db.paymentAttemptDao()
         mockPaymentAttemptLedger = PaymentAttemptLedger(dao, mockTpvSettingsRepository)
         val efectivo = java.util.concurrent.atomic.AtomicReference<String?>("376")
-        val eventos = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val eventos = java.util.concurrent.CopyOnWriteArrayList<String>()
         val sinRed = java.util.concurrent.atomic.AtomicBoolean(true)
         sdkConCuentaEfectiva(efectivo, eventos) { posId ->
             if (sinRed.get()) Result.failure(Exception("network unreachable"))
@@ -1179,7 +1179,7 @@ class PaymentViewModelKernelDurabilityTest {
         val dao = db.paymentAttemptDao()
         mockPaymentAttemptLedger = PaymentAttemptLedger(dao, mockTpvSettingsRepository)
         val efectivo = java.util.concurrent.atomic.AtomicReference<String?>("376")
-        val eventos = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val eventos = java.util.concurrent.CopyOnWriteArrayList<String>()
         sdkConCuentaEfectiva(efectivo, eventos) { Result.success(Unit) } // «éxito» sin tocar la tabla
         val vm = createViewModel(startDetectCardUseCase = lectorQueAnota(efectivo, eventos))
         try {
@@ -1200,7 +1200,7 @@ class PaymentViewModelKernelDurabilityTest {
         val dao = db.paymentAttemptDao()
         mockPaymentAttemptLedger = PaymentAttemptLedger(dao, mockTpvSettingsRepository)
         val efectivo = java.util.concurrent.atomic.AtomicReference<String?>(null)
-        val eventos = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val eventos = java.util.concurrent.CopyOnWriteArrayList<String>()
         sdkConCuentaEfectiva(efectivo, eventos) { Result.success(Unit) } // la tabla sigue ilegible
         val vm = createViewModel(startDetectCardUseCase = lectorQueAnota(efectivo, eventos))
         try {
@@ -1220,7 +1220,7 @@ class PaymentViewModelKernelDurabilityTest {
         val dao = db.paymentAttemptDao()
         mockPaymentAttemptLedger = PaymentAttemptLedger(dao, mockTpvSettingsRepository)
         val efectivo = java.util.concurrent.atomic.AtomicReference<String?>("376")
-        val eventos = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val eventos = java.util.concurrent.CopyOnWriteArrayList<String>()
         val reparando = CompletableDeferred<Unit>()
         val soltar = CompletableDeferred<Unit>()
         sdkConCuentaEfectiva(efectivo, eventos) { posId ->

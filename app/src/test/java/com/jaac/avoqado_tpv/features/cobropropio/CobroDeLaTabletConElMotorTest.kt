@@ -28,7 +28,9 @@ import io.mockk.verify
 import java.math.BigDecimal
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -71,7 +73,7 @@ class CobroDeLaTabletConElMotorTest {
             val s = firstArg<SolicitudDeVenta>()
             solicitudes += s
             every { libreta.buscar(s.id) } returns estado?.let { fila(s.id, it) }
-            antes()
+            withContext(NonCancellable) { antes() } // D10: como el de verdad (`CobroConElMotor.cobrar`): la pantalla que se va no lo termina
             final
         }
         vm.registroDelMotor = { RegistroDelFolio("pay-1", ArmadoDelMotor.recibo()) }

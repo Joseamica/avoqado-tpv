@@ -71,6 +71,7 @@ import com.jaac.avoqado_tpv.features.payment.presentation.angelpay.TextosNoSeCob
 import com.jaac.avoqado_tpv.features.shift.data.bridgeLegacyLedgerFixture
 import com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture
 import com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository
+import com.jaac.avoqado_tpv.soltarMain
 import io.mockk.Called
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -107,7 +108,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
@@ -1326,7 +1326,7 @@ internal class ArmadoDelMotor(
         runCatching { vm.viewModelScope.cancel() }
         alcance.cancel()
         unmockkObject(TerminalConfig, PaymentSyncScheduler)
-        Dispatchers.resetMain()
+        soltarMain()
     }
 
     companion object {

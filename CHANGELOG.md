@@ -7,6 +7,9 @@
 
 ## [Unreleased]
 
+### **Changed**
+- **CI: el APK firmado vuelve a salir (sólo CI; hz:52f9dbb7:D6)**: el firmado repetía las pruebas de `ci.yml` y desde el 24-dic pasaba de su tope de 60 min, así que no publicaba nada. Ahora `ci.yml` lo llama al final, sólo en `main` y con las pruebas en verde; el tope del CI sube de 45 a 75 min.
+
 ### **Added**
 - **Cobrar: avisa si el cliente trae un anticipo sin usar (hz:0e9fdf20:D1)**: al elegir a un cliente que ya pagó en línea el anticipo de su cita de hoy, sale abajo «No le cobres completo: Ana trae $300.00 de anticipo de su cita de hoy.»; la hoja de la cuenta lo dice con la hora, uno por cita, y qué hacer: con tablet o Windows, que marquen su llegada y se cobre ahí su cuenta; sólo con la terminal, cobrar lo que falta y que en el panel contesten «Le cobramos sólo lo que faltaba». Si además hay aviso de su descuento, abajo sale sólo el del anticipo, para no aplastar el teclado, y los dos en la hoja. Es sólo un aviso: no cambia la venta ni frena el cobro. Sin internet no pregunta, y si el SERVIDOR falla, tarda más de 5 s o todavía no lo sabe contestar, no sale nada.
 - **Cobrar: avisa si la cuenta de su cita ya está abierta o ya se cobró (hz:0e9fdf20:D1)**: cuando ese anticipo ya se descontó en la cuenta de la cita, sale «No cobres aquí la cita de Ana: su cuenta se cobra en la tablet o en Windows.», y la hoja dice cuánto falta y su folio. Si ya se cobró, «La cita de Ana de hoy ya se cobró.», sólo mientras la venta traiga uno de sus servicios. Junto al teclado sale uno solo: primero el anticipo sin usar, luego la cuenta por cobrar y al final la ya cobrada. Tampoco cambia la venta ni frena el cobro.

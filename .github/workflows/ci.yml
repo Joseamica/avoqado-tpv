@@ -4,7 +4,7 @@ name: CI
 # sin release, sin un solo secreto de dinero. Existe para quitarle a la Mac del
 # founder la compilación de este repo (~20 sesiones de IA compiten por RAM ahí).
 #
-# La firma y el APK listo para compartir viven en signed-builds.yml.
+# La firma y el APK listo para compartir viven en signed-builds.yml, que este flujo llama al final (sólo en main).
 
 on:
   push:
@@ -23,7 +23,7 @@ jobs:
   verificar:
     name: ${{ matrix.nombre }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     # 🔴 D12 (21-nov): Nexgo (N86 / AngelPay) va en su propio runner, en paralelo. Antes sólo se probaba sandbox (PAX /
     # Blumon) y una prueba roja en Nexgo vivió una semana en `main` sin que nadie la viera (nació el 13-nov en
     # `6bfa913a`, arreglada en el PR #112). En paralelo no alarga el CI; el motor propio y el APK siguen sólo en sandbox.
@@ -239,3 +239,14 @@ jobs:
             motorlab/build/reports/tests/
             motorlab/build/test-results/
           retention-days: 7
+
+  # Los APK firmados salen sólo de main y sólo si las pruebas de las dos variantes pasaron (hz:52f9dbb7:D6). Nunca de un
+  # pull_request: este repo es público y aquí entran los secretos de firma.
+  firmado:
+    name: Firmado
+    needs: verificar
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    permissions:
+      contents: write   # sólo para crear el GitHub Release
+    uses: ./.github/workflows/signed-builds.yml
+    secrets: inherit

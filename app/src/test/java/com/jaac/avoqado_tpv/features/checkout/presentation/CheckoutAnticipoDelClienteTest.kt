@@ -139,10 +139,8 @@ class CheckoutAnticipoDelClienteTest {
         AnticipoSinUsarDto(reservationId = "r-1", guestName = nombre, startsAt = inicia, serviceName = "Corte", amount = importe)
 
     private fun texto(quien: String, importe: String = "$300.00", hora: String = "4:00 p. m.") = AvisoDeAnticipo(
-        corto = "No le cobres aquí: ${if (quien == "Este cliente") "este cliente" else quien} trae $importe de anticipo. " +
-            "Marca su llegada en el panel o la tablet.",
-        completo = "$quien trae $importe de anticipo (cita de hoy, $hora). No le cobres aquí: marca su llegada en el panel o la tablet y su " +
-            "cuenta sale con el anticipo descontado.",
+        corto = "No le cobres completo: ${if (quien == "Este cliente") "este cliente" else quien} trae $importe de anticipo de su cita de hoy.",
+        completo = "$quien trae $importe de anticipo (cita de hoy, $hora).",
     )
 
     private fun trae(cliente: Customer, vararg anticipos: AnticipoSinUsarDto) {

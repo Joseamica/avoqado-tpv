@@ -130,7 +130,7 @@ sealed interface AvisoDescuentoDelCliente {
 
 /**
  * hz:0e9fdf20:D1 · Un anticipo en línea sin usar del cliente elegido. [corto] sale junto al teclado, donde cada renglón le quita alto a
- * las teclas; [completo], en la hoja de la cuenta.
+ * las teclas; [completo], en la hoja de la cuenta, seguido de qué hacer ([AvisosDeAnticipo]).
  */
 data class AvisoDeAnticipo(val corto: String, val completo: String)
 
@@ -155,9 +155,8 @@ internal fun textoDelAnticipo(a: AnticipoSinUsarDto, zona: ZoneId): AvisoDeAntic
     val hora = "${(cita.hour + 11) % 12 + 1}:${cita.minute.toString().padStart(2, '0')} ${if (cita.hour < 12) "a. m." else "p. m."}"
     val nombre = a.guestName?.trim()?.takeIf { it.isNotEmpty() }
     AvisoDeAnticipo(
-        corto = "No le cobres aquí: ${nombre ?: "este cliente"} trae $importe de anticipo. Marca su llegada en el panel o la tablet.",
-        completo = "${nombre ?: "Este cliente"} trae $importe de anticipo (cita de hoy, $hora). No le cobres aquí: marca su llegada en el " +
-            "panel o la tablet y su cuenta sale con el anticipo descontado.",
+        corto = "No le cobres completo: ${nombre ?: "este cliente"} trae $importe de anticipo de su cita de hoy.",
+        completo = "${nombre ?: "Este cliente"} trae $importe de anticipo (cita de hoy, $hora).",
     )
 }.getOrNull()
 

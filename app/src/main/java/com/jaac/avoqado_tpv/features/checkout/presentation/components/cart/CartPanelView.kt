@@ -52,7 +52,7 @@ fun CartPanelView(
     ) {
         HorizontalDivider()
         // Aquí sale un solo aviso, y corto: cada renglón le quita 5 dp a cada tecla del teclado. Gana el del anticipo («No le cobres
-        // aquí»); los demás anticipos y el aviso del descuento, con su botón, salen en la hoja que abre «Cobrar».
+        // completo»); los demás anticipos y el aviso del descuento, con su botón, salen en la hoja que abre «Cobrar».
         val anticipo = avisosDeAnticipo.firstOrNull()
         if (anticipo != null) {
             CajaDeAviso(anticipo.corto, Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp), maxLines = 3)
@@ -134,7 +134,7 @@ private fun CartBarConDosAvisosPreview() {
             onTap = {},
             avisoDescuentoDelCliente = AvisoDescuentoDelCliente.YaHayOtro("Ana", "10 %"),
             avisosDeAnticipo = listOf(
-                AvisoDeAnticipo(corto = "No le cobres aquí: Ana trae $300.00 de anticipo. Marca su llegada en el panel o la tablet.", completo = ""),
+                AvisoDeAnticipo(corto = "No le cobres completo: Ana trae $300.00 de anticipo de su cita de hoy.", completo = ""),
             ),
         )
     }

@@ -53,6 +53,7 @@ import kotlinx.coroutines.CompletableDeferred
 import com.jaac.avoqado_tpv.features.payment.domain.usecase.RecordPaymentUseCase
 import com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository
 import com.jaac.avoqado_tpv.core.domain.TerminalConfig
+import com.jaac.avoqado_tpv.esperarHilosDeFondo
 import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -2313,7 +2314,12 @@ class AngelPayPaymentViewModelTest {
         // con `esperarEstado`: esperar suspendido dejaría correr el reloj virtual, y las pruebas D4 lo mueven a mano.
         repeat((TOPE_DE_ESPERA_MS / 10).toInt()) {
             runCurrent()
-            (vm.state.value as? AngelPayPaymentState.Queued)?.let { if (encolado.isCaptured) return it }
+            (vm.state.value as? AngelPayPaymentState.Queued)?.let {
+                if (encolado.isCaptured) {
+                    esperarHilosDeFondo() // D10: ese mismo hilo de IO pone DESPUÉS al vigía de la cola; sin él, la fila cambia sin que nadie la vea
+                    return it
+                }
+            }
             Thread.sleep(10) // el registro→cola salta por Dispatchers.IO (igual que las pruebas vecinas)
         }
         error("el efectivo nunca llegó a Queued: ${vm.state.value}")
@@ -6201,6 +6207,7 @@ class AngelPayPaymentViewModelTest {
 
             assertThat(vm.state.value).isInstanceOf(AngelPayPaymentState.Error::class.java)
             verify(timeout = TOPE_DE_ESPERA_MS, exactly = 1) { angelPayTicketBuilder.buildDeclineTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+            esperarHilosDeFondo() // D10: `verify` ve la llamada antes de que MockK guarde lo que `captureNullable` leyó
             assertWithMessage("el ticket del rechazo no puede decir «Monto intentado $0.00»: no se sabe el importe")
                 .that(importes.single()).isNull()
         } finally { vm.viewModelScope.cancel() }

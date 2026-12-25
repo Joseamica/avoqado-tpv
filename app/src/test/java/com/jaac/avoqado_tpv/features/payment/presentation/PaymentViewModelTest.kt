@@ -63,6 +63,7 @@ import org.junit.Test
 import java.math.BigDecimal
 import com.jaac.avoqado_tpv.core.observability.CrashlyticsContext
 import com.jaac.avoqado_tpv.core.observability.ObservabilityManager
+import com.jaac.avoqado_tpv.esperarHilosDeFondo
 
 /**
  * PaymentViewModelTest
@@ -471,6 +472,7 @@ class PaymentViewModelTest {
                 referenceNumber = any()
             )
         }
+        esperarHilosDeFondo() // D10: `coVerify` ve la llamada antes de que MockK guarde lo capturado
         assertThat(contextSlot.isCaptured).isTrue()
         assertThat(contextSlot.captured.terminalPaymentRequestId).isEqualTo("req-123")
 
@@ -558,6 +560,7 @@ class PaymentViewModelTest {
                     referenceNumber = any()
                 )
             }
+            esperarHilosDeFondo() // D10
             assertThat(contextSlot.captured.terminalPaymentRequestId).isEqualTo("REQ-A")
         } finally {
             viewModel.viewModelScope.cancel()
@@ -1577,6 +1580,7 @@ class PaymentViewModelTest {
             coVerify(timeout = 2000) {
                 mockRecordPaymentUseCase(context = any(), cardDetails = any(), authorizationNumber = any(), referenceNumber = any())
             }
+            esperarHilosDeFondo() // D10
             assertThat(contextSlot.captured.shiftId).isEqualTo(testShiftId)
         } finally {
             viewModel.viewModelScope.cancel()
@@ -4423,6 +4427,7 @@ class PaymentViewModelTest {
             viewModel.processCashPayment("0.00")
 
             coVerify(timeout = 5000) { mockPaymentQueueRepository.enqueue(any()) }
+            esperarHilosDeFondo() // D10
             val llave = contexto.captured.idempotencyKey
             assertThat(llave).isNotNull()
             assertThat(referencia.captured).isEqualTo("CASH-" + llave!!.replace("-", "").takeLast(16))
@@ -4485,6 +4490,7 @@ class PaymentViewModelTest {
             coVerify(timeout = 5000, exactly = 1) {
                 mockRecordPaymentUseCase(context = any(), cardDetails = any(), authorizationNumber = any(), referenceNumber = any())
             }
+            esperarHilosDeFondo() // D10
             val ctx = contexto.captured
             assertThat(ctx).isInstanceOf(PaymentContext.OrderPayment::class.java)
             val orden = ctx as PaymentContext.OrderPayment

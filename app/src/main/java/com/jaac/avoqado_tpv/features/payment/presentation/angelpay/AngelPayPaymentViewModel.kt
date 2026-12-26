@@ -2945,8 +2945,8 @@ class AngelPayPaymentViewModel @Inject constructor(
             fila.syncStatus == PendingPaymentEntity.SYNC_STATUS_SUCCESS -> null
             else -> "Venta guardada sin conexión: se manda sola al volver el internet"
         }
-        if (aviso == null) paymentQueueRepository.reciboDe(ventaDelTicket.llave)?.takeIf { it.veredictoDelServidor.esVentaNormal }
-            ?.let { reciboConfirmado = ventaDelTicket.llave to it }
+        if (aviso == null) (paymentQueueRepository.reciboDe(ventaDelTicket.llave) ?: PaymentReceipt("", "", "", fila.amount.toBigDecimal(), fila.tip.toBigDecimal()))
+            .takeIf { it.veredictoDelServidor.esVentaNormal }?.let { reciboConfirmado = ventaDelTicket.llave to it }
         val exito = AngelPayPaymentState.Success(
             authCode = "EFECTIVO", amount = fila.amount,
             tipAmount = fila.tip, receipt = null, isCash = true,
@@ -5643,12 +5643,13 @@ class AngelPayPaymentViewModel @Inject constructor(
         )
     }
 
-    /** hz:6e9bf65f:D17: la llave y el ticket ya confirmados en un papel: otra copia de ESA venta sale igual aunque la cola no se deje leer. */
+    /** hz:6e9bf65f:D17: la llave y el ticket ya confirmados: manda sobre volver a leer la cola, así otra copia de ESA venta siempre sale igual. */
     private var reciboConfirmado: Pair<String, PaymentReceipt>? = null
 
     private suspend fun reciboDelPapel(venta: VentaLocal, propinaCents: Int): PaymentReceipt? =
-        com.jaac.avoqado_tpv.features.checkout.data.ImpresoraDeVentaGuardada.reciboSiYaSeRegistro(paymentQueueRepository, venta, propinaCents)?.also { reciboConfirmado = venta.llave to it }
-            ?: reciboConfirmado?.takeIf { it.first == venta.llave }?.second
+        reciboConfirmado?.takeIf { it.first == venta.llave }?.second
+            ?: com.jaac.avoqado_tpv.features.checkout.data.ImpresoraDeVentaGuardada
+                .reciboSiYaSeRegistro(paymentQueueRepository, venta, propinaCents)?.also { reciboConfirmado = venta.llave to it }
 
     fun printReceipt(receipt: PaymentReceipt?) {
         if (!_isPrinting.compareAndSet(false, true)) return

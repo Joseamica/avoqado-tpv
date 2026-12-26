@@ -715,6 +715,26 @@ class CobroDeVentaLocalTest {
         imprimeCon(liga = liga, factura = true, avisoDeGuardada = false)
     }
 
+    /** El cobro ya comprobó que subió limpia: ni la pantalla ni el papel dependen de volver a leer la cola. */
+    private suspend fun subeEnElMismoCobroSinPoderVigilar() {
+        every { dao.observarEstadoDeVenta(any()) } returns kotlinx.coroutines.flow.flow { throw IllegalStateException("disco lleno") }
+        vm.processCashPayment("100.00")
+        esperarFinal()
+        assertThat(fila()!!.syncStatus).isEqualTo("SUCCESS")
+    }
+
+    @Test fun `D17 si sube en el mismo cobro el papel lleva su QR aunque no se pueda leer la cola`() = runTest {
+        vuelveElServidor()
+        subeEnElMismoCobroSinPoderVigilar()
+        imprimeCon(liga = liga, factura = true, avisoDeGuardada = false)
+    }
+
+    @Test fun `D17 si sube en el mismo cobro sin ticket el papel no dice guardada aunque no se pueda leer la cola`() = runTest {
+        vuelveElServidor(recibo = "null")
+        subeEnElMismoCobroSinPoderVigilar()
+        imprimeCon(liga = "", factura = false, avisoDeGuardada = false)
+    }
+
     @Test fun `D17 si el servidor registro sin ticket el papel ya no dice guardada y no inventa un QR`() = runTest {
         vm.processCashPayment("100.00")
         esperarFinal()

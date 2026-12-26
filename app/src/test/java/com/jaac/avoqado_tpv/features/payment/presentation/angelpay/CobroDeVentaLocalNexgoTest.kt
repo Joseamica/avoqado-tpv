@@ -418,6 +418,17 @@ class CobroDeVentaLocalNexgoTest {
         assertThat(papel()).contains("Venta guardada sin conexión")
     }
 
+    @Test fun `D17 otra copia de la misma venta sale igual aunque ya hayan subido otras 50`() = runTest {
+        Assume.assumeFalse(BuildConfig.ENABLE_PAX_SDK)
+        cobrar()
+        cola.recordarRecibo(llave, PaymentReceipt("p1", liga, "abc", BigDecimal("100.00"), BigDecimal.ZERO))
+        dejarFila(fila()!!.copy(syncStatus = "SUCCESS", claimToken = null))
+        assertThat(papel()).contains("IMAGE_BASE64")
+        repeat(50) { cola.recordarRecibo("otra-$it", PaymentReceipt("p$it", "$liga$it", "x", BigDecimal.ONE, BigDecimal.ZERO)) }
+        assertThat(cola.reciboDe(llave)).isNull()
+        assertThat(papel()).contains("IMAGE_BASE64")
+    }
+
     @Test fun `D17 otra copia de la misma venta sale igual aunque ya no se pueda leer la cola`() = runTest {
         Assume.assumeFalse(BuildConfig.ENABLE_PAX_SDK)
         cobrar()

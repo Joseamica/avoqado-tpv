@@ -5461,7 +5461,7 @@ class AngelPayPaymentViewModel @Inject constructor(
     private val _sendReceiptMessage = MutableStateFlow<String?>(null)
     val sendReceiptMessage: StateFlow<String?> = _sendReceiptMessage.asStateFlow()
 
-    fun sendReceiptByEmail(email: String, alEnviar: () -> Unit = {}) {
+    fun sendReceiptByEmail(email: String) {
         val currentState = _state.value
         if (currentState !is AngelPayPaymentState.Success) {
             _sendReceiptMessage.value = "Error: No hay pago completado"
@@ -5473,9 +5473,9 @@ class AngelPayPaymentViewModel @Inject constructor(
         }
         val venueId = cachedVenueId ?: return
 
+        if (!_isSendingReceipt.compareAndSet(false, true)) return // dos toques seguidos mandan un solo ticket
         viewModelScope.launch {
             try {
-                _isSendingReceipt.value = true
                 val request = SendReceiptRequest(recipientEmail = email)
                 val response = paymentApiService.sendReceipt(
                     venueId = venueId,
@@ -5484,7 +5484,6 @@ class AngelPayPaymentViewModel @Inject constructor(
                 )
                 if (response.isSuccessful && response.body()?.success == true) {
                     _sendReceiptMessage.value = "✓ Ticket enviado a $email"
-                    alEnviar()
                 } else {
                     _sendReceiptMessage.value = response.body()?.message ?: "No se pudo enviar el ticket. Revisa el correo o intenta más tarde."
                 }
@@ -5496,7 +5495,7 @@ class AngelPayPaymentViewModel @Inject constructor(
         }
     }
 
-    fun sendReceiptByWhatsApp(phone: String, alEnviar: () -> Unit = {}) {
+    fun sendReceiptByWhatsApp(phone: String) {
         val currentState = _state.value
         if (currentState !is AngelPayPaymentState.Success) {
             _sendReceiptMessage.value = "Error: No hay pago completado"
@@ -5508,9 +5507,9 @@ class AngelPayPaymentViewModel @Inject constructor(
         }
         val venueId = cachedVenueId ?: return
 
+        if (!_isSendingReceipt.compareAndSet(false, true)) return // dos toques seguidos mandan un solo ticket
         viewModelScope.launch {
             try {
-                _isSendingReceipt.value = true
                 val request = SendWhatsAppReceiptRequest(recipientPhone = phone)
                 val response = paymentApiService.sendReceiptWhatsApp(
                     venueId = venueId,
@@ -5519,7 +5518,6 @@ class AngelPayPaymentViewModel @Inject constructor(
                 )
                 if (response.isSuccessful && response.body()?.success == true) {
                     _sendReceiptMessage.value = "✓ Ticket enviado por WhatsApp"
-                    alEnviar()
                 } else {
                     _sendReceiptMessage.value = response.body()?.message ?: "No se pudo enviar el ticket. Revisa el número o intenta más tarde."
                 }

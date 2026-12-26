@@ -611,42 +611,45 @@ class CobroDeVentaLocalNexgoTest {
         assertThat(vm.sendReceiptMessage.value).isNull()
     }
 
-    // hz:828283a6:D10 y D12: con la espera, la ventana enseña «Enviando…» y se cierra sólo si salió; si no, se queda con lo escrito y el aviso
-    // dice qué hacer (antes: «Error: Error al enviar ticket», «Error de conexión: timeout»).
-    private fun mandar(vararg respuestas: () -> retrofit2.Response<SendReceiptResponse>): Pair<Int, List<String?>> {
-        var cierres = 0
-        val avisos = respuestas.flatMap { respuesta ->
-            coEvery { envios.sendReceipt(any(), any(), any()) } answers { respuesta() }
-            coEvery { envios.sendReceiptWhatsApp(any(), any(), any()) } answers { respuesta() }
-            listOf<() -> Unit>({ vm.sendReceiptByEmail("ana@example.com") { cierres++ } }, { vm.sendReceiptByWhatsApp("5215512345678") { cierres++ } })
-                .map { envio ->
-                    vm.clearSendReceiptMessage()
-                    envio()
-                    esperar("No terminó el envío") { !vm.isSendingReceipt.value && vm.sendReceiptMessage.value != null }
-                    vm.sendReceiptMessage.value
-                }
+    // hz:828283a6:D10 y D12: el aviso dice qué hacer (antes: «Error: Error al enviar ticket», «Error de conexión: timeout»), y dos toques
+    // seguidos mandan un solo ticket.
+    private fun mandar(respuesta: () -> retrofit2.Response<SendReceiptResponse>): List<String?> {
+        coEvery { envios.sendReceipt(any(), any(), any()) } answers { respuesta() }
+        coEvery { envios.sendReceiptWhatsApp(any(), any(), any()) } answers { respuesta() }
+        return listOf<() -> Unit>({ vm.sendReceiptByEmail("ana@example.com") }, { vm.sendReceiptByWhatsApp("5215512345678") }).map { envio ->
+            vm.clearSendReceiptMessage()
+            envio()
+            esperar("No terminó el envío") { !vm.isSendingReceipt.value && vm.sendReceiptMessage.value != null }
+            vm.sendReceiptMessage.value
         }
-        return cierres to avisos
     }
 
-    private fun comprobarAvisosDelEnvio() {
-        val cuerpoDeError = okhttp3.ResponseBody.create(null, """{"message":"Failed to send receipt email"}""")
-        assertThat(mandar({ retrofit2.Response.error(500, cuerpoDeError) }, { throw java.net.SocketTimeoutException("timeout") })).isEqualTo(
-            0 to listOf(
-                "No se pudo enviar el ticket. Revisa el correo o intenta más tarde.",
-                "No se pudo enviar el ticket. Revisa el número o intenta más tarde.",
-                "No pudimos confirmar el envío. Revisa el internet y, si no llegó, mándalo otra vez.",
-                "No pudimos confirmar el envío. Revisa el internet y, si no llegó, mándalo otra vez.",
-            ),
-        )
-        assertThat(mandar({ retrofit2.Response.success(SendReceiptResponse(success = true)) }))
-            .isEqualTo(2 to listOf("✓ Ticket enviado a ana@example.com", "✓ Ticket enviado por WhatsApp"))
+    private fun comprobarElEnvioDelTicket() {
+        val noSalio = listOf("No se pudo enviar el ticket. Revisa el correo o intenta más tarde.", "No se pudo enviar el ticket. Revisa el número o intenta más tarde.")
+        val sinRespuesta = "No pudimos confirmar el envío. Revisa el internet y, si no llegó, mándalo otra vez."
+        assertThat(mandar { retrofit2.Response.error(500, okhttp3.ResponseBody.create(null, """{"message":"Failed to send receipt email"}""")) }).isEqualTo(noSalio)
+        assertThat(mandar { retrofit2.Response.success(SendReceiptResponse(success = false)) }).isEqualTo(noSalio)
+        assertThat(mandar { throw java.net.SocketTimeoutException("timeout") }).isEqualTo(listOf(sinRespuesta, sinRespuesta))
+        assertThat(mandar { retrofit2.Response.success(SendReceiptResponse(success = true)) })
+            .isEqualTo(listOf("✓ Ticket enviado a ana@example.com", "✓ Ticket enviado por WhatsApp"))
+
+        val salio = CompletableDeferred<retrofit2.Response<SendReceiptResponse>>()
+        coEvery { envios.sendReceipt(any(), any(), any()) } coAnswers { salio.await() }
+        io.mockk.clearMocks(envios, answers = false)
+        vm.sendReceiptByEmail("ana@example.com")
+        vm.sendReceiptByEmail("ana@example.com")
+        vm.sendReceiptByWhatsApp("5215512345678")
+        assertThat(vm.isSendingReceipt.value).isTrue()
+        salio.complete(retrofit2.Response.success(SendReceiptResponse(success = true)))
+        esperar("No terminó el envío") { !vm.isSendingReceipt.value }
+        coVerify(exactly = 1) { envios.sendReceipt(any(), any(), any()) }
+        coVerify(exactly = 0) { envios.sendReceiptWhatsApp(any(), any(), any()) }
     }
 
-    @Test fun `el aviso del envio dice que hacer y la ventana se cierra solo si salio`() = runTest {
+    @Test fun `el aviso del envio dice que hacer y dos toques mandan un solo ticket`() = runTest {
         Assume.assumeFalse(BuildConfig.ENABLE_PAX_SDK)
         vm.initPayment("100.00", skipReview = true); vm.startCashPayment(); fin()
-        comprobarAvisosDelEnvio()
+        comprobarElEnvioDelTicket()
     }
 
     // hz:7a1c7b0b:D2: el ticket ya no muere con la pantalla; si falla después de salir, se dice de qué cobro era.

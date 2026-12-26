@@ -88,8 +88,8 @@ fun AngelPaySuccessContent(
     onPrintReceipt: () -> Unit,
     /** hz:7a1c7b0b:D2: el ticket sigue en camino (espera la cuenta o la impresora): el botón dice «Imprimiendo…» y no se puede tocar. */
     isPrinting: Boolean = false,
-    onSendReceiptEmail: (email: String, alEnviar: () -> Unit) -> Unit = { _, _ -> },
-    onSendReceiptWhatsApp: (phone: String, alEnviar: () -> Unit) -> Unit = { _, _ -> },
+    onSendReceiptEmail: (String) -> Unit = {},
+    onSendReceiptWhatsApp: (String) -> Unit = {},
     isSendingReceipt: Boolean = false,
     onNavigateHome: () -> Unit,
     /**
@@ -148,6 +148,8 @@ fun AngelPaySuccessContent(
 
     var showEmailDialog by remember { mutableStateOf(false) }
     var showWhatsAppDialog by remember { mutableStateOf(false) }
+    // Mientras el SERVIDOR confirma el envío, su botón dice «Enviando…» (como «Imprimiendo…») y ninguno de los dos se toca (hz:828283a6:D10).
+    var porWhatsApp by remember { mutableStateOf(false) }
 
     // 📸 Proof-of-sale local UI state (mirrors Blumon's PaymentScreen locals)
     var showProofOfSaleCamera by remember { mutableStateOf(false) }
@@ -636,22 +638,31 @@ fun AngelPaySuccessContent(
                             .weight(1f)
                             .fillMaxHeight()
                             .background(receiptChromeFill())
-                            .clickable { showEmailDialog = true },
+                            .clickable(enabled = !isSendingReceipt) { showEmailDialog = true },
                         contentAlignment = Alignment.Center,
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center,
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Email,
-                                contentDescription = "Email",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(18.dp),
-                            )
+                            val enviando = isSendingReceipt && !porWhatsApp
+                            if (enviando) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Email,
+                                    contentDescription = "Email",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "Email",
+                                text = if (enviando) "Enviando…" else "Email",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
@@ -672,22 +683,31 @@ fun AngelPaySuccessContent(
                             .weight(1f)
                             .fillMaxHeight()
                             .background(receiptChromeFill())
-                            .clickable { showWhatsAppDialog = true },
+                            .clickable(enabled = !isSendingReceipt) { showWhatsAppDialog = true },
                         contentAlignment = Alignment.Center,
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center,
                         ) {
-                            Text(
-                                text = "WA",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF25D366),
-                            )
+                            val enviando = isSendingReceipt && porWhatsApp
+                            if (enviando) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            } else {
+                                Text(
+                                    text = "WA",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF25D366),
+                                )
+                            }
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "WhatsApp",
+                                text = if (enviando) "Enviando…" else "WhatsApp",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
@@ -704,8 +724,11 @@ fun AngelPaySuccessContent(
     if (showEmailDialog) {
         AngelPayEmailDialog(
             onDismiss = { showEmailDialog = false },
-            // Se queda abierta con «Enviando…» y se cierra al salir: si falla, no se pierde lo escrito (hz:828283a6:D10).
-            onSend = { email -> onSendReceiptEmail(email) { showEmailDialog = false } },
+            onSend = { email ->
+                porWhatsApp = false
+                onSendReceiptEmail(email)
+                showEmailDialog = false
+            },
             isLoading = isSendingReceipt,
         )
     }
@@ -714,7 +737,11 @@ fun AngelPaySuccessContent(
     if (showWhatsAppDialog) {
         WhatsAppReceiptDialog(
             onDismiss = { showWhatsAppDialog = false },
-            onSend = { phone -> onSendReceiptWhatsApp(phone) { showWhatsAppDialog = false } },
+            onSend = { phone ->
+                porWhatsApp = true
+                onSendReceiptWhatsApp(phone)
+                showWhatsAppDialog = false
+            },
             isLoading = isSendingReceipt,
         )
     }

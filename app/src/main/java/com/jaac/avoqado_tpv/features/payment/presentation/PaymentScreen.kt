@@ -1819,8 +1819,8 @@ private fun PaymentSuccessContent(
     onContinuePayment: () -> Unit = {},  // ⭐ NEW: Continue paying remaining balance
     restoLoCobraElPos: Boolean = false,  // D34: abono de un cobro del POS; lo que falta se cobra desde el POS
     onNavigateToPayLaterOrders: () -> Unit = {},  // 💳 Navigate to pay-later orders list
-    onSendReceipt: (email: String, alEnviar: () -> Unit) -> Unit = { _, _ -> },  // 📧 Send receipt by email
-    onSendReceiptWhatsApp: (phone: String, alEnviar: () -> Unit) -> Unit = { _, _ -> },  // 💬 Send receipt by WhatsApp
+    onSendReceipt: (email: String) -> Unit = {},  // 📧 Send receipt by email
+    onSendReceiptWhatsApp: (phone: String) -> Unit = {},  // 💬 Send receipt by WhatsApp
     isSendingReceipt: Boolean = false,  // 📧💬 Loading state for sending receipt
     // 👤 Customer search for email receipt dialog
     customerSearchState: CustomerSearchState = CustomerSearchState.Idle,
@@ -1885,6 +1885,8 @@ private fun PaymentSuccessContent(
     var showEmailDialog by remember { mutableStateOf(false) }
     // 💬 State for WhatsApp receipt dialog
     var showWhatsAppDialog by remember { mutableStateOf(false) }
+    // Mientras el SERVIDOR confirma el envío, su botón dice «Enviando…» (como «Imprimir») y ninguno de los dos se toca (hz:828283a6:D10).
+    var porWhatsApp by remember { mutableStateOf(false) }
 
     // 📸 State for proof-of-sale camera (multi-photo wizard)
     var showProofOfSaleCamera by remember { mutableStateOf(false) }
@@ -2533,22 +2535,31 @@ private fun PaymentSuccessContent(
                         .weight(1f)
                         .fillMaxHeight()
                         .background(MaterialTheme.colorScheme.surface)
-                        .clickable(enabled = !receiptActionsAwaitingSync) { showEmailDialog = true },
+                        .clickable(enabled = !receiptActionsAwaitingSync && !isSendingReceipt) { showEmailDialog = true },
                     contentAlignment = Alignment.Center
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Email,
-                            contentDescription = "Email",
-                            tint = if (receiptActionsAwaitingSync) disabledActionColor else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        val enviando = isSendingReceipt && !porWhatsApp
+                        if (enviando) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Email,
+                                contentDescription = "Email",
+                                tint = if (receiptActionsAwaitingSync) disabledActionColor else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = "Email",
+                            text = if (enviando) "Enviando…" else "Email",
                             style = MaterialTheme.typography.labelMedium,
                             color = if (receiptActionsAwaitingSync) disabledActionColor else MaterialTheme.colorScheme.onSurface
                         )
@@ -2569,22 +2580,31 @@ private fun PaymentSuccessContent(
                         .weight(1f)
                         .fillMaxHeight()
                         .background(MaterialTheme.colorScheme.surface)
-                        .clickable(enabled = !receiptActionsAwaitingSync) { showWhatsAppDialog = true },
+                        .clickable(enabled = !receiptActionsAwaitingSync && !isSendingReceipt) { showWhatsAppDialog = true },
                     contentAlignment = Alignment.Center
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
-                        Text(
-                            text = "WA",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = if (receiptActionsAwaitingSync) disabledActionColor else Color(0xFF25D366),
-                        )
+                        val enviando = isSendingReceipt && porWhatsApp
+                        if (enviando) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        } else {
+                            Text(
+                                text = "WA",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (receiptActionsAwaitingSync) disabledActionColor else Color(0xFF25D366),
+                            )
+                        }
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = "WhatsApp",
+                            text = if (enviando) "Enviando…" else "WhatsApp",
                             style = MaterialTheme.typography.labelMedium,
                             color = if (receiptActionsAwaitingSync) disabledActionColor else MaterialTheme.colorScheme.onSurface
                         )
@@ -2879,8 +2899,11 @@ private fun PaymentSuccessContent(
     if (showEmailDialog) {
         EmailReceiptDialog(
             onDismiss = { showEmailDialog = false },
-            // Se queda abierta con «Enviando…» y se cierra al salir: si falla, no se pierde lo escrito (hz:828283a6:D10).
-            onSend = { email -> onSendReceipt(email) { showEmailDialog = false } },
+            onSend = { email ->
+                porWhatsApp = false
+                onSendReceipt(email)
+                showEmailDialog = false
+            },
             isLoading = isSendingReceipt,
             showCustomerSearch = flowOrigin != PaymentFlowOrigin.SERIALIZED,
             // 👤 Customer search parameters
@@ -2897,7 +2920,11 @@ private fun PaymentSuccessContent(
     if (showWhatsAppDialog) {
         WhatsAppReceiptDialog(
             onDismiss = { showWhatsAppDialog = false },
-            onSend = { phone -> onSendReceiptWhatsApp(phone) { showWhatsAppDialog = false } },
+            onSend = { phone ->
+                porWhatsApp = true
+                onSendReceiptWhatsApp(phone)
+                showWhatsAppDialog = false
+            },
             isLoading = isSendingReceipt,
             showCustomerSearch = flowOrigin != PaymentFlowOrigin.SERIALIZED,
             customerSearchState = customerSearchState,

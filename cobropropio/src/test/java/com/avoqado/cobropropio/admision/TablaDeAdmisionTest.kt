@@ -137,9 +137,13 @@ class TablaDeAdmisionTest {
         }
     }
 
-    @Test fun `comprobada en el celular, amex de plastico no entra`() = niegaArribaDelLimite(
-        LecturasDePrueba.amexPlasticoVenta(conFirma).comprobadaEnElCelular() to venta,
-        LecturasDePrueba.amexPlasticoCancelacion(conFirma).comprobadaEnElCelular() to cancelacion)
+    @Test fun `comprobada en el celular, amex exige el 9F71 y que no venga el 9F67`() {
+        niegaArribaDelLimite(LecturasDePrueba.amexPlasticoVenta(conFirma).comprobadaEnElCelular() to venta, // el plástico: al revés
+            LecturasDePrueba.amexPlasticoCancelacion(conFirma).comprobadaEnElCelular() to cancelacion)
+        for ((celular, operacion) in listOf(LecturasDePrueba.amexCelularVenta(conFirma) to venta, LecturasDePrueba.amexCelularCancelacion(conFirma) to cancelacion))
+            niegaArribaDelLimite(celular.comprobadaEnElCelular().con(tags = mapOf(0x9F67 to "010203")) to operacion, // las dos señales
+                celular.comprobadaEnElCelular().con(sin = setOf(0x9F71)) to operacion) // ninguna
+    }
 
     @Test fun `comprobada en el celular, el 9F34 tiene que decir lo mismo que el lector`() {
         val mastercard = listOf(LecturasDePrueba.mastercardCelularVenta(conFirma) to venta, LecturasDePrueba.mastercardCelularCancelacion(conFirma) to cancelacion)

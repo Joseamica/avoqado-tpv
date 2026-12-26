@@ -9496,13 +9496,13 @@ class PaymentViewModel @Inject constructor(
                     Timber.i("✅ [SendReceipt] Receipt sent successfully to $email")
                     _sendReceiptMessage.value = "✓ Ticket enviado a $email"
                 } else {
-                    val errorMessage = response.body()?.message ?: "Error al enviar ticket"
+                    val errorMessage = response.body()?.message ?: "No se pudo enviar el ticket. Revisa el correo e intenta de nuevo."
                     Timber.e("❌ [SendReceipt] Failed: $errorMessage")
-                    _sendReceiptMessage.value = "Error: $errorMessage"
+                    _sendReceiptMessage.value = errorMessage
                 }
             } catch (e: Exception) {
                 Timber.e(e, "❌ [SendReceipt] Unexpected error sending receipt")
-                _sendReceiptMessage.value = "Error de conexión: ${e.message}"
+                _sendReceiptMessage.value = "No pudimos confirmar el envío. Revisa el internet e intenta de nuevo."
             } finally {
                 _isSendingReceipt.value = false
             }
@@ -9552,13 +9552,13 @@ class PaymentViewModel @Inject constructor(
                     Timber.i("✅ [SendWhatsApp] Receipt sent successfully to $phone")
                     _sendReceiptMessage.value = "✓ Ticket enviado por WhatsApp"
                 } else {
-                    val errorMessage = response.body()?.message ?: "Error al enviar por WhatsApp"
+                    val errorMessage = response.body()?.message ?: "No se pudo enviar el ticket. Revisa el número e intenta de nuevo."
                     Timber.e("❌ [SendWhatsApp] Failed: $errorMessage")
-                    _sendReceiptMessage.value = "Error: $errorMessage"
+                    _sendReceiptMessage.value = errorMessage
                 }
             } catch (e: Exception) {
                 Timber.e(e, "❌ [SendWhatsApp] Unexpected error sending receipt")
-                _sendReceiptMessage.value = "Error de conexión: ${e.message}"
+                _sendReceiptMessage.value = "No pudimos confirmar el envío. Revisa el internet e intenta de nuevo."
             } finally {
                 _isSendingReceipt.value = false
             }

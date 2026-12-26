@@ -5485,10 +5485,10 @@ class AngelPayPaymentViewModel @Inject constructor(
                 if (response.isSuccessful && response.body()?.success == true) {
                     _sendReceiptMessage.value = "✓ Ticket enviado a $email"
                 } else {
-                    _sendReceiptMessage.value = "Error: ${response.body()?.message ?: "Error al enviar ticket"}"
+                    _sendReceiptMessage.value = response.body()?.message ?: "No se pudo enviar el ticket. Revisa el correo e intenta de nuevo."
                 }
             } catch (e: Exception) {
-                _sendReceiptMessage.value = "Error de conexión: ${e.message}"
+                _sendReceiptMessage.value = "No pudimos confirmar el envío. Revisa el internet e intenta de nuevo."
             } finally {
                 _isSendingReceipt.value = false
             }
@@ -5519,10 +5519,10 @@ class AngelPayPaymentViewModel @Inject constructor(
                 if (response.isSuccessful && response.body()?.success == true) {
                     _sendReceiptMessage.value = "✓ Ticket enviado por WhatsApp"
                 } else {
-                    _sendReceiptMessage.value = "Error: ${response.body()?.message ?: "Error al enviar por WhatsApp"}"
+                    _sendReceiptMessage.value = response.body()?.message ?: "No se pudo enviar el ticket. Revisa el número e intenta de nuevo."
                 }
             } catch (e: Exception) {
-                _sendReceiptMessage.value = "Error de conexión: ${e.message}"
+                _sendReceiptMessage.value = "No pudimos confirmar el envío. Revisa el internet e intenta de nuevo."
             } finally {
                 _isSendingReceipt.value = false
             }

@@ -236,6 +236,9 @@ fun PaymentScreen(
     // Antes lo contaba esta pantalla y se reiniciaba con cada republicación de estado.
     val processingClock by viewModel.processingClock.collectAsStateWithLifecycle()
     val isSendingReceipt by viewModel.isSendingReceipt.collectAsStateWithLifecycle()  // 📧 Send receipt loading
+    // Mientras el SERVIDOR confirma el envío, su botón dice «Enviando…» (como «Imprimir») y ninguno de los dos se toca. Vive aquí y no en el
+    // éxito: un fallo de impresión a medio envío lo quita y lo vuelve a poner (hz:828283a6:D10).
+    var porWhatsApp by remember { mutableStateOf(false) }
     val isPrinting by viewModel.isPrinting.collectAsStateWithLifecycle()  // 🖨️ Receipt printing loading
     val sendReceiptMessage by viewModel.sendReceiptMessage.collectAsStateWithLifecycle()  // 📧 Send receipt result
     val flowOrigin by viewModel.flowOrigin.collectAsStateWithLifecycle()
@@ -1027,9 +1030,10 @@ fun PaymentScreen(
                                     viewModel.resetPayment()
                                     onNavigateToPayLaterOrders()
                                 },  // 💳 Navigate to pay-later list
-                                onSendReceipt = viewModel::sendReceiptByEmail,
-                                onSendReceiptWhatsApp = viewModel::sendReceiptByWhatsApp,
+                                onSendReceipt = { porWhatsApp = false; viewModel.sendReceiptByEmail(it) },
+                                onSendReceiptWhatsApp = { porWhatsApp = true; viewModel.sendReceiptByWhatsApp(it) },
                                 isSendingReceipt = isSendingReceipt,
+                                porWhatsApp = porWhatsApp,
                                 // 👤 Customer search for email receipt dialog
                                 customerSearchState = customerSearchState,
                                 recentCustomers = recentCustomers,
@@ -1822,6 +1826,7 @@ private fun PaymentSuccessContent(
     onSendReceipt: (email: String) -> Unit = {},  // 📧 Send receipt by email
     onSendReceiptWhatsApp: (phone: String) -> Unit = {},  // 💬 Send receipt by WhatsApp
     isSendingReceipt: Boolean = false,  // 📧💬 Loading state for sending receipt
+    porWhatsApp: Boolean = false,  // cuál de los dos se está mandando
     // 👤 Customer search for email receipt dialog
     customerSearchState: CustomerSearchState = CustomerSearchState.Idle,
     recentCustomers: List<Customer> = emptyList(),
@@ -1885,8 +1890,6 @@ private fun PaymentSuccessContent(
     var showEmailDialog by remember { mutableStateOf(false) }
     // 💬 State for WhatsApp receipt dialog
     var showWhatsAppDialog by remember { mutableStateOf(false) }
-    // Mientras el SERVIDOR confirma el envío, su botón dice «Enviando…» (como «Imprimir») y ninguno de los dos se toca (hz:828283a6:D10).
-    var porWhatsApp by remember { mutableStateOf(false) }
 
     // 📸 State for proof-of-sale camera (multi-photo wizard)
     var showProofOfSaleCamera by remember { mutableStateOf(false) }
@@ -2900,7 +2903,6 @@ private fun PaymentSuccessContent(
         EmailReceiptDialog(
             onDismiss = { showEmailDialog = false },
             onSend = { email ->
-                porWhatsApp = false
                 onSendReceipt(email)
                 showEmailDialog = false
             },
@@ -2921,7 +2923,6 @@ private fun PaymentSuccessContent(
         WhatsAppReceiptDialog(
             onDismiss = { showWhatsAppDialog = false },
             onSend = { phone ->
-                porWhatsApp = true
                 onSendReceiptWhatsApp(phone)
                 showWhatsAppDialog = false
             },

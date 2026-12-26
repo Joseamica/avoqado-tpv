@@ -12,6 +12,8 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Before
 import org.junit.Test
@@ -33,6 +35,7 @@ import retrofit2.Response
  * misma respuesta — ver `SyncOutboxReplayTest.RETRY_deja_el_intent_PENDING_y_corta_el_batch_FIFO`
  * (Task 3), cuya garantía este callback hereda sin reimplementarla.
  */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class SyncOutboxOnAckCallbackTest {
 
     private val dao = mockk<SyncIntentDao>()
@@ -126,4 +129,31 @@ class SyncOutboxOnAckCallbackTest {
 
     private fun entity(id: String, type: String, seq: Long) =
         SyncIntentEntity(id = id, venueId = "venue-1", seq = seq, type = type, payloadJson = "{}")
+
+    /** hz:nube0000:na9926fa: la ronda tomada sin red sube y el SERVIDOR cobró otro precio: lo dice su acuse, una vez y sólo si se guardó. */
+    @Test
+    fun el_acuse_de_una_ronda_dice_lo_que_se_cobro_distinto() = runTest {
+        val avisos = mutableListOf<SyncOutbox.PreciosCobrados>()
+        val oyente = launch(UnconfinedTestDispatcher(testScheduler)) { outbox.preciosCobrados.collect { avisos += it } }
+        fun acuse(id: String, result: String) =
+            SyncIntentAck(id = id, status = "ACKED", result = com.google.gson.JsonParser.parseString(result).asJsonObject)
+        coEvery { dao.pendingBatchForVenue("venue-1", 50) } returnsMany
+            listOf((1..3).map { entity("id-$it", SyncIntentTypes.ADD_ITEMS, it.toLong()) }, emptyList())
+        coEvery { api.syncIntents("venue-1", any()) } returns Response.success(
+            SyncIntentsResponse(
+                data = listOf(
+                    acuse("id-1", """{"orderId":"o-1","version":3}"""),
+                    acuse("id-2", """{"orderId":"o-1","priceChanges":[{"productId":"p","productName":"Café","displayedUnitPriceCents":2000,"unitPriceCents":1500}]}"""),
+                    acuse("id-3", """{"orderId":"o-1","priceChanges":"algo que no se entiende"}"""),
+                ),
+            ),
+        )
+
+        val confirmadas = mutableListOf<String>()
+        outbox.replayNow("venue-1") { _, ack -> confirmadas += ack.id }
+        oyente.cancel()
+
+        assertThat(confirmadas).containsExactly("id-1", "id-2", "id-3").inOrder()
+        assertThat(avisos.map { it.orderId to it.cambios.map { c -> c.unitPriceCents } }).containsExactly("o-1" to listOf(1500L))
+    }
 }

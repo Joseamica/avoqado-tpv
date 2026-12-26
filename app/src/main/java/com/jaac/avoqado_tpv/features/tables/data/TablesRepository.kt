@@ -418,10 +418,11 @@ class TablesRepository @Inject constructor(
     suspend fun getProducts(venueId: String): Result<List<MenuProduct>> = try {
         val response = api.getProducts(venueId)
         val data = response.body()?.data
+        val catalogAt = response.body()?.catalogAt
         if (response.isSuccessful && data != null) {
             // hz:d5513640:D1: lo de una categoría desactivada en el panel no se ofrece, igual que en el menú guardado
             // ([CatalogoGuardado.disponibles]). Sin categoría, se vende.
-            Result.success(data.filter { it.active && it.category?.active != false }.map { it.toMenuProduct() })
+            Result.success(data.filter { it.active && it.category?.active != false }.map { it.toMenuProduct(catalogAt) })
         } else {
             Result.failure(
                 BackendHttpException(
@@ -548,6 +549,7 @@ class TablesRepository @Inject constructor(
 
         val onlineResult = callAddItems(venueId, orderId, itemsWithKey, version)
         if (onlineResult.isSuccess) {
+            onlineResult.getOrNull()?.priceChanges?.let { syncOutbox.avisarPreciosCobrados(orderId, it) }
             // El intento online SÍ llegó — el intent write-ahead era solo la
             // red de seguridad, se descarta para que el outbox no lo reproduzca.
             try {
@@ -2214,7 +2216,7 @@ class TablesRepository @Inject constructor(
  * Mapper del catálogo de Mesas. Top-level `internal` (antes un miembro privado de [TablesRepository]) para poder probar la
  * lectura de la familia sin construir el repositorio. La familia se arma UNA vez aquí; null = producto suelto.
  */
-internal fun ProductCatalogDto.toMenuProduct(): MenuProduct = MenuProduct(
+internal fun ProductCatalogDto.toMenuProduct(catalogAt: String? = null): MenuProduct = MenuProduct(
     id = id,
     name = name,
     price = price,
@@ -2242,4 +2244,5 @@ internal fun ProductCatalogDto.toMenuProduct(): MenuProduct = MenuProduct(
         )
     },
     familia = datosDeFamiliaDeDto(productGroupId, productGroupName, productGroupImageUrl, variantOptions),
+    catalogAt = catalogAt,
 )

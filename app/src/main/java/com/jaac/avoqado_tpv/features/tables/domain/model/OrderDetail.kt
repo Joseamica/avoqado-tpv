@@ -116,6 +116,8 @@ data class OrderDetail(
     val mergedIntoOrderId: String? = null,
     /** hz:14c40593:D5: la cuenta donde HOY se cobra lo de ésta, si se juntó con otra; `null` si no, o con un SERVIDOR que no lo manda. */
     val juntadaCon: JuntadaCon? = null,
+    /** Lo que esta ronda cobró distinto de lo que mostró la terminal: sólo al agregar productos (PATCH), y sólo si hubo. */
+    val priceChanges: List<CambioDePrecio>? = null,
 )
 
 /** hz:80ad6cb1:D2: espejo de `TarjetaDeLaCuenta` del SERVIDOR. Pesos; `estado` = ABIERTA · SALDADA · ANULADA. */
@@ -272,3 +274,15 @@ data class SeparadaDe(
 
 /** Ver [OrderDetail.juntadaCon]. */
 data class JuntadaCon(val orderId: String = "", val orderNumber: String = "")
+
+/**
+ * Lo que el SERVIDOR cobró distinto de lo que mostró la terminal (`priceChanges`), en centavos. Con [modifierId], es de ESE extra del
+ * renglón. Todo opcional: viene de Gson y un SERVIDOR distinto no debe tumbar la respuesta de una ronda que ya entró.
+ */
+data class CambioDePrecio(
+    @SerializedName("productId") val productId: String? = null,
+    @SerializedName("productName") val productName: String? = null,
+    @SerializedName("modifierId") val modifierId: String? = null,
+    @SerializedName("displayedUnitPriceCents") val displayedUnitPriceCents: Long? = null,
+    @SerializedName("unitPriceCents") val unitPriceCents: Long? = null,
+)

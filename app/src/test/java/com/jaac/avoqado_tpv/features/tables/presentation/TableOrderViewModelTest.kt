@@ -81,6 +81,7 @@ class TableOrderViewModelTest {
     private val repository = mockk<TablesRepository>()
     private val tableSyncCoordinator = mockk<TableSyncCoordinator>()
     private val syncOutbox = mockk<SyncOutbox>()
+    private val preciosCobrados = kotlinx.coroutines.flow.MutableSharedFlow<SyncOutbox.PreciosCobrados>(extraBufferCapacity = 4)
     private val reloj = com.jaac.avoqado_tpv.features.tables.data.sync.RelojDeLaCola()
     private val deviceInfoManager = mockk<DeviceInfoManager>()
     private val secureStorage = mockk<SecureStorage>()
@@ -127,6 +128,7 @@ class TableOrderViewModelTest {
         coEvery { syncOutbox.confirmadasConCuentaAparte(any(), any()) } returns emptyList()
         every { syncOutbox.observarCambios(any()) } returns cambiosDeLaCola
         every { syncOutbox.reloj } returns reloj
+        every { syncOutbox.preciosCobrados } returns preciosCobrados
         every { socketManager.events } returns avisosDelSocket
         coEvery { syncOutbox.ultimaSecuencia(any()) } coAnswers { secuenciaDeLaCola }
         coEvery { syncOutbox.dismissRejected(any(), any()) } returns true
@@ -877,6 +879,29 @@ class TableOrderViewModelTest {
         assertThat(viewModel.pendingLines.value).isEmpty()
         assertThat(viewModel.queuedLines.value).hasSize(1)
         assertThat(viewModel.error.value).isNull()
+    }
+
+    /** hz:nube0000:na9926fa: «Ronda enviada a cocina» no lo tapa, dos rondas que suben juntas se dicen juntas, y lo de otra mesa no sale aquí. */
+    @Test
+    fun el_precio_que_cobro_el_servidor_se_dice_solo_en_la_cuenta_que_se_ve() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", version = 1))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1"))
+        val viewModel = createViewModel()
+        fun cobro(cuenta: String, producto: String) = SyncOutbox.PreciosCobrados(
+            cuenta, listOf(com.jaac.avoqado_tpv.features.tables.domain.model.CambioDePrecio(producto, producto, null, 2000, 1500)),
+        )
+
+        preciosCobrados.emit(cobro("otra-mesa", "Té"))
+        assertThat(viewModel.avisoDePrecio.value).isNull()
+        preciosCobrados.emit(cobro("orden-1", "Café"))
+        repeat(2) { preciosCobrados.emit(cobro("orden-1", "Pan")) } // confirmada por la red y por la cola
+
+        val aviso = "Café bajó de precio: ahora cuesta $15.00.\nPan bajó de precio: ahora cuesta $15.00."
+        assertThat(viewModel.avisoDePrecio.value).isEqualTo(aviso)
+        viewModel.consumeAvisoDePrecio("uno más viejo")
+        assertThat(viewModel.avisoDePrecio.value).isEqualTo(aviso)
+        viewModel.consumeAvisoDePrecio(aviso)
+        assertThat(viewModel.avisoDePrecio.value).isNull()
     }
 
     @Test

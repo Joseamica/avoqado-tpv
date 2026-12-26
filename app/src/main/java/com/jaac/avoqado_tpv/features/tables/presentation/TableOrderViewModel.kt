@@ -26,6 +26,7 @@ import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
 import com.jaac.avoqado_tpv.features.tables.data.sync.TableSyncCoordinator
+import com.jaac.avoqado_tpv.features.tables.domain.avisoDeCambioDePrecio
 import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeMesa
 import com.jaac.avoqado_tpv.features.tables.domain.model.ActiveStaffMember
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
@@ -223,6 +224,15 @@ class TableOrderViewModel @Inject constructor(
 
     private val _notice = MutableStateFlow<String?>(null)
     val notice: StateFlow<String?> = _notice.asStateFlow()
+
+    /** hz:nube0000:na9926fa: el SERVIDOR cobró otro precio que el que mostró la terminal. Aparte de [notice]: «Ronda enviada a cocina» lo tapaba. */
+    private val _avisoDePrecio = MutableStateFlow<String?>(null)
+    val avisoDePrecio: StateFlow<String?> = _avisoDePrecio.asStateFlow()
+
+    /** Como [consumeNotice]: sólo el que se mostró. */
+    fun consumeAvisoDePrecio(mostrado: String) {
+        _avisoDePrecio.compareAndSet(mostrado, null)
+    }
 
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
@@ -449,6 +459,14 @@ class TableOrderViewModel @Inject constructor(
         tableSession.current()?.let { pendingCart.ensureOrder(it) }
         viewModelScope.launch { envioDeRondas.terminos.collect(::alTerminarUnaRonda) }
         viewModelScope.launch {
+            syncOutbox.preciosCobrados.collect { cobrado ->
+                if (tableSession.current()?.orderId != cobrado.orderId) return@collect
+                val aviso = avisoDeCambioDePrecio(cobrado.cambios) ?: return@collect
+                // Dos rondas que suben juntas se dicen juntas; la misma confirmada por la red y por la cola, una vez.
+                _avisoDePrecio.value = (_avisoDePrecio.value.orEmpty().lines() + aviso.lines()).filter { it.isNotEmpty() }.distinct().joinToString("\n")
+            }
+        }
+        viewModelScope.launch {
             // hz:14c40593:D5: con algo por enviar o en camino, «Separar cuenta» espera.
             pendingCart.porEnviar.drop(1).collect {
                 val session = tableSession.current()
@@ -588,6 +606,7 @@ class TableOrderViewModel @Inject constructor(
         _porActualizar.value = false
         _totalPorCambiar.value = false
         _cuentaAparte.value = null
+        _avisoDePrecio.value = null
         _rondaSinSubir.value = false
         _saldoSinRed.value = null
         _separable.value = null

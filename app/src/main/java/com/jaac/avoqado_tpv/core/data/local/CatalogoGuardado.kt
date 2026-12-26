@@ -69,6 +69,7 @@ class CatalogoGuardado @Inject constructor(
                         )
                     },
                     familia = p.familia,
+                    catalogAt = p.catalogAt,
                 )
             }
     }
@@ -94,6 +95,8 @@ data class ProductoGuardado(
     val imagenUrl: String?,
     val grupos: List<Grupo>,
     val familia: DatosDeFamilia?,
+    /** La hora del SERVIDOR (ISO) con que se guardó este precio; `null` en una copia de una versión anterior. */
+    val catalogAt: String? = null,
 ) {
     // hz:5fad4f26:D12: también las reglas del grupo (mínimo, máximo, repetir) y el tope de cada opción, para que Mesas sin red pida lo
     // mismo que con red. Un catálogo guardado por una versión anterior las lee vacías (sin repetir): la hoja lo dice si no alcanza.

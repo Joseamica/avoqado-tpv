@@ -216,12 +216,12 @@ class TableMenuViewModel @Inject constructor(
 
     /**
      * hz:9a3fa1e1:D4: con el menú guardado se alcanza a tocar algo que el DUEÑO ya apagó, y a cocina le llegaba sin que nadie lo dijera. Al
-     * llegar el del SERVIDOR eso sale de la ronda y se avisa; lo demás toma su precio de ahora. Sólo lo que se agregó en ese rato: lo de
-     * antes ya salió de un menú del SERVIDOR. Una respuesta vacía no quita nada.
+     * llegar el del SERVIDOR eso sale de la ronda y se avisa; lo demás queda al más bajo de los dos precios. Sólo sale lo que se agregó en
+     * ese rato: lo de antes ya salió de un menú del SERVIDOR. Una respuesta vacía no quita nada.
      */
     private fun revisarLoDelGuardado(vigentes: List<MenuProduct>): String? {
         if (vigentes.isEmpty()) return null
-        val salieron = pendingCart.ponerAlDia(delGuardado, vigentes.associate { it.id to it.price })
+        val salieron = pendingCart.ponerAlDia(delGuardado, vigentes)
         delGuardado.clear()
         return when (salieron.size) {
             0 -> null
@@ -248,7 +248,7 @@ class TableMenuViewModel @Inject constructor(
     /** Tap simple — solo para productos SIN grupos de modificadores. */
     fun addSimple(product: MenuProduct) {
         if (_uiState.value.esElGuardado) delGuardado += product.id
-        pendingCart.addSimple(productId = product.id, name = product.name, unitPrice = product.price)
+        pendingCart.addSimple(productId = product.id, name = product.name, unitPrice = product.price, catalogAt = product.catalogAt)
     }
 
     /** Alta desde el sheet de modificadores. */
@@ -260,6 +260,7 @@ class TableMenuViewModel @Inject constructor(
             unitPrice = product.price,
             quantity = quantity,
             modifiers = selected,
+            catalogAt = product.catalogAt,
         )
     }
 }
@@ -287,6 +288,7 @@ internal fun ProductoGuardado.aMenuDeMesas(): MenuProduct = MenuProduct(
         )
     },
     familia = familia,
+    catalogAt = catalogAt,
 )
 
 /** D86: las categorías del catálogo guardado, en el orden en que llegaron (sin duplicados). */

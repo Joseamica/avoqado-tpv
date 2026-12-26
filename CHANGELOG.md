@@ -8,6 +8,7 @@
 ## [Unreleased]
 
 ### **Changed**
+- **Mesas: se cobra el precio que vio el cliente (hz:nube0000:na9926fa)**: si el dueño cambia un precio en el panel con la ronda ya tomada, se cobra el más bajo entre el que mostraba la terminal y el de hoy, en el producto y en cada extra, también si un extra va varias veces. Vale con internet y para la ronda que se guardó sin él. Antes se cobraba siempre el de hoy y la cuenta quedaba arriba de lo que vio el cliente. Si se cobró otro precio, la cuenta abierta lo dice: «Café bajó de precio: ahora cuesta $15.00.». Si el precio cambia entre dos toques del mismo producto, quedan en dos renglones. Y si llega un menú con un precio más bajo antes de enviar, la ronda lo toma, para no cobrar de más en efectivo sin internet. Necesita el SERVIDOR con este mismo cambio; con uno anterior, la ronda enviada con internet sigue al precio de hoy.
 - **CI: las pruebas corren en 2 procesos (sólo CI y pruebas; hz:99798b09:D2)**: en GitHub las pruebas de cada variante pasan de un proceso a dos. Con eso se destapó una prueba que dependía del orden de dos hilos («la pantalla que se va espera el corte»), que se arregla: la app no cambia.
 - **CI: el APK firmado vuelve a salir (sólo CI; hz:52f9dbb7:D6)**: el firmado repetía las pruebas de `ci.yml` y desde el 24-dic pasaba de su tope de 60 min, así que no publicaba nada. Ahora `ci.yml` lo llama al final, sólo en `main` y con las pruebas en verde; el tope del CI sube de 45 a 75 min.
 

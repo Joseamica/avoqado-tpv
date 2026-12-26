@@ -663,7 +663,7 @@ class CobroDeVentaLocalTest {
         Thread.sleep(500)
         assertThat((vm.state.value as PaymentState.Success).receipt).isNull()
 
-        ocupada.scheduler.runCurrent()
+        esperar("El registro no llegó a la pantalla") { ocupada.scheduler.runCurrent(); (vm.state.value as PaymentState.Success).receipt != null }
         assertThat((vm.state.value as PaymentState.Success).receipt!!.receiptUrl).isEqualTo(liga)
     }
 

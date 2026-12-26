@@ -58,6 +58,58 @@ class TablaDeAdmisionTest {
         niega(MotivoNoAdmitida.IMPORTE_NO_COINCIDE, LecturasDePrueba.visaPlasticoVenta().con(tags = mapOf(0x9F03 to "000000000001")))
     }
 
+    // ── D14 · arriba del límite el lector reporta FIRMA: sólo se admite al devolver, con el plástico y sin contacto ──
+
+    private val conFirma = 200_000L
+
+    /** Con firma, el método del 9F34 es 1E; el 1E0302 de Visa es su relleno de siempre. Lo que traen las demás no está medido. */
+    private fun Lectura.firmada(tag9F34: String = if (kernel == Marca.VISA) "1E0302" else "1E0300") =
+        con(cvm = Cvm.FIRMA, tags = mapOf(0x9F34 to tag9F34))
+
+    private fun admiteFirmada(lectura: Lectura, marca: Marca) {
+        admite(lectura, marca, Medio.PLASTICO, cancelacion, conFirma)
+        assertEquals("encaja en una sola fila", 1,
+            Perfiles.MEDIDOS.count { TablaDeAdmision.evaluar(lectura, cancelacion, conFirma, listOf(it)) is Admision.Admitida })
+    }
+
+    @Test fun `con firma, visa plastico cancelacion`() = admiteFirmada(LecturasDePrueba.visaPlasticoCancelacion(conFirma).firmada(), Marca.VISA)
+    @Test fun `con firma, visa plastico extranjera cancelacion`() =
+        admiteFirmada(LecturasDePrueba.visaPlasticoExtranjeraCancelacion(conFirma).firmada(), Marca.VISA)
+    @Test fun `con firma, mastercard plastico cancelacion`() {
+        // con y sin el bit «seguir si falla», como el 1F de «sin CVM»
+        for (tag9F34 in listOf("1E0300", "5E0300"))
+            admiteFirmada(LecturasDePrueba.mastercardPlasticoCancelacion(conFirma).firmada(tag9F34), Marca.MASTERCARD)
+    }
+    @Test fun `con firma, amex plastico cancelacion`() {
+        for (tag9F34 in listOf("1E0300", "5E0300")) admiteFirmada(LecturasDePrueba.amexPlasticoCancelacion(conFirma).firmada(tag9F34), Marca.AMEX)
+    }
+
+    @Test fun `con firma, ninguna venta sin contacto se admite`() {
+        for (plastico in listOf(LecturasDePrueba.visaPlasticoVenta(conFirma), LecturasDePrueba.mastercardPlasticoVenta(conFirma),
+            LecturasDePrueba.amexPlasticoVenta(conFirma))) niega(MotivoNoAdmitida.PERFIL_NO_MEDIDO, plastico.firmada(), importe = conFirma)
+    }
+
+    @Test fun `con firma, el celular no se admite ni al devolver`() {
+        for (celular in listOf(LecturasDePrueba.visaCelularVenta(conFirma).firmada(), LecturasDePrueba.amexCelularVenta(conFirma).firmada(),
+            LecturasDePrueba.mastercardCelularVenta(conFirma).firmada("3F0002")))
+            niega(MotivoNoAdmitida.PERFIL_NO_MEDIDO, celular, importe = conFirma)
+        for (celular in listOf(LecturasDePrueba.visaCelularCancelacion(conFirma).firmada(), LecturasDePrueba.amexCelularCancelacion(conFirma).firmada(),
+            LecturasDePrueba.mastercardCelularCancelacion(conFirma).firmada("3F0002")))
+            niega(MotivoNoAdmitida.PERFIL_NO_MEDIDO, celular, cancelacion, conFirma)
+    }
+
+    @Test fun `al devolver, el 9F34 tiene que decir lo mismo que el lector`() {
+        val mastercard = LecturasDePrueba.mastercardPlasticoCancelacion(conFirma)
+        val amex = LecturasDePrueba.amexPlasticoCancelacion(conFirma)
+        // el lector dice firma y el 9F34 no: sin CVM, sin CVM del celular, NIP y nada
+        for (tag9F34 in listOf("1F0002", "1F0000", "3F0002", "440302", "000000")) for (plastico in listOf(
+            LecturasDePrueba.visaPlasticoCancelacion(conFirma), LecturasDePrueba.visaPlasticoExtranjeraCancelacion(conFirma), mastercard, amex))
+            niega(MotivoNoAdmitida.PERFIL_NO_MEDIDO, plastico.firmada(tag9F34), cancelacion, conFirma)
+        // y al revés; en Visa no aplica, porque su 1E0302 es relleno
+        for (tag9F34 in listOf("1E0300", "1E0302")) for (plastico in listOf(mastercard, amex))
+            niega(MotivoNoAdmitida.PERFIL_NO_MEDIDO, plastico.con(tags = mapOf(0x9F34 to tag9F34)), cancelacion, conFirma)
+    }
+
     // ── Negativas ──
 
     @Test fun `lectura que no encaja en ningun perfil no se admite`() {

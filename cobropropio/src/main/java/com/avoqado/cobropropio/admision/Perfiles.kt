@@ -12,7 +12,8 @@ internal data class Combinacion(val marca: Marca, val medio: Medio, val entrada:
 /**
  * La forma exacta en que llegó una lectura medida: las de [Perfiles.MEDIDOS] con $1 real, y las de [Perfiles.CHIP] en la PAX sin
  * dinero real. Una lectura entra si encaja en TODO:
- * - `tag9F34`: null = el 9F34 tiene que decir «sin CVM» (primer byte & 3F = 1F, último 00 o 02); un conjunto = sólo esos;
+ * - `tag9F34`: null = el 9F34 tiene que decir lo mismo que el lector: «sin CVM» (primer byte & 3F = 1F, último 00 o 02) o firma
+ *   (1E); un conjunto = sólo esos;
  * - `exigeTags` / `prohibeTags`: tags que tienen que venir o no venir (así se separa la Amex del celular del plástico);
  * - `emisorExtranjero`: el 5F28 tiene que venir y no ser 0484 (la Visa extranjera que pide banco al cancelar);
  * - `nipFueraDeLinea`: sólo chip; en vez de `tag9F34`, el 9F34 tiene que decir NIP fuera de línea sin firma (método 01 o 04) y
@@ -43,6 +44,7 @@ internal object Perfiles {
 
     private val PIDE_BANCO = setOf(ResultadoKernel.PIDE_BANCO)
     private val SIN_CVM = setOf(Cvm.SIN_CVM)
+    private val SIN_CVM_O_FIRMA = setOf(Cvm.SIN_CVM, Cvm.FIRMA)
     private val CERO = setOf(0)
 
     private fun perfil(
@@ -63,28 +65,31 @@ internal object Perfiles {
     }
 
     /**
-     * Las 13 filas medidas con $1 real, sin contacto y sin NIP (9 y 10-nov, cruzadas en ELEMENT; DEC §4 y LAB §4 5 y 7).
+     * Las 13 filas medidas con $1 real, sin contacto, sin NIP y sin firma (9 y 10-nov, cruzadas en ELEMENT; DEC §4 y LAB §4 5 y 7).
+     * Arriba del límite sin CVM el lector reporta firma: el plástico la admite sólo al devolver (D14). De eso está medida la LECTURA de una
+     * Mastercard (25-dic, sin cobrar); faltan las de Visa y Amex, y devolver con dinero real.
      * Una lectura que no encaja en exactamente una no sale al banco.
      */
     val MEDIDOS: List<PerfilMedido> = listOf(
         // Visa plástico (9-nov): venta con ARQC; la mexicana cancela «aprobada sin banco» con AAC y la extranjera pide banco.
         perfil(Marca.VISA, Medio.PLASTICO, Operacion.VENTA, tag9F34 = RELLENO_VISA),
         perfil(Marca.VISA, Medio.PLASTICO, Operacion.CANCELACION, resultado = setOf(ResultadoKernel.APROBADA_SIN_BANCO),
-            tag9F34 = RELLENO_VISA),
-        perfil(Marca.VISA, Medio.PLASTICO, Operacion.CANCELACION, tag9F34 = RELLENO_VISA, extranjero = true),
+            cvm = SIN_CVM_O_FIRMA, tag9F34 = RELLENO_VISA),
+        perfil(Marca.VISA, Medio.PLASTICO, Operacion.CANCELACION, cvm = SIN_CVM_O_FIRMA, tag9F34 = RELLENO_VISA, extranjero = true),
         // Visa en Apple Pay (10-nov): el kernel avisa CVM_CONSUMER_DEVICE; al cancelar, -27 + «denegada» + AAC.
         perfil(Marca.VISA, Medio.CELULAR, Operacion.VENTA, cvm = setOf(Cvm.DISPOSITIVO), tag9F34 = RELLENO_VISA),
         perfil(Marca.VISA, Medio.CELULAR, Operacion.CANCELACION, resultado = setOf(ResultadoKernel.NEGADA_SIN_BANCO),
             codigo = setOf(CLSS_DECLINE), cvm = setOf(Cvm.SIN_CVM, Cvm.DISPOSITIVO), tag9F34 = RELLENO_VISA),
         // Mastercard (10-nov): cancela «denegada» con AAC y código 0; en el celular el 9F34 trae 3F0002.
         perfil(Marca.MASTERCARD, Medio.PLASTICO, Operacion.VENTA),
-        perfil(Marca.MASTERCARD, Medio.PLASTICO, Operacion.CANCELACION, resultado = setOf(ResultadoKernel.NEGADA_SIN_BANCO)),
+        perfil(Marca.MASTERCARD, Medio.PLASTICO, Operacion.CANCELACION, resultado = setOf(ResultadoKernel.NEGADA_SIN_BANCO),
+            cvm = SIN_CVM_O_FIRMA),
         perfil(Marca.MASTERCARD, Medio.CELULAR, Operacion.VENTA, tag9F34 = MASTERCARD_CELULAR),
         perfil(Marca.MASTERCARD, Medio.CELULAR, Operacion.CANCELACION, resultado = setOf(ResultadoKernel.NEGADA_SIN_BANCO),
             tag9F34 = MASTERCARD_CELULAR),
         // Amex (10-nov): ARQC en venta y en cancelación; el plástico trae 9F67 y no 9F71, el celular al revés.
         perfil(Marca.AMEX, Medio.PLASTICO, Operacion.VENTA, exige = setOf("9F67"), prohibe = setOf("9F71")),
-        perfil(Marca.AMEX, Medio.PLASTICO, Operacion.CANCELACION, exige = setOf("9F67"), prohibe = setOf("9F71")),
+        perfil(Marca.AMEX, Medio.PLASTICO, Operacion.CANCELACION, cvm = SIN_CVM_O_FIRMA, exige = setOf("9F67"), prohibe = setOf("9F71")),
         perfil(Marca.AMEX, Medio.CELULAR, Operacion.VENTA, exige = setOf("9F71"), prohibe = setOf("9F67")),
         perfil(Marca.AMEX, Medio.CELULAR, Operacion.CANCELACION, exige = setOf("9F71"), prohibe = setOf("9F67")),
     )
@@ -97,6 +102,6 @@ internal object Perfiles {
             "NIP en línea, NIP más firma, sólo firma, sin CVM y cancelaciones por chip no se admiten",
         "Carnet: falta saber qué kernel lo lee y medirlo con \$1 real",
         "Vales (Visa, Mastercard o Carnet de débito): \$1 real con un vale",
-        "NIP sin contacto, banda, meses sin intereses (salvo por chip) y montos arriba del límite sin CVM",
+        "NIP sin contacto, banda, meses sin intereses (salvo por chip) y la venta arriba del límite sin CVM",
     )
 }

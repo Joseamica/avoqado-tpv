@@ -134,6 +134,7 @@ fun TableOrderScreen(
     val rondaSinSubir by viewModel.rondaSinSubir.collectAsStateWithLifecycle()
     val totalPorCambiar by viewModel.totalPorCambiar.collectAsStateWithLifecycle()
     val notice by viewModel.notice.collectAsStateWithLifecycle()
+    val avisoDePrecio by viewModel.avisoDePrecio.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
     val readOnly by viewModel.readOnly.collectAsStateWithLifecycle()
     val esperaSaberDeQuienEs by viewModel.esperaSaberDeQuienEs.collectAsStateWithLifecycle()
@@ -288,6 +289,17 @@ fun TableOrderScreen(
                 snackbarHostState.avisar(it)
             } finally {
                 viewModel.consumeNotice(it)
+            }
+        }
+    }
+    // hz:nube0000:na9926fa: espera a que no haya otro aviso («Ronda enviada a cocina», un error). Si uno lo corta, vuelve a salir completo; si ya
+    // se estaba viendo y se sale de aquí, no se repite al volver de «Agregar».
+    LaunchedEffect(avisoDePrecio, notice == null && error == null) {
+        if (notice == null && error == null) avisoDePrecio?.let {
+            try {
+                snackbarHostState.showSnackbar(it, duration = SnackbarDuration.Long)
+            } finally {
+                if (viewModel.notice.value == null && viewModel.error.value == null) viewModel.consumeAvisoDePrecio(it)
             }
         }
     }

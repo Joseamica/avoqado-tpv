@@ -3,6 +3,7 @@ package com.jaac.avoqado_tpv.features.tables.data.sync
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.google.gson.annotations.SerializedName
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.data.api.TablesApiService
@@ -11,10 +12,14 @@ import com.jaac.avoqado_tpv.features.tables.data.api.dto.SyncIntentInput
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.SyncIntentsRequest
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentDao
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
+import com.jaac.avoqado_tpv.features.tables.domain.model.CambioDePrecio
 import com.jaac.avoqado_tpv.features.tables.domain.model.pesos
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -249,6 +254,26 @@ class SyncOutbox @Inject constructor(
      */
     private enum class Guardado { SI, YA_NO_ESTABA, FALLO, NO_SE_GUARDA }
 
+    /** Lo que el SERVIDOR cobró en la cuenta [orderId] distinto de lo que mostró la terminal (hz:nube0000:na9926fa). */
+    data class PreciosCobrados(val orderId: String, val cambios: List<CambioDePrecio>)
+
+    private val _preciosCobrados = MutableSharedFlow<PreciosCobrados>(extraBufferCapacity = 16)
+
+    /** De una ronda recién enviada o que acaba de subir. Es un aviso para quien vea esa cuenta: si nadie la ve, la cuenta ya sale con lo cobrado. */
+    val preciosCobrados: SharedFlow<PreciosCobrados> = _preciosCobrados.asSharedFlow()
+
+    fun avisarPreciosCobrados(orderId: String, cambios: List<CambioDePrecio>) {
+        if (cambios.isNotEmpty()) _preciosCobrados.tryEmit(PreciosCobrados(orderId, cambios))
+    }
+
+    private class AcuseConPrecios(@SerializedName("orderId") val orderId: String? = null, @SerializedName("priceChanges") val priceChanges: List<CambioDePrecio>? = null)
+
+    /** Sólo es un aviso: un acuse que no se entienda nunca detiene la cola. */
+    private fun avisarPreciosDelAcuse(resultJson: String) {
+        val acuse = runCatching { gson.fromJson(resultJson, AcuseConPrecios::class.java) }.getOrNull() ?: return
+        avisarPreciosCobrados(acuse.orderId ?: return, acuse.priceChanges.orEmpty())
+    }
+
     /** El mismo adjudicador para el caller público y el replay. */
     private suspend fun applyAckChecked(
         intentId: String, status: String, errorCode: String?, message: String?, resultJson: String?,
@@ -256,6 +281,7 @@ class SyncOutbox @Inject constructor(
     ): Guardado = when (status) {
         SyncIntentEntity.STATUS_ACKED, SyncIntentEntity.STATUS_REJECTED -> {
             val guardado = persistTerminalAck(intentId, status, errorCode, message, resultJson, vigia)
+            if (guardado == Guardado.SI && status == SyncIntentEntity.STATUS_ACKED) resultJson?.let(::avisarPreciosDelAcuse)
             if (guardado == Guardado.SI && status == SyncIntentEntity.STATUS_REJECTED) {
                 Timber.w("🚫 [Tables] Intent %s RECHAZADO: %s — %s", intentId, errorCode, message)
             }

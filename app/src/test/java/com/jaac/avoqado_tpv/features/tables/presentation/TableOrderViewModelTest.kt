@@ -81,6 +81,7 @@ class TableOrderViewModelTest {
     private val repository = mockk<TablesRepository>()
     private val tableSyncCoordinator = mockk<TableSyncCoordinator>()
     private val syncOutbox = mockk<SyncOutbox>()
+    private val preciosCobrados = kotlinx.coroutines.flow.MutableSharedFlow<SyncOutbox.PreciosCobrados>(extraBufferCapacity = 4)
     private val reloj = com.jaac.avoqado_tpv.features.tables.data.sync.RelojDeLaCola()
     private val deviceInfoManager = mockk<DeviceInfoManager>()
     private val secureStorage = mockk<SecureStorage>()
@@ -127,6 +128,7 @@ class TableOrderViewModelTest {
         coEvery { syncOutbox.confirmadasConCuentaAparte(any(), any()) } returns emptyList()
         every { syncOutbox.observarCambios(any()) } returns cambiosDeLaCola
         every { syncOutbox.reloj } returns reloj
+        every { syncOutbox.preciosCobrados } returns preciosCobrados
         every { socketManager.events } returns avisosDelSocket
         coEvery { syncOutbox.ultimaSecuencia(any()) } coAnswers { secuenciaDeLaCola }
         coEvery { syncOutbox.dismissRejected(any(), any()) } returns true
@@ -877,6 +879,65 @@ class TableOrderViewModelTest {
         assertThat(viewModel.pendingLines.value).isEmpty()
         assertThat(viewModel.queuedLines.value).hasSize(1)
         assertThat(viewModel.error.value).isNull()
+    }
+
+    /** hz:nube0000:na9926fa: «Ronda enviada a cocina» no lo tapa, dos rondas que suben juntas se dicen juntas, y lo de otra mesa no sale aquí. */
+    @Test
+    fun el_precio_que_cobro_el_servidor_se_dice_solo_en_la_cuenta_que_se_ve() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", version = 1))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1"))
+        val viewModel = createViewModel()
+        fun cobro(cuenta: String, producto: String) = SyncOutbox.PreciosCobrados(
+            cuenta, listOf(com.jaac.avoqado_tpv.features.tables.domain.model.CambioDePrecio(producto, producto, null, 2000, 1500)),
+        )
+
+        preciosCobrados.emit(cobro("otra-mesa", "Té"))
+        assertThat(viewModel.avisoDePrecio.value).isNull()
+        preciosCobrados.emit(cobro("orden-1", "Café"))
+        repeat(2) { preciosCobrados.emit(cobro("orden-1", "Pan")) } // confirmada por la red y por la cola
+
+        val aviso = "Café bajó de precio: ahora cuesta $15.00.\nPan bajó de precio: ahora cuesta $15.00."
+        assertThat(viewModel.avisoDePrecio.value).isEqualTo(aviso)
+        viewModel.consumeAvisoDePrecio("uno más viejo")
+        assertThat(viewModel.avisoDePrecio.value).isEqualTo(aviso)
+        viewModel.consumeAvisoDePrecio(aviso)
+        assertThat(viewModel.avisoDePrecio.value).isNull()
+    }
+
+    /** Codex código r1 #5: su ronda puede confirmarse antes de que la mesa abierta sin red estrene su id real. */
+    @Test
+    fun el_aviso_de_precio_espera_a_que_la_mesa_abierta_sin_red_estrene_su_id() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "local-1", version = 0, isProvisional = true))
+        coEvery { repository.getOrder(venueId, any()) } returns Result.success(OrderDetail(id = "orden-1"))
+        val viewModel = createViewModel()
+        val cambio = com.jaac.avoqado_tpv.features.tables.domain.model.CambioDePrecio("cafe", "Café", null, 2000, 1500)
+
+        repeat(20) { preciosCobrados.emit(SyncOutbox.PreciosCobrados("otra-$it", listOf(cambio))) } // esperar por una no detiene a las demás
+        preciosCobrados.emit(SyncOutbox.PreciosCobrados("orden-1", listOf(cambio)))
+        assertThat(viewModel.avisoDePrecio.value).isNull()
+        tableSession.promoteProvisional("local-1", "orden-1", "ORD-1", 1)
+
+        assertThat(viewModel.avisoDePrecio.value).isEqualTo("Café bajó de precio: ahora cuesta $15.00.")
+    }
+
+    /** Codex código r2 #4: lo de A no espera a que se regrese a A; con otra cuenta en pantalla se descarta, también si es una sin red. */
+    @Test
+    fun el_aviso_de_precio_de_una_cuenta_que_ya_no_se_ve_no_sale_al_volver_a_ella() = runTest {
+        coEvery { repository.getOrder(venueId, any()) } returns Result.success(OrderDetail(id = "orden-1"))
+        val cambio = com.jaac.avoqado_tpv.features.tables.domain.model.CambioDePrecio("cafe", "Café", null, 2000, 1500)
+        val enA = TableSession.Active(tableId = "mesa-1", orderId = "orden-1", version = 1)
+
+        tableSession.start(TableSession.Active(tableId = "mesa-2", orderId = "orden-2", version = 1))
+        val viewModel = createViewModel()
+        preciosCobrados.emit(SyncOutbox.PreciosCobrados("orden-1", listOf(cambio)))
+        tableSession.start(enA)
+        assertThat(viewModel.avisoDePrecio.value).isNull()
+
+        tableSession.start(TableSession.Active(tableId = "mesa-3", orderId = "local-3", version = 0, isProvisional = true))
+        preciosCobrados.emit(SyncOutbox.PreciosCobrados("orden-1", listOf(cambio)))
+        tableSession.promoteProvisional("local-3", "orden-3", "ORD-3", 1)
+        tableSession.start(enA)
+        assertThat(viewModel.avisoDePrecio.value).isNull()
     }
 
     @Test

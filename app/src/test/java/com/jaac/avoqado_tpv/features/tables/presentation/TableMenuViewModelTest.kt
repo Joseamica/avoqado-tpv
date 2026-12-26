@@ -305,13 +305,15 @@ class TableMenuViewModelTest {
         servidor.complete(Result.success(listOf(producto("Agua", "cat-1").copy(price = BigDecimal("22.00")))))
 
         assertThat(pendingCart.lines.value.map { it.name to it.unitPrice }).containsExactly("Agua" to BigDecimal("22.00"))
-        assertThat(vm.uiState.value.avisoCatalogo).isEqualTo("Aguachile ya no está disponible: se quitó de la ronda.")
+        assertThat(vm.uiState.value.avisoCatalogo).isEqualTo(
+            "Aguachile ya no está disponible: se quitó de la ronda.\nAgua cambió de precio: ahora cuesta $22.00.",
+        )
         // Su categoría se fue con él: a «Todos», no a una cuadrícula vacía.
         assertThat(vm.uiState.value.selectedCategoryId).isNull()
         assertThat(vm.uiState.value.enPantalla()).isNotEmpty()
 
         vm.avisarQueYaNoEsta("Tostada")
-        assertThat(vm.uiState.value.avisoCatalogo).endsWith("se quitó de la ronda. Tostada ya no está disponible.")
+        assertThat(vm.uiState.value.avisoCatalogo).endsWith("ahora cuesta $22.00. Tostada ya no está disponible.")
     }
 
     @Test
@@ -364,4 +366,23 @@ class TableMenuViewModelTest {
     }
 
     // endregion
+
+    /** hz:nube0000:na9926fa: sin internet el precio sale del menú guardado, con la hora en que se guardó; al volver, un toque más es otro renglón. */
+    @Test
+    fun el_renglon_guarda_el_precio_y_la_hora_del_menu_que_se_estaba_viendo() = runTest {
+        coEvery { catalogoGuardado.disponibles(venueId) } returns listOf(guardado("Agua", "20.00").copy(catalogAt = "2026-12-24T18:00:00.000Z"))
+        val servidor = CompletableDeferred<Result<List<MenuProduct>>>()
+        coEvery { repository.getProducts(venueId) } coAnswers { servidor.await() }
+        coEvery { repository.getCategories(venueId) } returns Result.success(emptyList())
+        val vm = createViewModel()
+        vm.addSimple(vm.productoVigente("Agua")!!)
+
+        servidor.complete(Result.success(listOf(producto("Agua", "cat-1").copy(price = BigDecimal("22.00"), catalogAt = "2026-12-25T18:00:00.000Z"))))
+        vm.addSimple(vm.productoVigente("Agua")!!)
+        vm.addWithModifiers(vm.productoVigente("Agua")!!, 1, emptyList())
+
+        assertThat(pendingCart.lines.value.map { it.unitPrice.toInt() to it.catalogAt }).containsExactly(
+            20 to "2026-12-24T18:00:00.000Z", 22 to "2026-12-25T18:00:00.000Z", 22 to "2026-12-25T18:00:00.000Z",
+        ).inOrder()
+    }
 }

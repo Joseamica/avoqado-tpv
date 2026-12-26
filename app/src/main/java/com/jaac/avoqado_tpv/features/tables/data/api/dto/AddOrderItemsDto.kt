@@ -30,18 +30,17 @@ data class AddOrderItemRequest(
      * que se reproduce si la respuesta se pierde (DROP_RESPONSE) — el server
      * dedupea por `externalId` (`findFirst` → UPDATE en vez de duplicar).
      *
-     * 🔴 `addOrderItemsSchema` (`avoqado-server/src/schemas/tpv.schema.ts`),
-     * que valida la ruta ONLINE (`PATCH .../orders/{orderId}/items`), hoy NO
-     * declara `externalId` en el item — Zod lo descarta en silencio antes de
-     * llegar al controller/servicio (que SÍ lo soporta, ver
-     * `AddOrderItemInput.externalId` en `order.tpv.service.ts`). Hasta que ese
-     * schema se actualice (cambio aditivo, un campo opcional), el intento
-     * ONLINE sigue sin poder dedupearse contra su replay — este campo deja al
-     * cliente LISTO para el día que el server lo acepte, y sí protege el
-     * replay-contra-replay del MISMO intent (ya reproducible hoy vía
-     * `sync/intents`).
+     * `addOrderItemsSchema` (`avoqado-server/src/schemas/tpv.schema.ts`) ya lo acepta también en la ruta ONLINE.
      */
     val externalId: String? = null,
+    /**
+     * «Se cobra el precio que vio el cliente» (hz:nube0000:na9926fa): lo que mostró la terminal al tocar el producto, en CENTAVOS y sin
+     * extras; cada extra, por unidad y una sola vez aunque se repita; y [catalogAt], la hora del SERVIDOR de ese menú, para que compruebe
+     * que ese precio fue real. Un SERVIDOR que no los conoce los ignora y cobra el de hoy.
+     */
+    val displayedUnitPrice: Int? = null,
+    val displayedModifierPrices: Map<String, Int>? = null,
+    val catalogAt: String? = null,
 )
 
 /**

@@ -301,6 +301,21 @@ class TablesRepositoryReadsTest {
         assertThat(repo.getProducts(venueId).getOrThrow().map { it.id }).containsExactly("p-cafe", "p-sin-dato").inOrder()
     }
 
+    /** hz:nube0000:na9926fa: la hora de los precios viene en la raíz de la respuesta; cada producto la lleva para decirla con su ronda. */
+    @Test
+    fun cada_producto_lleva_la_hora_del_menu_y_sin_ella_queda_vacia() = runTest {
+        fun menu(raiz: String) = Response.success(
+            com.google.gson.Gson().fromJson(
+                """{$raiz"data":[{"id":"p-cafe","name":"Café","price":45,"categoryId":"c-1","active":true}]}""",
+                com.jaac.avoqado_tpv.features.tables.data.api.dto.ProductsCatalogResponse::class.java,
+            ),
+        )
+        coEvery { api.getProducts(venueId) } returnsMany listOf(menu(""""catalogAt":"2026-12-25T18:00:00.000Z","""), menu(""))
+
+        assertThat(repo.getProducts(venueId).getOrThrow().single().catalogAt).isEqualTo("2026-12-25T18:00:00.000Z")
+        assertThat(repo.getProducts(venueId).getOrThrow().single().catalogAt).isNull()
+    }
+
     // endregion
 
     // region — getFloorElements

@@ -7,9 +7,9 @@
 
 ## [Unreleased]
 
-## [2.25.2] - 2026-12-25 · sólo para la PAX del piloto (hz:52f9dbb7:D4)
+## [2.25.3] - 2026-12-25 · sólo para la PAX del piloto (hz:52f9dbb7:D4)
 
-No es una versión para todos: sale de `b337a6c55` con otro número, para probar el motor propio en una terminal. La siguiente pública va en `versionCode` 146 o más.
+No es una versión para todos: sale de `b337a6c55` con otro número, para probar el motor propio en una terminal. La siguiente pública va en `versionCode` 147 o más. La 2.25.2 (145) no se instaló en ningún negocio: ésta la reemplaza, con el aviso de insertar la tarjeta (hz:6e9bf65f:D13).
 
 ### **Added**
 - **Pedidos ya pagados en línea que se preparan al llegar (hz:be9ff982:D1)**: en «Se prepara al llegar» salen también los que la clienta ya pagó con tarjeta, con «Pagado» (o «Confirmando el pago» si el banco todavía no contesta) y sólo «Ya llegó»: pasan a «Por entregar» sin cobrarse. No se cobran ni se cancelan en la terminal; uno vencido lo resuelve el dueño desde el panel. «Ya llegó» de uno pagado necesita internet.

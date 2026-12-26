@@ -7498,9 +7498,13 @@ class PaymentViewModel @Inject constructor(
             fila.syncStatus == com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity.SYNC_STATUS_SUCCESS -> null
             else -> "Venta guardada sin conexión: se manda sola al volver el internet"
         }
+        // hz:6e9bf65f:D17: la fila de arriba ya dice que subió limpia: el éxito nace con su ticket, sin esperar a que la cola avise.
+        val recibo = if (aviso != null) null else
+            (paymentQueueRepository.reciboDe(ventaDelTicket.llave) ?: PaymentReceipt("", "", "", fila.amount.toBigDecimal(), fila.tip.toBigDecimal()))
+                .takeIf { it.veredictoDelServidor.esVentaNormal }
         _state.value = PaymentState.Success(
             authCode = "EFECTIVO", amount = fila.amount.toBigDecimal().add(fila.tip.toBigDecimal()).setScale(2).toPlainString(),
-            tipAmount = fila.tip, rating = seleccion.rating, receipt = null, cardDetails = CardDetails.CASH,
+            tipAmount = fila.tip, rating = seleccion.rating, receipt = recibo, cardDetails = CardDetails.CASH,
             referenceNumber = fila.referenceNumber, orderId = fila.orderId, orderNumber = fila.orderNumber,
             orderItems = renglonesParaImprimir(ventaDelTicket), discountAmount = descuentoParaImprimir(ventaDelTicket).toPlainString(),
             pendingSyncMessage = aviso,
@@ -10528,11 +10532,15 @@ class PaymentViewModel @Inject constructor(
                 }
 
                 val result = if (ventaGuardada != null) {
+                    val propinaCents = currentState.tipAmount.orEmpty().ifBlank { "0" }.toBigDecimal().movePointRight(2).intValueExact()
                     com.jaac.avoqado_tpv.features.checkout.data.ImpresoraDeVentaGuardada.imprimirEnPax(
                         ventaGuardada,
-                        currentState.tipAmount.orEmpty().ifBlank { "0" }.toBigDecimal().movePointRight(2).intValueExact(),
+                        propinaCents,
                         printerManager,
                         secureStorage,
+                        // hz:6e9bf65f:D17: el que ya se ve en pantalla; si todavía no llega, se mira la cola
+                        recibo = currentState.receipt ?: com.jaac.avoqado_tpv.features.checkout.data.ImpresoraDeVentaGuardada
+                            .reciboSiYaSeRegistro(paymentQueueRepository, ventaGuardada, propinaCents),
                     )
                 } else withContext(Dispatchers.IO) {
                     val fiscal = secureStorage.datosFiscalesDelTicket(negocioDelCobro)  // D50: sólo los del negocio del cobro

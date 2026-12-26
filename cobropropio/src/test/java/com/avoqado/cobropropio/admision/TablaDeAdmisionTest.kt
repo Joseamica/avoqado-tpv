@@ -50,8 +50,8 @@ class TablaDeAdmisionTest {
     @Test fun `amex celular cancelacion`() =
         admite(LecturasDePrueba.amexCelularCancelacion(), Marca.AMEX, Medio.CELULAR, cancelacion)
 
-    @Test fun `la tabla trae los 13 perfiles medidos y el importe real`() {
-        assertEquals(13, Perfiles.MEDIDOS.size)
+    @Test fun `la tabla trae los 17 perfiles medidos y el importe real`() {
+        assertEquals(17, Perfiles.MEDIDOS.size)
         admite(LecturasDePrueba.mastercardPlasticoVenta(12_345), Marca.MASTERCARD, Medio.PLASTICO, venta, 12_345)
         // Mastercard sí devuelve el 9F03: si falta, la lectura está incompleta (Visa y Amex nunca lo traen)
         niega(MotivoNoAdmitida.LECTURA_INCOMPLETA, LecturasDePrueba.mastercardPlasticoVenta().con(sin = setOf(0x9F03)))
@@ -110,6 +110,55 @@ class TablaDeAdmisionTest {
             niega(MotivoNoAdmitida.PERFIL_NO_MEDIDO, plastico.con(tags = mapOf(0x9F34 to tag9F34)), cancelacion, conFirma)
     }
 
+    /** Medido el 25-dic: la Visa de plástico contesta igual que la del celular, así que entra por su fila. Una fila propia las volvería ambiguas. */
+    @Test fun `arriba del limite, visa plastico se devuelve por la fila del celular`() = admite(
+        LecturasDePrueba.visaPlasticoCancelacion(conFirma).con(resultado = ResultadoKernel.NEGADA_SIN_BANCO, codigoKernel = -27),
+        Marca.VISA, Medio.CELULAR, cancelacion, conFirma)
+
+    // ── D15 · arriba del límite el celular ya comprobó a su dueño: se cobra y se devuelve ──
+
+    /** Lo que contestó la PAX con un iPhone arriba del límite (25-dic, con los parámetros de prueba y con los de producción). */
+    private fun Lectura.comprobadaEnElCelular() = when (kernel) {
+        Marca.MASTERCARD -> con(cvm = Cvm.DISPOSITIVO, tags = mapOf(0x9F34 to "010002"))
+        else -> con(cvm = Cvm.SIN_CVM, tags = mapOf(0x9F34 to "410302")) // Amex: el lector dice «sin CVM»; lo comprobado va en el 9F34 y el 9F71
+    }
+
+    private fun niegaArribaDelLimite(vararg lecturas: Pair<Lectura, Operacion>) {
+        for ((lectura, operacion) in lecturas) niega(MotivoNoAdmitida.PERFIL_NO_MEDIDO, lectura, operacion, conFirma)
+    }
+
+    @Test fun `comprobada en el celular, mastercard y amex se cobran y se devuelven`() {
+        admite(LecturasDePrueba.mastercardCelularVenta(conFirma).comprobadaEnElCelular(), Marca.MASTERCARD, Medio.CELULAR, venta, conFirma)
+        admite(LecturasDePrueba.mastercardCelularCancelacion(conFirma).comprobadaEnElCelular(), Marca.MASTERCARD, Medio.CELULAR, cancelacion, conFirma)
+        for (sinElBit in listOf(emptyMap(), mapOf(0x9F34 to "010302"))) { // con y sin «seguir si falla», como la firma
+            admite(LecturasDePrueba.amexCelularVenta(conFirma).comprobadaEnElCelular().con(tags = sinElBit), Marca.AMEX, Medio.CELULAR, venta, conFirma)
+            admite(LecturasDePrueba.amexCelularCancelacion(conFirma).comprobadaEnElCelular().con(tags = sinElBit), Marca.AMEX, Medio.CELULAR, cancelacion,
+                conFirma)
+        }
+    }
+
+    @Test fun `comprobada en el celular, amex exige el 9F71 y que no venga el 9F67`() {
+        niegaArribaDelLimite(LecturasDePrueba.amexPlasticoVenta(conFirma).comprobadaEnElCelular() to venta, // el plástico: al revés
+            LecturasDePrueba.amexPlasticoCancelacion(conFirma).comprobadaEnElCelular() to cancelacion)
+        for ((celular, operacion) in listOf(LecturasDePrueba.amexCelularVenta(conFirma) to venta, LecturasDePrueba.amexCelularCancelacion(conFirma) to cancelacion))
+            niegaArribaDelLimite(celular.comprobadaEnElCelular().con(tags = mapOf(0x9F67 to "010203")) to operacion, // las dos señales
+                celular.comprobadaEnElCelular().con(sin = setOf(0x9F71)) to operacion) // ninguna
+    }
+
+    @Test fun `comprobada en el celular, el 9F34 tiene que decir lo mismo que el lector`() {
+        val mastercard = listOf(LecturasDePrueba.mastercardCelularVenta(conFirma) to venta, LecturasDePrueba.mastercardCelularCancelacion(conFirma) to cancelacion)
+        for ((celular, operacion) in mastercard) {
+            for (otro in listOf("3F0002", "1F0002", "1E0300", "010001"))
+                niegaArribaDelLimite(celular.con(cvm = Cvm.DISPOSITIVO, tags = mapOf(0x9F34 to otro)) to operacion)
+            niegaArribaDelLimite(celular.con(tags = mapOf(0x9F34 to "010002")) to operacion) // el lector dice «sin CVM»
+        }
+        val amex = listOf(LecturasDePrueba.amexCelularVenta(conFirma) to venta, LecturasDePrueba.amexCelularCancelacion(conFirma) to cancelacion)
+        for ((celular, operacion) in amex) {
+            for (otro in listOf("410301", "410300", "440302", "5E0300")) niegaArribaDelLimite(celular.con(tags = mapOf(0x9F34 to otro)) to operacion)
+            niegaArribaDelLimite(celular.comprobadaEnElCelular().con(cvm = Cvm.DISPOSITIVO) to operacion) // no se ha visto en Amex
+        }
+    }
+
     // ── Negativas ──
 
     @Test fun `lectura que no encaja en ningun perfil no se admite`() {
@@ -119,7 +168,7 @@ class TablaDeAdmisionTest {
         niega(MotivoNoAdmitida.PERFIL_NO_MEDIDO, LecturasDePrueba.mastercardPlasticoVenta().con(kernel = null))
         niega(MotivoNoAdmitida.PERFIL_NO_MEDIDO, LecturasDePrueba.visaPlasticoVenta().con(cvm = Cvm.FIRMA))
         niega(MotivoNoAdmitida.PERFIL_NO_MEDIDO, LecturasDePrueba.visaPlasticoVenta().con(codigoKernel = -1))
-        // el -27 sólo vale en la cancelación de Visa en el celular
+        // el -27 sólo vale al devolver a una Visa
         niega(MotivoNoAdmitida.PERFIL_NO_MEDIDO, LecturasDePrueba.mastercardCelularCancelacion().con(codigoKernel = -27), cancelacion)
         // el 3F0002 de Mastercard en el celular no es señal en Visa, ni el CVM del teléfono en Mastercard
         niega(MotivoNoAdmitida.PERFIL_NO_MEDIDO, LecturasDePrueba.visaPlasticoVenta().con(tags = mapOf(0x9F34 to "3F0002")))

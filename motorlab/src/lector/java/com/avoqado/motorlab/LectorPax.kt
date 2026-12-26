@@ -1060,7 +1060,7 @@ internal class LectorPax(
         h.marca = marcaDe(k.tipo)
         h.entrada = Entrada.SIN_CONTACTO // ganó la antena
         h.resultado = resultadoDe(k.resultado)
-        h.cvm = cvmDe(k.cvm)
+        h.cvm = cvmDe(k.cvm, h.marca)
         val tags = leerTags { tag -> nativa(t, relojes.tramoDelKernelMs) { pax.tag(tag) } }
         // Una copia: `tags.keys` es una vista que retiene el mapa con los valores (la banda y el criptograma) en el informe.
         h.tagsPresentes = tags.keys.toSet()
@@ -1366,11 +1366,13 @@ internal fun resultadoDe(r: TransResultEnum?): ResultadoKernel = when (r) {
     else -> ResultadoKernel.OTRO
 }
 
-internal fun cvmDe(c: CvmResultEnum?): Cvm = when (c) {
+/** Sin contacto. Ahí no hay NIP fuera de línea: en Mastercard, `CVM_OFFLINE_PIN` es que el celular ya comprobó a su dueño (D15). */
+internal fun cvmDe(c: CvmResultEnum?, marca: Marca?): Cvm = when (c) {
     CvmResultEnum.CVM_NO_CVM -> Cvm.SIN_CVM
     CvmResultEnum.CVM_CONSUMER_DEVICE -> Cvm.DISPOSITIVO
+    CvmResultEnum.CVM_OFFLINE_PIN -> if (marca == Marca.MASTERCARD) Cvm.DISPOSITIVO else Cvm.PIN
     CvmResultEnum.CVM_SIG -> Cvm.FIRMA
-    CvmResultEnum.CVM_OFFLINE_PIN, CvmResultEnum.CVM_ONLINE_PIN, CvmResultEnum.CVM_ONLINE_PIN_SIG -> Cvm.PIN
+    CvmResultEnum.CVM_ONLINE_PIN, CvmResultEnum.CVM_ONLINE_PIN_SIG -> Cvm.PIN
     null -> Cvm.OTRO
 }
 

@@ -5498,9 +5498,9 @@ class AngelPayPaymentViewModel @Inject constructor(
         }
         val venueId = cachedVenueId ?: return
 
+        if (!_isSendingReceipt.compareAndSet(false, true)) return // dos toques seguidos mandan un solo ticket
         viewModelScope.launch {
             try {
-                _isSendingReceipt.value = true
                 val request = SendReceiptRequest(recipientEmail = email)
                 val response = paymentApiService.sendReceipt(
                     venueId = venueId,
@@ -5510,10 +5510,10 @@ class AngelPayPaymentViewModel @Inject constructor(
                 if (response.isSuccessful && response.body()?.success == true) {
                     _sendReceiptMessage.value = "✓ Ticket enviado a $email"
                 } else {
-                    _sendReceiptMessage.value = "Error: ${response.body()?.message ?: "Error al enviar ticket"}"
+                    _sendReceiptMessage.value = response.body()?.message ?: "No se pudo enviar el ticket. Revisa el correo o intenta más tarde."
                 }
             } catch (e: Exception) {
-                _sendReceiptMessage.value = "Error de conexión: ${e.message}"
+                _sendReceiptMessage.value = "No pudimos confirmar el envío. Revisa el internet y, si no llegó, mándalo otra vez."
             } finally {
                 _isSendingReceipt.value = false
             }
@@ -5532,9 +5532,9 @@ class AngelPayPaymentViewModel @Inject constructor(
         }
         val venueId = cachedVenueId ?: return
 
+        if (!_isSendingReceipt.compareAndSet(false, true)) return // dos toques seguidos mandan un solo ticket
         viewModelScope.launch {
             try {
-                _isSendingReceipt.value = true
                 val request = SendWhatsAppReceiptRequest(recipientPhone = phone)
                 val response = paymentApiService.sendReceiptWhatsApp(
                     venueId = venueId,
@@ -5544,10 +5544,10 @@ class AngelPayPaymentViewModel @Inject constructor(
                 if (response.isSuccessful && response.body()?.success == true) {
                     _sendReceiptMessage.value = "✓ Ticket enviado por WhatsApp"
                 } else {
-                    _sendReceiptMessage.value = "Error: ${response.body()?.message ?: "Error al enviar por WhatsApp"}"
+                    _sendReceiptMessage.value = response.body()?.message ?: "No se pudo enviar el ticket. Revisa el número o intenta más tarde."
                 }
             } catch (e: Exception) {
-                _sendReceiptMessage.value = "Error de conexión: ${e.message}"
+                _sendReceiptMessage.value = "No pudimos confirmar el envío. Revisa el internet y, si no llegó, mándalo otra vez."
             } finally {
                 _isSendingReceipt.value = false
             }

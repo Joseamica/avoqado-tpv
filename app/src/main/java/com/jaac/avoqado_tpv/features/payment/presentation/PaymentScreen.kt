@@ -236,6 +236,9 @@ fun PaymentScreen(
     // Antes lo contaba esta pantalla y se reiniciaba con cada republicación de estado.
     val processingClock by viewModel.processingClock.collectAsStateWithLifecycle()
     val isSendingReceipt by viewModel.isSendingReceipt.collectAsStateWithLifecycle()  // 📧 Send receipt loading
+    // Mientras el SERVIDOR confirma el envío, su botón dice «Enviando…» (como «Imprimir») y ninguno de los dos se toca. Vive aquí y no en el
+    // éxito: un fallo de impresión a medio envío lo quita y lo vuelve a poner (hz:828283a6:D10).
+    var porWhatsApp by remember { mutableStateOf(false) }
     val isPrinting by viewModel.isPrinting.collectAsStateWithLifecycle()  // 🖨️ Receipt printing loading
     val sendReceiptMessage by viewModel.sendReceiptMessage.collectAsStateWithLifecycle()  // 📧 Send receipt result
     val flowOrigin by viewModel.flowOrigin.collectAsStateWithLifecycle()
@@ -1027,9 +1030,10 @@ fun PaymentScreen(
                                     viewModel.resetPayment()
                                     onNavigateToPayLaterOrders()
                                 },  // 💳 Navigate to pay-later list
-                                onSendReceipt = viewModel::sendReceiptByEmail,
-                                onSendReceiptWhatsApp = viewModel::sendReceiptByWhatsApp,
+                                onSendReceipt = { porWhatsApp = false; viewModel.sendReceiptByEmail(it) },
+                                onSendReceiptWhatsApp = { porWhatsApp = true; viewModel.sendReceiptByWhatsApp(it) },
                                 isSendingReceipt = isSendingReceipt,
+                                porWhatsApp = porWhatsApp,
                                 // 👤 Customer search for email receipt dialog
                                 customerSearchState = customerSearchState,
                                 recentCustomers = recentCustomers,
@@ -1822,6 +1826,7 @@ private fun PaymentSuccessContent(
     onSendReceipt: (email: String) -> Unit = {},  // 📧 Send receipt by email
     onSendReceiptWhatsApp: (phone: String) -> Unit = {},  // 💬 Send receipt by WhatsApp
     isSendingReceipt: Boolean = false,  // 📧💬 Loading state for sending receipt
+    porWhatsApp: Boolean = false,  // cuál de los dos se está mandando
     // 👤 Customer search for email receipt dialog
     customerSearchState: CustomerSearchState = CustomerSearchState.Idle,
     recentCustomers: List<Customer> = emptyList(),
@@ -2533,22 +2538,31 @@ private fun PaymentSuccessContent(
                         .weight(1f)
                         .fillMaxHeight()
                         .background(MaterialTheme.colorScheme.surface)
-                        .clickable(enabled = !receiptActionsAwaitingSync) { showEmailDialog = true },
+                        .clickable(enabled = !receiptActionsAwaitingSync && !isSendingReceipt) { showEmailDialog = true },
                     contentAlignment = Alignment.Center
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Email,
-                            contentDescription = "Email",
-                            tint = if (receiptActionsAwaitingSync) disabledActionColor else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        val enviando = isSendingReceipt && !porWhatsApp
+                        if (enviando) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Email,
+                                contentDescription = "Email",
+                                tint = if (receiptActionsAwaitingSync) disabledActionColor else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = "Email",
+                            text = if (enviando) "Enviando…" else "Email",
                             style = MaterialTheme.typography.labelMedium,
                             color = if (receiptActionsAwaitingSync) disabledActionColor else MaterialTheme.colorScheme.onSurface
                         )
@@ -2569,22 +2583,31 @@ private fun PaymentSuccessContent(
                         .weight(1f)
                         .fillMaxHeight()
                         .background(MaterialTheme.colorScheme.surface)
-                        .clickable(enabled = !receiptActionsAwaitingSync) { showWhatsAppDialog = true },
+                        .clickable(enabled = !receiptActionsAwaitingSync && !isSendingReceipt) { showWhatsAppDialog = true },
                     contentAlignment = Alignment.Center
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
-                        Text(
-                            text = "WA",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = if (receiptActionsAwaitingSync) disabledActionColor else Color(0xFF25D366),
-                        )
+                        val enviando = isSendingReceipt && porWhatsApp
+                        if (enviando) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        } else {
+                            Text(
+                                text = "WA",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (receiptActionsAwaitingSync) disabledActionColor else Color(0xFF25D366),
+                            )
+                        }
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = "WhatsApp",
+                            text = if (enviando) "Enviando…" else "WhatsApp",
                             style = MaterialTheme.typography.labelMedium,
                             color = if (receiptActionsAwaitingSync) disabledActionColor else MaterialTheme.colorScheme.onSurface
                         )

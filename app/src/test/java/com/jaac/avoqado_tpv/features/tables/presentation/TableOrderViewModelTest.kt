@@ -904,6 +904,21 @@ class TableOrderViewModelTest {
         assertThat(viewModel.avisoDePrecio.value).isNull()
     }
 
+    /** Codex código r1 #5: su ronda puede confirmarse antes de que la mesa abierta sin red estrene su id real. */
+    @Test
+    fun el_aviso_de_precio_espera_a_que_la_mesa_abierta_sin_red_estrene_su_id() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "local-1", version = 0, isProvisional = true))
+        coEvery { repository.getOrder(venueId, any()) } returns Result.success(OrderDetail(id = "orden-1"))
+        val viewModel = createViewModel()
+        val cambio = com.jaac.avoqado_tpv.features.tables.domain.model.CambioDePrecio("cafe", "Café", null, 2000, 1500)
+
+        preciosCobrados.emit(SyncOutbox.PreciosCobrados("orden-1", listOf(cambio)))
+        assertThat(viewModel.avisoDePrecio.value).isNull()
+        tableSession.promoteProvisional("local-1", "orden-1", "ORD-1", 1)
+
+        assertThat(viewModel.avisoDePrecio.value).isEqualTo("Café bajó de precio: ahora cuesta $15.00.")
+    }
+
     @Test
     fun ownership_bloquea_a_quien_no_es_dueno_readOnly_true() = runTest {
         ownershipFlow.value = TablesRepository.TableOwnership(enforced = true, canManageAll = false, staffId = "yo")

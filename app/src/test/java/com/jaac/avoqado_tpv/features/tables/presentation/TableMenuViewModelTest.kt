@@ -305,13 +305,15 @@ class TableMenuViewModelTest {
         servidor.complete(Result.success(listOf(producto("Agua", "cat-1").copy(price = BigDecimal("22.00")))))
 
         assertThat(pendingCart.lines.value.map { it.name to it.unitPrice }).containsExactly("Agua" to BigDecimal("22.00"))
-        assertThat(vm.uiState.value.avisoCatalogo).isEqualTo("Aguachile ya no está disponible: se quitó de la ronda.")
+        assertThat(vm.uiState.value.avisoCatalogo).isEqualTo(
+            "Aguachile ya no está disponible: se quitó de la ronda.\nAgua cambió de precio: ahora cuesta $22.00.",
+        )
         // Su categoría se fue con él: a «Todos», no a una cuadrícula vacía.
         assertThat(vm.uiState.value.selectedCategoryId).isNull()
         assertThat(vm.uiState.value.enPantalla()).isNotEmpty()
 
         vm.avisarQueYaNoEsta("Tostada")
-        assertThat(vm.uiState.value.avisoCatalogo).endsWith("se quitó de la ronda. Tostada ya no está disponible.")
+        assertThat(vm.uiState.value.avisoCatalogo).endsWith("ahora cuesta $22.00. Tostada ya no está disponible.")
     }
 
     @Test

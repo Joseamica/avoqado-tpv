@@ -52,6 +52,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import java.io.IOException
 import javax.inject.Inject
@@ -460,10 +461,13 @@ class TableOrderViewModel @Inject constructor(
         viewModelScope.launch { envioDeRondas.terminos.collect(::alTerminarUnaRonda) }
         viewModelScope.launch {
             syncOutbox.preciosCobrados.collect { cobrado ->
-                if (tableSession.current()?.orderId != cobrado.orderId) return@collect
                 val aviso = avisoDeCambioDePrecio(cobrado.cambios) ?: return@collect
-                // Dos rondas que suben juntas se dicen juntas; la misma confirmada por la red y por la cola, una vez.
-                _avisoDePrecio.value = (_avisoDePrecio.value.orEmpty().lines() + aviso.lines()).filter { it.isNotEmpty() }.distinct().joinToString("\n")
+                launch {
+                    // La mesa abierta sin red estrena su id real un momento después de que sube su ronda (Codex código r1 #5).
+                    withTimeoutOrNull(ESPERA_DEL_ID_REAL_MS) { tableSession.active.first { it?.orderId == cobrado.orderId } } ?: return@launch
+                    // Dos rondas que suben juntas se dicen juntas; la misma confirmada por la red y por la cola, una vez.
+                    _avisoDePrecio.update { ya -> (ya.orEmpty().lines() + aviso.lines()).filter { it.isNotEmpty() }.distinct().joinToString("\n") }
+                }
             }
         }
         viewModelScope.launch {
@@ -1078,6 +1082,9 @@ class TableOrderViewModel @Inject constructor(
          */
         const val SEND_ROUND_REASSURANCE_DELAY_MS = 4_000L
 
+        /** Lo que un aviso de precio espera a que la cuenta en pantalla estrene su id real. */
+        private const val ESPERA_DEL_ID_REAL_MS = 10_000L
+
         /** D16: «Abrir cuenta aparte» no pudo leer esa cuenta del SERVIDOR (sin red, o ya no existe). */
         const val NO_SE_ABRIO_LA_CUENTA_APARTE = "No se pudo abrir la cuenta aparte: vuelve a intentarlo o búscala en el plano de mesas."
 
@@ -1502,7 +1509,7 @@ class TableOrderViewModel @Inject constructor(
             true
         }
         if (!falta()) return false
-        kotlinx.coroutines.withTimeoutOrNull(SyncOutbox.ESPERA_DE_LA_COLA_MS) { tableSyncCoordinator.replay(venueId) }
+        withTimeoutOrNull(SyncOutbox.ESPERA_DE_LA_COLA_MS) { tableSyncCoordinator.replay(venueId) }
         return falta()
     }
 

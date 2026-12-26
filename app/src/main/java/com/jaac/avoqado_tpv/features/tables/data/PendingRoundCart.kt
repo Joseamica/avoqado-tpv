@@ -2,6 +2,7 @@ package com.jaac.avoqado_tpv.features.tables.data
 
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.AddOrderItemRequest
 import com.jaac.avoqado_tpv.features.tables.domain.enCentavos
+import com.jaac.avoqado_tpv.features.tables.domain.model.CambioDePrecio
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuProduct
 import com.jaac.avoqado_tpv.features.tables.domain.sigueContando
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,6 +56,14 @@ class PendingRoundCart @Inject constructor() {
             val alDeHoy = precio(unitPrice, ahora.price).compareTo(ahora.price) == 0 && nuevos.all { extras[it.id]?.compareTo(it.price) == 0 }
             return copy(unitPrice = precio(unitPrice, ahora.price), modifiers = nuevos, catalogAt = if (alDeHoy) ahora.catalogAt else catalogAt)
         }
+
+        /** Los precios de [nueva] (este mismo renglón, ver [alMasBajo]) que no son los que se mostraron. */
+        fun cambiosHacia(nueva: Line): List<CambioDePrecio> =
+            (listOf(null to (unitPrice to nueva.unitPrice)) + modifiers.zip(nueva.modifiers) { antes, ahora -> antes.id to (antes.price to ahora.price) })
+                .filter { (_, precios) -> precios.first.compareTo(precios.second) != 0 }
+                .map { (extra, precios) ->
+                    CambioDePrecio(productId, name, extra, precios.first.enCentavos().toLong(), precios.second.enCentavos().toLong())
+                }
 
         /** Precio por unidad, YA incluidos los modificadores seleccionados. */
         val effectiveUnitPrice: BigDecimal get() = unitPrice + modifiers.sumOf { it.price }
@@ -330,17 +339,27 @@ class PendingRoundCart @Inject constructor() {
     }
 
     /**
-     * hz:9a3fa1e1:D4: llega un menú nuevo ([vigentes]). Lo capturado de [delGuardado] que ya no trae sale de la ronda (devuelve sus nombres);
-     * lo demás queda al más bajo entre el precio que se mostró y el nuevo, como lo cobrará el SERVIDOR (ver [alMasBajo]).
+     * hz:9a3fa1e1:D4: llega un menú nuevo ([vigentes]). Lo capturado de [delGuardado] que ya no trae sale de la ronda;
+     * lo demás queda al más bajo entre el precio que se mostró y el nuevo, como lo cobrará el SERVIDOR (ver [alMasBajo]). Dice qué cambió.
      */
     @Synchronized
-    fun ponerAlDia(delGuardado: Set<String>, vigentes: List<MenuProduct>): List<String> {
+    fun ponerAlDia(delGuardado: Set<String>, vigentes: List<MenuProduct>): AlDia {
         val menu = vigentes.associateBy { it.id }
         val yaNo = delGuardado - menu.keys
         val salen = _lines.value.filter { it.productId in yaNo }.map { it.name }.distinct()
-        cambiar { lineas -> lineas.filterNot { it.productId in yaNo }.map { linea -> menu[linea.productId]?.let(linea::alMasBajo) ?: linea } }
-        return salen
+        val cambios = mutableListOf<CambioDePrecio>()
+        cambiar { lineas ->
+            lineas.filterNot { it.productId in yaNo }.map { linea ->
+                val nueva = menu[linea.productId]?.let(linea::alMasBajo) ?: return@map linea
+                cambios += linea.cambiosHacia(nueva)
+                nueva
+            }
+        }
+        return AlDia(salen, cambios)
     }
+
+    /** Lo que un menú nuevo le hizo a lo capturado: los nombres de lo que salió y los precios que ya no son los que se mostraron. */
+    class AlDia(val salieron: List<String>, val cambios: List<CambioDePrecio>)
 
     private companion object {
         /** Todavía no se abre ninguna cuenta. */

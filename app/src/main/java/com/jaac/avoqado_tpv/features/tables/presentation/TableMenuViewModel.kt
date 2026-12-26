@@ -6,6 +6,7 @@ import com.jaac.avoqado_tpv.core.data.local.CatalogoGuardado
 import com.jaac.avoqado_tpv.core.data.local.ProductoGuardado
 import com.jaac.avoqado_tpv.core.domain.variantes.EntradaDeCatalogo
 import com.jaac.avoqado_tpv.core.domain.variantes.Familia
+import com.jaac.avoqado_tpv.features.tables.domain.avisoDeCambioDePrecio
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuModifier
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuModifierGroup
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
@@ -216,18 +217,20 @@ class TableMenuViewModel @Inject constructor(
 
     /**
      * hz:9a3fa1e1:D4: con el menú guardado se alcanza a tocar algo que el DUEÑO ya apagó, y a cocina le llegaba sin que nadie lo dijera. Al
-     * llegar el del SERVIDOR eso sale de la ronda y se avisa; lo demás queda al más bajo de los dos precios. Sólo sale lo que se agregó en
+     * llegar el del SERVIDOR eso sale de la ronda y se avisa; lo demás queda al más bajo de los dos precios, y si no es el que se mostró, se dice. Sólo sale lo que se agregó en
      * ese rato: lo de antes ya salió de un menú del SERVIDOR. Una respuesta vacía no quita nada.
      */
     private fun revisarLoDelGuardado(vigentes: List<MenuProduct>): String? {
         if (vigentes.isEmpty()) return null
-        val salieron = pendingCart.ponerAlDia(delGuardado, vigentes)
+        val alDia = pendingCart.ponerAlDia(delGuardado, vigentes)
         delGuardado.clear()
-        return when (salieron.size) {
+        val salieron = when (alDia.salieron.size) {
             0 -> null
-            1 -> "${salieron.single()} ya no está disponible: se quitó de la ronda."
-            else -> "Ya no están disponibles y se quitaron de la ronda: ${salieron.joinToString()}."
+            1 -> "${alDia.salieron.single()} ya no está disponible: se quitó de la ronda."
+            else -> "Ya no están disponibles y se quitaron de la ronda: ${alDia.salieron.joinToString()}."
         }
+        // El total cambiaba solo y nadie decía por qué (hz:nube0000:na9926fa, Codex código r1 #3).
+        return listOfNotNull(salieron, avisoDeCambioDePrecio(alDia.cambios)).joinToString("\n").ifEmpty { null }
     }
 
     /** Se tocó con el menú guardado y, al elegir su talla o sus extras, el del SERVIDOR ya no lo trae: no se agregó. */

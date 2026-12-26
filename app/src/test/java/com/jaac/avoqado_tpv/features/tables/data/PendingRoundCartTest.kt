@@ -403,7 +403,7 @@ class PendingRoundCartTest {
         cart.addSimple(productId = "taco", name = "Taco", unitPrice = BigDecimal("30.00"))
         repeat(2) { cart.addSimple(productId = "aguachile", name = "Aguachile", unitPrice = BigDecimal("180.00")) }
 
-        val salieron = cart.ponerAlDia(setOf("taco", "aguachile"), listOf(menu("taco", "35.00")))
+        val salieron = cart.ponerAlDia(setOf("taco", "aguachile"), listOf(menu("taco", "35.00"))).salieron
 
         assertThat(salieron).containsExactly("Aguachile")
         // El agua se capturó antes, con un menú del SERVIDOR: se queda como estaba aunque tampoco venga.
@@ -461,7 +461,7 @@ class PendingRoundCartTest {
 
     /** Codex r1 #1: sin red se cobra en efectivo lo que dice la terminal; si el menú nuevo ya dijo que bajó, cobrar lo de antes es cobrar de más. */
     @Test
-    fun al_llegar_un_menu_nuevo_cada_precio_queda_al_mas_bajo_y_lo_que_vio_hace_mas_de_72_horas_ya_no_cuenta() {
+    fun al_llegar_un_menu_nuevo_cada_precio_queda_al_mas_bajo_y_lo_que_vio_hace_mas_de_71_horas_ya_no_cuenta() {
         fun renglon(visto: String, extraVisto: String, desde: String?, hoy: String, extraHoy: String): List<Any?> {
             cart.clear()
             val extra = PendingRoundCart.Modifier("m", "Avena", BigDecimal(extraVisto))
@@ -474,8 +474,22 @@ class PendingRoundCartTest {
         assertThat(renglon("50", "10", AYER, hoy = "60", extraHoy = "12")).containsExactly(50, 10, 10, AYER).inOrder()
         // Uno bajó y el otro subió: la hora de antes es la que prueba el extra; el café ya va al de hoy.
         assertThat(renglon("50", "10", AYER, hoy = "40", extraHoy = "12")).containsExactly(40, 10, 10, AYER).inOrder()
-        assertThat(renglon("50", "10", "2026-12-22T17:59:59.000Z", hoy = "60", extraHoy = "12")).containsExactly(60, 12, 12, HOY).inOrder()
+        // 71 h y no 72: entre que llega el menú y se cobra pasa un rato, y el SERVIDOR ya no lo respetaría (Codex código r1 #2).
+        assertThat(renglon("50", "10", "2026-12-22T19:00:01.000Z", hoy = "60", extraHoy = "12")).containsExactly(50, 10, 10, "2026-12-22T19:00:01.000Z").inOrder()
+        assertThat(renglon("50", "10", "2026-12-22T18:59:59.000Z", hoy = "60", extraHoy = "12")).containsExactly(60, 12, 12, HOY).inOrder()
         assertThat(renglon("50", "10", null, hoy = "60", extraHoy = "12")).containsExactly(60, 12, 12, HOY).inOrder()
+    }
+
+    @Test
+    fun un_menu_nuevo_dice_que_precios_ya_no_son_los_que_se_mostraron() {
+        val extra = PendingRoundCart.Modifier("m", "Avena", BigDecimal("10"))
+        cart.addWithModifiers("cafe", "Café", BigDecimal("50"), 1, listOf(extra, extra), catalogAt = AYER)
+
+        assertThat(cart.ponerAlDia(emptySet(), listOf(menu("cafe", "60", AYER, "12"))).cambios).isEmpty() // subió: sigue el que vio
+        val cambios = cart.ponerAlDia(emptySet(), listOf(menu("cafe", "40", HOY, "8"))).cambios
+        assertThat(cambios.distinct().map { listOf(it.modifierId, it.displayedUnitPriceCents, it.unitPriceCents) })
+            .containsExactly(listOf(null, 5000L, 4000L), listOf("m", 1000L, 800L)).inOrder()
+        assertThat(cart.ponerAlDia(emptySet(), listOf(menu("cafe", "40.00", HOY, "8.00"))).cambios).isEmpty() // y no lo repite
     }
 
     @Test

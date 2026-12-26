@@ -292,11 +292,14 @@ fun TableOrderScreen(
             }
         }
     }
-    // hz:nube0000:na9926fa: espera a que acabe «Ronda enviada a cocina»; si otro aviso lo corta, vuelve a salir.
+    // hz:nube0000:na9926fa: espera a que acabe «Ronda enviada a cocina»; si otro aviso lo corta, vuelve a salir, pero no al volver de «Agregar».
     LaunchedEffect(avisoDePrecio, notice == null) {
         if (notice == null) avisoDePrecio?.let {
-            snackbarHostState.showSnackbar(it, duration = SnackbarDuration.Long)
-            viewModel.consumeAvisoDePrecio(it)
+            try {
+                snackbarHostState.showSnackbar(it, duration = SnackbarDuration.Long)
+            } finally {
+                if (viewModel.notice.value == null) viewModel.consumeAvisoDePrecio(it)
+            }
         }
     }
     // También con el contador de cortesías (D4, Codex r1 y r3): si la 2.ª cortesía negada trae el mismo texto con el

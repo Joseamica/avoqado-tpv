@@ -16,8 +16,6 @@ import com.pax.dal.IDAL
 import com.pax.neptunelite.api.NeptuneLiteUser
 import dagger.hilt.android.qualifiers.ApplicationContext
 import timber.log.Timber
-import java.net.HttpURLConnection
-import java.net.URL
 import javax.inject.Inject
 import javax.inject.Provider
 import javax.inject.Singleton
@@ -56,6 +54,7 @@ class PrinterManager @Inject constructor(
     @ApplicationContext private val context: Context,
     private val secureStorage: SecureStorage,
     private val angelPaySdkGateway: Provider<AngelPaySdkGateway>,
+    private val logoDelTicket: LogoDelTicket = LogoDelTicket(context, secureStorage),
 ) {
     /** Venue timezone for formatting dates on receipts */
     private val venueTimeZone: java.util.TimeZone
@@ -151,7 +150,7 @@ class PrinterManager @Inject constructor(
 
     /**
      * 🔴 La PAX tiene UNA impresora ([impresoraPax]) y cada impresión la usa de `init()` a `start()`. Sin candado, dos a la vez
-     * se encimaban: el `init()` de una borra lo que la otra ya dictó (el recibo baja el logo a media impresión), sale un papel
+     * se encimaban: el `init()` de una borra lo que la otra ya dictó, sale un papel
      * revuelto y el `start()` contesta 0 igual — la comanda de apoyo de un folio (P4, hilo de IO) se daba por impresa (R83).
      * Cada `print*` toma este candado de principio a fin. Esperar es bloquear el hilo: nadie imprime desde Main.
      * En la Nexgo cada impresión ya trae su propia [ImpresoraAngelPay]; el candado sólo las pone en fila.
@@ -709,28 +708,6 @@ class PrinterManager @Inject constructor(
         }
     }
 
-    private fun loadBitmapFromUrl(url: String): Bitmap? {
-        return try {
-            val connection = (URL(url).openConnection() as? HttpURLConnection) ?: return null
-            try {
-                connection.connectTimeout = 5000
-                connection.readTimeout = 5000
-                connection.instanceFollowRedirects = true
-                connection.doInput = true
-                connection.connect()
-                connection.inputStream.use { stream ->
-                    val buffered = java.io.BufferedInputStream(stream)
-                    android.graphics.BitmapFactory.decodeStream(buffered)
-                }
-            } finally {
-                connection.disconnect()
-            }
-        } catch (e: Exception) {
-            Timber.w(e, "⚠️ [Printer] Failed to load logo from URL")
-            null
-        }
-    }
-
     private fun prepareLogoBitmap(originalLogo: Bitmap): Bitmap {
         val aspectRatio = originalLogo.height.toFloat() / originalLogo.width.toFloat()
         val targetHeight = (LOGO_WIDTH * aspectRatio).toInt()
@@ -750,7 +727,8 @@ class PrinterManager @Inject constructor(
 
     private fun printLogo(printerInstance: ImpresoraTermica, venueLogoUrl: String?) {
         try {
-            val venueLogoBitmap = venueLogoUrl?.takeIf { it.isNotBlank() }?.let { loadBitmapFromUrl(it) }
+            // hz:23711749:D1: el guardado en la terminal; aquí nunca se toca la red.
+            val venueLogoBitmap = if (venueLogoUrl.isNullOrBlank()) null else logoDelTicket.guardado()
             val fallbackLogo = android.graphics.BitmapFactory.decodeResource(
                 context.resources,
                 R.drawable.logo_avoqado_black
@@ -761,7 +739,7 @@ class PrinterManager @Inject constructor(
                 val centeredLogo = prepareLogoBitmap(logoToPrint)
                 printerInstance.printBitmap(centeredLogo)
                 printerInstance.printStr("\n", null)
-                Timber.d("✅ [Printer] Logo printed (${centeredLogo.width}x${centeredLogo.height})")
+                Timber.d("✅ [Printer] Logo printed: ${if (venueLogoBitmap != null) "el guardado del negocio" else "el de Avoqado"} (${centeredLogo.width}x${centeredLogo.height})")
             } else {
                 Timber.w("⚠️ [Printer] Logo bitmap is null, using text fallback")
                 printerInstance.printStr("${centerText("AVOQADO")}\n", null)

@@ -4,6 +4,7 @@ import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.network.ApiService
 import com.jaac.avoqado_tpv.core.data.network.dto.datosFiscalesDeLaRespuesta
 import com.jaac.avoqado_tpv.core.domain.models.ApiException
+import com.jaac.avoqado_tpv.core.printer.LogoDelTicket
 import com.jaac.avoqado_tpv.core.printer.TextosDelPie
 import com.jaac.avoqado_tpv.core.domain.models.Result
 import com.jaac.avoqado_tpv.core.domain.repository.TerminalConfigRepository
@@ -66,6 +67,7 @@ class AuthRepository @Inject constructor(
     private val permissionsRepository: com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository,
     private val modulesRepository: ModulesRepository,
     private val terminalConfigRepository: TerminalConfigRepository,
+    private val logoDelTicket: LogoDelTicket,
     // hz:41d22374:D2 · Codex r17: el ticket pedido en segundo plano va por su propio carril (CarrilDeFondo).
     @com.jaac.avoqado_tpv.core.di.TicketDeFondo private val apiDeFondo: ApiService = apiService,
 ) {
@@ -352,6 +354,7 @@ class AuthRepository @Inject constructor(
                     turnoNegocio = turno
                     secureStorage.saveVenueName(venue.name)
                     secureStorage.saveVenueLogo(venue.logo)
+                    logoDelTicket.apuntar(venueId, venue.logo) // hz:23711749:D1: sólo lo apunta; se baja aparte
                     secureStorage.saveVenueAddress(venue.address)
                     secureStorage.saveVenueCity(venue.city)
                     secureStorage.saveVenueState(venue.state)

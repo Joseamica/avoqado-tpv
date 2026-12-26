@@ -78,6 +78,7 @@ class CobroDeVentaLocalNexgoTest {
     private var settings = TpvSettings(enableShifts = false, showReviewScreen = false, showTipScreen = false)
     private lateinit var vm: AngelPayPaymentViewModel
     private val tickets = mutableListOf<PrintTicketRequest>()
+    private val envios = mockk<com.jaac.avoqado_tpv.features.payment.data.api.PaymentApiService>(relaxed = true)
     private val vms = mutableListOf<AngelPayPaymentViewModel>()
     private val conexion = ConnectionStateManager()
     private val llave = "c000000000000000000000001"
@@ -147,7 +148,7 @@ class CobroDeVentaLocalNexgoTest {
             every { getCurrentSettings() } answers { this@CobroDeVentaLocalNexgoTest.settings }
         },
         printerManager = mockk(relaxed = true), angelPayTicketBuilder = AngelPayTicketBuilder(),
-        paymentApiService = mockk(relaxed = true), apiService = mockk(relaxed = true),
+        paymentApiService = envios, apiService = mockk(relaxed = true),
         socketManager = mockk(relaxed = true) { every { events } returns MutableSharedFlow() },
         observability = mockk(relaxed = true),
         paymentQueueRepository = cola,
@@ -436,6 +437,163 @@ class CobroDeVentaLocalNexgoTest {
         dejarFila(fila()!!.copy(syncStatus = "SUCCESS", claimToken = null))
         assertThat(papel()).contains("IMAGE_BASE64")
         io.mockk.every { dao.observarEstadoDeVenta(any()) } returns kotlinx.coroutines.flow.flow { throw IllegalStateException("disco lleno") }
+        papel().let {
+            assertThat(it).contains("IMAGE_BASE64")
+            assertThat(it).doesNotContain("Venta guardada sin conexión")
+        }
+    }
+
+    // ─── hz:23711749:D2 · el éxito a la vista se entera cuando la cola registra ESA venta ───
+
+    private fun exito() = vm.state.value as AngelPayPaymentState.Success
+
+    /** Lo que hace el worker al subirla: recuerda el ticket y LUEGO cierra la fila. */
+    private suspend fun laColaLaRegistra(recibo: PaymentReceipt? = PaymentReceipt("p1", liga, "abc", BigDecimal("100.00"), BigDecimal.ZERO)) {
+        recibo?.let { cola.recordarRecibo(llave, it) }
+        dejarFila(fila()!!.copy(syncStatus = "SUCCESS", claimToken = null))
+    }
+
+    private fun subeEnElMismoCobro(ticket: String) {
+        coEvery { api.crearOrden(any(), any()) } returns Response.success(json("""{"success":true,"order":{"id":"o1","orderNumber":"T-123",
+            "paymentStatus":"PENDING","total":100,"items":[{"externalId":"$llave:0","total":120}],"priceChanges":[]}}"""))
+        coEvery { api.pagar(any(), any(), any()) } returns Response.success(json("""{"success":true,"payment":{"paymentId":"p1","orderId":"o1",
+            "status":"COMPLETED","orderTotalCents":10000,"digitalReceipt":$ticket}}"""))
+    }
+
+    @Test fun `D2 al registrarse la venta el exito a la vista quita el aviso y trae su ticket`() = runTest {
+        cobrar(tip = 500)
+        val antes = exito()
+        assertThat(antes.pendingSyncMessage).isNotNull()
+        val ticket = PaymentReceipt("p1", liga, "abc", BigDecimal("100.00"), BigDecimal("5.00"))
+
+        laColaLaRegistra(ticket)
+        esperar("La pantalla no se enteró de que la venta ya quedó registrada") { exito().receipt != null }
+
+        assertThat(exito()).isEqualTo(antes.copy(receipt = ticket, pendingSyncMessage = null)) // lo demás del éxito no se mueve
+        vm.sendReceiptByEmail("ana@example.com")
+        vm.sendReceiptByWhatsApp("5215512345678")
+        coVerify(timeout = 5_000, exactly = 1) { envios.sendReceipt("venue-1", "p1", any()) }
+        coVerify(timeout = 5_000, exactly = 1) { envios.sendReceiptWhatsApp("venue-1", "p1", any()) }
+        coVerify(exactly = 1) { api.crearOrden(any(), any()) } // la pantalla sólo lee la cola: no vuelve a mandar nada
+        coVerify(exactly = 1) { dao.insert(any()) }
+    }
+
+    @Test fun `D2 si sube en el mismo cobro el exito nace con su ticket`() = runTest {
+        // Aunque la cola no se deje leer: el ticket llegó con el cobro.
+        io.mockk.every { dao.observarEstadoDeVenta(any()) } returns kotlinx.coroutines.flow.flow { throw IllegalStateException("disco lleno") }
+        subeEnElMismoCobro("""{"accessKey":"abc","receiptUrl":"$liga","autofacturaAvailable":true}""")
+        cobrar()
+        assertThat(exito().pendingSyncMessage).isNull()
+        assertThat(exito().receipt!!.receiptUrl).isEqualTo(liga)
+        assertThat(exito().receipt!!.paymentId).isEqualTo("p1")
+        assertThat(exito().receipt!!.autofacturaAvailable).isTrue()
+    }
+
+    @Test fun `D2 registrada sin ticket del servidor quita el aviso y no inventa un QR`() = runTest {
+        subeEnElMismoCobro("null")
+        cobrar()
+        assertThat(exito().pendingSyncMessage).isNull()
+        assertThat(exito().receipt!!.receiptUrl).isEmpty()
+        assertThat(exito().receipt!!.paymentId).isEqualTo("p1")
+    }
+
+    @Test fun `D2 registrada sin ticket en esta terminal quita el aviso y no ofrece enviarlo`() = runTest {
+        cobrar()
+        laColaLaRegistra(recibo = null) // p. ej. el servidor contestó «ya la tenía», o la app se reinició
+        esperar("No se registró en pantalla") { exito().pendingSyncMessage == null }
+        assertThat(exito().receipt!!.receiptUrl).isEmpty()
+        assertThat(pagoDelTicket(exito())).isNull() // sin pago no hay «Email», «WhatsApp» ni «Ver en Pagos»
+        // Con su pago sí; y una tarjeta queda como estaba.
+        assertThat(pagoDelTicket(exito().copy(receipt = exito().receipt!!.copy(paymentId = "p1")))).isEqualTo("p1")
+        assertThat(pagoDelTicket(exito().copy(isCash = false))).isEqualTo("")
+        assertThat(pagoDelTicket(exito().copy(receipt = null))).isNull()
+    }
+
+    @Test fun `D2 la pantalla queda como hoy si la fila es de otra venta o no subio limpia`() = runTest {
+        cobrar()
+        val antes = exito()
+        cola.recordarRecibo(llave, PaymentReceipt("p1", liga, "abc", BigDecimal("100.00"), BigDecimal.ZERO))
+        val subida = fila()!!.copy(syncStatus = "SUCCESS", claimToken = null)
+        listOf(
+            "en revisión" to subida.copy(requiereRevision = true),
+            "fallida" to subida.copy(syncStatus = "FAILED"),
+            "subiendo" to subida.copy(syncStatus = "SYNCING"),
+            "otro monto" to subida.copy(amount = "99.00"),
+            "otra propina" to subida.copy(tip = "5.00"),
+            "otra llave" to subida.copy(idempotencyKey = "c000000000000000000000099"),
+        ).forEach { (caso, fila) ->
+            dejarFila(fila)
+            Thread.sleep(300)
+            com.google.common.truth.Truth.assertWithMessage(caso).that(exito()).isEqualTo(antes)
+        }
+        dejarFila(subida) // control: la misma fila, limpia, sí la registra
+        esperar("El control no se registró") { exito().receipt != null }
+    }
+
+    @Test fun `D2 el registro de la venta anterior no revive su exito ni se pega al siguiente cobro`() = runTest {
+        cobrar()
+        vm.resetPayment()
+        laColaLaRegistra()
+        Thread.sleep(300)
+        assertThat(vm.state.value).isEqualTo(AngelPayPaymentState.Idle)
+
+        dejarFila(fila()!!.copy(syncStatus = "PENDING"))
+        cobrar(otraVenta())
+        val segundo = exito()
+        assertThat(segundo.pendingSyncMessage).isNotNull()
+        laColaLaRegistra()
+        Thread.sleep(300)
+        assertThat(vm.state.value).isEqualTo(segundo)
+    }
+
+    @Test fun `D2 una lectura de la cola que empezo con el cobro anterior no se pega al siguiente`() = runTest {
+        cobrar()
+        val leyendo = CompletableDeferred<Unit>()
+        val sigue = CompletableDeferred<Unit>()
+        io.mockk.every { dao.observarEstadoDeVenta(referenciaDeEfectivo(llave)) } answers {
+            leyendo.complete(Unit)
+            val original = callOriginal()
+            kotlinx.coroutines.flow.flow { withContext(NonCancellable) { sigue.await() }; original.collect { emit(it) } }
+        }
+        laColaLaRegistra()
+        esperar("No se puso a leer la cola") { leyendo.isCompleted }
+        vm.resetPayment()
+        cobrar(otraVenta())
+        val segundo = exito()
+        sigue.complete(Unit)
+        Thread.sleep(300)
+        assertThat(vm.state.value).isEqualTo(segundo)
+    }
+
+    @Test fun `D2 si falla la lectura de la cola la pantalla sigue como hoy y el siguiente cobro si se entera`() = runTest {
+        io.mockk.every { dao.observarEstadoDeVenta(any()) } returns kotlinx.coroutines.flow.flow { throw IllegalStateException("disco lleno") }
+        cobrar()
+        assertThat(exito().receipt).isNull()
+        assertThat(exito().pendingSyncMessage).isNotNull()
+
+        io.mockk.every { dao.observarEstadoDeVenta(any()) } answers { callOriginal() }
+        vm.resetPayment()
+        cobrar(otraVenta())
+        val segunda = dao.findByReference(referenciaDeEfectivo(otraVenta().llave), "venue-1")!!
+        dejarFila(segunda.copy(syncStatus = "SUCCESS", claimToken = null))
+        esperar("El vigía murió con la lectura que falló") { exito().pendingSyncMessage == null }
+    }
+
+    @Test fun `D2 si el ticket llega mientras imprime el papel sale y su aviso es el de este cobro`() = runTest {
+        Assume.assumeFalse(BuildConfig.ENABLE_PAX_SDK)
+        val imprimiendo = CompletableDeferred<Unit>()
+        val falla = CompletableDeferred<Unit>()
+        coEvery { sdk.printTicket(any()) } coAnswers { imprimiendo.complete(Unit); falla.await(); Result.failure(FalloDeImpresora(-1005, "sin papel")) }
+        cobrar()
+        vm.printReceipt(null)
+        esperar("No llegó a la impresora") { imprimiendo.isCompleted }
+        laColaLaRegistra()
+        esperar("No se registró en pantalla") { exito().receipt != null }
+        falla.complete(Unit)
+        esperar("Se quedó imprimiendo") { !vm.isPrinting.value }
+        assertThat(avisoEnPantalla()).isEqualTo(sinPapel) // no «del cobro anterior»
+
+        coEvery { sdk.printTicket(any()) } answers { tickets += firstArg<PrintTicketRequest>(); Result.success(Unit) }
         papel().let {
             assertThat(it).contains("IMAGE_BASE64")
             assertThat(it).doesNotContain("Venta guardada sin conexión")
@@ -850,7 +1008,7 @@ class CobroDeVentaLocalNexgoTest {
         val screen = java.io.File("src/main/java/com/jaac/avoqado_tpv/features/payment/presentation/angelpay/AngelPaySuccessContent.kt").readText()
         val acciones = screen.substringAfter("// ── Receipt actions").substringBefore("// ── Email dialog")
         assertThat(acciones.substringBefore("val buttonShape")).contains("state.orderItems")
-        assertThat(acciones.substringBefore("// 📧 Email button").substringAfterLast("if (")).contains("state.receipt != null")
+        assertThat(acciones.substringBefore("// 📧 Email button").substringAfterLast("if (")).startsWith("paymentId != null)")
     }
 
     private fun comprobarTicket(ticket: PrintTicketRequest, total: String, tip: String?, registrada: Boolean = false) {

@@ -704,6 +704,17 @@ class CobroDeVentaLocalTest {
         coVerify(exactly = 0) { ordenes.getOrder(any(), any()) } // imprimir sigue sin preguntar nada a la red
     }
 
+    @Test fun `D17 si toca Imprimir antes de que la pantalla se entere el papel ya lleva su QR`() = runTest {
+        vm.processCashPayment("100.00")
+        esperarFinal()
+        val sinEnterarse = vm.state.value as PaymentState.Success
+        vuelveElServidor()
+        subeLaCola()
+        esperar("No se registró en pantalla") { (vm.state.value as PaymentState.Success).receipt != null }
+        ponerEstado(sinEnterarse) // la copia que toma el toque en ese instante
+        imprimeCon(liga = liga, factura = true, avisoDeGuardada = false)
+    }
+
     @Test fun `D17 si el servidor registro sin ticket el papel ya no dice guardada y no inventa un QR`() = runTest {
         vm.processCashPayment("100.00")
         esperarFinal()

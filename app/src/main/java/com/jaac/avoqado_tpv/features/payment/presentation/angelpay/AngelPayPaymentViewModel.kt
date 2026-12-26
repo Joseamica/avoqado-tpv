@@ -101,7 +101,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
@@ -2914,7 +2913,7 @@ class AngelPayPaymentViewModel @Inject constructor(
             // 📴 Con la franja de «sin servidor» no se sube aquí: la venta ya está guardada y la cola la manda (encargo 97042c: antes
             // esperaba ~25 s sin respuesta en cada venta). Sin intento no se suma intento; se despierta a la cola como siempre.
             val subida = if (connectionStateManager.servidorMudo()) null else subirVentaGuardadaUseCase.subir(fila.toQueuedPayment())
-            subida?.recibo?.let { paymentQueueRepository.recordarRecibo(venta.llave, it) } // hz:6e9bf65f:D17: lo lee [reciboDeLaVentaGuardada]
+            subida?.recibo?.let { paymentQueueRepository.recordarRecibo(venta.llave, it) } // hz:6e9bf65f:D17: lo lee [reciboDelPapel]
             when (val resultado = subida?.desenlace) {
                 null -> {
                     paymentQueueRepository.release(fila.id, token, fila.retryCount, "Sin conexión con el servidor: se manda sola al volver")
@@ -2946,6 +2945,8 @@ class AngelPayPaymentViewModel @Inject constructor(
             fila.syncStatus == PendingPaymentEntity.SYNC_STATUS_SUCCESS -> null
             else -> "Venta guardada sin conexión: se manda sola al volver el internet"
         }
+        if (aviso == null) paymentQueueRepository.reciboDe(ventaDelTicket.llave)?.takeIf { it.veredictoDelServidor.esVentaNormal }
+            ?.let { reciboConfirmado = ventaDelTicket.llave to it }
         val exito = AngelPayPaymentState.Success(
             authCode = "EFECTIVO", amount = fila.amount,
             tipAmount = fila.tip, receipt = null, isCash = true,
@@ -5642,20 +5643,12 @@ class AngelPayPaymentViewModel @Inject constructor(
         )
     }
 
-    /**
-     * hz:6e9bf65f:D17: el ticket de una venta guardada, para su papel; null mientras no conste que subió limpia (misma regla que la pantalla de la
-     * PAX). Sólo lee la cola de esta terminal: nunca espera a la red. Registrada sin ticket a la mano: liga vacía, el papel no inventa un QR.
-     */
-    private suspend fun reciboDeLaVentaGuardada(venta: VentaLocal, exito: AngelPayPaymentState.Success): PaymentReceipt? {
-        val fila = exito.referenceNumber?.let { ref ->
-            paymentQueueRepository.observarEstadoDeVenta(ref)
-                .catch { Timber.w(it, "🖨️ [AngelPay] No se pudo leer la cola; el papel sale como venta guardada") }
-                .firstOrNull()
-        }
-        val propina = exito.tipAmount ?: "0"
-        if (fila?.esElEfectivoRegistrado(venta.llave, exito.amount, propina) != true) return null
-        return paymentQueueRepository.reciboDe(venta.llave) ?: PaymentReceipt("", "", "", exito.amount.toBigDecimal(), propina.toBigDecimal())
-    }
+    /** hz:6e9bf65f:D17: la llave y el ticket ya confirmados en un papel: otra copia de ESA venta sale igual aunque la cola no se deje leer. */
+    private var reciboConfirmado: Pair<String, PaymentReceipt>? = null
+
+    private suspend fun reciboDelPapel(venta: VentaLocal, propinaCents: Int): PaymentReceipt? =
+        com.jaac.avoqado_tpv.features.checkout.data.ImpresoraDeVentaGuardada.reciboSiYaSeRegistro(paymentQueueRepository, venta, propinaCents)?.also { reciboConfirmado = venta.llave to it }
+            ?: reciboConfirmado?.takeIf { it.first == venta.llave }?.second
 
     fun printReceipt(receipt: PaymentReceipt?) {
         if (!_isPrinting.compareAndSet(false, true)) return
@@ -5674,7 +5667,7 @@ class AngelPayPaymentViewModel @Inject constructor(
                     return@imprimirAunqueSalga
                 }
                 val propinaCents = exito.tipAmount?.toBigDecimal()?.movePointRight(2)?.intValueExact() ?: 0
-                impresoraDeVentaGuardada.imprimir(venta, propinaCents, reciboDeLaVentaGuardada(venta, exito))
+                impresoraDeVentaGuardada.imprimir(venta, propinaCents, reciboDelPapel(venta, propinaCents))
                     .onFailure { avisarQueNoSalio(it, exito.referenceNumber) }
                 return@imprimirAunqueSalga
             }

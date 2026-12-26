@@ -9486,12 +9486,15 @@ class PaymentViewModel @Inject constructor(
                 }
 
                 val result = if (ventaGuardada != null) {
+                    val propinaCents = currentState.tipAmount.orEmpty().ifBlank { "0" }.toBigDecimal().movePointRight(2).intValueExact()
                     com.jaac.avoqado_tpv.features.checkout.data.ImpresoraDeVentaGuardada.imprimirEnPax(
                         ventaGuardada,
-                        currentState.tipAmount.orEmpty().ifBlank { "0" }.toBigDecimal().movePointRight(2).intValueExact(),
+                        propinaCents,
                         printerManager,
                         secureStorage,
-                        recibo = currentState.receipt, // hz:6e9bf65f:D17: sólo está cuando ESA venta ya quedó registrada (`mostrarEfectivoRegistrado`)
+                        // hz:6e9bf65f:D17: el que ya se ve en pantalla; si todavía no llega, se mira la cola
+                        recibo = currentState.receipt ?: com.jaac.avoqado_tpv.features.checkout.data.ImpresoraDeVentaGuardada
+                            .reciboSiYaSeRegistro(paymentQueueRepository, ventaGuardada, propinaCents),
                     )
                 } else withContext(Dispatchers.IO) {
                     val fiscal = secureStorage.datosFiscalesDelTicket(negocioDelCobro)  // D50: sólo los del negocio del cobro

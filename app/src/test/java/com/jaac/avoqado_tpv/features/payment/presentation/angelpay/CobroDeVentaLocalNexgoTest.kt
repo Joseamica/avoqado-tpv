@@ -360,6 +360,8 @@ class CobroDeVentaLocalNexgoTest {
         cobrar()
         assertThat(fila()!!.syncStatus).isEqualTo("SUCCESS")
         assertThat(cola.reciboDe(llave)!!.receiptUrl).isEqualTo(liga)
+        // El cobro ya comprobó que subió limpia: el papel no depende de volver a leer la cola.
+        io.mockk.every { dao.observarEstadoDeVenta(any()) } returns kotlinx.coroutines.flow.flow { throw IllegalStateException("disco lleno") }
         val papel = papel()
         assertThat(papel).contains("IMAGE_BASE64")
         assertThat(papel).contains("factura")
@@ -414,6 +416,19 @@ class CobroDeVentaLocalNexgoTest {
         cobrar()
         io.mockk.every { dao.observarEstadoDeVenta(any()) } returns kotlinx.coroutines.flow.flow { throw IllegalStateException("disco lleno") }
         assertThat(papel()).contains("Venta guardada sin conexión")
+    }
+
+    @Test fun `D17 otra copia de la misma venta sale igual aunque ya no se pueda leer la cola`() = runTest {
+        Assume.assumeFalse(BuildConfig.ENABLE_PAX_SDK)
+        cobrar()
+        cola.recordarRecibo(llave, PaymentReceipt("p1", liga, "abc", BigDecimal("100.00"), BigDecimal.ZERO))
+        dejarFila(fila()!!.copy(syncStatus = "SUCCESS", claimToken = null))
+        assertThat(papel()).contains("IMAGE_BASE64")
+        io.mockk.every { dao.observarEstadoDeVenta(any()) } returns kotlinx.coroutines.flow.flow { throw IllegalStateException("disco lleno") }
+        papel().let {
+            assertThat(it).contains("IMAGE_BASE64")
+            assertThat(it).doesNotContain("Venta guardada sin conexión")
+        }
     }
 
     @Test fun `misma llave con otra propina nunca vuelve a tomar dinero`() = runTest {

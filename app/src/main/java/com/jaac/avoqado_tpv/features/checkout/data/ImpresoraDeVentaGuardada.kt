@@ -12,8 +12,11 @@ import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPayTic
 import com.jaac.avoqado_tpv.features.payment.domain.model.CardDetails
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt
 import com.jaac.avoqado_tpv.features.payment.domain.referenciaDeEfectivo
+import com.jaac.avoqado_tpv.features.payment.domain.repository.PaymentQueueRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.math.BigDecimal
@@ -40,6 +43,21 @@ class ImpresoraDeVentaGuardada @Inject constructor(
     private val secureStorage: SecureStorage,
 ) {
     companion object {
+        /**
+         * hz:6e9bf65f:D17: el ticket de esa venta para su papel, leído AL IMPRIMIR: la pantalla puede tardar en enterarse de que ya se registró.
+         * null mientras no conste que subió limpia (misma regla que la pantalla de la PAX). Sólo lee la cola de esta terminal, nunca la red.
+         * Registrada sin ticket a la mano: liga vacía, el papel no inventa un QR.
+         */
+        suspend fun reciboSiYaSeRegistro(cola: PaymentQueueRepository, venta: VentaLocal, propinaCents: Int): PaymentReceipt? {
+            val monto = BigDecimal.valueOf(venta.totalCents.toLong(), 2)
+            val propina = BigDecimal.valueOf(propinaCents.toLong(), 2)
+            val fila = cola.observarEstadoDeVenta(referenciaDeEfectivo(venta.llave))
+                .catch { Timber.w(it, "🖨️ [VentaGuardada] No se pudo leer la cola; el papel sale como venta guardada") }
+                .firstOrNull()
+            if (fila?.esElEfectivoRegistrado(venta.llave, monto.toPlainString(), propina.toPlainString()) != true) return null
+            return (cola.reciboDe(venta.llave) ?: PaymentReceipt("", "", "", monto, propina)).takeIf { it.veredictoDelServidor.esVentaNormal }
+        }
+
         suspend fun imprimirEnPax(
             venta: VentaLocal,
             propinaCents: Int,

@@ -13,6 +13,7 @@ import com.avoqado.cobropropio.dominio.Ambiente
 import com.avoqado.cobropropio.dominio.AttemptId
 import com.avoqado.cobropropio.dominio.CajaDelFolio
 import com.avoqado.cobropropio.dominio.CierreDelLector
+import com.avoqado.cobropropio.dominio.Cvm
 import com.avoqado.cobropropio.dominio.Entrada
 import com.avoqado.cobropropio.dominio.EventoDeCobro
 import com.avoqado.cobropropio.dominio.EventoDeCobro.Aprobado
@@ -394,6 +395,27 @@ class MotorDeCobroCancelacionTest {
         assertTrue("cero llamadas a cancelar", blumon.cancelaciones.isEmpty())
         assertEquals(EstadoDelIntento.NO_SALIO, fila(c.id).estado)
         assertEquals(MotivoNoSalio.OTRA_TARJETA, fila(c.id).motivoNoSalio)
+    }
+
+    /** D14: arriba del límite el lector reporta FIRMA; antes no salía («no admitida»). */
+    @Test fun `con firma sale al banco una sola vez`() = prueba {
+        val v = ventaAprobada()
+        lector.cancelacion = { LecturasDePrueba.visaPlasticoCancelacion(it).otraVez(2).con(cvm = Cvm.FIRMA) }
+        val c = cancelacionDe(v)
+        assertEquals(Cancelada(22222), terminal(c))
+        esperarTodo()
+        assertEquals(listOf(12345L), blumon.cancelaciones.map { it.first })
+        assertEquals(EstadoDelIntento.CANCELADA, fila(c.id).estado)
+        assertEquals(0, blumon.reversos)
+    }
+
+    @Test fun `con firma, otra tarjeta tampoco sale`() = prueba {
+        val v = ventaAprobada()
+        lector.cancelacion = {
+            LecturasDePrueba.mastercardPlasticoCancelacion(it).otraVez(2).con(cvm = Cvm.FIRMA, tags = mapOf(0x9F34 to "1E0300"))
+        }
+        assertEquals(noSalio(MotivoNoSalio.OTRA_TARJETA), terminal(cancelacionDe(v)))
+        assertTrue(blumon.cancelaciones.isEmpty())
     }
 
     @Test fun `otro ambito no sale`() = prueba {

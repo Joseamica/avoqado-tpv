@@ -79,6 +79,8 @@ class CobroDeVentaLocalTest {
     private lateinit var vm: PaymentViewModel
     private lateinit var impresor: com.jaac.avoqado_tpv.core.printer.PrinterManager
     private val impresiones = mutableListOf<List<Any?>>()
+    /** La MISMA cola para la pantalla y para quien sube (en la app es un singleton). */
+    private lateinit var cola: PaymentQueueRepositoryImpl
     /** Sin internet (como siempre en este arnés): ahí la subida se intenta y falla al instante. La franja se prueba aparte (97042c). */
     private val conexion = ConnectionStateManager().apply { setInternetConnected(false); setServerConnected(false) }
     private val llave = "c000000000000000000000001"
@@ -94,6 +96,7 @@ class CobroDeVentaLocalTest {
         context = ApplicationProvider.getApplicationContext()
         db = Room.inMemoryDatabaseBuilder(context, AvoqadoDatabase::class.java).allowMainThreadQueries().build()
         dao = spyk(db.pendingPaymentDao())
+        cola = PaymentQueueRepositoryImpl(dao)
         escritor = VentaLocalRepository(dao, shiftRepository = com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture())
         api = mockk()
         coEvery { api.crearOrden(any(), any()) } throws IOException("sin conexión")
@@ -403,7 +406,7 @@ class CobroDeVentaLocalTest {
         getMerchantsUseCase = obtenerCuentas,
         multiMerchantSDKManager = mockk(relaxed = true), recordPaymentUseCase = registrar, recordRefundUseCase = mockk(relaxed = true),
         authRepository = mockk(relaxed = true) { every { getVenueId() } returns "venue-1"; every { getStaffId() } returns "staff-1" },
-        paymentQueueRepository = PaymentQueueRepositoryImpl(dao), refundQueueRepository = mockk(relaxed = true), printerManager = impresor,
+        paymentQueueRepository = cola, refundQueueRepository = mockk(relaxed = true), printerManager = impresor,
         socketManager = mockk(relaxed = true) { every { events } returns MutableSharedFlow() },
         shiftRepository = mockk(relaxed = true) { every { isShiftSystemEnabled() } returns false },
         orderRepository = ordenes, orderSyncCoordinator = mockk(relaxed = true),
@@ -460,4 +463,216 @@ class CobroDeVentaLocalTest {
         coVerify(exactly = 0) { ordenes.getOrder(any(), any()) }
     }
 
+    // ─── hz:6e9bf65f:D12 · el éxito a la vista se entera cuando la cola registra ESA venta ───
+
+    private val liga = "https://example.invalid/r/abc"
+
+    private fun json(texto: String): Response<JsonObject> = Response.success(JsonParser.parseString(texto).asJsonObject)
+
+    /** Volvió el internet: el SERVIDOR acepta la venta; `recibo` es el `digitalReceipt` que ya manda en la respuesta del pago. */
+    private fun vuelveElServidor(recibo: String = """{"accessKey":"abc","receiptUrl":"$liga","autofacturaAvailable":true}""") {
+        coEvery { api.crearOrden(any(), any()) } returns json("""{"success":true,"order":{"id":"orden-1","orderNumber":"T-123",
+            "paymentStatus":"PENDING","total":100,"items":[{"externalId":"$llave:0","total":100}],"priceChanges":[]}}""")
+        coEvery { api.pagar(any(), any(), any()) } returns json("""{"success":true,"payment":{"paymentId":"pago-1","orderId":"orden-1",
+            "status":"COMPLETED","orderTotalCents":10000,"digitalReceipt":$recibo}}""")
+    }
+
+    /** Una pasada REAL del worker sobre la misma cola que ve la pantalla. */
+    private suspend fun subeLaCola() {
+        cola.ahora = { System.currentTimeMillis() + PendingPaymentEntity.PAUSA_MAX_MS } // ya se cumplió la cita del reintento
+        val devoluciones = mockk<com.jaac.avoqado_tpv.features.payment.domain.repository.RefundQueueRepository>(relaxed = true)
+        coEvery { devoluciones.claimBatch(any()) } returns emptyList()
+        val libreta = mockk<com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptLedger>(relaxed = true)
+        coEvery { libreta.aplicarVeredictoDelServidor(any()) } returns Result.success(
+            com.jaac.avoqado_tpv.features.payment.data.ledger.ResultadoDelVeredicto(
+                com.jaac.avoqado_tpv.features.payment.data.ledger.ResultadoDelVeredicto.Decision.SIN_FILA, false, null, false),
+        )
+        androidx.work.testing.TestListenableWorkerBuilder<com.jaac.avoqado_tpv.core.data.workers.PaymentSyncWorker>(context)
+            .setWorkerFactory(object : androidx.work.WorkerFactory() {
+                override fun createWorker(appContext: Context, workerClassName: String, workerParameters: androidx.work.WorkerParameters) =
+                    com.jaac.avoqado_tpv.core.data.workers.PaymentSyncWorker(
+                        appContext, workerParameters, cola, registrar, com.jaac.avoqado_tpv.core.util.PaymentQueueStateManager(), devoluciones,
+                        libreta, SubirVentaGuardadaUseCase(api, dao, context),
+                        tableSyncCoordinator = com.jaac.avoqado_tpv.features.shift.data.emptyTableReplayFixture(),
+                    )
+            }).build().doWork()
+    }
+
+    private fun ponerEstado(nuevo: PaymentState) {
+        val campo = PaymentViewModel::class.java.getDeclaredField("_state").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        (campo.get(vm) as MutableStateFlow<PaymentState>).value = nuevo
+    }
+
+    /** Deja la fila como la dejaría otro desenlace, por el DAO (así Room despierta a quien la observa). */
+    private suspend fun dejarFila(nueva: PendingPaymentEntity) { dao.delete(nueva); dao.insertRow(nueva) }
+
+    private fun sigueSinRegistrar(caso: String) {
+        Thread.sleep(500)
+        val exito = vm.state.value as PaymentState.Success
+        com.google.common.truth.Truth.assertWithMessage(caso).that(exito.receipt).isNull()
+        com.google.common.truth.Truth.assertWithMessage(caso).that(exito.pendingSyncMessage).isNotNull()
+    }
+
+    @Test fun `D12 al registrarse la venta el exito a la vista deja de estar pendiente y trae su recibo`() = runTest {
+        vm.processCashPayment("100.00")
+        esperarFinal()
+        val antes = vm.state.value as PaymentState.Success
+        assertThat(antes.pendingSyncMessage).isNotNull()
+
+        vuelveElServidor()
+        subeLaCola()
+        assertThat(fila()!!.syncStatus).isEqualTo("SUCCESS")
+        esperar("La pantalla no se enteró de que la venta ya quedó registrada") { (vm.state.value as PaymentState.Success).receipt != null }
+
+        val ya = vm.state.value as PaymentState.Success
+        assertThat(ya.pendingSyncMessage).isNull()
+        assertThat(ya.receipt!!.receiptUrl).isEqualTo(liga)
+        assertThat(ya.receipt!!.accessKey).isEqualTo("abc")
+        assertThat(ya.receipt!!.paymentId).isEqualTo("pago-1") // con éste salen «Email» y «WhatsApp»
+        assertThat(ya.receipt!!.autofacturaAvailable).isTrue()
+        assertThat(ya.receipt!!.totalAmount).isEqualTo(BigDecimal("100.00"))
+        assertThat(ya).isEqualTo(antes.copy(receipt = ya.receipt, pendingSyncMessage = null)) // lo demás del éxito no se mueve
+        coVerify(exactly = 0) { ordenes.getOrder(any(), any()) } // sin peticiones nuevas
+    }
+
+    @Test fun `D12 con propina el recibo separa la venta de la propina`() = runTest {
+        seleccionar(venta, propina = "5.00")
+        vm.processCashPayment("105.00")
+        esperarFinal()
+        vuelveElServidor()
+        coEvery { api.pagar(any(), any(), any()) } returns json("""{"success":true,"payment":{"paymentId":"pago-1","orderId":"orden-1",
+            "status":"COMPLETED","orderTotalCents":10500,"digitalReceipt":{"accessKey":"abc","receiptUrl":"$liga","autofacturaAvailable":false}}}""")
+        subeLaCola()
+        esperar("No se registró en pantalla") { (vm.state.value as PaymentState.Success).receipt != null }
+        val recibo = (vm.state.value as PaymentState.Success).receipt!!
+        assertThat(recibo.tipAmount).isEqualTo(BigDecimal("5.00"))
+        assertThat(recibo.totalAmount).isEqualTo(BigDecimal("105.00"))
+    }
+
+    @Test fun `D12 si el servidor registra sin ticket la pantalla queda registrada y no inventa un QR`() = runTest {
+        vm.processCashPayment("100.00")
+        esperarFinal()
+        vuelveElServidor(recibo = "null")
+        subeLaCola()
+        esperar("No se registró en pantalla") { (vm.state.value as PaymentState.Success).pendingSyncMessage == null }
+        val ya = vm.state.value as PaymentState.Success
+        assertThat(ya.receipt!!.receiptUrl).isEmpty()
+        assertThat(ya.receipt!!.paymentId).isEqualTo("pago-1")
+    }
+
+    @Test fun `D12 si ya quedo registrada pero esta terminal no tiene el ticket no se queda cargando`() = runTest {
+        vm.processCashPayment("100.00")
+        esperarFinal()
+        dejarFila(fila()!!.copy(syncStatus = "SUCCESS", claimToken = null)) // p. ej. el servidor contestó «ya la tenía»
+        esperar("No se registró en pantalla") { (vm.state.value as PaymentState.Success).pendingSyncMessage == null }
+        val ya = vm.state.value as PaymentState.Success
+        assertThat(ya.receipt!!.receiptUrl).isEmpty()
+        assertThat(ya.receipt!!.paymentId).isEmpty()
+    }
+
+    @Test fun `D12 no dice registrada si la fila es de otra venta o no subio limpia`() = runTest {
+        vm.processCashPayment("100.00")
+        esperarFinal()
+        val subida = fila()!!.copy(syncStatus = "SUCCESS", claimToken = null)
+        listOf(
+            "otra llave" to subida.copy(idempotencyKey = "c000000000000000000000099"),
+            "sin llave" to subida.copy(idempotencyKey = null),
+            "otro monto" to subida.copy(amount = "99.00"),
+            "otra propina" to subida.copy(tip = "5.00"),
+            "otra referencia" to subida.copy(referenceNumber = "CASH-0000000000000099"),
+            "en revisión" to subida.copy(requiereRevision = true),
+            "fallida" to subida.copy(syncStatus = "FAILED"),
+            "subiendo" to subida.copy(syncStatus = "SYNCING"),
+        ).forEach { (caso, fila) ->
+            dejarFila(fila)
+            sigueSinRegistrar(caso)
+        }
+        dejarFila(subida) // control: la misma fila, limpia, sí la registra
+        esperar("El control no se registró") { (vm.state.value as PaymentState.Success).pendingSyncMessage == null }
+    }
+
+    @Test fun `D12 si la cajera ya salio el registro no revive el exito`() = runTest {
+        vm.processCashPayment("100.00")
+        esperarFinal()
+        vm.resetPayment()
+        vuelveElServidor()
+        subeLaCola()
+        assertThat(fila()!!.syncStatus).isEqualTo("SUCCESS")
+        Thread.sleep(500)
+        assertThat(vm.state.value).isEqualTo(PaymentState.Idle)
+    }
+
+    @Test fun `D12 el registro de la venta anterior no se pega al exito del siguiente cobro`() = runTest {
+        vm.processCashPayment("100.00")
+        esperarFinal()
+        vm.resetPayment()
+        val otraLlave = "c000000000000000000000777"
+        seleccionar(venta.copy(llave = otraLlave, pedidoJson = venta.pedidoJson.replace(llave, otraLlave),
+            renglones = listOf(venta.renglones.single().copy(externalId = "$otraLlave:0"))))
+        vm.processCashPayment("100.00")
+        esperarFinal()
+        val segundo = vm.state.value as PaymentState.Success
+        assertThat(segundo.referenceNumber).isEqualTo(referenciaDeEfectivo(otraLlave))
+
+        dejarFila(fila()!!.copy(syncStatus = "SUCCESS", claimToken = null)) // sube la PRIMERA
+        Thread.sleep(500)
+        assertThat(vm.state.value).isEqualTo(segundo)
+    }
+
+    @Test fun `D12 con No se pudo imprimir encima el registro llega al exito que guarda`() = runTest {
+        vm.processCashPayment("100.00")
+        esperarFinal()
+        every { impresor.checkPrinterStatus() } returns com.jaac.avoqado_tpv.core.printer.PrinterStatusResult(2, false, false, message = "Sin papel")
+        vm.printReceipt()
+        esperar("No salió el aviso de la impresora") { vm.state.value is PaymentState.PrintError }
+
+        vuelveElServidor()
+        subeLaCola()
+        esperar("El registro se perdió detrás del aviso") { (vm.state.value as PaymentState.PrintError).previousState.receipt != null }
+        vm.dismissPrintError()
+        val ya = vm.state.value as PaymentState.Success
+        assertThat(ya.pendingSyncMessage).isNull()
+        assertThat(ya.receipt!!.receiptUrl).isEqualTo(liga)
+    }
+
+    @Test fun `D12 si la venta se registra antes de pintar el exito nace con su recibo`() = runTest {
+        vuelveElServidor()
+        vm.processCashPayment("100.00")
+        esperarFinal()
+        assertThat(fila()!!.syncStatus).isEqualTo("SUCCESS")
+        esperar("El éxito se quedó cargando el QR") { (vm.state.value as PaymentState.Success).receipt != null }
+        val ya = vm.state.value as PaymentState.Success
+        assertThat(ya.pendingSyncMessage).isNull()
+        assertThat(ya.receipt!!.receiptUrl).isEqualTo(liga)
+    }
+
+    /** Pago rápido o una cuenta en efectivo: su registro falla, queda en la cola y lo sube el worker por el camino de siempre. */
+    private fun pagoRapidoEnCola() {
+        vm.resetPayment()
+        coEvery { registrar(context = any(), cardDetails = any(), authorizationNumber = any(), referenceNumber = any()) } returns
+            Result.failure(IOException("sin conexión"))
+        ponerEstado(PaymentState.SelectingMerchant("100.00", "0.00", "100.00", null))
+        vm.processCashPayment("100.00")
+        esperarFinal()
+        assertThat((vm.state.value as PaymentState.Success).receipt).isNull()
+    }
+
+    @Test fun `D12 el efectivo de Pago rapido en cola tambien recibe su recibo`() = runTest {
+        pagoRapidoEnCola()
+        coEvery { registrar(any(), any(), any(), any(), alreadyQueued = true) } returns
+            Result.success(PaymentReceipt("pago-2", liga, "abc", BigDecimal("100.00"), BigDecimal.ZERO, serverStatus = "COMPLETED"))
+        subeLaCola()
+        esperar("El Pago rápido se quedó cargando el QR") { (vm.state.value as PaymentState.Success).receipt != null }
+        assertThat((vm.state.value as PaymentState.Success).receipt!!.paymentId).isEqualTo("pago-2")
+    }
+
+    @Test fun `D12 un pago que el servidor guardo con duda no se pinta como registrado`() = runTest {
+        pagoRapidoEnCola()
+        coEvery { registrar(any(), any(), any(), any(), alreadyQueued = true) } returns
+            Result.success(PaymentReceipt("pago-2", liga, "abc", BigDecimal("100.00"), BigDecimal.ZERO, serverStatus = "PENDING"))
+        subeLaCola()
+        Thread.sleep(500)
+        assertThat((vm.state.value as PaymentState.Success).receipt).isNull()
+    }
 }

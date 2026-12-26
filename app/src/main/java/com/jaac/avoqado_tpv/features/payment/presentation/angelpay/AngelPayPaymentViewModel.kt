@@ -1308,23 +1308,11 @@ class AngelPayPaymentViewModel @Inject constructor(
         return BuildConfig.ANGELPAY_SDK_FALLBACK_ENABLED && settings.angelPaySdkFallbackEnabled
     }
 
-    /**
-     * D4 + Codex r1: el verde sólo si la fila es ESTA venta y subió sin nada pendiente. Si no, se queda en ámbar como antes:
-     *  - `SUCCESS` y sin `requiere_revision`;
-     *  - en efectivo: en tarjeta, `SUCCESS` también cubre un cobro que el servidor guardó con duda (segunda captura,
-     *    pendiente), y eso no se debe pintar de verde;
-     *  - la MISMA llave (no nula) y el mismo monto y propina: una fila vieja con la misma referencia no presta su verde.
-     */
+    /** D4 + Codex r1: el verde sólo si la fila es ESTA venta y subió sin nada pendiente. Si no, se queda en ámbar como antes. */
     private fun subioLimpia(
         enCola: AngelPayPaymentState.Queued,
         fila: com.jaac.avoqado_tpv.features.payment.domain.repository.EstadoEnCola?,
-    ): Boolean {
-        if (fila == null || fila.estado != "SUCCESS" || fila.revision || !fila.efectivo) return false
-        if (fila.llave == null || fila.llave != enCola.idempotencyKey) return false
-        fun mismo(a: String?, b: String?) =
-            a?.toBigDecimalOrNull()?.let { x -> b?.toBigDecimalOrNull()?.let { x.compareTo(it) == 0 } } == true
-        return mismo(fila.monto, enCola.amount) && mismo(fila.propina, enCola.tipAmount ?: "0")
-    }
+    ): Boolean = fila?.esElEfectivoRegistrado(enCola.idempotencyKey, enCola.amount, enCola.tipAmount ?: "0") == true
 
     init {
         // 📡 Publish "is a charge genuinely active?" to the shared PaymentStateHolder so the

@@ -12,6 +12,7 @@ import com.jaac.avoqado_tpv.features.checkout.domain.model.RenglonDeTicket
 import com.jaac.avoqado_tpv.features.payment.data.api.PagoDeVentaGuardadaRequest
 import com.jaac.avoqado_tpv.features.payment.data.api.VentaGuardadaApi
 import com.jaac.avoqado_tpv.features.payment.data.repository.toQueuedPayment
+import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt
 import com.jaac.avoqado_tpv.features.payment.domain.model.QueuedPayment
 import com.jaac.avoqado_tpv.features.payment.domain.sync.SyncOutcome
 import com.jaac.avoqado_tpv.features.payment.domain.sync.classifySyncFailure
@@ -42,6 +43,8 @@ class SubirVentaGuardadaUseCase @Inject constructor(
         val sinRespuesta: Boolean,
         /** D2 (hz:0bf412ef:D2): el último fallo fue un 401; la cola decide si fue porque cambió la sesión. */
         val rechazoDeSesion: Boolean = false,
+        /** hz:6e9bf65f:D12: el ticket que ya viene en la respuesta del pago; null si no subió o si no hubo pago (cortesía en $0). */
+        val recibo: PaymentReceipt? = null,
     )
 
     /** No cierra/suelta el claim: la pantalla y el worker conservan esa responsabilidad. Nunca registra por /fast. */
@@ -51,12 +54,18 @@ class SubirVentaGuardadaUseCase @Inject constructor(
     suspend fun subir(fila: QueuedPayment): Subida {
         var sinRespuesta = false
         var rechazoDeSesion = false
-        val desenlace = subirConPista(fila, alRechazarLaSesion = { rechazoDeSesion = true }) { sinRespuesta = true }
+        var recibo: PaymentReceipt? = null
+        val desenlace = subirConPista(fila, alRechazarLaSesion = { rechazoDeSesion = true }, alTraerRecibo = { recibo = it }) { sinRespuesta = true }
         val retryable = desenlace is SyncOutcome.Retryable
-        return Subida(desenlace, sinRespuesta && retryable, rechazoDeSesion && retryable)
+        return Subida(desenlace, sinRespuesta && retryable, rechazoDeSesion && retryable, recibo.takeIf { desenlace is SyncOutcome.Synced })
     }
 
-    private suspend fun subirConPista(fila: QueuedPayment, alRechazarLaSesion: () -> Unit = {}, alNoContestar: () -> Unit): SyncOutcome {
+    private suspend fun subirConPista(
+        fila: QueuedPayment,
+        alRechazarLaSesion: () -> Unit = {},
+        alTraerRecibo: (PaymentReceipt) -> Unit = {},
+        alNoContestar: () -> Unit,
+    ): SyncOutcome {
         val token = fila.claimToken?.takeIf { it.isNotBlank() } ?: return SyncOutcome.Retryable
         try {
             val guardada = dao.findByReference(fila.referenceNumber, fila.venueId)
@@ -132,6 +141,13 @@ class SubirVentaGuardadaUseCase @Inject constructor(
                 }
                 val total = runCatching { pago.get("orderTotalCents")?.asBigDecimal }.getOrNull()
                 revision = revision || total == null || total.subtract(cobradoCents).abs() > tolerancia
+                // Sin `digitalReceipt` el pago sí quedó: la liga va vacía y la pantalla no pinta QR.
+                val ticket = pago.get("digitalReceipt")?.takeIf { it.isJsonObject }?.asJsonObject
+                alTraerRecibo(PaymentReceipt(
+                    paymentId = pago.texto("paymentId").orEmpty(), receiptUrl = ticket?.texto("receiptUrl").orEmpty(),
+                    accessKey = ticket?.texto("accessKey").orEmpty(), amount = actual.amount, tipAmount = actual.tip,
+                    autofacturaAvailable = runCatching { ticket?.get("autofacturaAvailable")?.asBoolean }.getOrNull() == true,
+                ))
             }
             if (revision && dao.guardarOrdenDeVentaGuardada(actual.queueId, token, idDeLaOrden, orderNumber, true) != 1) {
                 return SyncOutcome.Retryable

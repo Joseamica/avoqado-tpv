@@ -192,7 +192,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -792,6 +798,9 @@ class PaymentViewModel @Inject constructor(
         // 💵 D2: «Método de pago» sigue a la conexión (sólo efectivo ⇄ tarjeta)
         vigilarMotivoSinTarjeta()
 
+        // 🧾 hz:6e9bf65f:D12: el éxito de un efectivo en cola se entera cuando la cola lo registra
+        vigilarEfectivoEnCola()
+
         // 🔒 CLOSE the MONEY WINDOW on any RESOLVED state. The window is OPENED imperatively
         // at the two authorization call sites (performOnlineAuthorization /
         // performRefundAuthorization) — never from here.
@@ -1198,6 +1207,44 @@ class PaymentViewModel @Inject constructor(
         is PaymentState.Success -> estado
         is PaymentState.PrintError -> estado.previousState
         else -> null
+    }
+
+    /** hz:6e9bf65f:D12: el éxito a la vista, sólo si es un cobro en EFECTIVO que todavía no tiene su recibo. La tarjeta se completa por su cuenta. */
+    private fun efectivoSinRecibo(estado: PaymentState): PaymentState.Success? =
+        exitoVisible(estado)?.takeIf { it.receipt == null && !it.isRefund && it.cardDetails?.isCash == true }
+
+    /**
+     * 🧾 hz:6e9bf65f:D12: un cobro en efectivo que quedó en la cola se registra solo al volver el internet, pero su pantalla seguía en
+     * «Ticket pendiente» (o cargando el QR). Mientras ESE éxito siga a la vista se vigila su fila; al salir, el flatMapLatest deja de vigilar.
+     * Unconfined, como el vigía de la Nexgo: sólo lee y cambia un StateFlow, y pedir Dispatchers.Main tronaba las pruebas.
+     */
+    private fun vigilarEfectivoEnCola() {
+        viewModelScope.launch(Dispatchers.Unconfined) {
+            @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+            _state.map { efectivoSinRecibo(it)?.referenceNumber }.distinctUntilChanged()
+                .flatMapLatest { ref ->
+                    if (ref == null) emptyFlow()
+                    else paymentQueueRepository.observarEstadoDeVenta(ref)
+                        .catch { Timber.w(it, "🧾 [Efectivo en cola] No se pudo vigilar la fila; el éxito se queda como está") }
+                }
+                .collect { fila -> if (fila != null) mostrarEfectivoRegistrado(fila) }
+        }
+    }
+
+    /**
+     * Sólo si la fila es ESTA venta y subió limpia (misma llave, monto y propina). El recibo es el que trajo quien la subió; si esta terminal no
+     * lo recibió, va vacío: la pantalla dice que ya quedó registrada, sin inventar un QR. También con «No se pudo imprimir» encima.
+     */
+    private fun mostrarEfectivoRegistrado(fila: com.jaac.avoqado_tpv.features.payment.domain.repository.EstadoEnCola) = _state.update { estado ->
+        val exito = efectivoSinRecibo(estado) ?: return@update estado
+        val llave = ventaLocal?.llave ?: sessionSnapshot.paymentAttemptId ?: return@update estado
+        val propina = exito.tipAmount?.toBigDecimalOrNull() ?: java.math.BigDecimal.ZERO
+        val monto = exito.amount.toBigDecimalOrNull()?.subtract(propina) ?: return@update estado // `amount` ya trae la propina
+        if (!fila.esElEfectivoRegistrado(llave, monto.toPlainString(), propina.toPlainString())) return@update estado
+        val recibo = paymentQueueRepository.reciboDe(llave) ?: PaymentReceipt("", "", "", monto, propina)
+        if (!recibo.veredictoDelServidor.esVentaNormal) return@update estado
+        val registrado = exito.copy(receipt = recibo, pendingSyncMessage = null)
+        if (estado is PaymentState.PrintError) estado.copy(previousState = registrado) else registrado
     }
 
     /** na16c21f (Codex r1 #1): ¿la llave (attemptId) es la del cobro o la devolución que está en pantalla? */
@@ -6700,8 +6747,9 @@ class PaymentViewModel @Inject constructor(
             val token = checkNotNull(guardada.getOrThrow().claimToken)
             // 📴 Con la franja de «sin servidor» no se sube aquí: la venta ya está guardada y la cola la manda (encargo 97042c: antes
             // esperaba ~25 s sin respuesta en cada venta). Sin intento no se suma intento; se despierta a la cola como siempre.
-            val resultado = if (connectionStateManager.servidorMudo()) null else subirVentaGuardadaUseCase(fila.toQueuedPayment())
-            when (resultado) {
+            val subida = if (connectionStateManager.servidorMudo()) null else subirVentaGuardadaUseCase.subir(fila.toQueuedPayment())
+            subida?.recibo?.let { paymentQueueRepository.recordarRecibo(venta.llave, it) } // hz:6e9bf65f:D12: lo pone vigilarEfectivoEnCola
+            when (val resultado = subida?.desenlace) {
                 null -> {
                     paymentQueueRepository.release(fila.id, token, fila.retryCount, "Sin conexión con el servidor: se manda sola al volver")
                     runCatching { PaymentSyncScheduler.runNow(appContext) }

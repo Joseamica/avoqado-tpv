@@ -2341,7 +2341,7 @@ private fun PaymentSuccessContent(
                         }
                         else -> {
                             Text(
-                                text = "Escanea el código QR para descargar el ticket y dejar una calificación",
+                                text = textoBajoElQr(receipt),
                                 textAlign = TextAlign.Center,
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal),
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -2474,7 +2474,8 @@ private fun PaymentSuccessContent(
             // state, since the record hasn't synced yet. Disable them here instead of letting the
             // cashier tap into a dialog that will always fail once submitted.
             // D20: con la sesión cerrada el SERVIDOR los rechazaría («Error al enviar…»): se apagan igual, con su razón.
-            val receiptActionsAwaitingSync = pendingSyncMessage != null || sesionCerrada
+            // hz:6e9bf65f:D12: y si ya quedó registrado pero esta terminal no recibió cuál pago es, no hay qué mandar.
+            val receiptActionsAwaitingSync = pendingSyncMessage != null || sesionCerrada || receipt?.paymentId?.isBlank() == true
             val disabledActionColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
 
             Row(
@@ -2608,6 +2609,7 @@ private fun PaymentSuccessContent(
                 Text(
                     text = when {
                         sesionCerrada -> "Para enviarlo por Email o WhatsApp, entra con tu PIN"
+                        pendingSyncMessage == null -> "Esta terminal no recibió el ticket para enviarlo por Email o WhatsApp"
                         isRefund -> "Email y WhatsApp estarán disponibles en cuanto Avoqado registre el reembolso"
                         else -> "Email y WhatsApp estarán disponibles en cuanto Avoqado registre el pago"
                     },
@@ -3771,6 +3773,11 @@ private fun ProofOfSalePlaceholder(
  */
 internal fun elReciboVuelveALaCuenta(restante: java.math.BigDecimal?, restoLoCobraElPos: Boolean, hayCuenta: Boolean): Boolean =
     if (restante != null) restante.signum() > 0 else restoLoCobraElPos && hayCuenta
+
+/** hz:6e9bf65f:D12: lo que dice bajo el cuadro del QR. Registrado sin liga (el SERVIDOR no mandó ticket): no pide escanear un QR que no está. */
+internal fun textoBajoElQr(receipt: com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt?): String =
+    if (receipt != null && !QrDelRecibo.debeIntentarse(receipt.receiptUrl) && receipt.veredictoDelServidor.esVentaNormal) "Ya quedó registrado en Avoqado"
+    else "Escanea el código QR para descargar el ticket y dejar una calificación"
 
 /**
  * D34: el botón de un cobro que dejó saldo. En la terminal dice «Continuar pagando $X» y abre la cuenta; en un abono que mandó

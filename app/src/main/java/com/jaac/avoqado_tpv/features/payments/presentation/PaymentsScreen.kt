@@ -66,6 +66,8 @@ fun PaymentsScreen(
      * first match.
      */
     autoOpenPaymentId: String? = null,
+    /** Quién la pidió esta vez: la caja puede volver a pedir el MISMO pago, y entonces se abre otra vez. */
+    autoOpenSolicitud: String? = null,
     onBack: () -> Unit = {},
     onNavigateToRefund: (Payment) -> Unit = {},
     /** D20: «Por revisar», debajo de la barra de arriba, para que se vea aunque el historial no cargue sin red. */
@@ -113,9 +115,10 @@ fun PaymentsScreen(
     // user dismisses the sheet, it won't re-open on subsequent recomposes.
     // Guardable: al volver de la devolución la pantalla se arma de nuevo, y con `remember` la hoja se reabría con el pago sin devolver.
     var autoOpenedKey by rememberSaveable { mutableStateOf<String?>(null) }
-    LaunchedEffect(state, autoOpenPaymentId) {
+    LaunchedEffect(state, autoOpenPaymentId, autoOpenSolicitud) {
         val pid = autoOpenPaymentId ?: return@LaunchedEffect
-        if (autoOpenedKey == pid) return@LaunchedEffect
+        val estaVez = "$pid|${autoOpenSolicitud.orEmpty()}"
+        if (autoOpenedKey == estaVez) return@LaunchedEffect
         val currentState = state
         val payments = when (currentState) {
             is PaymentsState.Success -> currentState.payments
@@ -123,7 +126,7 @@ fun PaymentsScreen(
             else -> return@LaunchedEffect
         }
         val match = payments.firstOrNull { it.id == pid } ?: return@LaunchedEffect
-        autoOpenedKey = pid
+        autoOpenedKey = estaVez
         viewModel.showPaymentDetail(match)
     }
 

@@ -11,6 +11,10 @@ import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.BuildConfig
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.domain.models.Result
+import com.jaac.avoqado_tpv.core.presentation.navigation.NavRoute
+import com.jaac.avoqado_tpv.core.presentation.navigation.SafeNavigationHelper
+import com.jaac.avoqado_tpv.core.presentation.navigation.hayQueRecargarPagos
+import com.jaac.avoqado_tpv.core.presentation.navigation.pagosRecargados
 import com.jaac.avoqado_tpv.core.presentation.navigation.salirDeLaDevolucion
 import com.jaac.avoqado_tpv.features.payments.domain.models.PaginatedPayments
 import com.jaac.avoqado_tpv.features.payments.domain.models.Payment
@@ -50,6 +54,7 @@ class HojaDelPagoTrasDevolverTest {
         tableName = null, merchantAccountId = "m1", blumonOperationNumber = 7,
         processor = if (BuildConfig.ENABLE_PAX_SDK) "blumon" else "angelpay",
     )
+    private val devuelto = pago.copy(refundedAmount = BigDecimal("10.00"), isFullyRefunded = true)
     private var enElServidor = pago
     private lateinit var pagos: PaymentsViewModel
     private lateinit var nav: NavHostController
@@ -58,7 +63,7 @@ class HojaDelPagoTrasDevolverTest {
     @After
     fun cerrar() = cerrarPantallas()
 
-    /** La ruta de Pagos y la de la devolución, cableadas como en `AppNavigation`. */
+    /** La ruta de «Pagos» y la de la devolución, cableadas como en `AppNavigation`; se abre como «Ver en Pagos». */
     private fun abrirDesdeVerEnPagos() {
         val repositorio = mockk<PaymentRepository>()
         coEvery { repositorio.getPaymentHistory(any(), any(), any(), any(), any(), any()) } answers {
@@ -69,38 +74,90 @@ class HojaDelPagoTrasDevolverTest {
         pagos = PaymentsViewModel(repositorio, datos, permisos, mockk(relaxed = true), Clock.fixed(ahora, ZoneOffset.UTC))
         nodos {
             nav = rememberNavController()
-            NavHost(nav, startDestination = "pagos") {
-                composable("pagos") { entrada ->
+            NavHost(nav, startDestination = "inicio") {
+                composable("inicio") { Text("Inicio") }
+                composable(NavRoute.Payments.route, NavRoute.Payments.argumentos) { entrada ->
                     PaymentsScreen(
                         viewModel = pagos,
-                        refreshAfterRefund = entrada.savedStateHandle.get<Boolean>("refreshAfterRefund") == true,
-                        onRefundRefreshConsumed = { entrada.savedStateHandle.remove<Boolean>("refreshAfterRefund") },
-                        autoOpenPaymentId = "p1",
+                        refreshAfterRefund = entrada.hayQueRecargarPagos(),
+                        onRefundRefreshConsumed = entrada::pagosRecargados,
+                        autoOpenPaymentId = entrada.arguments?.getString("autoOpenPaymentId"),
+                        autoOpenSolicitud = entrada.arguments?.getString("solicitud"),
                         onNavigateToRefund = { nav.navigate("devolucion") },
                     )
                 }
                 composable("devolucion") { devolucion = it; Text("Confirmar reembolso") }
             }
         }
+        nav.navigate(NavRoute.Payments.createRoute(autoOpenPaymentId = "p1"))
+        esperar()
+        assertThat(laHoja()).isEqualTo(pago)
+    }
+
+    private fun entrarADevolver() {
+        pagos.initiateRefund(pago)
+        esperar()
+        assertThat(nav.currentDestination?.route).isEqualTo("devolucion")
+    }
+
+    private fun seRegistraLaDevolucion(quedaAsi: Payment = devuelto) {
+        enElServidor = quedaAsi
+        SafeNavigationHelper.resetForTesting()
+        nav.salirDeLaDevolucion(devolucion, refrescarPagos = true)
         esperar()
     }
 
     private fun laHoja(): Payment? = pagos.selectedPaymentForDetail.value.takeIf { pagos.showPaymentDetailSheet.value }
 
+    private fun laLista(): Payment = (pagos.state.value as PaymentsState.Success).payments.single()
+
     @Test
     fun `tras devolver, la hoja no se vuelve a abrir con el pago de antes`() {
         abrirDesdeVerEnPagos()
-        assertThat(laHoja()).isEqualTo(pago)
+        entrarADevolver()
+        seRegistraLaDevolucion()
 
-        pagos.initiateRefund(pago)
-        esperar()
-        assertThat(nav.currentDestination?.route).isEqualTo("devolucion")
-        enElServidor = pago.copy(refundedAmount = BigDecimal("10.00"), isFullyRefunded = true)
-        nav.salirDeLaDevolucion(devolucion, refrescarPagos = true)
-        esperar()
-
-        assertThat(nav.currentDestination?.route).isEqualTo("pagos")
-        assertThat((pagos.state.value as PaymentsState.Success).payments.single().isFullyRefunded).isTrue()
+        assertThat(nav.currentDestination?.route).isEqualTo(NavRoute.Payments.route)
+        assertThat(laLista().isFullyRefunded).isTrue()
         assertThat(laHoja()).isNull()
+    }
+
+    @Test
+    fun `si la caja vuelve a pedir el mismo pago, la hoja se abre otra vez`() {
+        abrirDesdeVerEnPagos()
+        entrarADevolver()
+        nav.popBackStack()
+        esperar()
+        assertThat(laHoja()).isNull()
+
+        nav.navigate(NavRoute.Payments.createRoute(autoOpenPaymentId = "p1", solicitud = "caja 2/&")) { launchSingleTop = true }
+        esperar()
+        assertThat(laHoja()).isEqualTo(pago)
+    }
+
+    @Test
+    fun `si salio con Atras mientras se registraba, la lista tambien se recarga`() {
+        abrirDesdeVerEnPagos()
+        entrarADevolver()
+        nav.popBackStack()
+        esperar()
+        seRegistraLaDevolucion()
+
+        assertThat(nav.currentDestination?.route).isEqualTo(NavRoute.Payments.route)
+        assertThat(laLista().isFullyRefunded).isTrue()
+        // Y la siguiente devolución también recarga: la señal se gasta, no se pierde.
+        nav.navigate("devolucion")
+        esperar()
+        seRegistraLaDevolucion(quedaAsi = pago)
+        assertThat(laLista().isFullyRefunded).isFalse()
+    }
+
+    @Test
+    fun `la hoja abierta cambia con la lista al recargar`() {
+        abrirDesdeVerEnPagos()
+        enElServidor = devuelto
+        pagos.refresh()
+        esperar()
+        assertThat(laHoja()?.isFullyRefunded).isTrue()
     }
 }

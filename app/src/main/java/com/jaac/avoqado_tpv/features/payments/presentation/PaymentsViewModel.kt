@@ -319,6 +319,8 @@ class PaymentsViewModel @Inject constructor(
                             totalPages = totalPages,
                             totalCount = data.total
                         )
+                        // La hoja abierta trae una copia: que no siga ofreciendo «Reembolsar» un pago que la lista ya da por devuelto.
+                        _selectedPaymentForDetail.update { abierto -> displayPayments.firstOrNull { it.id == abierto?.id } ?: abierto }
                     }
 
                     is Result.Error -> {

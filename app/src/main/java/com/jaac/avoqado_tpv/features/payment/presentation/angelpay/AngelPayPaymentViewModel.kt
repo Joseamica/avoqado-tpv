@@ -131,7 +131,7 @@ import javax.inject.Inject
  * initPayment → [Rating] → [Tip] → Merchant Selection → Card/Cash → Success
  *
  * Uses PaymentFlowGate for screen gating (same logic as Blumon).
- * Reuses ReviewScreen, TipScreen, MerchantSelectionContent composables.
+ * Reuses TipScreen, MerchantSelectionContent composables.
  */
 // Tick of the authorization watchdog (Task 3). Also the unit the elapsed time is
 // accumulated in — see startAuthorizationWatchdog().

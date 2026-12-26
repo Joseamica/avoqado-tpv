@@ -38,7 +38,10 @@ object TextosDeCuentas {
     const val BUSCAR = "Nombre, teléfono o folio"
     const val LEYENDO = "Leyendo cuentas…"
     const val VACIO = "No hay cuentas por cobrar"
-    fun vacioAyuda(cosa: String) = "Al marcar que un cliente llegó a su $cosa, su cuenta aparece aquí."
+    /** Una reserva de mesa no abre cuenta aquí: la suya se cobra en «Mesas». */
+    fun vacioAyuda(cosa: String) =
+        if (cosa == "reserva") "Aquí salen las cuentas sin mesa que se dejan con «Pagar después»."
+        else "Al marcar que un cliente llegó a su cita, su cuenta aparece aquí."
     fun sinResultados(texto: String) = "No encontramos «$texto»"
     const val SIN_RESULTADOS_AYUDA = "Revisa que esté bien escrito. Si ya se pagó, está en «Pagos»."
     fun hayMas(vistas: Int, total: Int) = "Se ven $vistas de $total. Busca por nombre o folio para encontrar las demás."

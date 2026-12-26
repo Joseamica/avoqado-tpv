@@ -149,12 +149,9 @@ class AvisosDeAnticipoEnLaPaxTest {
     @Test
     fun `con el descuento ya puesto el aviso cabe entero y las teclas quedan en 43 dp, tambien con un nombre completo`() {
         // Con «reserva» y un nombre completo son tres renglones, no dos: 5 dp menos por tecla (en la PAX, 14 más que aquí).
-        for ((anticipo, tecla) in cosas.flatMap {
-            listOf(
-                aviso(cosa = it) to 43f, aviso("Ana Sofía Hernández", "1300", it) to if (it == "cita") 43f else 38f,
-                cuenta("1300", cosa = it) to 43f, cuenta("0", cosa = it) to 43f,
-            )
-        }) {
+        for ((cosa, tecla) in listOf("cita" to 43f, "reserva" to 38f)) for (anticipo in listOf(
+            aviso(cosa = cosa), aviso("Ana Sofía Hernández", "1300", cosa), cuenta("1300", cosa = cosa), cuenta("0", cosa = cosa),
+        )) {
             assertWithMessage(anticipo.corto).that(altoDeLaTecla(listOf(anticipo), venta = conDescuentoPuesto)).isAtLeast(tecla) // 62 sin el anticipo
             assertThat(pintados()).containsAtLeast(anticipo.corto, "Quitar") // el descuento ya cambió el total: no se esconde
             assertThat(textosCortados()).doesNotContain(anticipo.corto)

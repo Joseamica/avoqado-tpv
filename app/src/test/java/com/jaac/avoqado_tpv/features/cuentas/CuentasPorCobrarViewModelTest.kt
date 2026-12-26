@@ -237,6 +237,6 @@ class CuentasPorCobrarViewModelTest {
             every { storage.getVenueType() } returns giro
             assertThat(vm().cosa).isEqualTo(cosa)
         }
-        assertThat(TextosDeCuentas.vacioAyuda("reserva")).isEqualTo("Al marcar que un cliente llegó a su reserva, su cuenta aparece aquí.")
+        assertThat(TextosDeCuentas.vacioAyuda("reserva")).isEqualTo("Aquí salen las cuentas sin mesa que se dejan con «Pagar después».")
     }
 }

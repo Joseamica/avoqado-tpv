@@ -137,6 +137,9 @@ class TerminalConfigRepositoryImpl @Inject constructor(
                 VenueTimeZone.invalidateCache()
             }
 
+            // El giro decide cómo se dice («reserva» o «cita») y si hay mesas: se guarda aquí para que valga también al activar (hz:4088e050:D1).
+            secureStorage.saveVenueType(venue?.type)
+
             // Save terminal ID (needed for messaging API and other terminal-specific endpoints)
             secureStorage.saveTerminalId(terminal.id)
 

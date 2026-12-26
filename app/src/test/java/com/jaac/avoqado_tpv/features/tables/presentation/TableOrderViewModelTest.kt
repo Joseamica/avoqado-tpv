@@ -912,6 +912,7 @@ class TableOrderViewModelTest {
         val viewModel = createViewModel()
         val cambio = com.jaac.avoqado_tpv.features.tables.domain.model.CambioDePrecio("cafe", "Café", null, 2000, 1500)
 
+        repeat(20) { preciosCobrados.emit(SyncOutbox.PreciosCobrados("otra-$it", listOf(cambio))) } // esperar por una no detiene a las demás
         preciosCobrados.emit(SyncOutbox.PreciosCobrados("orden-1", listOf(cambio)))
         assertThat(viewModel.avisoDePrecio.value).isNull()
         tableSession.promoteProvisional("local-1", "orden-1", "ORD-1", 1)

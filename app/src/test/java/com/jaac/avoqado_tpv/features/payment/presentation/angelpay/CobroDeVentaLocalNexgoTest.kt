@@ -741,7 +741,7 @@ class CobroDeVentaLocalNexgoTest {
         coVerify(exactly = 1) { api.crearOrden(any(), any()) }
     }
 
-    @Test fun `ticket local ya subido conserva renglones pero no hereda folio ni QR del servidor`() = runTest {
+    @Test fun `ticket local ya subido conserva renglones sin folio y ya no dice guardada`() = runTest {
         Assume.assumeFalse(BuildConfig.ENABLE_PAX_SDK)
         coEvery { api.crearOrden(any(), any()) } returns Response.success(json("""{"success":true,"order":{"id":"o1","orderNumber":"NO-IMPRIMIR","total":100,"items":[{"externalId":"$llave:0","total":120}]}}"""))
         coEvery { api.pagar(any(), any(), any()) } returns Response.success(json("""{"success":true,"payment":{"paymentId":"p1","orderId":"o1","status":"COMPLETED","orderTotalCents":10500}}"""))
@@ -750,7 +750,7 @@ class CobroDeVentaLocalNexgoTest {
         assertThat((vm.state.value as AngelPayPaymentState.Success).orderNumber).isEqualTo("NO-IMPRIMIR")
         vm.printReceipt(null)
         esperar("No imprimió la venta subida") { tickets.isNotEmpty() }
-        comprobarTicket(tickets.single(), "\$105.00 MXN", "\$5.00 MXN")
+        comprobarTicket(tickets.single(), "\$105.00 MXN", "\$5.00 MXN", registrada = true)
         assertThat(Gson().toJson(tickets.single())).doesNotContain("NO-IMPRIMIR")
     }
 
@@ -827,7 +827,7 @@ class CobroDeVentaLocalNexgoTest {
         assertThat(acciones.substringBefore("// 📧 Email button").substringAfterLast("if (")).contains("state.receipt != null")
     }
 
-    private fun comprobarTicket(ticket: PrintTicketRequest, total: String, tip: String?) {
+    private fun comprobarTicket(ticket: PrintTicketRequest, total: String, tip: String?, registrada: Boolean = false) {
         val text = Gson().toJson(ticket)
         assertThat(text).contains("Blusa")
         assertThat(text).contains("Bolsa")
@@ -837,7 +837,7 @@ class CobroDeVentaLocalNexgoTest {
         assertThat(ticket.body.single { it.left == "Descuento" }.right).isEqualTo(if (total == "\$0.00 MXN") "-\$120.00 MXN" else "-\$20.00 MXN")
         assertThat(text).contains(total)
         if (tip != null) assertThat(text).contains(tip)
-        assertThat(text).contains("Venta guardada sin conexión")
+        assertThat(text.contains("Venta guardada sin conexión")).isEqualTo(!registrada)
         assertThat(text).doesNotContain("FOLIO")
         assertThat(text).doesNotContain("IMAGE_BASE64")
         assertThat(text).doesNotContain("https://")

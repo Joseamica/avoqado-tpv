@@ -79,7 +79,6 @@ class CobroDeVentaLocalNexgoTest {
     private var settings = TpvSettings(enableShifts = false, showReviewScreen = false, showTipScreen = false)
     private lateinit var vm: AngelPayPaymentViewModel
     private val tickets = mutableListOf<PrintTicketRequest>()
-    private val envios = mockk<com.jaac.avoqado_tpv.features.payment.data.api.PaymentApiService>(relaxed = true)
     private val vms = mutableListOf<AngelPayPaymentViewModel>()
     private val conexion = ConnectionStateManager()
     private val llave = "c000000000000000000000001"
@@ -512,6 +511,11 @@ class CobroDeVentaLocalNexgoTest {
     }
 
     @Test fun `D2 la pantalla queda como hoy si la fila es de otra venta o no subio limpia`() = runTest {
+        val vistas = java.util.Collections.synchronizedList(mutableListOf<com.jaac.avoqado_tpv.features.payment.domain.repository.EstadoEnCola?>()) // lo que ya le llegó a la pantalla
+        io.mockk.every { dao.observarEstadoDeVenta(any()) } answers {
+            val real = callOriginal()
+            kotlinx.coroutines.flow.flow { real.collect { emit(it); vistas.add(it) } }
+        }
         cobrar()
         val antes = exito()
         cola.recordarRecibo(llave, PaymentReceipt("p1", liga, "abc", BigDecimal("100.00"), BigDecimal.ZERO))
@@ -525,7 +529,10 @@ class CobroDeVentaLocalNexgoTest {
             "otra llave" to subida.copy(idempotencyKey = "c000000000000000000000099"),
         ).forEach { (caso, fila) ->
             dejarFila(fila)
-            Thread.sleep(300)
+            esperar("$caso: la fila no llegó a la pantalla") {
+                vistas.toList().any { it != null && it.estado == fila.syncStatus && it.revision == fila.requiereRevision && it.monto == fila.amount && it.propina == fila.tip && it.llave == fila.idempotencyKey }
+            }
+            Thread.sleep(100)
             com.google.common.truth.Truth.assertWithMessage(caso).that(exito()).isEqualTo(antes)
         }
         dejarFila(subida) // control: la misma fila, limpia, sí la registra

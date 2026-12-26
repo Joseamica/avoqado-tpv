@@ -416,14 +416,10 @@ class SecureStorage @Inject constructor(
 
     /**
      * Save venue ID for multi-tenant isolation
-     * hz:23711749:D1: al cambiar de negocio se olvida el logo del anterior; el nuevo llega con sus datos. En ese orden: quien guarda un logo
-     * vuelve a mirar el negocio después, así ninguno de los dos puede dejar el de otro.
      * @param venueId Venue identifier
      */
     fun saveVenueId(venueId: String) {
-        val cambia = getVenueId() != venueId
         encryptedPrefs.edit().putString(KEY_VENUE_ID, venueId).apply()
-        if (cambia) saveVenueLogo(null)
     }
 
     /**
@@ -525,23 +521,20 @@ class SecureStorage @Inject constructor(
     }
 
     /**
-     * Save venue logo URL
-     * @param logoUrl Venue logo URL (cached for login screen)
+     * El logo del negocio [venueId]; null = no tiene. hz:23711749:D1: va con su negocio adentro, en una sola escritura (como los datos
+     * fiscales): si la terminal cambia de negocio en ese momento, o se apaga, [getVenueLogo] no da el de otro.
      */
-    fun saveVenueLogo(logoUrl: String?) {
-        if (logoUrl != null) {
-            encryptedPrefs.edit().putString(KEY_VENUE_LOGO, logoUrl).apply()
-        } else {
-            encryptedPrefs.edit().remove(KEY_VENUE_LOGO).apply()
-        }
+    fun saveVenueLogo(venueId: String, logoUrl: String?) {
+        encryptedPrefs.edit().putString(KEY_VENUE_LOGO, "$venueId\n${logoUrl.orEmpty()}").apply()
     }
 
     /**
-     * Get cached venue logo URL
-     * @return Venue logo URL or null if not set
+     * @return la dirección del logo del negocio en el que está la terminal, o null. Lo que guardó una versión anterior no dice de qué
+     * negocio es: no sale hasta que lleguen otra vez los datos del negocio (al entrar o al abrir el Inicio).
      */
     fun getVenueLogo(): String? {
-        return encryptedPrefs.getString(KEY_VENUE_LOGO, null)
+        val venueId = getVenueId() ?: return null
+        return encryptedPrefs.getString(KEY_VENUE_LOGO, null)?.takeIf { it.startsWith("$venueId\n") }?.substringAfter('\n')?.takeIf { it.isNotBlank() }
     }
 
     /**

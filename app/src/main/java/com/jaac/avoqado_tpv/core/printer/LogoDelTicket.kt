@@ -70,10 +70,11 @@ class LogoDelTicket @Inject constructor(@ApplicationContext private val context:
         if (archivo.exists() || noAntesDe[url]?.let { System.nanoTime() - it < 0 } == true || !bajando.add(url)) return
         val crudo = File(archivo.path + ".bajando")
         val listo = File(archivo.path + ".listo")
+        var contesto = false
         try {
             if (archivo.exists()) return // la que iba en camino acaba de terminar
             archivo.parentFile?.mkdirs()
-            descargar(url, crudo)
+            descargar(url, crudo) { contesto = true }
             val logo = reducido(crudo)
             FileOutputStream(listo).use {
                 check(logo.compress(Bitmap.CompressFormat.PNG, 100, it))
@@ -83,7 +84,7 @@ class LogoDelTicket @Inject constructor(@ApplicationContext private val context:
             Timber.i("🖼️ [LogoDelTicket] Logo del negocio bajado y guardado (${logo.width}x${logo.height})")
             archivo.parentFile?.listFiles()?.forEach { if (it != archivo && System.currentTimeMillis() - it.lastModified() > UN_DIA) it.delete() }
         } catch (t: Throwable) { // también OutOfMemoryError: un logo nunca tumba la terminal
-            if (t !is IOException || crudo.exists()) noAntesDe[url] = System.nanoTime() + ESPERA_SI_NO_SIRVE // sin red no: se reintenta luego
+            if (contesto || t !is IOException) noAntesDe[url] = System.nanoTime() + ESPERA_SI_NO_SIRVE // sin red se reintenta con los siguientes datos
             Timber.w("🖼️ [LogoDelTicket] No se pudo bajar el logo (${t.javaClass.simpleName}: ${t.message})")
         } finally {
             crudo.delete()
@@ -92,8 +93,9 @@ class LogoDelTicket @Inject constructor(@ApplicationContext private val context:
         }
     }
 
-    private fun descargar(url: String, destino: File) {
+    private fun descargar(url: String, destino: File, alContestar: () -> Unit) {
         cliente.newCall(Request.Builder().url(url.trim()).build()).execute().use { respuesta ->
+            alContestar()
             check(respuesta.isSuccessful) { "HTTP ${respuesta.code}" }
             val cuerpo = checkNotNull(respuesta.body)
             check(cuerpo.contentLength() <= TOPE_BYTES) { "pesa de más" }

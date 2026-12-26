@@ -151,12 +151,17 @@ class ImprimirElLogoSinRedTest {
         assertThat(imprime(null)).isEqualTo(Color.BLACK) // lo quitó
     }
 
-    @Test fun `la terminal cambia de negocio y olvida el logo del anterior`() {
+    @Test fun `el logo guardado es de su negocio aunque la terminal cambie antes o despues de guardarlo`() {
         storage.saveVenueId("negocio-a")
-        storage.saveVenueLogo("https://sitio/a.png")
-        storage.saveVenueId("negocio-a")
+        storage.saveVenueLogo("negocio-a", "https://sitio/a.png")
         assertThat(storage.getVenueLogo()).isEqualTo("https://sitio/a.png")
         storage.saveVenueId("negocio-b")
+        assertThat(storage.getVenueLogo()).isNull()
+        storage.saveVenueLogo("negocio-a", "https://sitio/a.png") // la respuesta atrasada de A
+        assertThat(storage.getVenueLogo()).isNull()
+        storage.saveVenueLogo("negocio-b", "https://sitio/b.png")
+        assertThat(storage.getVenueLogo()).isEqualTo("https://sitio/b.png")
+        storage.saveVenueLogo("negocio-b", null) // el dueño lo quitó
         assertThat(storage.getVenueLogo()).isNull()
     }
 
@@ -192,6 +197,14 @@ class ImprimirElLogoSinRedTest {
             logos.bajarSiFalta(url(ruta))
             assertWithMessage(ruta).that(imprime(url(ruta))).isEqualTo(Color.RED)
         }
+    }
+
+    @Test fun `si no se puede escribir en el disco tampoco se insiste en cada papel`() {
+        carpeta().deleteRecursively()
+        carpeta().writeText("no es una carpeta") // como el disco lleno: crear el archivo truena
+        sitio.enqueue(MockResponse().setBody(png(Color.RED)))
+        repeat(3) { logos.bajarSiFalta(url("/a.png")) }
+        assertThat(sitio.requestCount).isEqualTo(1)
     }
 
     @Test fun `un archivo danado no sale en el papel y se vuelve a bajar`() {

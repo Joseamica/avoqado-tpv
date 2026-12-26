@@ -836,20 +836,8 @@ class AuthRepositoryTest {
         atrasada.complete(Response.success(negocio().copy(logo = "https://sitio/viejo.png"))); runCurrent()
         vieja.await()
 
-        verify(exactly = 0) { secureStorage.saveVenueLogo("https://sitio/viejo.png") }
-    }
-
-    @Test
-    fun `hz23711749 D1 si la terminal cambia de negocio mientras se guarda el logo, no se queda el del anterior`() = runTest {
-        var enLaTerminal = testVenueId
-        every { secureStorage.getVenueId() } answers { enLaTerminal }
-        every { secureStorage.saveVenueLogo("https://sitio/logo.png") } answers { enLaTerminal = "otro-negocio" } // la activación remota, justo aquí
-        respuesta(negocio().copy(logo = "https://sitio/logo.png"))
-        authRepository.refrescarDatosDelNegocio(testVenueId)
-        io.mockk.verifyOrder {
-            secureStorage.saveVenueLogo("https://sitio/logo.png")
-            secureStorage.saveVenueLogo(null)
-        }
+        verify(exactly = 0) { secureStorage.saveVenueLogo(any(), "https://sitio/viejo.png") }
+        verify { secureStorage.saveVenueAddress(negocio().address) } // Codex r3 #3: el PIN no trae la dirección, así que ésa sí se guarda
     }
 
     @Test

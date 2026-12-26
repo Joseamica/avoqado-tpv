@@ -269,11 +269,11 @@ class AuthRepository @Inject constructor(
         // Save venue info for UI (logo, name, slug)
         // hz:23711749:D1 (Codex r2 #1): con su turno, para que un refresco que empezó antes del PIN no regrese un logo ya cambiado.
         synchronized(turnoDelRefresco) {
-            turnoNegocio = turnoDelRefresco.incrementAndGet()
-            secureStorage.saveVenueLogo(authResponse.venue.logo)
-            secureStorage.saveVenueName(authResponse.venue.name)
+            turnoLogo = turnoDelRefresco.incrementAndGet()
+            secureStorage.saveVenueLogo(authResponse.venueId, authResponse.venue.logo)
         }
         logoDelTicket.bajarAparte(authResponse.venue.logo)
+        secureStorage.saveVenueName(authResponse.venue.name)
 
         // 📸 Save venue slug for Firebase Storage path (venues/{slug}/verifications/)
         authResponse.venue.slug?.let { slug ->
@@ -358,10 +358,11 @@ class AuthRepository @Inject constructor(
                 if (masNuevaQueLoGuardado) {
                     turnoNegocio = turno
                     secureStorage.saveVenueName(venue.name)
-                    secureStorage.saveVenueLogo(venue.logo)
-                    // hz:23711749:D1 (Codex r2 #2): si la terminal cambió de negocio justo aquí, este logo ya no es suyo (ver `saveVenueId`).
-                    if (secureStorage.getVenueId() != venueId) secureStorage.saveVenueLogo(null)
-                    logoDelTicket.bajarAparte(venue.logo) // no espera a la red
+                    if (turno > turnoLogo) {
+                        turnoLogo = turno
+                        secureStorage.saveVenueLogo(venueId, venue.logo)
+                        logoDelTicket.bajarAparte(venue.logo) // hz:23711749:D1: no espera a la red
+                    }
                     secureStorage.saveVenueAddress(venue.address)
                     secureStorage.saveVenueCity(venue.city)
                     secureStorage.saveVenueState(venue.state)
@@ -411,6 +412,7 @@ class AuthRepository @Inject constructor(
 
     /** hz:41d22374:D2 (Codex r4 #2 y r8 #5): el turno del último refresco que guardó cada parte; sólo bajo `turnoDelRefresco`. */
     private var turnoNegocio = 0L
+    private var turnoLogo = 0L // aparte: también lo trae el PIN, que no manda la dirección ni lo demás (hz:23711749:D1, Codex r3 #3)
     private var turnoFiscal = 0L
     private var turnoRespaldo = 0L
     private var turnoPie = 0L

@@ -120,7 +120,7 @@ class CalificacionYaPagadaEnPantallaTest {
     /** Lo rechazado no deja muerto el botón: con una pausa, el motivo sí entra. */
     private fun unMotivoAProposito() {
         esperarMs(800)
-        tocarConElDedo(laPantallaAhora().single { it.dice("Atención") }.boundsInRoot.center)
+        tocarConElDedo(laPantallaAhora().queSeTocan().single { it.dice("Atención") }.boundsInRoot.center)
         assertThat(motivo).isEqualTo("Atención")
     }
 

@@ -83,9 +83,10 @@ class ImprimirElLogoSinRedTest {
         return colorDelLogo()
     }
 
-    private fun hastaQueSalga(color: Int, logo: String) {
+    /** Sólo mira la carpeta: preguntar por el logo ya lo mandaría bajar. */
+    private fun hastaQueSalga(color: Int, logo: String, guardados: Int = 1) {
         val tope = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        while (logos.guardado(logo) == null && System.nanoTime() < tope) Thread.sleep(20)
+        while ((carpeta().list { _, n -> n.endsWith(".png") }?.size ?: 0) < guardados && System.nanoTime() < tope) Thread.sleep(20)
         assertThat(imprime(logo)).isEqualTo(color)
     }
 
@@ -144,7 +145,7 @@ class ImprimirElLogoSinRedTest {
         logos.bajarSiFalta(url("/a.png"))
         logos.bajarAparte(url("/b.png"))
         assertThat(imprime(url("/c.png"))).isEqualTo(Color.BLACK) // C falla: ni A ni B
-        hastaQueSalga(Color.BLUE, url("/b.png"))
+        hastaQueSalga(Color.BLUE, url("/b.png"), guardados = 2)
         assertThat(imprime(url("/c.png"))).isEqualTo(Color.BLACK)
         assertThat(imprime(url("/a.png"))).isEqualTo(Color.RED) // el dueño regresó al primero
         assertThat(imprime(null)).isEqualTo(Color.BLACK) // lo quitó
@@ -159,10 +160,11 @@ class ImprimirElLogoSinRedTest {
         assertThat(storage.getVenueLogo()).isNull()
     }
 
-    @Test fun `una descarga a medias no deja archivo y se vuelve a intentar`() {
-        sitio.enqueue(MockResponse().setBody(png(Color.RED)).setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY))
+    @Test fun `sin red no deja archivo y se vuelve a intentar con los siguientes datos`() {
+        repeat(4) { sitio.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)) } // OkHttp reintenta por su cuenta
         logos.bajarSiFalta(url("/a.png"))
         assertThat(carpeta().list()!!.toList()).isEmpty()
+        sitio.dispatcher = okhttp3.mockwebserver.QueueDispatcher()
         sitio.enqueue(MockResponse().setBody(png(Color.RED)))
         logos.bajarSiFalta(url("/a.png"))
         assertThat(imprime(url("/a.png"))).isEqualTo(Color.RED)
@@ -171,6 +173,7 @@ class ImprimirElLogoSinRedTest {
     /** Codex r1 #5: se espera un rato para no gastar datos, pero la misma dirección se recupera sola. */
     @Test fun `si el sitio contesta otra cosa no se insiste en cada papel, y pasado el rato se recupera`() {
         for ((ruta, mala) in listOf(
+            "/a-medias.png" to MockResponse().setBody(png(Color.RED)).setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY),
             "/404.png" to MockResponse().setResponseCode(404),
             "/texto.png" to MockResponse().setBody("<html>entra al WiFi</html>"),
             "/pesado.png" to MockResponse().setBody(Buffer().write(ByteArray(6 * 1024 * 1024))),
@@ -183,8 +186,8 @@ class ImprimirElLogoSinRedTest {
 
             @Suppress("UNCHECKED_CAST")
             val espera = LogoDelTicket::class.java.getDeclaredField("noAntesDe").apply { isAccessible = true }.get(logos) as MutableMap<String, Long>
-            assertWithMessage(ruta).that(TimeUnit.NANOSECONDS.toMinutes(espera.getValue(url(ruta)) - System.nanoTime())).isIn(28L..30L)
-            espera[url(ruta)] = System.nanoTime() - 1 // pasó la media hora
+            assertWithMessage(ruta).that(TimeUnit.NANOSECONDS.toMinutes(espera.getValue(url(ruta)) - System.nanoTime())).isIn(8L..10L)
+            espera[url(ruta)] = System.nanoTime() - 1 // pasaron los 10 min
             sitio.enqueue(MockResponse().setBody(png(Color.RED)))
             logos.bajarSiFalta(url(ruta))
             assertWithMessage(ruta).that(imprime(url(ruta))).isEqualTo(Color.RED)
@@ -200,13 +203,17 @@ class ImprimirElLogoSinRedTest {
         hastaQueSalga(Color.RED, url("/a.png"))
     }
 
-    @Test fun `un logo enorme se guarda chico, y los viejos se van`() {
-        sitio.enqueue(MockResponse().setBody(png(Color.RED)))
-        logos.bajarSiFalta(url("/viejo.png"))
-        carpeta().listFiles()!!.single().setLastModified(System.currentTimeMillis() - TimeUnit.DAYS.toMillis(2))
+    @Test fun `un logo enorme se guarda chico, y se van los viejos que ya nadie pide`() {
+        for (ruta in listOf("/viejo.png", "/en-uso.png")) {
+            sitio.enqueue(MockResponse().setBody(png(Color.RED)))
+            logos.bajarSiFalta(url(ruta))
+        }
+        carpeta().listFiles()!!.forEach { it.setLastModified(System.currentTimeMillis() - TimeUnit.DAYS.toMillis(2)) }
+        logos.bajarSiFalta(url("/en-uso.png")) // llegaron otra vez los datos del negocio
         sitio.enqueue(MockResponse().setBody(png(Color.BLUE, lado = 4000)))
         logos.bajarSiFalta(url("/grande.png"))
         assertThat(logos.guardado(url("/grande.png"))!!.width).isAtMost(1000)
-        assertThat(carpeta().list()).hasLength(1)
+        assertThat(carpeta().list()).hasLength(2)
+        assertThat(logos.guardado(url("/en-uso.png"))).isNotNull()
     }
 }

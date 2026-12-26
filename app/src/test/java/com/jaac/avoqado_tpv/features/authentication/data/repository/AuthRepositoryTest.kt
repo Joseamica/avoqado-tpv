@@ -822,6 +822,37 @@ class AuthRepositoryTest {
     }
 
     @Test
+    fun `hz23711749 D1 un refresco que empezo antes del PIN no regresa el logo que el dueno ya quito`() = runTest {
+        every { secureStorage.getVenueId() } returns testVenueId
+        val atrasada = CompletableDeferred<Response<VenueDetailsDto>>()
+        coEvery { apiService.getVenueDetails(testVenueId, "1") } coAnswers { atrasada.await() }
+        coEvery { apiService.getVenueDetails(testVenueId, null) } returns Response.error(500, "".toResponseBody(null)) // el del PIN falla
+        val entrada = createAuthResponseDto().let { it.copy(venue = it.venue.copy(logo = null)) }
+        coEvery { apiService.loginWithPin(testVenueId, any()) } returns Response.success(entrada)
+
+        val vieja = async { authRepository.refrescarDatosDelNegocio(testVenueId, enSegundoPlano = true) }
+        runCurrent()
+        authRepository.loginWithPin(testPin, testVenueId)
+        atrasada.complete(Response.success(negocio().copy(logo = "https://sitio/viejo.png"))); runCurrent()
+        vieja.await()
+
+        verify(exactly = 0) { secureStorage.saveVenueLogo("https://sitio/viejo.png") }
+    }
+
+    @Test
+    fun `hz23711749 D1 si la terminal cambia de negocio mientras se guarda el logo, no se queda el del anterior`() = runTest {
+        var enLaTerminal = testVenueId
+        every { secureStorage.getVenueId() } answers { enLaTerminal }
+        every { secureStorage.saveVenueLogo("https://sitio/logo.png") } answers { enLaTerminal = "otro-negocio" } // la activación remota, justo aquí
+        respuesta(negocio().copy(logo = "https://sitio/logo.png"))
+        authRepository.refrescarDatosDelNegocio(testVenueId)
+        io.mockk.verifyOrder {
+            secureStorage.saveVenueLogo("https://sitio/logo.png")
+            secureStorage.saveVenueLogo(null)
+        }
+    }
+
+    @Test
     fun `D2 los textos del pie se guardan con su negocio y un diseno sin textos tambien se guarda, vacio`() = runTest {
         every { secureStorage.getVenueId() } returns testVenueId
         respuesta(negocio())

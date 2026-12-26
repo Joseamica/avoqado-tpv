@@ -34,8 +34,8 @@ class LogoDelTicket @Inject constructor(@ApplicationContext private val context:
         const val TOPE_BYTES = 5L * 1024 * 1024
         /** El papel lo imprime a 220 puntos: con el doble sobra, y un logo enorme no llena la memoria en cada ticket. */
         const val ANCHO_DE_SOBRA = 440
-        /** El sitio contestó, pero no con un logo: se espera antes de volver a pedirlo (la terminal puede ir con datos de SIM). */
-        val ESPERA_SI_NO_SIRVE = TimeUnit.MINUTES.toNanos(30)
+        /** El sitio contestó y no quedó un logo guardado: se espera antes de volver a pedirlo (la terminal puede ir con datos de SIM). */
+        val ESPERA_SI_NO_SIRVE = TimeUnit.MINUTES.toNanos(10)
         val UN_DIA = TimeUnit.DAYS.toMillis(1)
     }
 
@@ -66,6 +66,7 @@ class LogoDelTicket @Inject constructor(@ApplicationContext private val context:
 
     internal fun bajarSiFalta(url: String) {
         val archivo = archivoDe(url)
+        if (archivo.exists()) archivo.setLastModified(System.currentTimeMillis()) // sigue en uso: no es de los viejos que se borran
         if (archivo.exists() || noAntesDe[url]?.let { System.nanoTime() - it < 0 } == true || !bajando.add(url)) return
         val crudo = File(archivo.path + ".bajando")
         val listo = File(archivo.path + ".listo")
@@ -82,7 +83,7 @@ class LogoDelTicket @Inject constructor(@ApplicationContext private val context:
             Timber.i("🖼️ [LogoDelTicket] Logo del negocio bajado y guardado (${logo.width}x${logo.height})")
             archivo.parentFile?.listFiles()?.forEach { if (it != archivo && System.currentTimeMillis() - it.lastModified() > UN_DIA) it.delete() }
         } catch (t: Throwable) { // también OutOfMemoryError: un logo nunca tumba la terminal
-            if (t !is IOException) noAntesDe[url] = System.nanoTime() + ESPERA_SI_NO_SIRVE // sin red se reintenta con los siguientes datos
+            if (t !is IOException || crudo.exists()) noAntesDe[url] = System.nanoTime() + ESPERA_SI_NO_SIRVE // sin red no: se reintenta luego
             Timber.w("🖼️ [LogoDelTicket] No se pudo bajar el logo (${t.javaClass.simpleName}: ${t.message})")
         } finally {
             crudo.delete()

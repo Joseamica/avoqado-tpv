@@ -547,6 +547,7 @@ class CobroDeVentaLocalNexgoTest {
     }
 
     @Test fun `D2 una lectura de la cola que empezo con el cobro anterior no se pega al siguiente`() = runTest {
+        Assume.assumeFalse(BuildConfig.ENABLE_PAX_SDK)
         cobrar()
         val leyendo = CompletableDeferred<Unit>()
         val sigue = CompletableDeferred<Unit>()

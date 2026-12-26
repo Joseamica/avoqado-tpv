@@ -267,9 +267,13 @@ class AuthRepository @Inject constructor(
         secureStorage.savePermissions(authResponse.permissions)
 
         // Save venue info for UI (logo, name, slug)
-        secureStorage.saveVenueLogo(authResponse.venue.logo)
-        logoDelTicket.bajarAparte(authResponse.venue.logo) // hz:23711749:D1
-        secureStorage.saveVenueName(authResponse.venue.name)
+        // hz:23711749:D1 (Codex r2 #1): con su turno, para que un refresco que empezó antes del PIN no regrese un logo ya cambiado.
+        synchronized(turnoDelRefresco) {
+            turnoNegocio = turnoDelRefresco.incrementAndGet()
+            secureStorage.saveVenueLogo(authResponse.venue.logo)
+            secureStorage.saveVenueName(authResponse.venue.name)
+        }
+        logoDelTicket.bajarAparte(authResponse.venue.logo)
 
         // 📸 Save venue slug for Firebase Storage path (venues/{slug}/verifications/)
         authResponse.venue.slug?.let { slug ->
@@ -355,7 +359,9 @@ class AuthRepository @Inject constructor(
                     turnoNegocio = turno
                     secureStorage.saveVenueName(venue.name)
                     secureStorage.saveVenueLogo(venue.logo)
-                    logoDelTicket.bajarAparte(venue.logo) // hz:23711749:D1: no espera a la red
+                    // hz:23711749:D1 (Codex r2 #2): si la terminal cambió de negocio justo aquí, este logo ya no es suyo (ver `saveVenueId`).
+                    if (secureStorage.getVenueId() != venueId) secureStorage.saveVenueLogo(null)
+                    logoDelTicket.bajarAparte(venue.logo) // no espera a la red
                     secureStorage.saveVenueAddress(venue.address)
                     secureStorage.saveVenueCity(venue.city)
                     secureStorage.saveVenueState(venue.state)

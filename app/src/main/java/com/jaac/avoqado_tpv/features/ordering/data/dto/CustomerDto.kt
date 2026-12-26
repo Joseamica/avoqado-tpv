@@ -212,20 +212,22 @@ data class OrderCustomersResponse(
 
 /**
  * hz:0e9fdf20:D1 · Un anticipo pagado en línea de una cita de hoy, sin usar. [amount] llega como TEXTO en pesos («300») y [startsAt] en
- * UTC. [guestName] es el nombre de la cita: con un teléfono compartido puede no ser el del cliente elegido.
+ * UTC. [guestName] es el nombre de la cita: con un teléfono compartido puede no ser el del cliente elegido. [paidWhenBooking] (hz:0e9fdf20:D4):
+ * lo pagó al reservar, y entonces se llama «depósito»; un SERVIDOR anterior no lo manda y se queda en «anticipo».
  */
 data class AnticipoSinUsarDto(
     @SerializedName("reservationId") val reservationId: String,
     @SerializedName("guestName") val guestName: String?,
     @SerializedName("startsAt") val startsAt: String,
     @SerializedName("serviceName") val serviceName: String?,
-    @SerializedName("amount") val amount: String
+    @SerializedName("amount") val amount: String,
+    @SerializedName("paidWhenBooking") val paidWhenBooking: Boolean = false
 )
 
 /**
  * hz:0e9fdf20:D1 · La cuenta de una cita de hoy que ya descuenta su anticipo. [remaining] es lo que falta por cobrar, como TEXTO en pesos:
  * «0» es que ya se cobró, aunque luego se haya reembolsado. [productIds] son los servicios de la cita. Con [isTableOrder], se cobra en Mesas y
- * no en «Cuentas por cobrar».
+ * no en «Cuentas por cobrar». [paidWhenBooking], como en [AnticipoSinUsarDto].
  */
 data class CuentaDeCitaDto(
     @SerializedName("guestName") val guestName: String?,
@@ -233,7 +235,8 @@ data class CuentaDeCitaDto(
     @SerializedName("orderNumber") val orderNumber: String?,
     @SerializedName("productIds") val productIds: List<String>?,
     @SerializedName("remaining") val remaining: String,
-    @SerializedName("isTableOrder") val isTableOrder: Boolean? = null
+    @SerializedName("isTableOrder") val isTableOrder: Boolean? = null,
+    @SerializedName("paidWhenBooking") val paidWhenBooking: Boolean = false
 )
 
 /** Una cita sale en una lista o en la otra, nunca en las dos. Un SERVIDOR anterior no manda [accounts]. */

@@ -75,17 +75,17 @@ fun AvisoDescuentoDelClienteCard(
 }
 
 // Marcar la llegada y contestar piden `reservations:update`: por eso «pide que…».
-private const val QUE_HACER_CON_EL_ANTICIPO =
-    "Pide que marquen su llegada; luego cobra su cuenta en «Cuentas por cobrar» (o en «Mesas», si es de una mesa), ya con el anticipo " +
+private fun queHacerCon(palabra: String) =
+    "Pide que marquen su llegada; luego cobra su cuenta en «Cuentas por cobrar» (o en «Mesas», si es de una mesa), ya con el $palabra " +
         "descontado. Si no pueden marcarla, cóbrale lo que falta y pide que en el panel contesten «Le cobramos sólo lo que faltaba»."
 
-/** hz:0e9fdf20:D1 · En la hoja, uno por cada cita de hoy con anticipo; qué hacer se dice una sola vez, en el último sin usar. */
+/** hz:0e9fdf20:D1 · En la hoja, uno por cada cita de hoy con anticipo; qué hacer se dice una sola vez, en el último sin usar y con su palabra. */
 @Composable
 fun AvisosDeAnticipo(avisos: List<AvisoDeAnticipo>) {
     val ultimoSinUsar = avisos.indexOfLast { it.sinUsar }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         avisos.forEachIndexed { i, aviso ->
-            CajaDeAviso(if (i == ultimoSinUsar) "${aviso.completo} $QUE_HACER_CON_EL_ANTICIPO" else aviso.completo)
+            CajaDeAviso(if (i == ultimoSinUsar) "${aviso.completo} ${queHacerCon(aviso.palabra)}" else aviso.completo)
         }
     }
 }

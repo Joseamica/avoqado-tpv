@@ -179,9 +179,9 @@ class SubirVentaGuardadaUseCase @Inject constructor(
         val vistos = mutableSetOf<String>()
         if (locales.size != ticket.size || items.size() != ticket.size) return true
         // hz:0dc01bdd:D10: la creó «Cobrar» en línea y se perdió la respuesta. `with-items` no guarda la llave de cada renglón, pero la de la
-        // venta sólo se repite con el mismo carrito: basta que cada renglón cueste lo mismo. Con una sola llave, manda la regla de abajo.
+        // venta sólo se repite con el mismo carrito: basta el mismo producto, cantidad e importe exacto. Con una sola llave, manda la regla de abajo.
         if (items.all { it.isJsonObject && it.asJsonObject.texto("externalId") == null }) {
-            return importesDifieren(items.map { it.asJsonObject }, ticket)
+            return sinLlaveDifieren(items.map { it.asJsonObject }, ticket)
         }
         return items.any { item ->
             val linea = item.takeIf { it.isJsonObject }?.asJsonObject ?: return@any true
@@ -192,13 +192,17 @@ class SubirVentaGuardadaUseCase @Inject constructor(
         } || vistos.size != locales.size
     }
 
-    private fun importesDifieren(lineas: List<JsonObject>, ticket: List<RenglonDeTicket>): Boolean {
+    /** Lo que falte o no se entienda del servidor queda en null y ya no es igual al ticket. */
+    private fun sinLlaveDifieren(lineas: List<JsonObject>, ticket: List<RenglonDeTicket>): Boolean {
         val delServidor = lineas.map { linea ->
-            val cantidad = runCatching { linea.get("quantity")?.asBigDecimal?.intValueExact() }.getOrNull() ?: return true
-            cantidad to (linea.centavosDesdePesos("total") ?: return true)
-        }.sortedWith(compareBy({ it.first }, { it.second }))
-        val delTicket = ticket.map { it.cantidad to BigDecimal(it.brutoCents) }.sortedWith(compareBy({ it.first }, { it.second }))
-        return delServidor.zip(delTicket).any { (s, t) -> s.first != t.first || s.second.subtract(t.second).abs() > BigDecimal.ONE }
+            Triple(
+                linea.texto("productName"),
+                runCatching { linea.get("quantity")?.asBigDecimal?.intValueExact() }.getOrNull(),
+                runCatching { linea.centavosDesdePesos("total")?.intValueExact() }.getOrNull(),
+            )
+        }
+        val delTicket = ticket.map { Triple<String?, Int?, Int?>(it.nombre, it.cantidad, it.brutoCents) }
+        return delServidor.groupingBy { it }.eachCount() != delTicket.groupingBy { it }.eachCount()
     }
 
     private fun JsonObject.texto(nombre: String): String? =

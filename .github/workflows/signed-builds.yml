@@ -220,8 +220,8 @@ jobs:
           NOTAS=$(git log -1 --pretty=%s)
           URL=$(gh release create "$TAG" --prerelease --latest=false \
             app-pax-${SHA}-signed.apk \
-            --title "Piloto 2.25.2, sólo PAX ($SHA)" \
-            --notes "$(printf '%s\n\n🔴 PAX (app-pax-%s-signed.apk): firmado con apksigner, listo para mandar a Blumon — TODAVÍA necesita que PAX lo re-firme antes de instalarse en una terminal real.\n\n🟢 Nexgo (app-nexgo-%s-signed.apk): firmado y listo para entregar al equipo de AngelPay, sin pasos pendientes de nuestro lado.' "$NOTAS" "$SHA" "$SHA")" \
+            --title "Piloto 2.25.3, sólo PAX ($SHA)" \
+            --notes "$(printf '%s\n\n🔴 PAX (app-pax-%s-signed.apk): firmado con apksigner, listo para mandar a Blumon — TODAVÍA necesita que PAX lo re-firme antes de instalarse en una terminal real.' "$NOTAS" "$SHA")" \
             --target "${{ github.sha }}")
           echo "url=$URL" >> "$GITHUB_OUTPUT"
           echo "Release: $URL"

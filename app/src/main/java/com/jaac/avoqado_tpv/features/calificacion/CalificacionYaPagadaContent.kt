@@ -30,6 +30,8 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoRatingInput
 import com.jaac.avoqado_tpv.core.presentation.components.rememberQrBitmapPainter
+import com.jaac.avoqado_tpv.features.tables.presentation.sinDobleToque
+import com.jaac.avoqado_tpv.features.tables.presentation.sinToquesDeAntes
 
 /**
  * Pregunta por [ticket] y da lo que se pinta en lugar del QR de «Pago aprobado», o `null` mientras no haya pregunta. Se llama desde que hay
@@ -52,8 +54,9 @@ fun CalificacionYaPagadaContent(
     onMotivo: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // El seguro de Mesas (hz:9a3fa1e1:D4): un toque que ya venía de antes de que el motivo saliera o se moviera no lo elige.
     Column(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().sinDobleToque(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -84,7 +87,7 @@ fun CalificacionYaPagadaContent(
                             enabled = visible,
                             shape = RoundedCornerShape(12.dp),
                             contentPadding = PaddingValues(8.dp),
-                            modifier = Modifier.weight(1f).heightIn(min = 52.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 52.dp).sinToquesDeAntes(visible),
                         ) {
                             Text(motivo, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurface)
                         }

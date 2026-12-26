@@ -36,6 +36,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit.MILLISECONDS
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Task 6 (§8.1): el caso de Codex y los pasos 8–12 de §4 en secuencia, sobre el banco (motor real, base real de la app, Blumon
@@ -70,13 +71,15 @@ class CasoDeCodexTest {
     }
 
     /**
-     * Task 15: detiene la vuelta 1 ya escrita, con Blumon reteniendo su respuesta (en lectura: su vigía del cuerpo ya no corta).
-     * ponytail: el `flush` final y el paso a lectura corren seguidos en el hilo de OkHttp mientras Blumon lee el cuerpo; la
-     * prueba mueve el reloj tras sondear, así que el hueco entre los dos no se alcanza (estimado). Una costura del `Medidor` lo
-     * cerraría si algún día da un rojo.
+     * Task 15: detiene la vuelta 1 ya escrita, con Blumon reteniendo su respuesta. Regresa lo que hay que esperar antes de mover el
+     * reloj: Blumon recibió el cuerpo Y el hilo que lo escribió ya salió de `Medidor.despuesDeVaciar`, o sea que está en lectura y su
+     * vigía del cuerpo ya no corta. Sin lo segundo, con la máquina cargada el reloj avanzaba entre el `flush` y ese paso (hz:e5be8851:D1).
      */
-    private fun detenerAlContestar(b: BancoSobreLaBase, pausa: Pausa) {
+    private fun detenerAlContestar(b: BancoSobreLaBase, pausa: Pausa): () -> Boolean {
+        val emisor = AtomicReference<Thread>()
+        b.alVaciar = { terminado, regreso -> if (terminado && regreso) emisor.set(Thread.currentThread()) }
         b.blumon.simulador.antesDeContestarReverso = { pausa.detener() }
+        return { pausa.llego && emisor.get()?.stackTrace?.none { it.methodName == "despuesDeVaciar" } == true }
     }
 
     /** La venta sale y llega a Blumon; regresa su t0 (el reloj no se movió). */
@@ -162,12 +165,12 @@ class CasoDeCodexTest {
         val commit = Pausa()
         val vaciado = Pausa()
         b.antesDelCommit = { if (it == COMPROMISO) commit.detener() }
-        detenerAlContestar(b, vaciado)
+        val enLectura = detenerAlContestar(b, vaciado)
         b.reloj.avanzar(15_000)
         b.bombearHasta("el compromiso llegó a su commit") { commit.llego }
         b.reloj.avanzar(29_000) // la vuelta 1 empieza a t0+44
         commit.abrir()
-        b.bombearHasta("la vuelta 1 vació su cuerpo") { vaciado.llego }
+        b.bombearHasta("la vuelta 1 vació su cuerpo", enLectura)
         assertEquals("terminó de escribir antes del techo", t0 + 44_000, b.reloj.ahora())
         b.reloj.avanzar(5_000) // la respuesta se lee a t0+49
         vaciado.abrir()
@@ -233,12 +236,12 @@ class CasoDeCodexTest {
         val commit = Pausa()
         val vaciado = Pausa()
         b.antesDelCommit = { if (it == COMPROMISO) commit.detener() }
-        detenerAlContestar(b, vaciado)
+        val enLectura = detenerAlContestar(b, vaciado)
         b.reloj.avanzar(15_000)
         b.bombearHasta("el compromiso llegó a su commit") { commit.llego }
         b.reloj.avanzar(10_000)
         commit.abrir()
-        b.bombearHasta("la vuelta 1 vació su cuerpo") { vaciado.llego }
+        b.bombearHasta("la vuelta 1 vació su cuerpo", enLectura)
         val antes = b.fila(s.id)!!
         assertEquals(EstadoDelReverso.RECLAMADO, antes.reverso)
 

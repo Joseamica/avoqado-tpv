@@ -18,6 +18,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 
 /** Lo que ve y toca el CLIENTE en «Pago aprobado», igual en la PAX y en la Nexgo. */
 @RunWith(RobolectricTestRunner::class)
@@ -69,8 +71,20 @@ class CalificacionYaPagadaEnPantallaTest {
         conLetraGrande()
         val p = pinta(nueva.copy(estrellas = 2))
         assertThat(p.textos()).contains("¿Qué podemos mejorar?")
+        ShadowSystemClock.advanceBy(Duration.ofMillis(700))
         p.queSeTocan().single { it.dice("Tiempo de espera") }.tocar()
         assertThat(motivo).isEqualTo("Tiempo de espera")
         assertThat(textosCortados()).isEmpty()
+    }
+
+    /** Codex código r1 #1: en la Nexgo sin QR las estrellas suben y el motivo queda donde estaba el dedo. */
+    @Test
+    fun `el segundo toque de un doble toque no elige el motivo que aparecio debajo`() {
+        val p = pinta(nueva.copy(estrellas = 2), ticket = null)
+        p.queSeTocan().single { it.dice("Atención") }.tocar()
+        assertThat(motivo).isEmpty()
+        ShadowSystemClock.advanceBy(Duration.ofMillis(700))
+        p.queSeTocan().single { it.dice("Atención") }.tocar()
+        assertThat(motivo).isEqualTo("Atención")
     }
 }

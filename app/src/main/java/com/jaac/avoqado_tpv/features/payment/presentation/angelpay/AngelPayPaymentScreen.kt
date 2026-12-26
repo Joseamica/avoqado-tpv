@@ -80,7 +80,6 @@ import com.jaac.avoqado_tpv.features.payment.presentation.rememberPuertaDelLecto
 import com.jaac.avoqado_tpv.features.payment.presentation.tarjetaEncendida
 import com.jaac.avoqado_tpv.features.payment.presentation.CobroRemotoDelPos
 import com.jaac.avoqado_tpv.features.payment.presentation.MerchantSelectionContent
-import com.jaac.avoqado_tpv.features.payment.presentation.ReviewScreen
 import com.jaac.avoqado_tpv.features.payment.presentation.TipScreen
 import com.jaac.avoqado_tpv.features.payment.presentation.components.CryptoPaymentLoadingScreen
 import com.jaac.avoqado_tpv.features.payment.presentation.components.CryptoPaymentQrScreen

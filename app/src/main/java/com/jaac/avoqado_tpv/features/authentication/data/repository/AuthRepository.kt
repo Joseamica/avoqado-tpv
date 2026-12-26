@@ -4,6 +4,7 @@ import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.network.ApiService
 import com.jaac.avoqado_tpv.core.data.network.dto.datosFiscalesDeLaRespuesta
 import com.jaac.avoqado_tpv.core.domain.models.ApiException
+import com.jaac.avoqado_tpv.core.printer.LogoDelTicket
 import com.jaac.avoqado_tpv.core.printer.TextosDelPie
 import com.jaac.avoqado_tpv.core.domain.models.Result
 import com.jaac.avoqado_tpv.core.domain.repository.TerminalConfigRepository
@@ -66,6 +67,7 @@ class AuthRepository @Inject constructor(
     private val permissionsRepository: com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository,
     private val modulesRepository: ModulesRepository,
     private val terminalConfigRepository: TerminalConfigRepository,
+    private val logoDelTicket: LogoDelTicket,
     // hz:41d22374:D2 · Codex r17: el ticket pedido en segundo plano va por su propio carril (CarrilDeFondo).
     @com.jaac.avoqado_tpv.core.di.TicketDeFondo private val apiDeFondo: ApiService = apiService,
 ) {
@@ -264,8 +266,8 @@ class AuthRepository @Inject constructor(
         secureStorage.saveRole(authResponse.role) // 🔐 Save role for refund authorization
         secureStorage.savePermissions(authResponse.permissions)
 
-        // Save venue info for UI (logo, name, slug)
-        secureStorage.saveVenueLogo(authResponse.venue.logo)
+        // Save venue info for UI (name, slug). El logo no: lo guarda sólo `refrescarDatosDelNegocio`, que corre justo después de cada PIN;
+        // con dos escritores, una respuesta atrasada de uno regresaba el logo que el otro ya había quitado (hz:23711749:D1, Codex r4 #1).
         secureStorage.saveVenueName(authResponse.venue.name)
 
         // 📸 Save venue slug for Firebase Storage path (venues/{slug}/verifications/)
@@ -351,7 +353,8 @@ class AuthRepository @Inject constructor(
                 if (masNuevaQueLoGuardado) {
                     turnoNegocio = turno
                     secureStorage.saveVenueName(venue.name)
-                    secureStorage.saveVenueLogo(venue.logo)
+                    secureStorage.saveVenueLogo(venueId, venue.logo)
+                    logoDelTicket.bajarAparte(venue.logo) // hz:23711749:D1: no espera a la red
                     secureStorage.saveVenueAddress(venue.address)
                     secureStorage.saveVenueCity(venue.city)
                     secureStorage.saveVenueState(venue.state)

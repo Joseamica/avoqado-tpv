@@ -63,6 +63,7 @@ class AuthRepositoryTest {
     private lateinit var permissionsRepository: PermissionsRepository
     private lateinit var modulesRepository: ModulesRepository
     private lateinit var terminalConfigRepository: TerminalConfigRepository
+    private val logoDelTicket = mockk<com.jaac.avoqado_tpv.core.printer.LogoDelTicket>(relaxed = true)
     private lateinit var authRepository: AuthRepository
 
     // Test data
@@ -94,7 +95,8 @@ class AuthRepositoryTest {
             tpvSettingsRepository = tpvSettingsRepository,
             permissionsRepository = permissionsRepository,
             modulesRepository = modulesRepository,
-            terminalConfigRepository = terminalConfigRepository
+            terminalConfigRepository = terminalConfigRepository,
+            logoDelTicket = logoDelTicket,
         )
     }
 
@@ -804,6 +806,35 @@ class AuthRepositoryTest {
     )
 
     @Test
+    fun `hz23711749 D1 los datos del negocio mandan bajar su logo para el ticket, y los de otro negocio no`() = runTest {
+        every { secureStorage.getVenueId() } returns testVenueId
+        respuesta(negocio().copy(logo = "https://sitio/logo.png"))
+        authRepository.refrescarDatosDelNegocio(testVenueId)
+        verify(exactly = 1) { logoDelTicket.bajarAparte("https://sitio/logo.png") }
+
+        respuesta(negocio()) // el dueño lo quitó
+        authRepository.refrescarDatosDelNegocio(testVenueId)
+        verify(exactly = 1) { logoDelTicket.bajarAparte(null) }
+
+        every { secureStorage.getVenueId() } returns "otro-negocio" // la terminal cambió mientras viajaba la respuesta
+        authRepository.refrescarDatosDelNegocio(testVenueId)
+        verify(exactly = 2) { logoDelTicket.bajarAparte(any()) }
+    }
+
+    @Test
+    fun `hz23711749 D1 la respuesta del PIN no toca el logo, lo pone el refresco que le sigue`() = runTest {
+        every { secureStorage.getVenueId() } returns testVenueId
+        val entrada = createAuthResponseDto().let { it.copy(venue = it.venue.copy(logo = "https://sitio/viejo.png")) }
+        coEvery { apiService.loginWithPin(testVenueId, any()) } returns Response.success(entrada)
+        respuesta(negocio()) // el dueño ya lo quitó
+
+        authRepository.loginWithPin(testPin, testVenueId)
+
+        verify(exactly = 0) { secureStorage.saveVenueLogo(any(), "https://sitio/viejo.png") }
+        verify(exactly = 1) { secureStorage.saveVenueLogo(testVenueId, null) }
+    }
+
+    @Test
     fun `D2 los textos del pie se guardan con su negocio y un diseno sin textos tambien se guarda, vacio`() = runTest {
         every { secureStorage.getVenueId() } returns testVenueId
         respuesta(negocio())
@@ -882,6 +913,7 @@ class AuthRepositoryTest {
             permissionsRepository = permissionsRepository,
             modulesRepository = modulesRepository,
             terminalConfigRepository = terminalConfigRepository,
+            logoDelTicket = logoDelTicket,
             apiDeFondo = apiDeFondo,
         )
         every { secureStorage.getToken() } returns testAccessToken

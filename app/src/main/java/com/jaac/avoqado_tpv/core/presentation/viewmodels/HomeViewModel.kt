@@ -1420,7 +1420,7 @@ class HomeViewModel @Inject constructor(
                         cardDetails = cardDetails,
                         referenceNumber = receipt.stringValue("transactionId"),
                         venueName = receipt.stringValue("venueName") ?: secureStorage.getVenueName(),
-                        venueLogoUrl = secureStorage.getVenueLogo(),
+                        venueLogoUrl = secureStorage.getVenueLogo().takeIf { esDeEsteNegocio && event.venueId == secureStorage.getVenueId() }, // hz:23711749:D1
                         venueLegalName = fiscal.legalName,
                         venueRfc = fiscal.rfc,
                         venueRegimenFiscal = fiscal.regimenFiscal, // hz:41d22374:D3

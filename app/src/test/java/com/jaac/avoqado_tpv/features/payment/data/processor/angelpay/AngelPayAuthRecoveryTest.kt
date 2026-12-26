@@ -552,4 +552,57 @@ class AngelPayAuthRecoveryTest {
         assertEquals(ResultadoRecuperacion.RECUPERADA, corrida.await())
         assertEquals(AngelPayAuthState.Authenticated, repo.state.value)
     }
+
+    /** Sin red la config no contesta hasta que se abre la puerta: ahí la sesión todavía dice «error». */
+    private fun configQueTarda(): CompletableDeferred<Unit> {
+        val puerta = CompletableDeferred<Unit>()
+        coEvery { terminalConfigRepository.fetchConfig(any()) } coAnswers {
+            puerta.await()
+            hayRed = true
+            Result.success(mockk(relaxed = true))
+        }
+        return puerta
+    }
+
+    // hz:f90179f7:D2: la pantalla pinta la espera sólo si alguien trabaja en la cuenta; lo dice quien trabaja.
+    @Test
+    fun `D2 la recuperacion sola avisa que trabaja mientras lee la config y Reintentar la encuentra en curso`() = runTest(dispatcher) {
+        arrancarSinRed()
+        assertFalse(repo.cuentaEnTrabajo.value)
+        val puerta = configQueTarda()
+
+        val corrida = async { recovery.recoverIfStuck(DisparadorRecuperacion.RED_RECUPERADA) }
+        runCurrent()
+        assertTrue(repo.state.value is AngelPayAuthState.AuthError)
+        assertEquals(
+            ResultadoRecuperacion.OMITIDA_EN_CURSO,
+            recovery.recoverIfStuck(DisparadorRecuperacion.MANUAL, pantallaDeCobroQuieta = true),
+        )
+        assertTrue("la corrida de fondo sigue: hay que esperar", repo.cuentaEnTrabajo.value)
+
+        puerta.complete(Unit)
+        assertEquals(ResultadoRecuperacion.RECUPERADA, corrida.await())
+        assertFalse(repo.cuentaEnTrabajo.value)
+    }
+
+    @Test
+    fun `D2 el arranque y el panel tambien avisan que trabajan, y dejan de avisar si se cancelan`() = runTest(dispatcher) {
+        arrancarSinRed()
+        configQueTarda()
+
+        val corrida = async { repo.ensureAuthenticated() }
+        runCurrent()
+        assertTrue(repo.state.value is AngelPayAuthState.AuthError)
+        assertTrue(repo.cuentaEnTrabajo.value)
+
+        corrida.cancel()
+        runCurrent()
+        assertFalse(repo.cuentaEnTrabajo.value)
+    }
+
+    @Test
+    fun `D2 una entrada que falla no deja la cuenta en trabajo`() = runTest(dispatcher) {
+        arrancarSinRed()
+        assertFalse(repo.cuentaEnTrabajo.value)
+    }
 }

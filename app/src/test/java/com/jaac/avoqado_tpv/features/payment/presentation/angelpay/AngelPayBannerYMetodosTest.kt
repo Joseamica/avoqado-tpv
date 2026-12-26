@@ -121,7 +121,7 @@ class AngelPayBannerYMetodosTest {
     fun `D2 si AngelPay no pudo entrar no se pinta una espera que nunca termina`() {
         for (kind in AuthErrorKind.entries) {
             val error = AngelPayAuthState.AuthError("AngelPay no pudo entrar", kind)
-            assertThat(hayEsperaDeCuenta(false, null, error, reintentando = false)).isFalse()
+            assertThat(hayEsperaDeCuenta(false, null, error, cuentaEnTrabajo = false, reintentando = false)).isFalse()
             // La tarjeta sigue apagada y el efectivo libre: sólo se quita la espera.
             assertThat(bloqueoDeMetodosDePago(false, null, error))
                 .isEqualTo(BloqueoMetodosDePago(tarjeta = true, efectivo = false))
@@ -130,12 +130,12 @@ class AngelPayBannerYMetodosTest {
 
     @Test
     fun `D2 lo que si esta en curso sigue pintando la espera`() {
-        assertThat(hayEsperaDeCuenta(false, null, AngelPayAuthState.Authenticating, reintentando = false)).isTrue()
-        assertThat(hayEsperaDeCuenta(false, null, AngelPayAuthState.Recuperando, reintentando = false)).isTrue()
-        assertThat(hayEsperaDeCuenta(true, null, AngelPayAuthState.Authenticated, reintentando = false)).isTrue()
-        assertThat(hayEsperaDeCuenta(false, 11, AngelPayAuthState.Authenticated, reintentando = false)).isTrue()
+        assertThat(hayEsperaDeCuenta(false, null, AngelPayAuthState.Authenticating, cuentaEnTrabajo = false, reintentando = false)).isTrue()
+        assertThat(hayEsperaDeCuenta(false, null, AngelPayAuthState.Recuperando, cuentaEnTrabajo = false, reintentando = false)).isTrue()
+        assertThat(hayEsperaDeCuenta(true, null, AngelPayAuthState.Authenticated, cuentaEnTrabajo = false, reintentando = false)).isTrue()
+        assertThat(hayEsperaDeCuenta(false, 11, AngelPayAuthState.Authenticated, cuentaEnTrabajo = false, reintentando = false)).isTrue()
         // «Reintentar» tras el error: mientras lee la configuración la sesión sigue diciendo «error», pero sí hay qué esperar.
-        assertThat(hayEsperaDeCuenta(false, null, AngelPayAuthState.AuthError("AngelPay no pudo entrar"), reintentando = true)).isTrue()
+        assertThat(hayEsperaDeCuenta(false, null, AngelPayAuthState.AuthError("AngelPay no pudo entrar"), cuentaEnTrabajo = true, reintentando = true)).isTrue()
     }
 
     @Test
@@ -146,17 +146,45 @@ class AngelPayBannerYMetodosTest {
             AngelPayAuthState.ConfigMismatchBanner(onlyInSdk = setOf(11), onlyInAvoqado = emptySet()),
             AngelPayAuthState.SelectingMerchant(emptyList(), "token"),
         )) {
-            assertThat(hayEsperaDeCuenta(false, null, yaContesto, reintentando = true)).isFalse()
+            assertThat(hayEsperaDeCuenta(false, null, yaContesto, cuentaEnTrabajo = true, reintentando = true)).isFalse()
         }
         // Antes de quedar lista sí se espera, venga de «error» o de «sin entrar».
-        assertThat(hayEsperaDeCuenta(false, null, AngelPayAuthState.Unauthenticated, reintentando = true)).isTrue()
+        assertThat(hayEsperaDeCuenta(false, null, AngelPayAuthState.Unauthenticated, cuentaEnTrabajo = true, reintentando = true)).isTrue()
         // Y un cambio de comercio en curso se sigue esperando aunque la sesión diga lista.
-        assertThat(hayEsperaDeCuenta(true, null, AngelPayAuthState.Authenticated, reintentando = true)).isTrue()
+        assertThat(hayEsperaDeCuenta(true, null, AngelPayAuthState.Authenticated, cuentaEnTrabajo = true, reintentando = true)).isTrue()
     }
 
     @Test
     fun `D2 sin nada en curso no hay espera`() {
-        assertThat(hayEsperaDeCuenta(false, null, AngelPayAuthState.Authenticated, reintentando = false)).isFalse()
-        assertThat(hayEsperaDeCuenta(false, null, AngelPayAuthState.Unauthenticated, reintentando = false)).isFalse()
+        assertThat(hayEsperaDeCuenta(false, null, AngelPayAuthState.Authenticated, cuentaEnTrabajo = false, reintentando = false)).isFalse()
+        assertThat(hayEsperaDeCuenta(false, null, AngelPayAuthState.Unauthenticated, cuentaEnTrabajo = false, reintentando = false)).isFalse()
+    }
+
+    @Test
+    fun `D2 con error se espera a quien este trabajando en la cuenta aunque la cajera no haya tocado nada`() {
+        for (kind in AuthErrorKind.entries) {
+            val error = AngelPayAuthState.AuthError("AngelPay no pudo entrar", kind)
+            assertThat(hayEsperaDeCuenta(false, null, error, cuentaEnTrabajo = true, reintentando = false)).isTrue()
+        }
+    }
+
+    // Antes la espera salía exactamente cuando la tarjeta estaba apagada. Sólo cambian estos dos casos, en ningún estado hay otro.
+    @Test
+    fun `D2 la espera solo cambia con error sin nadie trabajando y al tocar Reintentar sin haber entrado`() {
+        val estados = listOf(
+            AngelPayAuthState.Unauthenticated, AngelPayAuthState.Authenticating, AngelPayAuthState.Recuperando,
+            AngelPayAuthState.SelectingMerchant(emptyList(), "token"), AngelPayAuthState.Authenticated,
+            AngelPayAuthState.AuthError("AngelPay no pudo entrar"), AngelPayAuthState.AccountSuspended("SUSPENDED", null),
+            AngelPayAuthState.ConfigMismatchBanner(onlyInSdk = setOf(11), onlyInAvoqado = emptySet()),
+        )
+        for (estado in estados) for (cambiando in listOf(false, true)) for (enVuelo in listOf(null, 11))
+            for (trabaja in listOf(false, true)) for (reintentando in listOf(false, true)) {
+                val antes = bloqueoDeMetodosDePago(cambiando, enVuelo, estado).tarjeta
+                val cambia = !cambiando && enVuelo == null && (
+                    (estado is AngelPayAuthState.AuthError && !trabaja) ||
+                        (estado is AngelPayAuthState.Unauthenticated && reintentando)
+                    )
+                assertThat(hayEsperaDeCuenta(cambiando, enVuelo, estado, trabaja, reintentando)).isEqualTo(antes != cambia)
+            }
     }
 }

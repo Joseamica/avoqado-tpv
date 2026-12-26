@@ -37,14 +37,17 @@ internal fun bloqueoDeMetodosDePago(
  * ¿Hay algo en curso que valga la pena esperar en «Método de pago»? Decide SÓLO si se pinta «Cambiando cuenta…»;
  * qué botón se apaga lo sigue decidiendo [bloqueoDeMetodosDePago]. Con [AngelPayAuthState.AuthError] la tarjeta sigue
  * apagada, pero ya nada está en curso: pintarla ahí giraba para siempre encima de «Efectivo» (hz:f90179f7:D2).
- * [reintentando] = el «Reintentar» del aviso sigue corriendo: mientras lee la configuración la sesión todavía dice «error».
- * En cuanto la sesión ya contestó, sólo le falta mandar su reporte, y eso no se espera en pantalla.
+ * [cuentaEnTrabajo] = alguien sí está dejando lista la cuenta (lo dice quien trabaja: arranque, recuperación, panel o
+ * «Reintentar»), aunque la sesión todavía diga «error». «Sin entrar» no apaga la tarjeta ni pintaba espera: ahí sólo sale
+ * si la cajera tocó «Reintentar» ([reintentando]), para que vea que su toque sí hizo algo.
  */
 internal fun hayEsperaDeCuenta(
     selectionInProgress: Boolean,
     inFlightSwitch: Int?,
     authState: AngelPayAuthState,
+    cuentaEnTrabajo: Boolean,
     reintentando: Boolean,
 ): Boolean = selectionInProgress || inFlightSwitch != null ||
     authState is AngelPayAuthState.Authenticating || authState is AngelPayAuthState.Recuperando ||
-    (reintentando && (authState is AngelPayAuthState.AuthError || authState is AngelPayAuthState.Unauthenticated))
+    (cuentaEnTrabajo && authState is AngelPayAuthState.AuthError) ||
+    (reintentando && authState is AngelPayAuthState.Unauthenticated)

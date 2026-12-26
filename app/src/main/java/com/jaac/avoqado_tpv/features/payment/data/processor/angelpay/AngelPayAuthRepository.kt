@@ -77,6 +77,15 @@ class AngelPayAuthRepository @Inject constructor(
     private val _state = MutableStateFlow<AngelPayAuthState>(AngelPayAuthState.Unauthenticated)
     val state: StateFlow<AngelPayAuthState> = _state.asStateFlow()
 
+    private val _cuentaEnTrabajo = MutableStateFlow(false)
+
+    /**
+     * Alguien está dejando lista la cuenta AHORA, lo haya pedido quien lo haya pedido: el arranque, la recuperación
+     * sola, el «Reintentar», el panel o el cobro. Hace falta porque mientras se lee la configuración [state] todavía
+     * dice «error», igual que cuando ya nadie trabaja (hz:f90179f7:D2).
+     */
+    val cuentaEnTrabajo: StateFlow<Boolean> = _cuentaEnTrabajo.asStateFlow()
+
     /**
      * Tracks which AngelPay user account (Avoqado `AngelPayUserAccount.id`) the
      * SDK is currently authenticated as. Updated on every successful auth and
@@ -101,6 +110,16 @@ class AngelPayAuthRepository @Inject constructor(
      * es reentrante: `ensureAuthenticatedAs → ensureAuthenticated` se auto-bloquearía).
      */
     private val nucleo = Mutex()
+
+    /** Toma [nucleo] y lo publica en [cuentaEnTrabajo] mientras dura, también si [cuerpo] falla o se cancela. */
+    private suspend fun <T> trabajandoEnLaCuenta(cuerpo: suspend () -> T): T = nucleo.withLock {
+        _cuentaEnTrabajo.value = true
+        try {
+            cuerpo()
+        } finally {
+            _cuentaEnTrabajo.value = false
+        }
+    }
 
     /**
      * T26 — DUEÑO ÚNICO de la sesión del SDK para el tramo «auth → alineación → lanzamiento».
@@ -198,11 +217,11 @@ class AngelPayAuthRepository @Inject constructor(
     suspend fun recuperarSiSigueAtorada(
         pantallaDeCobroQuieta: Boolean = false,
         cuentaDelComercioElegido: String? = null,
-    ): IntentoDeRecuperacion = nucleo.withLock {
-        if (!estaAtorada()) return@withLock IntentoDeRecuperacion.NoAtorada
+    ): IntentoDeRecuperacion = trabajandoEnLaCuenta {
+        if (!estaAtorada()) return@trabajandoEnLaCuenta IntentoDeRecuperacion.NoAtorada
         val cobro = paymentStateProvider.isCharging() ||
             (!pantallaDeCobroQuieta && paymentStateProvider.isChargeAttemptActive())
-        if (cobro) return@withLock IntentoDeRecuperacion.CobroEnCurso
+        if (cobro) return@trabajandoEnLaCuenta IntentoDeRecuperacion.CobroEnCurso
         val estado = _state.value
         val tipo = (estado as? AngelPayAuthState.AuthError)?.kind?.name ?: "NO_AUTENTICADA"
         val desde = atoradaDesdeMs
@@ -215,7 +234,7 @@ class AngelPayAuthRepository @Inject constructor(
                 // Sólo se marca «requiere auth»: el cobro autenticará la cuenta que el cajero elija
                 // (y el «Reintentar» del banner manda la del comercio elegido en pantalla).
                 _state.value = AngelPayAuthState.Unauthenticated
-                return@withLock IntentoDeRecuperacion.SinCuentaSegura
+                return@trabajandoEnLaCuenta IntentoDeRecuperacion.SinCuentaSegura
             }
         }
         enRecuperacion = true
@@ -364,7 +383,7 @@ class AngelPayAuthRepository @Inject constructor(
      *   flag — it doesn't create merchant rows, just records observability.
      */
     suspend fun ensureAuthenticated(reportMerchants: Boolean = false): Result<Unit> =
-        nucleo.withLock { ensureAuthenticatedLocked(reportMerchants) }
+        trabajandoEnLaCuenta { ensureAuthenticatedLocked(reportMerchants) }
 
     /** Cuerpo de [ensureAuthenticated]. Exige [nucleo] tomado (T26). */
     private suspend fun ensureAuthenticatedLocked(reportMerchants: Boolean = false): Result<Unit> {
@@ -613,7 +632,7 @@ class AngelPayAuthRepository @Inject constructor(
     suspend fun switchAccount(
         accountId: String,
         reportMerchants: Boolean = false,
-    ): Result<Unit> = nucleo.withLock { switchAccountLocked(accountId, reportMerchants) }
+    ): Result<Unit> = trabajandoEnLaCuenta { switchAccountLocked(accountId, reportMerchants) }
 
     /** Cuerpo de [switchAccount]. Exige [nucleo] tomado (T26). */
     private suspend fun switchAccountLocked(
@@ -786,7 +805,7 @@ class AngelPayAuthRepository @Inject constructor(
      * [AngelPayAuthExpiredError]. Forces a clean logout + one re-auth attempt;
      * the caller (PaymentViewModel) decides whether to retry the charge.
      */
-    suspend fun handleAuthExpiry(): Result<Unit> = nucleo.withLock {
+    suspend fun handleAuthExpiry(): Result<Unit> = trabajandoEnLaCuenta {
         // Incidente Amaena (2026-07-29): recuerda a qué cuenta pertenecía la sesión muerta
         // ANTES de limpiar. `ensureAuthenticated()` a secas re-autentica la cuenta PRIMARIA
         // del venue (angelpayAccounts[0] del config) — en venues multi-cuenta eso cambiaba
@@ -827,7 +846,7 @@ class AngelPayAuthRepository @Inject constructor(
      * aún no lanzado/fallido — no hay cobro ajeno en vuelo que proteger.
      */
     suspend fun ensureAuthenticatedAs(accountId: String): Result<Unit> =
-        nucleo.withLock { ensureAuthenticatedAsLocked(accountId) }
+        trabajandoEnLaCuenta { ensureAuthenticatedAsLocked(accountId) }
 
     /** Cuerpo de [ensureAuthenticatedAs]. Exige [nucleo] tomado (T26). */
     private suspend fun ensureAuthenticatedAsLocked(accountId: String): Result<Unit> {

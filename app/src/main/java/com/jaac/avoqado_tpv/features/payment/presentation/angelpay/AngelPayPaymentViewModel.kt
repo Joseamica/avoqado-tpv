@@ -214,6 +214,9 @@ class AngelPayPaymentViewModel @Inject constructor(
     /** Live auth state machine (Authenticated / SelectingMerchant / ConfigMismatchBanner / AuthError / …). */
     val authState: StateFlow<AngelPayAuthState> = angelPayAuthRepository.state
 
+    /** Ver [AngelPayAuthRepository.cuentaEnTrabajo]. */
+    val cuentaEnTrabajo: StateFlow<Boolean> = angelPayAuthRepository.cuentaEnTrabajo
+
     /** Active merchant ID per AngelPay SDK session — null when no merchant selected yet. */
     val activeAngelPayMerchantId: StateFlow<Int?> = angelPayMerchantRepository.activeAngelPayMerchantId
 

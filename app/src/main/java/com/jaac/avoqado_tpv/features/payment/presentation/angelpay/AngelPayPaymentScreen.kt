@@ -790,6 +790,7 @@ fun AngelPayPaymentScreen(
                         // synchronously at the start of `selectMerchant`.
                         merchantSwitchingLoading = bloqueo.tarjeta,
                         cashSwitchingLoading = bloqueo.efectivo,
+                        mostrarEspera = hayEsperaDeCuenta(selectionInProgress, inFlightSwitch, authState),
                         onSelectMerchant = { viewModel.selectMerchant(it) },
                         onStartPayment = { puerta.abrir { viewModel.startCardPayment() } },
                         onStartCashPayment = { puerta.cobrarEnEfectivo(currentState.totalAmount) { viewModel.startCashPayment() } },

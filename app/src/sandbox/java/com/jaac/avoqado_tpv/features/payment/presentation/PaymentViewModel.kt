@@ -10633,7 +10633,7 @@ class PaymentViewModel @Inject constructor(
      *
      * @param email Customer email address (validated in UI before calling)
      */
-    fun sendReceiptByEmail(email: String) {
+    fun sendReceiptByEmail(email: String, alEnviar: () -> Unit = {}) {
         val currentState = _state.value
         if (currentState !is PaymentState.Success) {
             Timber.w("⚠️ [SendReceipt] Cannot send: Not in Success state")
@@ -10666,14 +10666,15 @@ class PaymentViewModel @Inject constructor(
                 if (response.isSuccessful && response.body()?.success == true) {
                     Timber.i("✅ [SendReceipt] Receipt sent successfully to $email")
                     _sendReceiptMessage.value = "✓ Ticket enviado a $email"
+                    alEnviar()
                 } else {
-                    val errorMessage = response.body()?.message ?: "No se pudo enviar el ticket. Revisa el correo e intenta de nuevo."
+                    val errorMessage = response.body()?.message ?: "No se pudo enviar el ticket. Revisa el correo o intenta más tarde."
                     Timber.e("❌ [SendReceipt] Failed: $errorMessage")
                     _sendReceiptMessage.value = errorMessage
                 }
             } catch (e: Exception) {
                 Timber.e(e, "❌ [SendReceipt] Unexpected error sending receipt")
-                _sendReceiptMessage.value = "No pudimos confirmar el envío. Revisa el internet e intenta de nuevo."
+                _sendReceiptMessage.value = "No pudimos confirmar el envío. Revisa el internet y, si no llegó, mándalo otra vez."
             } finally {
                 _isSendingReceipt.value = false
             }
@@ -10689,7 +10690,7 @@ class PaymentViewModel @Inject constructor(
      *
      * @param phone Full phone number with country code (e.g., "525512345678")
      */
-    fun sendReceiptByWhatsApp(phone: String) {
+    fun sendReceiptByWhatsApp(phone: String, alEnviar: () -> Unit = {}) {
         val currentState = _state.value
         if (currentState !is PaymentState.Success) {
             Timber.w("⚠️ [SendWhatsApp] Cannot send: Not in Success state")
@@ -10722,14 +10723,15 @@ class PaymentViewModel @Inject constructor(
                 if (response.isSuccessful && response.body()?.success == true) {
                     Timber.i("✅ [SendWhatsApp] Receipt sent successfully to $phone")
                     _sendReceiptMessage.value = "✓ Ticket enviado por WhatsApp"
+                    alEnviar()
                 } else {
-                    val errorMessage = response.body()?.message ?: "No se pudo enviar el ticket. Revisa el número e intenta de nuevo."
+                    val errorMessage = response.body()?.message ?: "No se pudo enviar el ticket. Revisa el número o intenta más tarde."
                     Timber.e("❌ [SendWhatsApp] Failed: $errorMessage")
                     _sendReceiptMessage.value = errorMessage
                 }
             } catch (e: Exception) {
                 Timber.e(e, "❌ [SendWhatsApp] Unexpected error sending receipt")
-                _sendReceiptMessage.value = "No pudimos confirmar el envío. Revisa el internet e intenta de nuevo."
+                _sendReceiptMessage.value = "No pudimos confirmar el envío. Revisa el internet y, si no llegó, mándalo otra vez."
             } finally {
                 _isSendingReceipt.value = false
             }

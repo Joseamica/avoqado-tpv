@@ -22,6 +22,7 @@ import com.jaac.avoqado_tpv.features.checkout.domain.model.RenglonDeTicket
 import com.jaac.avoqado_tpv.features.checkout.domain.model.VentaLocal
 import com.jaac.avoqado_tpv.features.ordering.domain.OrderRepository
 import com.jaac.avoqado_tpv.features.payment.data.api.VentaGuardadaApi
+import com.jaac.avoqado_tpv.features.payment.data.dto.SendReceiptResponse
 import com.jaac.avoqado_tpv.features.payment.data.ledger.CercaDeSolicitud
 import com.jaac.avoqado_tpv.features.payment.data.repository.PaymentQueueRepositoryImpl
 import com.jaac.avoqado_tpv.features.payment.domain.PaymentState
@@ -551,6 +552,47 @@ class CobroDeVentaLocalTest {
         // Con el negocio vacío la dirección no existe en el SERVIDOR: contestaba 404 en cada intento.
         coVerify(exactly = 1) { envios.sendReceipt("venue-1", "pago-1", any()) }
         coVerify(exactly = 1) { envios.sendReceiptWhatsApp("venue-1", "pago-1", any()) }
+    }
+
+    // hz:828283a6:D10 y D12: con la espera, la ventana enseña «Enviando…» y se cierra sólo si salió; si no, se queda con lo escrito y el aviso
+    // dice qué hacer (antes: «Error: Error al enviar ticket», «Error de conexión: timeout»).
+    private fun mandar(vararg respuestas: () -> retrofit2.Response<SendReceiptResponse>): Pair<Int, List<String?>> {
+        var cierres = 0
+        val avisos = respuestas.flatMap { respuesta ->
+            coEvery { envios.sendReceipt(any(), any(), any()) } answers { respuesta() }
+            coEvery { envios.sendReceiptWhatsApp(any(), any(), any()) } answers { respuesta() }
+            listOf<() -> Unit>({ vm.sendReceiptByEmail("ana@example.com") { cierres++ } }, { vm.sendReceiptByWhatsApp("5215512345678") { cierres++ } })
+                .map { envio ->
+                    vm.clearSendReceiptMessage()
+                    envio()
+                    esperar("No terminó el envío") { !vm.isSendingReceipt.value && vm.sendReceiptMessage.value != null }
+                    vm.sendReceiptMessage.value
+                }
+        }
+        return cierres to avisos
+    }
+
+    private fun comprobarAvisosDelEnvio() {
+        val cuerpoDeError = okhttp3.ResponseBody.create(null, """{"message":"Failed to send receipt email"}""")
+        assertThat(mandar({ retrofit2.Response.error(500, cuerpoDeError) }, { throw java.net.SocketTimeoutException("timeout") })).isEqualTo(
+            0 to listOf(
+                "No se pudo enviar el ticket. Revisa el correo o intenta más tarde.",
+                "No se pudo enviar el ticket. Revisa el número o intenta más tarde.",
+                "No pudimos confirmar el envío. Revisa el internet y, si no llegó, mándalo otra vez.",
+                "No pudimos confirmar el envío. Revisa el internet y, si no llegó, mándalo otra vez.",
+            ),
+        )
+        assertThat(mandar({ retrofit2.Response.success(SendReceiptResponse(success = true)) }))
+            .isEqualTo(2 to listOf("✓ Ticket enviado a ana@example.com", "✓ Ticket enviado por WhatsApp"))
+    }
+
+    @Test fun `el aviso del envio dice que hacer y la ventana se cierra solo si salio`() = runTest {
+        vm.processCashPayment("100.00")
+        esperarFinal()
+        vuelveElServidor()
+        subeLaCola()
+        esperar("No se registró en pantalla") { (vm.state.value as PaymentState.Success).receipt != null }
+        comprobarAvisosDelEnvio()
     }
 
     @Test fun `D12 con propina el recibo separa la venta de la propina`() = runTest {

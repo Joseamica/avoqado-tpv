@@ -27,6 +27,7 @@ import com.jaac.avoqado_tpv.features.checkout.domain.model.ExtraDeTicket
 import com.jaac.avoqado_tpv.features.checkout.domain.model.RenglonDeTicket
 import com.jaac.avoqado_tpv.features.checkout.domain.model.VentaLocal
 import com.jaac.avoqado_tpv.features.payment.data.api.VentaGuardadaApi
+import com.jaac.avoqado_tpv.features.payment.data.dto.SendReceiptResponse
 import com.jaac.avoqado_tpv.features.payment.data.ledger.CercaDeSolicitud
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPayAuthState
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPaySdkGateway
@@ -130,6 +131,7 @@ class CobroDeVentaLocalNexgoTest {
         soltarMain()
     }
 
+    private val envios = mockk<com.jaac.avoqado_tpv.features.payment.data.api.PaymentApiService>(relaxed = true)
     private fun crearVM() = AngelPayPaymentViewModel(
         appContext = context, recordPaymentUseCase = registrar, shiftRepository = shiftRepo, authRepository = auth,
         merchantRepository = mockk(relaxed = true) { every { getActiveMerchants() } returns MutableStateFlow(emptyList()) },
@@ -147,7 +149,7 @@ class CobroDeVentaLocalNexgoTest {
             every { getCurrentSettings() } answers { this@CobroDeVentaLocalNexgoTest.settings }
         },
         printerManager = mockk(relaxed = true), angelPayTicketBuilder = AngelPayTicketBuilder(),
-        paymentApiService = mockk(relaxed = true), apiService = mockk(relaxed = true),
+        paymentApiService = envios, apiService = mockk(relaxed = true),
         socketManager = mockk(relaxed = true) { every { events } returns MutableSharedFlow() },
         observability = mockk(relaxed = true),
         paymentQueueRepository = cola,
@@ -607,6 +609,44 @@ class CobroDeVentaLocalNexgoTest {
         seguir.complete(Result.failure(FalloDeImpresora(-1005, "La impresora no tiene papel (-1005)")))
         esperar("La impresión no terminó") { impresion.isCompleted }
         assertThat(vm.sendReceiptMessage.value).isNull()
+    }
+
+    // hz:828283a6:D10 y D12: con la espera, la ventana enseña «Enviando…» y se cierra sólo si salió; si no, se queda con lo escrito y el aviso
+    // dice qué hacer (antes: «Error: Error al enviar ticket», «Error de conexión: timeout»).
+    private fun mandar(vararg respuestas: () -> retrofit2.Response<SendReceiptResponse>): Pair<Int, List<String?>> {
+        var cierres = 0
+        val avisos = respuestas.flatMap { respuesta ->
+            coEvery { envios.sendReceipt(any(), any(), any()) } answers { respuesta() }
+            coEvery { envios.sendReceiptWhatsApp(any(), any(), any()) } answers { respuesta() }
+            listOf<() -> Unit>({ vm.sendReceiptByEmail("ana@example.com") { cierres++ } }, { vm.sendReceiptByWhatsApp("5215512345678") { cierres++ } })
+                .map { envio ->
+                    vm.clearSendReceiptMessage()
+                    envio()
+                    esperar("No terminó el envío") { !vm.isSendingReceipt.value && vm.sendReceiptMessage.value != null }
+                    vm.sendReceiptMessage.value
+                }
+        }
+        return cierres to avisos
+    }
+
+    private fun comprobarAvisosDelEnvio() {
+        val cuerpoDeError = okhttp3.ResponseBody.create(null, """{"message":"Failed to send receipt email"}""")
+        assertThat(mandar({ retrofit2.Response.error(500, cuerpoDeError) }, { throw java.net.SocketTimeoutException("timeout") })).isEqualTo(
+            0 to listOf(
+                "No se pudo enviar el ticket. Revisa el correo o intenta más tarde.",
+                "No se pudo enviar el ticket. Revisa el número o intenta más tarde.",
+                "No pudimos confirmar el envío. Revisa el internet y, si no llegó, mándalo otra vez.",
+                "No pudimos confirmar el envío. Revisa el internet y, si no llegó, mándalo otra vez.",
+            ),
+        )
+        assertThat(mandar({ retrofit2.Response.success(SendReceiptResponse(success = true)) }))
+            .isEqualTo(2 to listOf("✓ Ticket enviado a ana@example.com", "✓ Ticket enviado por WhatsApp"))
+    }
+
+    @Test fun `el aviso del envio dice que hacer y la ventana se cierra solo si salio`() = runTest {
+        Assume.assumeFalse(BuildConfig.ENABLE_PAX_SDK)
+        vm.initPayment("100.00", skipReview = true); vm.startCashPayment(); fin()
+        comprobarAvisosDelEnvio()
     }
 
     // hz:7a1c7b0b:D2: el ticket ya no muere con la pantalla; si falla después de salir, se dice de qué cobro era.

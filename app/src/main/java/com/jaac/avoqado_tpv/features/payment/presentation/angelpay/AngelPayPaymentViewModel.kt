@@ -5461,7 +5461,7 @@ class AngelPayPaymentViewModel @Inject constructor(
     private val _sendReceiptMessage = MutableStateFlow<String?>(null)
     val sendReceiptMessage: StateFlow<String?> = _sendReceiptMessage.asStateFlow()
 
-    fun sendReceiptByEmail(email: String) {
+    fun sendReceiptByEmail(email: String, alEnviar: () -> Unit = {}) {
         val currentState = _state.value
         if (currentState !is AngelPayPaymentState.Success) {
             _sendReceiptMessage.value = "Error: No hay pago completado"
@@ -5484,18 +5484,19 @@ class AngelPayPaymentViewModel @Inject constructor(
                 )
                 if (response.isSuccessful && response.body()?.success == true) {
                     _sendReceiptMessage.value = "✓ Ticket enviado a $email"
+                    alEnviar()
                 } else {
-                    _sendReceiptMessage.value = response.body()?.message ?: "No se pudo enviar el ticket. Revisa el correo e intenta de nuevo."
+                    _sendReceiptMessage.value = response.body()?.message ?: "No se pudo enviar el ticket. Revisa el correo o intenta más tarde."
                 }
             } catch (e: Exception) {
-                _sendReceiptMessage.value = "No pudimos confirmar el envío. Revisa el internet e intenta de nuevo."
+                _sendReceiptMessage.value = "No pudimos confirmar el envío. Revisa el internet y, si no llegó, mándalo otra vez."
             } finally {
                 _isSendingReceipt.value = false
             }
         }
     }
 
-    fun sendReceiptByWhatsApp(phone: String) {
+    fun sendReceiptByWhatsApp(phone: String, alEnviar: () -> Unit = {}) {
         val currentState = _state.value
         if (currentState !is AngelPayPaymentState.Success) {
             _sendReceiptMessage.value = "Error: No hay pago completado"
@@ -5518,11 +5519,12 @@ class AngelPayPaymentViewModel @Inject constructor(
                 )
                 if (response.isSuccessful && response.body()?.success == true) {
                     _sendReceiptMessage.value = "✓ Ticket enviado por WhatsApp"
+                    alEnviar()
                 } else {
-                    _sendReceiptMessage.value = response.body()?.message ?: "No se pudo enviar el ticket. Revisa el número e intenta de nuevo."
+                    _sendReceiptMessage.value = response.body()?.message ?: "No se pudo enviar el ticket. Revisa el número o intenta más tarde."
                 }
             } catch (e: Exception) {
-                _sendReceiptMessage.value = "No pudimos confirmar el envío. Revisa el internet e intenta de nuevo."
+                _sendReceiptMessage.value = "No pudimos confirmar el envío. Revisa el internet y, si no llegó, mándalo otra vez."
             } finally {
                 _isSendingReceipt.value = false
             }

@@ -755,7 +755,7 @@ fun AppNavigation(
                 return@collect
             }
             Timber.i("↩️ [Refund] Abriendo pago ${request.paymentId} para devolución")
-            navController.navigate(NavRoute.Payments.createRoute(autoOpenPaymentId = request.paymentId)) {
+            navController.navigate(NavRoute.Payments.createRoute(autoOpenPaymentId = request.paymentId, solicitud = request.socketRequestId)) {
                 launchSingleTop = true
             }
             } finally { commandWindow.endAction() }
@@ -2601,13 +2601,7 @@ fun AppNavigation(
         // Payments Screen - Payment history with pagination and filters
         composable(
             route = NavRoute.Payments.route,
-            arguments = listOf(
-                navArgument("autoOpenPaymentId") {
-                    type = NavType.StringType
-                    nullable = true
-                    defaultValue = null
-                }
-            )
+            arguments = NavRoute.Payments.argumentos
         ) { backStackEntry ->
             // Auto-refresh after refund completion
             val refreshAfterRefund = backStackEntry.savedStateHandle
@@ -2632,6 +2626,7 @@ fun AppNavigation(
                     backStackEntry.savedStateHandle.remove<Boolean>("refreshAfterRefund")
                 },
                 autoOpenPaymentId = autoOpenPaymentId,
+                autoOpenSolicitud = backStackEntry.arguments?.getString("solicitud"),
                 onBack = {
                     navController.safePopBackStack()
                 },

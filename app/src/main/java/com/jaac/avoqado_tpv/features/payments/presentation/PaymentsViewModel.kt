@@ -9,6 +9,7 @@ import com.jaac.avoqado_tpv.core.domain.models.Result
 import com.jaac.avoqado_tpv.core.printer.PrinterManager
 import com.jaac.avoqado_tpv.features.payment.domain.processor.ProcessorType
 import com.jaac.avoqado_tpv.features.payment.domain.processor.RefundLocation
+import com.jaac.avoqado_tpv.features.payment.data.repository.RefundRecorder
 import com.jaac.avoqado_tpv.features.payments.domain.models.Payment
 import com.jaac.avoqado_tpv.features.payments.domain.models.PaymentMethod
 import com.jaac.avoqado_tpv.features.payments.domain.models.PaymentStatus
@@ -19,6 +20,8 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -157,6 +160,14 @@ class PaymentsViewModel @Inject constructor(
     // ══════════════════════════════════════════════════════════════════════
 
     init {
+        // Antes de la primera consulta, para no perder un reembolso que se registre mientras contesta. Eligiendo tickets se espera a
+        // que termine: recargar deja sólo los primeros 20 y le quitaría lo elegido más abajo.
+        viewModelScope.launch {
+            RefundRecorder.registrados.drop(1).collect {
+                _isPrintMode.first { eligiendo -> !eligiendo }
+                refresh()
+            }
+        }
         loadPayments()
         refreshRefundPermission()
     }
@@ -267,6 +278,8 @@ class PaymentsViewModel @Inject constructor(
      * Shows only the pull-to-refresh indicator.
      */
     fun refresh() {
+        // Aún no hay lista que conservar: si esta consulta falla se tiene que decir, y no quedarse en «Cargando pagos...».
+        if (_state.value is PaymentsState.Loading) return loadPayments()
         val generation = ++queryGeneration
         val previous = _state.value
         if (previous is PaymentsState.LoadingMore) {
@@ -319,6 +332,8 @@ class PaymentsViewModel @Inject constructor(
                             totalPages = totalPages,
                             totalCount = data.total
                         )
+                        // La hoja abierta trae una copia: que no siga ofreciendo «Reembolsar» un pago que la lista ya da por devuelto.
+                        _selectedPaymentForDetail.update { abierto -> displayPayments.firstOrNull { it.id == abierto?.id } ?: abierto }
                     }
 
                     is Result.Error -> {

@@ -1,6 +1,9 @@
 package com.jaac.avoqado_tpv.features.tables.data
 
 import com.google.common.truth.Truth.assertThat
+import com.jaac.avoqado_tpv.features.tables.domain.model.MenuModifier
+import com.jaac.avoqado_tpv.features.tables.domain.model.MenuModifierGroup
+import com.jaac.avoqado_tpv.features.tables.domain.model.MenuProduct
 import org.junit.Before
 import org.junit.Test
 import java.math.BigDecimal
@@ -400,10 +403,112 @@ class PendingRoundCartTest {
         cart.addSimple(productId = "taco", name = "Taco", unitPrice = BigDecimal("30.00"))
         repeat(2) { cart.addSimple(productId = "aguachile", name = "Aguachile", unitPrice = BigDecimal("180.00")) }
 
-        val salieron = cart.ponerAlDia(setOf("taco", "aguachile"), mapOf("taco" to BigDecimal("35.00")))
+        val salieron = cart.ponerAlDia(setOf("taco", "aguachile"), listOf(menu("taco", "35.00"))).salieron
 
         assertThat(salieron).containsExactly("Aguachile")
         // El agua se capturó antes, con un menú del SERVIDOR: se queda como estaba aunque tampoco venga.
         assertThat(cart.lines.value.map { it.name to it.unitPrice }).containsExactly("Agua" to BigDecimal("20.00"), "Taco" to BigDecimal("35.00"))
     }
+
+    // region — «se cobra el precio que vio el cliente» (hz:nube0000:na9926fa)
+
+    @Test
+    fun la_ronda_dice_el_precio_que_mostro_en_centavos_y_el_extra_repetido_una_sola_vez_por_unidad() {
+        cart.ensureOrder("A")
+        val verde = PendingRoundCart.Modifier("verde", "Verde", BigDecimal("10.00"))
+        cart.addWithModifiers("taco", "Taco", BigDecimal("35.55"), 3, listOf(verde, verde, PendingRoundCart.Modifier("limon", "Limón")), catalogAt = AYER)
+
+        val item = cart.apartar("A")!!.items.single()
+
+        assertThat(item.modifierIds).containsExactly("verde", "verde", "limon").inOrder()
+        assertThat(item.displayedUnitPrice).isEqualTo(3555)
+        assertThat(item.displayedModifierPrices).containsExactly("verde", 1000, "limon", 0)
+        assertThat(item.catalogAt).isEqualTo(AYER)
+    }
+
+    @Test
+    fun sin_la_hora_del_menu_la_ronda_solo_dice_el_precio_del_producto() {
+        cart.ensureOrder("A")
+        cart.addWithModifiers("taco", "Taco", BigDecimal("35.00"), 1, listOf(PendingRoundCart.Modifier("verde", "Verde", BigDecimal("10.00"))))
+
+        val item = cart.apartar("A")!!.items.single()
+
+        assertThat(item.displayedUnitPrice).isEqualTo(3500)
+        assertThat(item.displayedModifierPrices).isNull()
+        assertThat(item.catalogAt).isNull()
+    }
+
+    @Test
+    fun el_mismo_producto_se_suma_solo_al_mismo_precio_y_se_queda_con_la_hora_mas_nueva() {
+        cart.addSimple("cafe", "Café", BigDecimal("30.00"), AYER)
+        cart.addSimple("cafe", "Café", BigDecimal("30"), HOY)
+        cart.addSimple("cafe", "Café", BigDecimal("30.00"), AYER)
+        cart.addSimple("cafe", "Café", BigDecimal("40.00"), HOY)
+
+        assertThat(cart.lines.value.map { Triple(it.unitPrice.toInt(), it.quantity, it.catalogAt) }).containsExactly(Triple(30, 3, HOY), Triple(40, 1, HOY)).inOrder()
+    }
+
+    @Test
+    fun lo_que_se_edita_o_regresa_de_un_rechazo_conserva_el_precio_y_su_hora() {
+        cart.ensureOrder("A")
+        cart.addSimple("cafe", "Café", BigDecimal("30.00"), AYER)
+        cart.updateQuantity(cart.lines.value.single().lineId, 2)
+        cart.devolver(cart.apartar("A")!!)
+
+        val item = cart.apartar("A")!!.items.single()
+        assertThat(listOf(item.quantity, item.displayedUnitPrice, item.catalogAt)).containsExactly(2, 3000, AYER).inOrder()
+    }
+
+    /** Codex r1 #1: sin red se cobra en efectivo lo que dice la terminal; si el menú nuevo ya dijo que bajó, cobrar lo de antes es cobrar de más. */
+    @Test
+    fun al_llegar_un_menu_nuevo_cada_precio_queda_al_mas_bajo_y_lo_que_vio_hace_mas_de_72_horas_ya_no_cuenta() {
+        fun renglon(visto: String, extraVisto: String, desde: String?, hoy: String, extraHoy: String): List<Any?> {
+            cart.clear()
+            val extra = PendingRoundCart.Modifier("m", "Avena", BigDecimal(extraVisto))
+            cart.addWithModifiers("cafe", "Café", BigDecimal(visto), 1, listOf(extra, extra), catalogAt = desde)
+            cart.ponerAlDia(emptySet(), listOf(menu("cafe", hoy, HOY, extraHoy)))
+            return cart.lines.value.single().let { listOf(it.unitPrice.toInt()) + it.modifiers.map { m -> m.price.toInt() } + it.catalogAt }
+        }
+
+        assertThat(renglon("50", "10", AYER, hoy = "40", extraHoy = "8")).containsExactly(40, 8, 8, HOY).inOrder()
+        assertThat(renglon("50", "10", AYER, hoy = "60", extraHoy = "12")).containsExactly(50, 10, 10, AYER).inOrder()
+        // Uno bajó y el otro subió: la hora de antes es la que prueba el extra; el café ya va al de hoy.
+        assertThat(renglon("50", "10", AYER, hoy = "40", extraHoy = "12")).containsExactly(40, 10, 10, AYER).inOrder()
+        assertThat(renglon("50", "10", "2026-12-22T18:00:00.000Z", hoy = "60", extraHoy = "12")).containsExactly(50, 10, 10, "2026-12-22T18:00:00.000Z").inOrder()
+        assertThat(renglon("50", "10", "2026-12-22T17:59:59.000Z", hoy = "60", extraHoy = "12")).containsExactly(60, 12, 12, HOY).inOrder()
+        assertThat(renglon("50", "10", null, hoy = "60", extraHoy = "12")).containsExactly(60, 12, 12, HOY).inOrder()
+    }
+
+    @Test
+    fun un_menu_nuevo_dice_que_precios_ya_no_son_los_que_se_mostraron() {
+        val extra = PendingRoundCart.Modifier("m", "Avena", BigDecimal("10"))
+        cart.addWithModifiers("cafe", "Café", BigDecimal("50"), 1, listOf(extra, extra), catalogAt = AYER)
+
+        assertThat(cart.ponerAlDia(emptySet(), listOf(menu("cafe", "60", AYER, "12"))).cambios).isEmpty() // subió: sigue el que vio
+        val cambios = cart.ponerAlDia(emptySet(), listOf(menu("cafe", "40", HOY, "8"))).cambios
+        assertThat(cambios.distinct().map { listOf(it.modifierId, it.displayedUnitPriceCents, it.unitPriceCents) })
+            .containsExactly(listOf(null, 5000L, 4000L), listOf("m", 1000L, 800L)).inOrder()
+        assertThat(cart.ponerAlDia(emptySet(), listOf(menu("cafe", "40.00", HOY, "8.00"))).cambios).isEmpty() // y no lo repite
+    }
+
+    @Test
+    fun un_extra_que_el_menu_nuevo_ya_no_trae_se_queda_como_se_pidio() {
+        cart.addWithModifiers("cafe", "Café", BigDecimal("50"), 1, listOf(PendingRoundCart.Modifier("otro", "Canela", BigDecimal("5"))), catalogAt = AYER)
+        cart.ponerAlDia(emptySet(), listOf(menu("cafe", "50", HOY)))
+        val linea = cart.lines.value.single()
+        assertThat(linea.modifiers.single().price).isEqualTo(BigDecimal("5"))
+        assertThat(linea.catalogAt).isEqualTo(AYER)
+    }
+
+    private fun menu(id: String, precio: String, hora: String? = null, extra: String? = null) = MenuProduct(
+        id = id, name = id, price = BigDecimal(precio), catalogAt = hora,
+        modifierGroups = listOfNotNull(extra?.let { MenuModifierGroup("g", "Leche", modifiers = listOf(MenuModifier("m", "Avena", BigDecimal(it)))) }),
+    )
+
+    private companion object {
+        const val AYER = "2026-12-24T18:00:00.000Z"
+        const val HOY = "2026-12-25T18:00:00.000Z"
+    }
+
+    // endregion
 }

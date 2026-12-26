@@ -1,6 +1,10 @@
 package com.jaac.avoqado_tpv.features.tables.data
 
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.AddOrderItemRequest
+import com.jaac.avoqado_tpv.features.tables.domain.enCentavos
+import com.jaac.avoqado_tpv.features.tables.domain.model.CambioDePrecio
+import com.jaac.avoqado_tpv.features.tables.domain.model.MenuProduct
+import com.jaac.avoqado_tpv.features.tables.domain.sigueContando
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,7 +40,31 @@ class PendingRoundCart @Inject constructor() {
         val quantity: Int = 1,
         val modifiers: List<Modifier> = emptyList(),
         val notes: String? = null,
+        /** La hora del menú que mostró este precio y el de sus extras: se congela al tocarlo, con ellos. */
+        val catalogAt: String? = null,
     ) {
+        /**
+         * Este renglón con el menú [ahora] (hz:nube0000:na9926fa): si algo bajó, el efectivo que se cobre sin red tiene que ser el nuevo; si
+         * subió, se queda lo que vio el cliente mientras el SERVIDOR lo vaya a respetar. Con algo conservado sigue la hora de antes, que es
+         * la que lo prueba. Un extra que el menú ya no trae se queda como estaba.
+         */
+        fun alMasBajo(ahora: MenuProduct): Line {
+            val cuenta = sigueContando(catalogAt, ahora.catalogAt)
+            val extras = ahora.modifierGroups.flatMap { it.modifiers }.associate { it.id to it.price }
+            fun precio(visto: BigDecimal, hoy: BigDecimal) = if (cuenta && visto < hoy) visto else hoy
+            val nuevos = modifiers.map { extra -> extras[extra.id]?.let { extra.copy(price = precio(extra.price, it)) } ?: extra }
+            val alDeHoy = precio(unitPrice, ahora.price).compareTo(ahora.price) == 0 && nuevos.all { extras[it.id]?.compareTo(it.price) == 0 }
+            return copy(unitPrice = precio(unitPrice, ahora.price), modifiers = nuevos, catalogAt = if (alDeHoy) ahora.catalogAt else catalogAt)
+        }
+
+        /** Los precios de [nueva] (este mismo renglón, ver [alMasBajo]) que no son los que se mostraron. */
+        fun cambiosHacia(nueva: Line): List<CambioDePrecio> =
+            (listOf(null to (unitPrice to nueva.unitPrice)) + modifiers.zip(nueva.modifiers) { antes, ahora -> antes.id to (antes.price to ahora.price) })
+                .filter { (_, precios) -> precios.first.compareTo(precios.second) != 0 }
+                .map { (extra, precios) ->
+                    CambioDePrecio(productId, name, extra, precios.first.enCentavos().toLong(), precios.second.enCentavos().toLong())
+                }
+
         /** Precio por unidad, YA incluidos los modificadores seleccionados. */
         val effectiveUnitPrice: BigDecimal get() = unitPrice + modifiers.sumOf { it.price }
         val lineTotal: BigDecimal get() = effectiveUnitPrice.multiply(BigDecimal(quantity))
@@ -171,14 +199,21 @@ class PendingRoundCart @Inject constructor() {
     @Synchronized
     fun guardadasSinRed(): Set<String> = mesasSinRed.keys.filterTo(mutableSetOf()) { it != cuenta && (tieneAlgo(it) || it in enLaCola) }
 
-    /** Tap simple en el grid, sin modificadores — agrupa con una línea igual existente (mismo producto, sin modificadores). */
-    fun addSimple(productId: String, name: String, unitPrice: BigDecimal) {
+    /**
+     * Tap simple en el grid, sin modificadores — agrupa con una línea igual existente (mismo producto, sin modificadores y al MISMO precio: si
+     * el dueño lo cambió entre dos toques, el segundo es otro renglón, como en «Cobrar»).
+     */
+    fun addSimple(productId: String, name: String, unitPrice: BigDecimal, catalogAt: String? = null) {
         cambiar { lineas ->
-            val existing = lineas.firstOrNull { it.productId == productId && it.modifiers.isEmpty() && it.notes == null }
+            val existing = lineas.firstOrNull {
+                it.productId == productId && it.modifiers.isEmpty() && it.notes == null && it.unitPrice.compareTo(unitPrice) == 0
+            }
             if (existing != null) {
-                lineas.map { if (it.lineId == existing.lineId) it.copy(quantity = it.quantity + 1) else it }
+                // La más nueva de las dos horas: el SERVIDOR las manda siempre con el mismo formato ISO en UTC, así que se ordenan como texto.
+                val hora = listOfNotNull(existing.catalogAt, catalogAt).maxOrNull()
+                lineas.map { if (it.lineId == existing.lineId) it.copy(quantity = it.quantity + 1, catalogAt = hora) else it }
             } else {
-                lineas + Line(productId = productId, name = name, unitPrice = unitPrice)
+                lineas + Line(productId = productId, name = name, unitPrice = unitPrice, catalogAt = catalogAt)
             }
         }
     }
@@ -191,6 +226,7 @@ class PendingRoundCart @Inject constructor() {
         quantity: Int,
         modifiers: List<Modifier>,
         notes: String? = null,
+        catalogAt: String? = null,
     ) {
         if (quantity < 1) return
         val nueva = Line(
@@ -200,6 +236,7 @@ class PendingRoundCart @Inject constructor() {
             quantity = quantity,
             modifiers = modifiers,
             notes = notes,
+            catalogAt = catalogAt,
         )
         cambiar { it + nueva }
     }
@@ -237,6 +274,10 @@ class PendingRoundCart @Inject constructor() {
                 quantity = line.quantity,
                 notes = line.notes,
                 modifierIds = line.modifiers.map { it.id }.ifEmpty { null },
+                // Sin hora también dice su precio: el SERVIDOR cobra el de hoy y contesta el cambio, para avisarlo.
+                displayedUnitPrice = line.unitPrice.enCentavos(),
+                displayedModifierPrices = line.modifiers.takeIf { it.isNotEmpty() && line.catalogAt != null }?.associate { it.id to it.price.enCentavos() },
+                catalogAt = line.catalogAt,
             )
         }
     }
@@ -298,19 +339,27 @@ class PendingRoundCart @Inject constructor() {
     }
 
     /**
-     * hz:9a3fa1e1:D4: lo capturado de [productos], con el menú que acaba de llegar: toma su precio de ahora y, si ya no está en [precios], sale
-     * de la ronda. Devuelve los nombres de lo que salió.
+     * hz:9a3fa1e1:D4: llega un menú nuevo ([vigentes]). Lo capturado de [delGuardado] que ya no trae sale de la ronda;
+     * lo demás queda al más bajo entre el precio que se mostró y el nuevo, como lo cobrará el SERVIDOR (ver [alMasBajo]). Dice qué cambió.
      */
     @Synchronized
-    fun ponerAlDia(productos: Set<String>, precios: Map<String, BigDecimal>): List<String> {
-        val salen = _lines.value.filter { it.productId in productos && it.productId !in precios }.map { it.name }.distinct()
+    fun ponerAlDia(delGuardado: Set<String>, vigentes: List<MenuProduct>): AlDia {
+        val menu = vigentes.associateBy { it.id }
+        val yaNo = delGuardado - menu.keys
+        val salen = _lines.value.filter { it.productId in yaNo }.map { it.name }.distinct()
+        val cambios = mutableListOf<CambioDePrecio>()
         cambiar { lineas ->
-            lineas.mapNotNull { linea ->
-                if (linea.productId !in productos) linea else precios[linea.productId]?.let { linea.copy(unitPrice = it) }
+            lineas.filterNot { it.productId in yaNo }.map { linea ->
+                val nueva = menu[linea.productId]?.let(linea::alMasBajo) ?: return@map linea
+                cambios += linea.cambiosHacia(nueva)
+                nueva
             }
         }
-        return salen
+        return AlDia(salen, cambios)
     }
+
+    /** Lo que un menú nuevo le hizo a lo capturado: los nombres de lo que salió y los precios que ya no son los que se mostraron. */
+    class AlDia(val salieron: List<String>, val cambios: List<CambioDePrecio>)
 
     private companion object {
         /** Todavía no se abre ninguna cuenta. */

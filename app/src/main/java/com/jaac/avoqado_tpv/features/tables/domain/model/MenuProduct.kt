@@ -20,6 +20,8 @@ data class MenuProduct(
     val modifierGroups: List<MenuModifierGroup> = emptyList(),
     /** Familia de variantes (talla/color) a la que pertenece; null = producto suelto. Viene de `core`, no de `ordering`. */
     val familia: DatosDeFamilia? = null,
+    /** La hora del SERVIDOR (ISO) del menú de donde salió este precio; `null` si no la mandó. Ver `domain/PrecioQueVioElCliente.kt`. */
+    val catalogAt: String? = null,
 ) {
     val hasModifiers: Boolean get() = modifierGroups.isNotEmpty()
     val priceDisplay: String get() = pesos(price)

@@ -71,6 +71,8 @@ data class ProductsCatalogResponse(
     @SerializedName("message") val message: String? = null,
     @SerializedName("data") val data: List<ProductCatalogDto> = emptyList(),
     @SerializedName("correlationId") val correlationId: String? = null,
+    /** La hora del SERVIDOR (ISO) de estos precios; viene en la raíz, no en cada producto. */
+    @SerializedName("catalogAt") val catalogAt: String? = null,
 )
 
 /**

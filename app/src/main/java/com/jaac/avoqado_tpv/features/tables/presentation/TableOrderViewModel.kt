@@ -26,6 +26,7 @@ import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
 import com.jaac.avoqado_tpv.features.tables.data.sync.TableSyncCoordinator
+import com.jaac.avoqado_tpv.features.tables.domain.avisoDeCambioDePrecio
 import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeMesa
 import com.jaac.avoqado_tpv.features.tables.domain.model.ActiveStaffMember
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
@@ -51,6 +52,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import java.io.IOException
 import javax.inject.Inject
@@ -223,6 +225,15 @@ class TableOrderViewModel @Inject constructor(
 
     private val _notice = MutableStateFlow<String?>(null)
     val notice: StateFlow<String?> = _notice.asStateFlow()
+
+    /** hz:nube0000:na9926fa: el SERVIDOR cobró otro precio que el que mostró la terminal. Aparte de [notice]: «Ronda enviada a cocina» lo tapaba. */
+    private val _avisoDePrecio = MutableStateFlow<String?>(null)
+    val avisoDePrecio: StateFlow<String?> = _avisoDePrecio.asStateFlow()
+
+    /** Como [consumeNotice]: sólo el que se mostró. */
+    fun consumeAvisoDePrecio(mostrado: String) {
+        _avisoDePrecio.compareAndSet(mostrado, null)
+    }
 
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
@@ -449,6 +460,19 @@ class TableOrderViewModel @Inject constructor(
         tableSession.current()?.let { pendingCart.ensureOrder(it) }
         viewModelScope.launch { envioDeRondas.terminos.collect(::alTerminarUnaRonda) }
         viewModelScope.launch {
+            syncOutbox.preciosCobrados.collect { cobrado ->
+                val aviso = avisoDeCambioDePrecio(cobrado.cambios) ?: return@collect
+                launch { // aparte: esperar aquí adentro detendría los avisos que siguen (Codex código r3 #1)
+                    // La mesa abierta sin red puede estrenar su id real un momento después de que sube su ronda (Codex código r1 #5): se espera a
+                    // saber cuál es. Con cualquier otra no se espera, o el aviso de una cuenta que ya se dejó saldría al volver a ella (r2 #4).
+                    val enPantalla = withTimeoutOrNull(ESPERA_DEL_ID_REAL_MS) { tableSession.active.first { it?.isProvisional != true } }
+                    if (enPantalla?.orderId != cobrado.orderId) return@launch
+                    // Dos rondas que suben juntas se dicen juntas; la misma confirmada por la red y por la cola, una vez.
+                    _avisoDePrecio.update { ya -> (ya.orEmpty().lines() + aviso.lines()).filter { it.isNotEmpty() }.distinct().joinToString("\n") }
+                }
+            }
+        }
+        viewModelScope.launch {
             // hz:14c40593:D5: con algo por enviar o en camino, «Separar cuenta» espera.
             pendingCart.porEnviar.drop(1).collect {
                 val session = tableSession.current()
@@ -588,6 +612,7 @@ class TableOrderViewModel @Inject constructor(
         _porActualizar.value = false
         _totalPorCambiar.value = false
         _cuentaAparte.value = null
+        _avisoDePrecio.value = null
         _rondaSinSubir.value = false
         _saldoSinRed.value = null
         _separable.value = null
@@ -1059,6 +1084,9 @@ class TableOrderViewModel @Inject constructor(
          */
         const val SEND_ROUND_REASSURANCE_DELAY_MS = 4_000L
 
+        /** Lo que un aviso de precio espera a que la cuenta en pantalla estrene su id real. */
+        private const val ESPERA_DEL_ID_REAL_MS = 10_000L
+
         /** D16: «Abrir cuenta aparte» no pudo leer esa cuenta del SERVIDOR (sin red, o ya no existe). */
         const val NO_SE_ABRIO_LA_CUENTA_APARTE = "No se pudo abrir la cuenta aparte: vuelve a intentarlo o búscala en el plano de mesas."
 
@@ -1483,7 +1511,7 @@ class TableOrderViewModel @Inject constructor(
             true
         }
         if (!falta()) return false
-        kotlinx.coroutines.withTimeoutOrNull(SyncOutbox.ESPERA_DE_LA_COLA_MS) { tableSyncCoordinator.replay(venueId) }
+        withTimeoutOrNull(SyncOutbox.ESPERA_DE_LA_COLA_MS) { tableSyncCoordinator.replay(venueId) }
         return falta()
     }
 

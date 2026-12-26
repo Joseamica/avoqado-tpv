@@ -16,8 +16,10 @@ import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.coVerifyOrder
+import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
+import io.mockk.verify
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -449,4 +451,39 @@ class TablesRepositoryOfflineTest {
 
     private fun errorResponse(code: Int): Response<OrderDetailResponse> =
         Response.error(code, "{}".toResponseBody("application/json".toMediaTypeOrNull()))
+
+    // region — «se cobra el precio que vio el cliente» (hz:nube0000:na9926fa)
+
+    @Test
+    fun el_precio_que_vio_el_cliente_viaja_igual_por_la_red_y_por_la_cola() = runTest {
+        val visto = items.single().copy(modifierIds = listOf("m", "m"), displayedUnitPrice = 1000, displayedModifierPrices = mapOf("m" to 1000), catalogAt = "2026-12-25T18:00:00.000Z")
+        val enCola = slot<com.google.gson.JsonObject>()
+        val enLinea = slot<com.jaac.avoqado_tpv.features.tables.data.api.dto.AddItemsRequest>()
+        coEvery { outbox.enqueue(any(), any(), capture(enCola), any()) } returns "intent-id"
+        coEvery { api.addItems(any(), any(), capture(enLinea)) } throws java.io.IOException("sin red")
+
+        repo.addItems(venueId, orderId, listOf(visto), version = 1, intentId = "i-1")
+
+        val fila = enCola.captured.getAsJsonArray("items").single().asJsonObject
+        assertThat(fila).isEqualTo(com.google.gson.Gson().toJsonTree(enLinea.captured.items.single()))
+        assertThat(fila.get("displayedUnitPrice").asInt).isEqualTo(1000)
+        assertThat(fila.getAsJsonObject("displayedModifierPrices").get("m").asInt).isEqualTo(1000)
+        assertThat(fila.get("catalogAt").asString).isEqualTo("2026-12-25T18:00:00.000Z")
+    }
+
+    @Test
+    fun si_el_servidor_cobro_otro_precio_con_red_se_avisa_y_si_no_no() = runTest {
+        val cambios = listOf(com.jaac.avoqado_tpv.features.tables.domain.model.CambioDePrecio("prod-1", "Café", null, 2000, 1500))
+        every { outbox.avisarPreciosCobrados(any(), any()) } returns Unit
+        coEvery { api.addItems(any(), any(), any()) } returns successResponse()
+        repo.addItems(venueId, orderId, items, version = 1)
+        verify(exactly = 0) { outbox.avisarPreciosCobrados(any(), any()) }
+
+        coEvery { api.addItems(any(), any(), any()) } returns
+            Response.success(OrderDetailResponse(data = OrderDetail(id = orderId, version = 2, priceChanges = cambios)))
+        repo.addItems(venueId, orderId, items, version = 1)
+        verify(exactly = 1) { outbox.avisarPreciosCobrados(orderId, cambios) }
+    }
+
+    // endregion
 }

@@ -10,6 +10,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # CI por grupo (26-dic-2026): lo terminado espera en `siguiente` y se prueba junto, en el PR de su grupo hacia main.
+    branches-ignore: [siguiente]
   workflow_dispatch:
 
 # En un PR, el push nuevo cancela la corrida vieja. En main cada commit lleva la suya: la corrida incluye el firmado (~1 h) y
@@ -203,6 +205,19 @@ jobs:
             echo "::error::El módulo motorlab salió en 0 pero NO corrió un solo test. Verde falso."
             exit 1
           fi
+
+      # La app de campo sólo la probaba su flujo de firmado (campo-release.yml), ya en main. Con el CI por grupo, para entonces
+      # su autora ya se fue: se prueba también aquí, antes de unir.
+      - name: Tests de la app de campo
+        if: matrix.variante == 'Sandbox'
+        run: |
+          ./gradlew :campo:testDebugUnitTest
+          find campo/build/test-results -name '*.xml' 2>/dev/null | grep -q . || {
+            echo "::error::La app de campo salió en 0 pero NO corrió un solo test. Verde falso."
+            exit 1
+          }
+        env:
+          JAVA_HOME: ${{ env.JAVA_HOME_17_X64 }}
 
       # hz:a001a134:D1: sólo se guarda una caja con un Android por cada SDK que piden las pruebas. Si las pruebas salieron
       # de la caché de Gradle, Robolectric no bajó nada: la caja queda incompleta y no se guarda (la siguiente lo intenta).

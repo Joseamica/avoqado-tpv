@@ -181,18 +181,28 @@ class LectorPaxTest {
             TransResultEnum.values().associateWith(::resultadoDe).filterValues { it != ResultadoKernel.OTRO },
         )
         assertEquals(ResultadoKernel.OTRO, resultadoDe(null))
-        assertEquals(
-            mapOf(
-                CvmResultEnum.CVM_NO_CVM to Cvm.SIN_CVM,
-                CvmResultEnum.CVM_OFFLINE_PIN to Cvm.PIN,
-                CvmResultEnum.CVM_ONLINE_PIN to Cvm.PIN,
-                CvmResultEnum.CVM_SIG to Cvm.FIRMA,
-                CvmResultEnum.CVM_ONLINE_PIN_SIG to Cvm.PIN,
-                CvmResultEnum.CVM_CONSUMER_DEVICE to Cvm.DISPOSITIVO,
-            ),
-            CvmResultEnum.values().associateWith(::cvmDe),
+        val cvms = mapOf(
+            CvmResultEnum.CVM_NO_CVM to Cvm.SIN_CVM,
+            CvmResultEnum.CVM_OFFLINE_PIN to Cvm.PIN,
+            CvmResultEnum.CVM_ONLINE_PIN to Cvm.PIN,
+            CvmResultEnum.CVM_SIG to Cvm.FIRMA,
+            CvmResultEnum.CVM_ONLINE_PIN_SIG to Cvm.PIN,
+            CvmResultEnum.CVM_CONSUMER_DEVICE to Cvm.DISPOSITIVO,
         )
-        assertEquals(Cvm.OTRO, cvmDe(null))
+        for (marca in Marca.entries + null) {
+            // Sólo en Mastercard ese valor quiere decir «el celular ya comprobó a su dueño» (D15, medido el 25-dic).
+            val esperados = if (marca == Marca.MASTERCARD) cvms + (CvmResultEnum.CVM_OFFLINE_PIN to Cvm.DISPOSITIVO) else cvms
+            assertEquals("$marca", esperados, CvmResultEnum.values().associateWith { cvmDe(it, marca) })
+            assertEquals(Cvm.OTRO, cvmDe(null, marca))
+        }
+    }
+
+    /** El mismo aviso del kernel dice cosas distintas según la marca: si ésta no llegara a `cvmDe`, el celular dejaría de pagar arriba del límite (D15). */
+    @Test fun `la lectura sin contacto trae el CVM de su marca`() {
+        for ((tipo, cvm) in listOf(KernType.KERNTYPE_MC to Cvm.DISPOSITIVO, KernType.KERNTYPE_VIS to Cvm.PIN)) {
+            val pax = PaxDeMentira().also { it.kernel = Kernel(tipo, 0, TransResultEnum.RESULT_REQ_ONLINE, CvmResultEnum.CVM_OFFLINE_PIN) }
+            assertEquals(cvm, (lector(pax).leerYa() as ResultadoDeLectura.Leida).lectura.cvm)
+        }
     }
 
     /** Sin red justo antes de sondear: no sondea, no abre nada y lo dice. */

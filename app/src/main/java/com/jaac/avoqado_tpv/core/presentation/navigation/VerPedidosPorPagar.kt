@@ -1,7 +1,5 @@
 package com.jaac.avoqado_tpv.core.presentation.navigation
 
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
 
@@ -34,22 +32,10 @@ internal fun NavController.verPedidosPorPagar(ventaEnCurso: Boolean) {
  * Sale de la confirmación de una devolución de la Nexgo ([entrada]) al terminar de registrarla; [refrescarPagos] pide a «Pagos» recargar.
  *
  * D661 · Ruling 116: sólo si [entrada] sigue arriba. El registro puede tardar hasta 25 s después de que AngelPay contestó, ya sin la
- * bandera de devolución en curso; en ese rato «Ver» o un cobro del POS ponen otra pantalla, y antes se sacaba ésa. «Pagos», si sigue
- * en la pila, recarga aunque la cajera ya haya regresado a ella con «Atrás» (hz:736a17d8:D3).
+ * bandera de devolución en curso; en ese rato «Ver» o un cobro del POS ponen otra pantalla, y antes se sacaba ésa.
  */
 internal fun NavController.salirDeLaDevolucion(entrada: NavBackStackEntry, refrescarPagos: Boolean) {
-    val sigueArriba = currentBackStackEntry === entrada
-    if (refrescarPagos) {
-        val pagos = if (sigueArriba) previousBackStackEntry else runCatching { getBackStackEntry(NavRoute.Payments.route) }.getOrNull()
-        pagos?.savedStateHandle?.set("refreshAfterRefund", true)
-    }
-    if (sigueArriba) safePopBackStack()
+    if (currentBackStackEntry !== entrada) return
+    if (refrescarPagos) previousBackStackEntry?.savedStateHandle?.set("refreshAfterRefund", true)
+    safePopBackStack()
 }
-
-/** Se observa, y no sólo se lee al entrar: la señal puede llegar con «Pagos» ya en pantalla. */
-@Composable
-internal fun NavBackStackEntry.hayQueRecargarPagos(): Boolean =
-    savedStateHandle.getStateFlow("refreshAfterRefund", false).collectAsState().value
-
-/** `false` y no `remove`: quitar la llave desconecta a quien la observa. */
-internal fun NavBackStackEntry.pagosRecargados() = savedStateHandle.set("refreshAfterRefund", false)

@@ -9,6 +9,7 @@ import com.jaac.avoqado_tpv.core.domain.models.Result
 import com.jaac.avoqado_tpv.core.printer.PrinterManager
 import com.jaac.avoqado_tpv.features.payment.domain.processor.ProcessorType
 import com.jaac.avoqado_tpv.features.payment.domain.processor.RefundLocation
+import com.jaac.avoqado_tpv.features.payment.data.repository.RefundRecorder
 import com.jaac.avoqado_tpv.features.payments.domain.models.Payment
 import com.jaac.avoqado_tpv.features.payments.domain.models.PaymentMethod
 import com.jaac.avoqado_tpv.features.payments.domain.models.PaymentStatus
@@ -19,6 +20,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -159,6 +161,7 @@ class PaymentsViewModel @Inject constructor(
     init {
         loadPayments()
         refreshRefundPermission()
+        viewModelScope.launch { RefundRecorder.registrados.drop(1).collect { refresh() } }
     }
 
     // ══════════════════════════════════════════════════════════════════════
@@ -267,6 +270,8 @@ class PaymentsViewModel @Inject constructor(
      * Shows only the pull-to-refresh indicator.
      */
     fun refresh() {
+        // Aún no hay lista que conservar: si esta consulta falla se tiene que decir, y no quedarse en «Cargando pagos...».
+        if (_state.value is PaymentsState.Loading) return loadPayments()
         val generation = ++queryGeneration
         val previous = _state.value
         if (previous is PaymentsState.LoadingMore) {

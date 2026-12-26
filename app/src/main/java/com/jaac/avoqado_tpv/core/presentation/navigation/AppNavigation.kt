@@ -2604,7 +2604,8 @@ fun AppNavigation(
             arguments = NavRoute.Payments.argumentos
         ) { backStackEntry ->
             // Auto-refresh after refund completion
-            val refreshAfterRefund = backStackEntry.hayQueRecargarPagos()
+            val refreshAfterRefund = backStackEntry.savedStateHandle
+                .get<Boolean>("refreshAfterRefund") == true
             // Optional deep-link: open detail bottom sheet for this payment
             // as soon as the list finishes loading (used from AngelPay
             // success → "Ver en Pagos").
@@ -2621,7 +2622,9 @@ fun AppNavigation(
                     }
                 },
                 refreshAfterRefund = refreshAfterRefund,
-                onRefundRefreshConsumed = backStackEntry::pagosRecargados,
+                onRefundRefreshConsumed = {
+                    backStackEntry.savedStateHandle.remove<Boolean>("refreshAfterRefund")
+                },
                 autoOpenPaymentId = autoOpenPaymentId,
                 autoOpenSolicitud = backStackEntry.arguments?.getString("solicitud"),
                 onBack = {

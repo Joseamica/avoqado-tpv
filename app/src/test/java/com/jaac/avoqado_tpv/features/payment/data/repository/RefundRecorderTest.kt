@@ -185,4 +185,16 @@ class RefundRecorderTest {
         coEvery { api.recordRefund(any(), any(), any(), any()) } returns Response.success(mockk<RefundResponse>(relaxed = true))
         assertThat(registrar().isSuccess).isTrue()
     }
+
+    /** hz:736a17d8:D3: «Pagos» recarga con este aviso; si no se registró, no hay nada nuevo que enseñar. */
+    @Test
+    fun `avisa a Pagos solo cuando Avoqado confirma el reembolso`() = runTest {
+        val antes = RefundRecorder.registrados.value
+        http(500)
+        registrar()
+        assertThat(RefundRecorder.registrados.value).isEqualTo(antes)
+        coEvery { api.recordRefund(any(), any(), any(), any()) } returns Response.success(mockk<RefundResponse>(relaxed = true))
+        registrar()
+        assertThat(RefundRecorder.registrados.value).isEqualTo(antes + 1)
+    }
 }

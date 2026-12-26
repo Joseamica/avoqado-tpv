@@ -13,9 +13,8 @@ import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.domain.models.Result
 import com.jaac.avoqado_tpv.core.presentation.navigation.NavRoute
 import com.jaac.avoqado_tpv.core.presentation.navigation.SafeNavigationHelper
-import com.jaac.avoqado_tpv.core.presentation.navigation.hayQueRecargarPagos
-import com.jaac.avoqado_tpv.core.presentation.navigation.pagosRecargados
 import com.jaac.avoqado_tpv.core.presentation.navigation.salirDeLaDevolucion
+import com.jaac.avoqado_tpv.features.payment.data.repository.RefundRecorder
 import com.jaac.avoqado_tpv.features.payments.domain.models.PaginatedPayments
 import com.jaac.avoqado_tpv.features.payments.domain.models.Payment
 import com.jaac.avoqado_tpv.features.payments.domain.models.PaymentMethod
@@ -56,6 +55,7 @@ class HojaDelPagoTrasDevolverTest {
     )
     private val devuelto = pago.copy(refundedAmount = BigDecimal("10.00"), isFullyRefunded = true)
     private var enElServidor = pago
+    private var contesta: () -> Result<PaginatedPayments> = { Result.Success(PaginatedPayments(listOf(enElServidor), 1, 1, 20)) }
     private lateinit var pagos: PaymentsViewModel
     private lateinit var nav: NavHostController
     private lateinit var devolucion: NavBackStackEntry
@@ -67,7 +67,7 @@ class HojaDelPagoTrasDevolverTest {
     private fun abrirDesdeVerEnPagos() {
         val repositorio = mockk<PaymentRepository>()
         coEvery { repositorio.getPaymentHistory(any(), any(), any(), any(), any(), any()) } answers {
-            Result.Success(PaginatedPayments(listOf(enElServidor), 1, 1, 20))
+            contesta()
         }
         val datos = mockk<SecureStorage>(relaxed = true) { every { getVenueId() } returns "v1"; every { getSerialNumber() } returns "" }
         val permisos = mockk<PermissionsRepository> { coEvery { hasPermission(any()) } returns true }
@@ -79,8 +79,8 @@ class HojaDelPagoTrasDevolverTest {
                 composable(NavRoute.Payments.route, NavRoute.Payments.argumentos) { entrada ->
                     PaymentsScreen(
                         viewModel = pagos,
-                        refreshAfterRefund = entrada.hayQueRecargarPagos(),
-                        onRefundRefreshConsumed = entrada::pagosRecargados,
+                        refreshAfterRefund = entrada.savedStateHandle.get<Boolean>("refreshAfterRefund") == true,
+                        onRefundRefreshConsumed = { entrada.savedStateHandle.remove<Boolean>("refreshAfterRefund") },
                         autoOpenPaymentId = entrada.arguments?.getString("autoOpenPaymentId"),
                         autoOpenSolicitud = entrada.arguments?.getString("solicitud"),
                         onNavigateToRefund = { nav.navigate("devolucion") },
@@ -100,8 +100,10 @@ class HojaDelPagoTrasDevolverTest {
         assertThat(nav.currentDestination?.route).isEqualTo("devolucion")
     }
 
-    private fun seRegistraLaDevolucion(quedaAsi: Payment = devuelto) {
-        enElServidor = quedaAsi
+    /** El SERVIDOR confirma, y la pantalla de la devolución sale si sigue arriba. */
+    private fun seRegistraLaDevolucion() {
+        enElServidor = devuelto
+        RefundRecorder.avisarRegistrado()
         SafeNavigationHelper.resetForTesting()
         nav.salirDeLaDevolucion(devolucion, refrescarPagos = true)
         esperar()
@@ -145,19 +147,25 @@ class HojaDelPagoTrasDevolverTest {
 
         assertThat(nav.currentDestination?.route).isEqualTo(NavRoute.Payments.route)
         assertThat(laLista().isFullyRefunded).isTrue()
-        // Y la siguiente devolución también recarga: la señal se gasta, no se pierde.
-        nav.navigate("devolucion")
-        esperar()
-        seRegistraLaDevolucion(quedaAsi = pago)
-        assertThat(laLista().isFullyRefunded).isFalse()
     }
 
     @Test
-    fun `la hoja abierta cambia con la lista al recargar`() {
+    fun `una devolucion registrada tarde recarga la lista y la hoja abierta`() {
         abrirDesdeVerEnPagos()
         enElServidor = devuelto
-        pagos.refresh()
+        RefundRecorder.avisarRegistrado()
         esperar()
+        assertThat(laLista().isFullyRefunded).isTrue()
         assertThat(laHoja()?.isFullyRefunded).isTrue()
+    }
+
+    @Test
+    fun `si se registra con la lista cargando y la consulta falla, lo dice y no se queda cargando`() {
+        abrirDesdeVerEnPagos()
+        contesta = { throw java.io.IOException("500") }
+        pagos.loadPayments()
+        RefundRecorder.avisarRegistrado()
+        esperar()
+        assertThat(pagos.state.value).isInstanceOf(PaymentsState.Error::class.java)
     }
 }

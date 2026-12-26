@@ -699,15 +699,18 @@ class MotorDelProcesoTest {
         assumeElMotorSeOfrece()
         val anotadas = anotarLasMarcas()
         conLaConfiguracion(cfg(true))
+        val colgado = java.util.concurrent.CountDownLatch(1)
         val suelta = java.util.concurrent.CountDownLatch(1)
         val m = conElLectorDeVerdad(DuenoDelLector.SDK).apply {
             alcance = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-            fabrica = { _, _, _ -> suelta.await(); motorDoble }
+            fabrica = { _, _, _ -> colgado.countDown(); suelta.await(); motorDoble }
         }
         try {
             val empezo = System.nanoTime()
             assertEquals(SiguienteArranque.TODAVIA_NO, withContext(Dispatchers.IO) { m.prepararElSiguienteArranque(tope = 200) })
             assertTrue("contestó tarde", System.nanoTime() - empezo < 5_000_000_000)
+            // Con la máquina cargada el tope puede vencer antes de llegar al armado: la marca se mira cuando ya está colgado.
+            assertTrue("el armado nunca empezó", colgado.await(10, java.util.concurrent.TimeUnit.SECONDS))
             assertEquals("colgado, el siguiente ya cobra con el SDK", listOf(DuenoDelLector.SDK), anotadas.toList())
         } finally {
             suelta.countDown()

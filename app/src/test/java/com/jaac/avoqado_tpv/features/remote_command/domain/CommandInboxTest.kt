@@ -137,9 +137,10 @@ class CommandInboxTest {
         }
         Timber.plant(arbol)
         try {
-            bandejaCon("""[{"a":${orden("rara", tipo = "ORDEN_QUE_NO_EXISTE")}},{"a":${orden("buena")}}]""").pending()
+            bandejaCon("""[{"a":{"commandId":"rara","type":"NO_EXISTE","payload":{"commandId":"secreto"}}},{"command":{"commandId":"larga"}},{"x":1},
+                {"a":{"commandId":"buena","type":"RESTART","expiresAt":"2026-12-26T00:00:00Z","payload":{"commandId":"ajeno"}}}]""").pending()
         } finally { Timber.uproot(arbol) }
-        assertEquals(listOf("Órdenes guardadas que no se entendieron y se quitaron: [rara]"), avisos)
+        assertEquals(listOf("Órdenes guardadas que no se entendieron y se quitaron: [rara, larga, sin número]"), avisos)
     }
 
     private companion object {

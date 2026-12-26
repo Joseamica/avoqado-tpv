@@ -610,6 +610,7 @@ class CommandExecutorTest {
         listos("lock-9" to "LOCK")
         commandExecutor.recoverPending()
         coVerify(exactly = 0) { mockHeartbeatRepository.permitCommand("rara", any()) }
+        coVerify(exactly = 0) { mockHeartbeatRepository.sendCommandAck("rara", any(), any()) }
         verify(exactly = 1) { mockLockScreenManager.lock(any(), any(), any()) }
         acusoFinal("lock-9")
         assertThat(CommandInbox(mockSecureStorage).pending()).isEmpty()

@@ -37,10 +37,10 @@ class CommandInbox @Inject constructor(private val storage: SecureStorage) {
     private fun read(): MutableList<Receipt> {
         val guardado = storage.getString(KEY) ?: return mutableListOf()
         val filas = try { gson.fromJson(guardado, JsonArray::class.java) } catch (e: JsonParseException) { null }
-        val recibos = (filas ?: JsonArray()).mapNotNull(::entender).toMutableList()
-        if (filas == null || recibos.size < filas.size()) {
-            val quitadas = ID.findAll(guardado).map { it.groupValues[1] }.toSet() - recibos.map { it.command.commandId }.toSet()
-            Timber.e(IllegalStateException("Bandeja de comandos ilegible"), "Órdenes guardadas que no se entendieron y se quitaron: $quitadas")
+        val (buenas, quitadas) = (filas ?: JsonArray()).map { it to entender(it) }.partition { it.second != null }
+        val recibos = buenas.mapNotNull { it.second }.toMutableList()
+        if (filas == null || quitadas.isNotEmpty()) {
+            Timber.e(IllegalStateException("Bandeja de comandos ilegible"), "Órdenes guardadas que no se entendieron y se quitaron: ${quitadas.map { numero(it.first) }}")
             save(recibos)
         }
         return recibos
@@ -54,6 +54,11 @@ class CommandInbox @Inject constructor(private val storage: SecureStorage) {
                 (it.result == null || it.result?.status != null)
         }
     } catch (e: RuntimeException) { null }
+
+    /** Sólo el número de la orden, nunca lo que traía: esto sale en el reporte. */
+    private fun numero(fila: JsonElement): String = try {
+        fila.asJsonObject.let { it["a"] ?: it["command"] }.asJsonObject["commandId"].asString
+    } catch (e: RuntimeException) { "sin número" }
 
     private fun save(rows: List<Receipt>) = storage.putStringDurably(KEY, gson.toJson(rows))
     @Synchronized fun remember(command: TpvCommand): Boolean {
@@ -88,6 +93,5 @@ class CommandInbox @Inject constructor(private val storage: SecureStorage) {
     }
     companion object {
         private const val KEY = "tpv_command_inbox"
-        private val ID = Regex(""""commandId":"([^"]+)"""")
     }
 }

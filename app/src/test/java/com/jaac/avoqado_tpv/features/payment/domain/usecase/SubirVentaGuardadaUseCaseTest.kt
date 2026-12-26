@@ -315,6 +315,23 @@ class SubirVentaGuardadaUseCaseTest {
         }
     }
 
+    // hz:0dc01bdd:D10, Codex r2: dos cafés con distinta leche se llaman igual; si el dueño intercambia esos precios, sólo los extras lo delatan.
+    @Test fun `una venta creada en linea sin llave por renglon distingue el mismo producto por sus extras`() = runTest {
+        fun cafe(i: Int, leche: String, precio: Int) =
+            RenglonDeTicket("$llave:$i", "Café", 1, precio, precio, listOf(ExtraDeTicket(leche, leche, 1000, "ADDITION")), null)
+        fun delServidor(leche: String, total: String) =
+            sinLlave("Café", total).replace("\"modifiers\":[]", "\"modifiers\":[{\"id\":\"$leche\",\"name\":\"$leche\",\"price\":10}]")
+        val dos = venta.copy(renglones = listOf(cafe(0, "avena", 4500), cafe(1, "almendra", 5500)))
+        listOf(("55" to "45") to false, ("45" to "55") to true).forEachIndexed { i, (precios, revisar) ->
+            val v = dos.copy(llave = llave.dropLast(1) + (i + 2))
+            val guardada = guardar(v)
+            coEvery { api.crearOrden(any(), any()) } returns
+                orden(items = delServidor("almendra", precios.first) + "," + delServidor("avena", precios.second))
+            assertThat(subir(guardada.toQueuedPayment())).isEqualTo(SyncOutcome.Synced)
+            assertThat(fila(v).requiereRevision).isEqualTo(revisar)
+        }
+    }
+
     @Test fun `una linea local ausente del servidor requiere revision`() = runTest {
         val guardada = guardar()
         coEvery { api.crearOrden(any(), any()) } returns orden(items = "")

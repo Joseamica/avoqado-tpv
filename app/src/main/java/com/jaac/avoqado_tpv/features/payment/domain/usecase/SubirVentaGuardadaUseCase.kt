@@ -179,7 +179,7 @@ class SubirVentaGuardadaUseCase @Inject constructor(
         val vistos = mutableSetOf<String>()
         if (locales.size != ticket.size || items.size() != ticket.size) return true
         // hz:0dc01bdd:D10: la creó «Cobrar» en línea y se perdió la respuesta. `with-items` no guarda la llave de cada renglón, pero la de la
-        // venta sólo se repite con el mismo carrito: basta el mismo producto, cantidad e importe exacto. Con una sola llave, manda la regla de abajo.
+        // venta sólo se repite con el mismo carrito: basta el mismo producto, extras, cantidad e importe exacto. Con una sola llave, manda la regla de abajo.
         if (items.all { it.isJsonObject && it.asJsonObject.texto("externalId") == null }) {
             return sinLlaveDifieren(items.map { it.asJsonObject }, ticket)
         }
@@ -195,13 +195,14 @@ class SubirVentaGuardadaUseCase @Inject constructor(
     /** Lo que falte o no se entienda del servidor queda en null y ya no es igual al ticket. */
     private fun sinLlaveDifieren(lineas: List<JsonObject>, ticket: List<RenglonDeTicket>): Boolean {
         val delServidor = lineas.map { linea ->
-            Triple(
+            listOf(
                 linea.texto("productName"),
                 runCatching { linea.get("quantity")?.asBigDecimal?.intValueExact() }.getOrNull(),
                 runCatching { linea.centavosDesdePesos("total")?.intValueExact() }.getOrNull(),
+                runCatching { linea.getAsJsonArray("modifiers").map { it.asJsonObject.get("id").asString }.sorted() }.getOrNull(),
             )
         }
-        val delTicket = ticket.map { Triple<String?, Int?, Int?>(it.nombre, it.cantidad, it.brutoCents) }
+        val delTicket = ticket.map { r -> listOf(r.nombre, r.cantidad, r.brutoCents, r.extras.map { it.id }.sorted()) }
         return delServidor.groupingBy { it }.eachCount() != delTicket.groupingBy { it }.eachCount()
     }
 

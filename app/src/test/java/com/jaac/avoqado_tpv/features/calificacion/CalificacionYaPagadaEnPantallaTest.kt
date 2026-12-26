@@ -3,14 +3,18 @@ package com.jaac.avoqado_tpv.features.calificacion
 import android.app.Application
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.dp
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.features.tables.presentation.TAMANO_DE_LA_TERMINAL
 import com.jaac.avoqado_tpv.features.tables.presentation.cerrarPantallas
+import com.jaac.avoqado_tpv.features.tables.presentation.conElPulgarApoyado
 import com.jaac.avoqado_tpv.features.tables.presentation.conLetraGrande
 import com.jaac.avoqado_tpv.features.tables.presentation.dice
 import com.jaac.avoqado_tpv.features.tables.presentation.esperarMs
@@ -84,26 +88,73 @@ class CalificacionYaPagadaEnPantallaTest {
         assertThat(textosCortados()).isEmpty()
     }
 
+    private var c by mutableStateOf(nueva)
+    private var franja by mutableStateOf(0.dp)
+
+    /** La pregunta que responde a los toques. Devuelve el centro de cada estrella. */
+    private fun viva(ticket: String?, donde: Alignment = Alignment.Center): List<Offset> {
+        val nodos = nodos {
+            Box(Modifier.fillMaxSize().padding(top = franja), contentAlignment = donde) {
+                CalificacionYaPagadaContent(c, ticket, onEstrellas = { c = c.copy(estrellas = it, enviada = it > 3) }, onMotivo = { motivo = it })
+            }
+        }
+        return (1..5).map { n -> nodos.single { it.seLlama(if (n == 1) "1 estrella" else "$n estrellas") }.boundsInRoot.center }
+    }
+
     /**
      * Auditoría del código r1 y r2 #1: en la Nexgo el ticket va centrado. Sin QR, al salir los motivos crecía, las estrellas subían y el
      * siguiente toque en el mismo lugar mandaba un motivo que el cliente no eligió.
      */
     private fun tocarSiempreEnElMismoLugar(ticket: String?) {
-        var c by mutableStateOf(nueva)
-        val antes = nodos {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CalificacionYaPagadaContent(c, ticket, onEstrellas = { c = c.copy(estrellas = it, enviada = it > 3) }, onMotivo = { motivo = it })
-            }
-        }
-        val (dos, cuatro) = listOf(2, 4).map { n -> antes.single { it.seLlama("$n estrellas") }.boundsInRoot.center }
-        repeat(4) { tocarConElDedo(dos); esperarMs(310) }
+        val estrella = viva(ticket)
+        repeat(4) { tocarConElDedo(estrella[1]); esperarMs(310) }
         assertThat(laPantallaAhora().textos()).contains("¿Qué podemos mejorar?")
         assertThat(motivo).isEmpty()
         if (ticket == null) {
-            tocarConElDedo(cuatro)
+            tocarConElDedo(estrella[3])
             assertThat(c.estrellas).isEqualTo(4)
         }
         assertThat(motivo).isEmpty()
+    }
+
+    /** Lo rechazado no deja muerto el botón: con una pausa, el motivo sí entra. */
+    private fun unMotivoAProposito() {
+        esperarMs(800)
+        tocarConElDedo(laPantallaAhora().single { it.dice("Atención") }.boundsInRoot.center)
+        assertThat(motivo).isEqualTo("Atención")
+    }
+
+    /** Auditoría del código r3 #1a: «Conectado» se quita entre dos toques, todo sube 44 dp y el motivo queda donde estaba la estrella. */
+    @Test
+    fun `si la franja de arriba se quita entre dos toques, el segundo no elige motivo`() {
+        franja = 44.dp
+        val dos = viva("https://x/receipt/t1", Alignment.TopCenter)[1]
+        tocarConElDedo(dos)
+        franja = 0.dp
+        esperarMs(200)
+        tocarConElDedo(dos)
+        assertThat(motivo).isEmpty()
+        unMotivoAProposito()
+    }
+
+    /** r3 #1b: el segundo toque de un doble toque cae un milímetro abajo de la estrella. */
+    @Test
+    fun `el segundo toque un poco mas abajo tampoco`() {
+        val dos = viva("https://x/receipt/t1", Alignment.TopCenter)[1]
+        tocarConElDedo(dos)
+        tocarConElDedo(dos + Offset(0f, 64f)) // 32 dp: 8 abajo de la estrella
+        assertThat(motivo).isEmpty()
+        unMotivoAProposito()
+    }
+
+    /** r3 #1c: el pulgar que sostiene la terminal ya estaba apoyado donde va a salir el motivo. */
+    @Test
+    fun `soltar un dedo que ya estaba apoyado en el hueco tampoco`() {
+        val dos = viva(ticket = null)[1]
+        conElPulgarApoyado(dos + Offset(0f, 112f)) { toca -> toca(dos) }
+        assertThat(laPantallaAhora().textos()).contains("¿Qué podemos mejorar?")
+        assertThat(motivo).isEmpty()
+        unMotivoAProposito()
     }
 
     @Test

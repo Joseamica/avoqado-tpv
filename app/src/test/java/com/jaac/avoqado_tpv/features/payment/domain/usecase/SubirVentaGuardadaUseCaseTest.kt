@@ -95,6 +95,9 @@ class SubirVentaGuardadaUseCaseTest {
         """{"id":"item-1","productId":"product-1","productName":"Blusa","quantity":1,"unitPrice":$total,"total":$total,
         "discountAmount":0,"appliedDiscountId":null,"orderPromotionId":null,"externalId":"$id","modifiers":$extras}"""
 
+    private fun sinLlave(nombre: String, total: String) =
+        item(total = total).replace("\"externalId\":\"$llave:0\"", "\"externalId\":null").replace("\"Blusa\"", "\"$nombre\"")
+
     // Fijado desde CashPaymentResponse y el sobre de payCash del SERVIDOR: paymentId, NO id, y todo el dinero en centavos.
     private fun pago(total: Int = 10000, tip: Int = 0, amount: Int = 10000) = json(
         """{"success":true,"payment":{"paymentId":"payment-1","orderId":"$orderId","orderNumber":"V-101","amount":$amount,
@@ -275,6 +278,41 @@ class SubirVentaGuardadaUseCaseTest {
         coEvery { api.crearOrden(any(), any()) } returns orden(items = item(id = "otra-linea"))
         assertThat(subir(guardada.toQueuedPayment())).isEqualTo(SyncOutcome.Synced)
         assertThat(fila().requiereRevision).isTrue()
+    }
+
+    // hz:0dc01bdd:D10: «Cobrar» creó la venta en línea (`with-items` no guarda llave por renglón) y se perdió la respuesta: la cola la
+    // recupera con la llave de la venta y quedaba «1 con problema» aunque todo cuadraba.
+    @Test fun `una venta creada en linea sin llave por renglon no pide revision si cada renglon cuesta lo mismo`() = runTest {
+        val dos = venta.copy(renglones = listOf(
+            RenglonDeTicket("$llave:0", "Blusa", 1, 7000, 7000, emptyList(), null),
+            RenglonDeTicket("$llave:1", "Falda", 1, 3000, 3000, emptyList(), null),
+        ))
+        val guardada = guardar(dos)
+        coEvery { api.crearOrden(any(), any()) } returns orden(items = sinLlave("Falda", "30") + "," + sinLlave("Blusa", "70"))
+        assertThat(subir(guardada.toQueuedPayment())).isEqualTo(SyncOutcome.Synced)
+        assertThat(fila().requiereRevision).isFalse()
+        assertThat(fila().lastError.orEmpty()).doesNotContain("DIFERENCIA_DE_COBRO")
+    }
+
+    @Test fun `una venta creada en linea sin llave por renglon si pide revision cuando cambia un importe, una cantidad o falta uno`() = runTest {
+        val dos = venta.copy(renglones = listOf(
+            RenglonDeTicket("$llave:0", "Blusa", 1, 7000, 7000, emptyList(), null),
+            RenglonDeTicket("$llave:1", "Falda", 1, 3000, 3000, emptyList(), null),
+        ))
+        listOf(
+            sinLlave("Falda", "40") + "," + sinLlave("Blusa", "60"), // el total de la venta coincide, los renglones no
+            sinLlave("Falda", "70") + "," + sinLlave("Blusa", "30"), // el dueño intercambió los dos precios
+            sinLlave("Falda", "30.01") + "," + sinLlave("Blusa", "70"), // un centavo es un precio cambiado, no un redondeo
+            sinLlave("Falda", "30") + "," + sinLlave("Blusa", "70").replace("\"quantity\":1", "\"quantity\":2"),
+            sinLlave("Falda", "100"),
+            sinLlave("Falda", "30") + "," + item(total = "70"), // uno con llave y otro sin ella: no es una venta en línea
+        ).forEachIndexed { i, items ->
+            val v = dos.copy(llave = llave.dropLast(1) + (i + 2))
+            val guardada = guardar(v)
+            coEvery { api.crearOrden(any(), any()) } returns orden(items = items)
+            assertThat(subir(guardada.toQueuedPayment())).isEqualTo(SyncOutcome.Synced)
+            assertThat(fila(v).requiereRevision).isTrue()
+        }
     }
 
     @Test fun `una linea local ausente del servidor requiere revision`() = runTest {

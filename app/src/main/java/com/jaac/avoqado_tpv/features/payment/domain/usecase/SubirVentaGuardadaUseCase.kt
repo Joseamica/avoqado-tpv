@@ -178,6 +178,11 @@ class SubirVentaGuardadaUseCase @Inject constructor(
         val locales = ticket.associateBy { it.externalId }
         val vistos = mutableSetOf<String>()
         if (locales.size != ticket.size || items.size() != ticket.size) return true
+        // hz:0dc01bdd:D10: la creó «Cobrar» en línea y se perdió la respuesta. `with-items` no guarda la llave de cada renglón, pero la de la
+        // venta sólo se repite con el mismo carrito: basta que cada renglón cueste lo mismo. Con una sola llave, manda la regla de abajo.
+        if (items.all { it.isJsonObject && it.asJsonObject.texto("externalId") == null }) {
+            return importesDifieren(items.map { it.asJsonObject }, ticket)
+        }
         return items.any { item ->
             val linea = item.takeIf { it.isJsonObject }?.asJsonObject ?: return@any true
             val id = linea.texto("externalId") ?: return@any true
@@ -185,6 +190,15 @@ class SubirVentaGuardadaUseCase @Inject constructor(
             val total = linea.centavosDesdePesos("total") ?: return@any true
             !vistos.add(id) || total.subtract(BigDecimal(local.brutoCents)).abs() > BigDecimal.ONE
         } || vistos.size != locales.size
+    }
+
+    private fun importesDifieren(lineas: List<JsonObject>, ticket: List<RenglonDeTicket>): Boolean {
+        val delServidor = lineas.map { linea ->
+            val cantidad = runCatching { linea.get("quantity")?.asBigDecimal?.intValueExact() }.getOrNull() ?: return true
+            cantidad to (linea.centavosDesdePesos("total") ?: return true)
+        }.sortedWith(compareBy({ it.first }, { it.second }))
+        val delTicket = ticket.map { it.cantidad to BigDecimal(it.brutoCents) }.sortedWith(compareBy({ it.first }, { it.second }))
+        return delServidor.zip(delTicket).any { (s, t) -> s.first != t.first || s.second.subtract(t.second).abs() > BigDecimal.ONE }
     }
 
     private fun JsonObject.texto(nombre: String): String? =

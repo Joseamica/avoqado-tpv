@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -2172,14 +2173,19 @@ private fun PaymentSuccessContent(
             ) {
                 val isSerializedFlow = flowOrigin == PaymentFlowOrigin.SERIALIZED
                 val sinQr = isSerializedFlow || pregunta != null
+                // hz:828283a6:D11: con las estrellas y el QR arriba, aquí sólo va texto: el fondo mide lo que él, sin alto fijo.
+                val aLaMedida = pregunta != null && !isSerializedFlow
 
                 // Receipt background image (ticket paper texture)
                 Image(
                     painter = painterResource(R.drawable.ilu_ticket_background),
-                    modifier = Modifier
+                    modifier = if (aLaMedida) {
+                        // Las muescas del dibujo van al 58 % de su alto. Sin «Queda por pagar» la raya cae al 42 %: va de cabeza.
+                        Modifier.matchParentSize().padding(top = 16.dp).scale(scaleX = 1f, scaleY = if (hasRemainingBalance) 1f else -1f)
+                    } else Modifier
                         .fillMaxWidth()
-                        .padding(top = if (sinQr) if (showProofOfSaleButton) 40.dp else 16.dp else 70.dp)
-                        .then(if (sinQr) Modifier.height(if (showProofOfSaleButton) 200.dp else 180.dp) else Modifier),
+                        .padding(top = if (isSerializedFlow) if (showProofOfSaleButton) 40.dp else 16.dp else 70.dp)
+                        .then(if (isSerializedFlow) Modifier.height(if (showProofOfSaleButton) 200.dp else 180.dp) else Modifier),
                     contentDescription = "",
                     contentScale = ContentScale.FillBounds,
                     colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.surfaceVariant)
@@ -2301,7 +2307,7 @@ private fun PaymentSuccessContent(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 40.dp)
+                        .padding(start = 40.dp, end = 40.dp, top = if (aLaMedida) 28.dp else 0.dp)
                         .align(Alignment.BottomCenter)
                 ) {
                     // Instruction text - hidden in SERIALIZED_INVENTORY mode AND when the record

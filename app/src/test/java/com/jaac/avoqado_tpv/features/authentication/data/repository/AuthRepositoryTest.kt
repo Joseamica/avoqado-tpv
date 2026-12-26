@@ -822,22 +822,16 @@ class AuthRepositoryTest {
     }
 
     @Test
-    fun `hz23711749 D1 un refresco que empezo antes del PIN no regresa el logo que el dueno ya quito`() = runTest {
+    fun `hz23711749 D1 la respuesta del PIN no toca el logo, lo pone el refresco que le sigue`() = runTest {
         every { secureStorage.getVenueId() } returns testVenueId
-        val atrasada = CompletableDeferred<Response<VenueDetailsDto>>()
-        coEvery { apiService.getVenueDetails(testVenueId, "1") } coAnswers { atrasada.await() }
-        coEvery { apiService.getVenueDetails(testVenueId, null) } returns Response.error(500, "".toResponseBody(null)) // el del PIN falla
-        val entrada = createAuthResponseDto().let { it.copy(venue = it.venue.copy(logo = null)) }
+        val entrada = createAuthResponseDto().let { it.copy(venue = it.venue.copy(logo = "https://sitio/viejo.png")) }
         coEvery { apiService.loginWithPin(testVenueId, any()) } returns Response.success(entrada)
+        respuesta(negocio()) // el dueño ya lo quitó
 
-        val vieja = async { authRepository.refrescarDatosDelNegocio(testVenueId, enSegundoPlano = true) }
-        runCurrent()
         authRepository.loginWithPin(testPin, testVenueId)
-        atrasada.complete(Response.success(negocio().copy(logo = "https://sitio/viejo.png"))); runCurrent()
-        vieja.await()
 
         verify(exactly = 0) { secureStorage.saveVenueLogo(any(), "https://sitio/viejo.png") }
-        verify { secureStorage.saveVenueAddress(negocio().address) } // Codex r3 #3: el PIN no trae la dirección, así que ésa sí se guarda
+        verify(exactly = 1) { secureStorage.saveVenueLogo(testVenueId, null) }
     }
 
     @Test

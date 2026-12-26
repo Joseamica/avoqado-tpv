@@ -2,6 +2,7 @@ package com.jaac.avoqado_tpv.features.payment.data.repository
 
 import com.jaac.avoqado_tpv.core.data.local.dao.PendingPaymentDao
 import com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity
+import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt
 import com.jaac.avoqado_tpv.features.payment.domain.model.QueuedPayment
 import com.jaac.avoqado_tpv.features.payment.domain.model.SplitType
 import com.jaac.avoqado_tpv.features.payment.domain.model.SyncStatus
@@ -232,6 +233,15 @@ class PaymentQueueRepositoryImpl @Inject constructor(
     // just no longer exposed through this application-facing repository.
 
     override fun observarEstadoDeVenta(referenceNumber: String) = pendingPaymentDao.observarEstadoDeVenta(referenceNumber)
+
+    /** Los últimos tickets que trajo la cola (este repositorio es uno por app); con tope, porque la terminal pasa semanas prendida. */
+    private val recibos = java.util.Collections.synchronizedMap(object : LinkedHashMap<String, PaymentReceipt>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, PaymentReceipt>?) = size > 50
+    })
+
+    override fun recordarRecibo(llave: String?, recibo: PaymentReceipt) { if (llave != null) recibos[llave] = recibo }
+
+    override fun reciboDe(llave: String): PaymentReceipt? = recibos[llave]
 
     override suspend fun getPendingCount(): Int = withContext(Dispatchers.IO) {
         try {

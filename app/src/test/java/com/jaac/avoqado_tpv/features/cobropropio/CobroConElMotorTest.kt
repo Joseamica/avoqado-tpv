@@ -934,16 +934,20 @@ class CobroConElMotorTest {
         assertEquals(porque(CausaDelNoSeCobro.ACERCA_LA_TARJETA), finalesDe(MotivoNoSalio.CHIP_NO_ADMITIDO))
     }
 
+    @Test fun `z5 NO_SALIO NO_ADMITIDA es NoSeCobroPor INSERTA_LA_TARJETA`() = runTest(prueba) {
+        assertEquals(porque(CausaDelNoSeCobro.INSERTA_LA_TARJETA), finalesDe(MotivoNoSalio.NO_ADMITIDA))
+    }
+
     @Test fun `z5 NO_SALIO LECTOR_COLGADO es NoSeCobroPor REINICIAR`() = runTest(prueba) {
         assertEquals(porque(CausaDelNoSeCobro.REINICIAR), finalesDe(MotivoNoSalio.LECTOR_COLGADO))
     }
 
     @Test fun `z6 NO_SALIO con un motivo de hoy sigue siendo NoSeCobro`() = runTest(prueba) {
-        val delChip = setOf(
+        val conCausa = setOf(
             MotivoNoSalio.NIP_NO_TECLEADO, MotivoNoSalio.NIP_INCORRECTO, MotivoNoSalio.TARJETA_RETIRADA, MotivoNoSalio.CHIP_NO_ADMITIDO,
-            MotivoNoSalio.LECTOR_COLGADO,
+            MotivoNoSalio.NO_ADMITIDA, MotivoNoSalio.LECTOR_COLGADO,
         )
-        for (motivo in MotivoNoSalio.entries - delChip) assertEquals("$motivo", List(2) { FinalDelMotor.NoSeCobro }, finalesDe(motivo))
+        for (motivo in MotivoNoSalio.entries - conCausa) assertEquals("$motivo", List(2) { FinalDelMotor.NoSeCobro }, finalesDe(motivo))
     }
 
     @Test fun `z7 el aprobado de chip trae CardEntryMode CHIP en vivo y por la fila`() = runTest(prueba) {

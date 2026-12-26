@@ -1552,7 +1552,7 @@ class LectorChipTest {
     @Test fun `l35d antena cuyo kernel falla despues de sus 30 s regresa Vencida y no Cortada`() {
         pax.kernel = codigo(RetCode.EMV_DENIAL)
         conElKernelTardando(ESPERA - 1, ESPERA) { r, causa ->
-            assertEquals(ResultadoDeLectura.Cortada(RetCode.EMV_DENIAL, Cierre.ACREDITADO), r)
+            assertEquals(ResultadoDeLectura.Cortada(RetCode.EMV_DENIAL, Cierre.ACREDITADO, CausaDelChip.SIN_CONTACTO_NEGADO), r)
             assertEquals(Causa.KERNEL, causa)
         }
         conElKernelTardando(ESPERA + 1) { r, causa ->

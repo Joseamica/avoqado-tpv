@@ -10,6 +10,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # CI por grupo (26-dic-2026): lo terminado espera en `siguiente` y se prueba junto, en el PR de su grupo hacia main.
+    branches-ignore: [siguiente]
   workflow_dispatch:
 
 # En un PR, el push nuevo cancela la corrida vieja. En main cada commit lleva la suya: la corrida incluye el firmado (~1 h) y

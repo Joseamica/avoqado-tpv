@@ -22,6 +22,7 @@ import com.jaac.avoqado_tpv.features.checkout.domain.model.RenglonDeTicket
 import com.jaac.avoqado_tpv.features.checkout.domain.model.VentaLocal
 import com.jaac.avoqado_tpv.features.ordering.domain.OrderRepository
 import com.jaac.avoqado_tpv.features.payment.data.api.VentaGuardadaApi
+import com.jaac.avoqado_tpv.features.payment.data.dto.SendReceiptResponse
 import com.jaac.avoqado_tpv.features.payment.data.ledger.CercaDeSolicitud
 import com.jaac.avoqado_tpv.features.payment.data.repository.PaymentQueueRepositoryImpl
 import com.jaac.avoqado_tpv.features.payment.domain.PaymentState
@@ -551,6 +552,50 @@ class CobroDeVentaLocalTest {
         // Con el negocio vacío la dirección no existe en el SERVIDOR: contestaba 404 en cada intento.
         coVerify(exactly = 1) { envios.sendReceipt("venue-1", "pago-1", any()) }
         coVerify(exactly = 1) { envios.sendReceiptWhatsApp("venue-1", "pago-1", any()) }
+    }
+
+    // hz:828283a6:D10 y D12: el aviso dice qué hacer (antes: «Error: Error al enviar ticket», «Error de conexión: timeout»), y dos toques
+    // seguidos mandan un solo ticket.
+    private fun mandar(respuesta: () -> retrofit2.Response<SendReceiptResponse>): List<String?> {
+        coEvery { envios.sendReceipt(any(), any(), any()) } answers { respuesta() }
+        coEvery { envios.sendReceiptWhatsApp(any(), any(), any()) } answers { respuesta() }
+        return listOf<() -> Unit>({ vm.sendReceiptByEmail("ana@example.com") }, { vm.sendReceiptByWhatsApp("5215512345678") }).map { envio ->
+            vm.clearSendReceiptMessage()
+            envio()
+            esperar("No terminó el envío") { !vm.isSendingReceipt.value && vm.sendReceiptMessage.value != null }
+            vm.sendReceiptMessage.value
+        }
+    }
+
+    private fun comprobarElEnvioDelTicket() {
+        val noSalio = listOf("No se pudo enviar el ticket. Revisa el correo o intenta más tarde.", "No se pudo enviar el ticket. Revisa el número o intenta más tarde.")
+        val sinRespuesta = "No pudimos confirmar el envío. Revisa el internet y, si no llegó, mándalo otra vez."
+        assertThat(mandar { retrofit2.Response.error(500, okhttp3.ResponseBody.create(null, """{"message":"Failed to send receipt email"}""")) }).isEqualTo(noSalio)
+        assertThat(mandar { retrofit2.Response.success(SendReceiptResponse(success = false)) }).isEqualTo(noSalio)
+        assertThat(mandar { throw java.net.SocketTimeoutException("timeout") }).isEqualTo(listOf(sinRespuesta, sinRespuesta))
+        assertThat(mandar { retrofit2.Response.success(SendReceiptResponse(success = true)) })
+            .isEqualTo(listOf("✓ Ticket enviado a ana@example.com", "✓ Ticket enviado por WhatsApp"))
+
+        val salio = CompletableDeferred<retrofit2.Response<SendReceiptResponse>>()
+        coEvery { envios.sendReceipt(any(), any(), any()) } coAnswers { salio.await() }
+        io.mockk.clearMocks(envios, answers = false)
+        vm.sendReceiptByEmail("ana@example.com")
+        vm.sendReceiptByEmail("ana@example.com")
+        vm.sendReceiptByWhatsApp("5215512345678")
+        assertThat(vm.isSendingReceipt.value).isTrue()
+        salio.complete(retrofit2.Response.success(SendReceiptResponse(success = true)))
+        esperar("No terminó el envío") { !vm.isSendingReceipt.value }
+        coVerify(exactly = 1) { envios.sendReceipt(any(), any(), any()) }
+        coVerify(exactly = 0) { envios.sendReceiptWhatsApp(any(), any(), any()) }
+    }
+
+    @Test fun `el aviso del envio dice que hacer y dos toques mandan un solo ticket`() = runTest {
+        vm.processCashPayment("100.00")
+        esperarFinal()
+        vuelveElServidor()
+        subeLaCola()
+        esperar("No se registró en pantalla") { (vm.state.value as PaymentState.Success).receipt != null }
+        comprobarElEnvioDelTicket()
     }
 
     @Test fun `D12 con propina el recibo separa la venta de la propina`() = runTest {

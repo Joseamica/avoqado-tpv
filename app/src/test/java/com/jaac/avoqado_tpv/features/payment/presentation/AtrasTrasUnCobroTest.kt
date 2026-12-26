@@ -151,4 +151,16 @@ class AtrasTrasUnCobroTest {
             pantallaNexgo.contains("enabled = atrasDelSistemaComoLaFlecha && !huboExito && ("),
         )
     }
+
+    @Test
+    fun `PAX - «Enviando» sigue en su boton aunque a medio envio falle la impresora (D10, Codex r3)`() {
+        assertTrue(
+            "Cuál botón espera (Email o WhatsApp) debe vivir en la pantalla: «No se pudo imprimir» quita el recibo y lo vuelve a poner.",
+            cuerpoDe(pantallaPax, "fun PaymentScreen(", "Scaffold(").contains("var porWhatsApp by remember { mutableStateOf(false) }"),
+        )
+        listOf(cuerpoDe(pantallaPax, "private fun PaymentSuccessContent(", "\n@Composable"), exitoNexgo).forEach { exito ->
+            assertTrue("Email dice «Enviando…» mientras se manda.", exito.contains("text = if (enviando) \"Enviando…\" else \"Email\""))
+            assertTrue("WhatsApp dice «Enviando…» mientras se manda.", exito.contains("text = if (enviando) \"Enviando…\" else \"WhatsApp\""))
+        }
+    }
 }

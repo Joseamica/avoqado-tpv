@@ -32,6 +32,7 @@ import java.math.BigDecimal
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -55,7 +56,7 @@ class HojaDelPagoTrasDevolverTest {
     )
     private val devuelto = pago.copy(refundedAmount = BigDecimal("10.00"), isFullyRefunded = true)
     private var enElServidor = pago
-    private var contesta: () -> Result<PaginatedPayments> = { Result.Success(PaginatedPayments(listOf(enElServidor), 1, 1, 20)) }
+    private var contesta: suspend () -> Result<PaginatedPayments> = { Result.Success(PaginatedPayments(listOf(enElServidor), 1, 1, 20)) }
     private lateinit var pagos: PaymentsViewModel
     private lateinit var nav: NavHostController
     private lateinit var devolucion: NavBackStackEntry
@@ -66,7 +67,7 @@ class HojaDelPagoTrasDevolverTest {
     /** La ruta de «Pagos» y la de la devolución, cableadas como en `AppNavigation`; se abre como «Ver en Pagos». */
     private fun abrirDesdeVerEnPagos() {
         val repositorio = mockk<PaymentRepository>()
-        coEvery { repositorio.getPaymentHistory(any(), any(), any(), any(), any(), any()) } answers {
+        coEvery { repositorio.getPaymentHistory(any(), any(), any(), any(), any(), any()) } coAnswers {
             contesta()
         }
         val datos = mockk<SecureStorage>(relaxed = true) { every { getVenueId() } returns "v1"; every { getSerialNumber() } returns "" }
@@ -162,10 +163,31 @@ class HojaDelPagoTrasDevolverTest {
     @Test
     fun `si se registra con la lista cargando y la consulta falla, lo dice y no se queda cargando`() {
         abrirDesdeVerEnPagos()
-        contesta = { throw java.io.IOException("500") }
+        val primera = CompletableDeferred<Result<PaginatedPayments>>()
+        contesta = { primera.await() }
         pagos.loadPayments()
+        esperar()
+        assertThat(pagos.state.value).isEqualTo(PaymentsState.Loading)
+
+        contesta = { throw java.io.IOException("500") }
         RefundRecorder.avisarRegistrado()
         esperar()
+        primera.complete(Result.Success(PaginatedPayments(listOf(pago), 1, 1, 20)))
+        esperar()
         assertThat(pagos.state.value).isInstanceOf(PaymentsState.Error::class.java)
+    }
+
+    @Test
+    fun `eligiendo tickets no se recarga, y al terminar si`() {
+        abrirDesdeVerEnPagos()
+        pagos.togglePrintMode(true)
+        enElServidor = devuelto
+        RefundRecorder.avisarRegistrado()
+        esperar()
+        assertThat(laLista().isFullyRefunded).isFalse()
+
+        pagos.togglePrintMode(false)
+        esperar()
+        assertThat(laLista().isFullyRefunded).isTrue()
     }
 }

@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -159,9 +160,16 @@ class PaymentsViewModel @Inject constructor(
     // ══════════════════════════════════════════════════════════════════════
 
     init {
+        // Antes de la primera consulta, para no perder un reembolso que se registre mientras contesta. Eligiendo tickets se espera a
+        // que termine: recargar deja sólo los primeros 20 y le quitaría lo elegido más abajo.
+        viewModelScope.launch {
+            RefundRecorder.registrados.drop(1).collect {
+                _isPrintMode.first { eligiendo -> !eligiendo }
+                refresh()
+            }
+        }
         loadPayments()
         refreshRefundPermission()
-        viewModelScope.launch { RefundRecorder.registrados.drop(1).collect { refresh() } }
     }
 
     // ══════════════════════════════════════════════════════════════════════

@@ -67,6 +67,13 @@ import java.util.Locale
 private const val PAX_A910S = "spec:width=720px,height=1280px,dpi=320"
 
 /**
+ * El pago con el que se manda el ticket («Email», «WhatsApp») y se abre en Pagos; null = esos botones no salen o van apagados.
+ * hz:23711749:D2: una venta en efectivo puede constar registrada sin que esta terminal sepa su pago: mandarla fallaba siempre.
+ */
+internal fun pagoDelTicket(exito: AngelPayPaymentState.Success): String? =
+    exito.receipt?.paymentId?.takeUnless { exito.isCash && it.isBlank() }
+
+/**
  * Success content for AngelPay payments.
  *
  * Simplified version of Blumon's PaymentSuccessContent — same visual layout but without:
@@ -146,6 +153,7 @@ fun AngelPaySuccessContent(
     val tipAmount = remember(state.tipAmount) { state.tipAmount?.toBigDecimalOrNull() ?: BigDecimal.ZERO }
     val totalAmount = remember(subtotalAmount, tipAmount) { subtotalAmount.add(tipAmount) }
 
+    val paymentId = pagoDelTicket(state)
     var showEmailDialog by remember { mutableStateOf(false) }
     var showWhatsAppDialog by remember { mutableStateOf(false) }
     // Mientras el SERVIDOR confirma el envío, su botón dice «Enviando…» (como «Imprimiendo…») y ninguno de los dos se toca (hz:828283a6:D10).
@@ -250,7 +258,6 @@ fun AngelPaySuccessContent(
             // payment without hunting through history. Hidden if the
             // success state has no recorded paymentId yet (offline edge
             // case before backend recording completes).
-            val paymentId = state.receipt?.paymentId
             IconButton(
                 onClick = { paymentId?.let(onViewInPayments) },
                 enabled = paymentId != null,
@@ -566,7 +573,7 @@ fun AngelPaySuccessContent(
 
 
         // ── Receipt actions (Print optional per device) ──────────────
-        if (state.receipt != null || (state.isCash && !state.orderItems.isNullOrEmpty() && showPrintButton)) {
+        if (paymentId != null || (state.isCash && !state.orderItems.isNullOrEmpty() && showPrintButton)) {
             val buttonShape = RoundedCornerShape(12.dp)
             val dividerColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
 
@@ -620,7 +627,7 @@ fun AngelPaySuccessContent(
                         }
                     }
 
-                    if (state.receipt != null) {
+                    if (paymentId != null) {
                         // Divider
                         Box(
                             modifier = Modifier
@@ -631,7 +638,7 @@ fun AngelPaySuccessContent(
                     }
                 }
 
-                if (state.receipt != null) {
+                if (paymentId != null) {
                     // 📧 Email button
                     Box(
                         modifier = Modifier

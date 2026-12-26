@@ -583,6 +583,8 @@ class HomeViewModelTest {
     /** D50: lo guardado en la terminal es el emisor del negocio de la terminal ("venue-123"), con la regla real de SecureStorage. */
     private fun terminalConEmisorDelNegocio123() {
         every { secureStorage.getVenueName() } returns "Negocio A" // el nombre que trae receiptT11()
+        every { secureStorage.getVenueId() } returns "venue-123"
+        every { secureStorage.getVenueLogo() } returns "https://sitio/logo-123.png"
         every { secureStorage.datosFiscalesDelTicket(any()) } answers {
             if (firstArg<String?>() == "venue-123") DatosFiscalesDelTicket("Emisor 123 SA", "AAA010101AA1") else DatosFiscalesDelTicket.NINGUNO
         }
@@ -592,6 +594,7 @@ class HomeViewModelTest {
     fun `P1 D50 el ticket remoto que pide el POS de otro negocio sale sin razon social ni RFC en la PAX`() = runTest(testDispatcher) {
         terminalConEmisorDelNegocio123()
         val printed = remoteReceiptT11(receiptT11(), "success", eventVenueId = "venue-B")
+        assertThat(printed[7]).isNull() // hz:23711749:D1: venueLogoUrl, tampoco su logo
         assertThat(printed[8]).isNull() // venueLegalName
         assertThat(printed[9]).isNull() // venueRfc
     }
@@ -600,6 +603,7 @@ class HomeViewModelTest {
     fun `control D50 el ticket remoto del mismo negocio lleva su emisor en la PAX`() = runTest(testDispatcher) {
         terminalConEmisorDelNegocio123()
         val printed = remoteReceiptT11(receiptT11(), "success")
+        assertThat(printed[7]).isEqualTo("https://sitio/logo-123.png")
         assertThat(printed[8]).isEqualTo("Emisor 123 SA")
         assertThat(printed[9]).isEqualTo("AAA010101AA1")
     }
@@ -608,6 +612,7 @@ class HomeViewModelTest {
     fun `P1 D50 Codex r1 1 la copia del recibo de otro negocio que manda un POS de este negocio sale sin RFC`() = runTest(testDispatcher) {
         terminalConEmisorDelNegocio123()
         val printed = remoteReceiptT11(receiptT11() + ("venueName" to "Negocio Z"), "success")
+        assertThat(printed[7]).isNull()
         assertThat(printed[8]).isNull()
         assertThat(printed[9]).isNull()
     }

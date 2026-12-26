@@ -12,6 +12,7 @@ import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPayTic
 import com.jaac.avoqado_tpv.features.payment.domain.model.CardDetails
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt
 import com.jaac.avoqado_tpv.features.payment.domain.referenciaDeEfectivo
+import com.jaac.avoqado_tpv.features.payment.domain.repository.EstadoEnCola
 import com.jaac.avoqado_tpv.features.payment.domain.repository.PaymentQueueRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -49,12 +50,17 @@ class ImpresoraDeVentaGuardada @Inject constructor(
          * Registrada sin ticket a la mano: liga vacía, el papel no inventa un QR.
          */
         suspend fun reciboSiYaSeRegistro(cola: PaymentQueueRepository, venta: VentaLocal, propinaCents: Int): PaymentReceipt? {
-            val monto = BigDecimal.valueOf(venta.totalCents.toLong(), 2)
-            val propina = BigDecimal.valueOf(propinaCents.toLong(), 2)
             val fila = cola.observarEstadoDeVenta(referenciaDeEfectivo(venta.llave))
                 .catch { Timber.w(it, "🖨️ [VentaGuardada] No se pudo leer la cola; el papel sale como venta guardada") }
                 .firstOrNull()
-            if (fila?.esElEfectivoRegistrado(venta.llave, monto.toPlainString(), propina.toPlainString()) != true) return null
+            return fila?.let { reciboDeLaFila(cola, it, venta, propinaCents) }
+        }
+
+        /** La misma regla, con la fila ya leída (hz:23711749:D2: la que recibe el vigía de la pantalla). */
+        fun reciboDeLaFila(cola: PaymentQueueRepository, fila: EstadoEnCola, venta: VentaLocal, propinaCents: Int): PaymentReceipt? {
+            val monto = BigDecimal.valueOf(venta.totalCents.toLong(), 2)
+            val propina = BigDecimal.valueOf(propinaCents.toLong(), 2)
+            if (!fila.esElEfectivoRegistrado(venta.llave, monto.toPlainString(), propina.toPlainString())) return null
             return (cola.reciboDe(venta.llave) ?: PaymentReceipt("", "", "", monto, propina)).takeIf { it.veredictoDelServidor.esVentaNormal }
         }
 
@@ -74,7 +80,7 @@ class ImpresoraDeVentaGuardada @Inject constructor(
                 cardDetails = CardDetails.CASH,
                 referenceNumber = referenciaDeEfectivo(venta.llave),
                 venueName = secureStorage.getVenueName(),
-                venueLogoUrl = secureStorage.getVenueLogo(),
+                venueLogoUrl = secureStorage.getVenueLogo().takeIf { venta.venueId == secureStorage.getVenueId() }, // hz:23711749:D1: nunca el de otro negocio
                 venueLegalName = fiscal.legalName,
                 venueRfc = fiscal.rfc,
                 venueRegimenFiscal = fiscal.regimenFiscal, // hz:41d22374:D3

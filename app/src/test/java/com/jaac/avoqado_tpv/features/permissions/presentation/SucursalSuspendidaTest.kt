@@ -64,14 +64,14 @@ class SucursalSuspendidaTest {
     @Test
     fun `propina, lectura, procesando y resultado no leen el motivo`() {
         val ramasPax = ramas(pax, "PaymentState")
-        for (r in listOf("CollectingRating", "CollectingTip", "ConfiguringKernel", "DetectingCard", "Processing", "Success", "PrintError", "Verifying")) {
+        for (r in listOf("CollectingTip", "ConfiguringKernel", "DetectingCard", "Processing", "Success", "PrintError", "Verifying")) {
             assertThat(ramasPax.getValue(r)).doesNotContain("motivoSinPermiso")
         }
         assertThat(ramasPax.filterValues { "motivoSinPermiso" in it }.keys).containsExactly("SelectingMerchant", "Error")
 
         val ramasNexgo = ramas(nexgo, "AngelPayPaymentState")
         for (r in listOf(
-            "CollectingRating", "CollectingTip", "LaunchingAngelPay", "LaunchingAngelPaySdk", "WaitingForResult", "Charging", "ProcessingCash",
+            "CollectingTip", "LaunchingAngelPay", "LaunchingAngelPaySdk", "WaitingForResult", "Charging", "ProcessingCash",
             "RecordingPayment", "Success", "Queued", "ResultadoIncierto", "Error",
         )) assertThat(ramasNexgo.getValue(r)).doesNotContain("motivoSinPermiso")
         assertThat(ramasNexgo.filterValues { "motivoSinPermiso" in it }.keys).containsExactly("SelectingMerchant")
@@ -88,7 +88,7 @@ class SucursalSuspendidaTest {
 
     /** Las ramas de la pantalla (`is Estado.X -> { … }`), de la primera a la última, por nombre. */
     private fun ramas(pantalla: String, estado: String): Map<String, String> {
-        val cuerpo = pantalla.substring(pantalla.indexOf("is $estado.CollectingRating -> {\n", pantalla.indexOf("when (val currentState = state) {")))
+        val cuerpo = pantalla.substring(pantalla.indexOf("is $estado.CollectingTip -> {\n", pantalla.indexOf("when (val currentState = state) {")))
         val inicios = Regex("\n {16}is $estado\\.(\\w+) -> \\{").findAll("\n                $cuerpo").toList()
         val texto = "\n                $cuerpo"
         return inicios.mapIndexed { i, m ->

@@ -8,7 +8,6 @@ import com.jaac.avoqado_tpv.features.tables.presentation.dice
 import com.jaac.avoqado_tpv.features.tables.presentation.elegido
 import com.jaac.avoqado_tpv.features.tables.presentation.nodos
 import com.jaac.avoqado_tpv.features.tables.presentation.queSeTocan
-import com.jaac.avoqado_tpv.features.tables.presentation.seLlama
 import com.jaac.avoqado_tpv.features.tables.presentation.textos
 import com.jaac.avoqado_tpv.features.tables.presentation.tocar
 import org.junit.After
@@ -20,7 +19,7 @@ import org.robolectric.annotation.Config
 /** hz:9a3fa1e1:D4 (22-dic): lo que lee el CLIENTE con la terminal en la mano, igual en la PAX y en la Nexgo. */
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, application = Application::class, sdk = [28], qualifiers = TAMANO_DE_LA_TERMINAL)
-class CalificacionYPropinaTest {
+class PropinaDelClienteTest {
 
     @After
     fun cerrar() = cerrarPantallas()
@@ -67,18 +66,5 @@ class CalificacionYPropinaTest {
         propina(sinPropina = { toques++ }).queSeTocan().single { it.dice("Sin propina") }.tocar()
 
         assertThat(toques).isEqualTo(1)
-    }
-
-    @Test
-    fun `D4 calificacion pregunta que se califica y cada estrella tiene nombre`() {
-        var estrellas = 0
-        val pantalla = nodos {
-            ReviewScreen(currentReview = 0, amount = "1071.9", onReviewChange = { estrellas = it }, onContinue = {}, onSkip = {})
-        }
-
-        assertThat(pantalla.textos()).containsAtLeast("¿Cómo fue tu experiencia?", "Saltar")
-        assertThat(pantalla.any { it.seLlama("1 estrella") }).isTrue()
-        pantalla.queSeTocan().single { it.seLlama("4 estrellas") }.tocar()
-        assertThat(estrellas).isEqualTo(4)
     }
 }

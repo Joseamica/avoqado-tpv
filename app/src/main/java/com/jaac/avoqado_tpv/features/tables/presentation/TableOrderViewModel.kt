@@ -462,12 +462,12 @@ class TableOrderViewModel @Inject constructor(
         viewModelScope.launch {
             syncOutbox.preciosCobrados.collect { cobrado ->
                 val aviso = avisoDeCambioDePrecio(cobrado.cambios) ?: return@collect
-                launch {
-                    // La mesa abierta sin red estrena su id real un momento después de que sube su ronda (Codex código r1 #5).
-                    withTimeoutOrNull(ESPERA_DEL_ID_REAL_MS) { tableSession.active.first { it?.orderId == cobrado.orderId } } ?: return@launch
-                    // Dos rondas que suben juntas se dicen juntas; la misma confirmada por la red y por la cola, una vez.
-                    _avisoDePrecio.update { ya -> (ya.orEmpty().lines() + aviso.lines()).filter { it.isNotEmpty() }.distinct().joinToString("\n") }
-                }
+                // La mesa abierta sin red puede estrenar su id real un momento después de que sube su ronda (Codex código r1 #5): se espera a
+                // saber cuál es. Con cualquier otra no se espera, o el aviso de una cuenta que ya se dejó saldría al volver a ella (r2 #4).
+                val enPantalla = withTimeoutOrNull(ESPERA_DEL_ID_REAL_MS) { tableSession.active.first { it?.isProvisional != true } }
+                if (enPantalla?.orderId != cobrado.orderId) return@collect
+                // Dos rondas que suben juntas se dicen juntas; la misma confirmada por la red y por la cola, una vez.
+                _avisoDePrecio.value = (_avisoDePrecio.value.orEmpty().lines() + aviso.lines()).filter { it.isNotEmpty() }.distinct().joinToString("\n")
             }
         }
         viewModelScope.launch {

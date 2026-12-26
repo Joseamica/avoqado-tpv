@@ -30,5 +30,5 @@ internal fun sigueContando(antes: String?, ahora: String?): Boolean = runCatchin
     Duration.between(Instant.parse(antes!!), Instant.parse(ahora!!)) <= VENTANA_DEL_MENU
 }.getOrDefault(false)
 
-/** La del SERVIDOR (`VENTANA_DEL_CATALOGO_MS`, 72 h) menos una hora: la ronda se manda y se cobra después de llegar este menú. */
-private val VENTANA_DEL_MENU = Duration.ofHours(71)
+/** La misma ventana del SERVIDOR (`VENTANA_DEL_CATALOGO_MS`). */
+private val VENTANA_DEL_MENU = Duration.ofHours(72)

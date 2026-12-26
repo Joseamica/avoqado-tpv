@@ -461,7 +461,7 @@ class PendingRoundCartTest {
 
     /** Codex r1 #1: sin red se cobra en efectivo lo que dice la terminal; si el menú nuevo ya dijo que bajó, cobrar lo de antes es cobrar de más. */
     @Test
-    fun al_llegar_un_menu_nuevo_cada_precio_queda_al_mas_bajo_y_lo_que_vio_hace_mas_de_71_horas_ya_no_cuenta() {
+    fun al_llegar_un_menu_nuevo_cada_precio_queda_al_mas_bajo_y_lo_que_vio_hace_mas_de_72_horas_ya_no_cuenta() {
         fun renglon(visto: String, extraVisto: String, desde: String?, hoy: String, extraHoy: String): List<Any?> {
             cart.clear()
             val extra = PendingRoundCart.Modifier("m", "Avena", BigDecimal(extraVisto))
@@ -474,9 +474,8 @@ class PendingRoundCartTest {
         assertThat(renglon("50", "10", AYER, hoy = "60", extraHoy = "12")).containsExactly(50, 10, 10, AYER).inOrder()
         // Uno bajó y el otro subió: la hora de antes es la que prueba el extra; el café ya va al de hoy.
         assertThat(renglon("50", "10", AYER, hoy = "40", extraHoy = "12")).containsExactly(40, 10, 10, AYER).inOrder()
-        // 71 h y no 72: entre que llega el menú y se cobra pasa un rato, y el SERVIDOR ya no lo respetaría (Codex código r1 #2).
-        assertThat(renglon("50", "10", "2026-12-22T19:00:01.000Z", hoy = "60", extraHoy = "12")).containsExactly(50, 10, 10, "2026-12-22T19:00:01.000Z").inOrder()
-        assertThat(renglon("50", "10", "2026-12-22T18:59:59.000Z", hoy = "60", extraHoy = "12")).containsExactly(60, 12, 12, HOY).inOrder()
+        assertThat(renglon("50", "10", "2026-12-22T18:00:00.000Z", hoy = "60", extraHoy = "12")).containsExactly(50, 10, 10, "2026-12-22T18:00:00.000Z").inOrder()
+        assertThat(renglon("50", "10", "2026-12-22T17:59:59.000Z", hoy = "60", extraHoy = "12")).containsExactly(60, 12, 12, HOY).inOrder()
         assertThat(renglon("50", "10", null, hoy = "60", extraHoy = "12")).containsExactly(60, 12, 12, HOY).inOrder()
     }
 

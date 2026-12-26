@@ -292,13 +292,14 @@ fun TableOrderScreen(
             }
         }
     }
-    // hz:nube0000:na9926fa: espera a que acabe «Ronda enviada a cocina»; si otro aviso lo corta, vuelve a salir, pero no al volver de «Agregar».
-    LaunchedEffect(avisoDePrecio, notice == null) {
-        if (notice == null) avisoDePrecio?.let {
+    // hz:nube0000:na9926fa: espera a que no haya otro aviso («Ronda enviada a cocina», un error). Si uno lo corta, vuelve a salir completo; si ya
+    // se estaba viendo y se sale de aquí, no se repite al volver de «Agregar».
+    LaunchedEffect(avisoDePrecio, notice == null && error == null) {
+        if (notice == null && error == null) avisoDePrecio?.let {
             try {
                 snackbarHostState.showSnackbar(it, duration = SnackbarDuration.Long)
             } finally {
-                if (viewModel.notice.value == null) viewModel.consumeAvisoDePrecio(it)
+                if (viewModel.notice.value == null && viewModel.error.value == null) viewModel.consumeAvisoDePrecio(it)
             }
         }
     }

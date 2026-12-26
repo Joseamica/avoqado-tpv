@@ -185,6 +185,7 @@ fun AngelPayPaymentScreen(
     val cachedMerchants by viewModel.cachedMerchants.collectAsStateWithLifecycle(initialValue = emptyList())
     val inFlightSwitch by viewModel.inFlightSwitch.collectAsStateWithLifecycle()
     val selectionInProgress by viewModel.selectionInProgress.collectAsStateWithLifecycle()
+    val reintentandoAngelPay by viewModel.reintentandoAngelPay.collectAsStateWithLifecycle()
     // 🛑 Lo que el POS hizo con este cobro (canceló, o llegó tarde). Null = no hay nada que decir.
     val mensajeDelPos by viewModel.mensajeDelPos.collectAsStateWithLifecycle()
     val activeMerchantName = cachedMerchants.firstOrNull { it.id == activeAngelPayMerchantId }?.name
@@ -790,7 +791,7 @@ fun AngelPayPaymentScreen(
                         // synchronously at the start of `selectMerchant`.
                         merchantSwitchingLoading = bloqueo.tarjeta,
                         cashSwitchingLoading = bloqueo.efectivo,
-                        mostrarEspera = hayEsperaDeCuenta(selectionInProgress, inFlightSwitch, authState),
+                        mostrarEspera = hayEsperaDeCuenta(selectionInProgress, inFlightSwitch, authState, reintentandoAngelPay),
                         onSelectMerchant = { viewModel.selectMerchant(it) },
                         onStartPayment = { puerta.abrir { viewModel.startCardPayment() } },
                         onStartCashPayment = { puerta.cobrarEnEfectivo(currentState.totalAmount) { viewModel.startCashPayment() } },

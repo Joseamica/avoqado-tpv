@@ -37,10 +37,12 @@ internal fun bloqueoDeMetodosDePago(
  * ¿Hay algo en curso que valga la pena esperar en «Método de pago»? Decide SÓLO si se pinta «Cambiando cuenta…»;
  * qué botón se apaga lo sigue decidiendo [bloqueoDeMetodosDePago]. Con [AngelPayAuthState.AuthError] la tarjeta sigue
  * apagada, pero ya nada está en curso: pintarla ahí giraba para siempre encima de «Efectivo» (hz:f90179f7:D2).
+ * [reintentando] = el «Reintentar» del aviso sigue corriendo: mientras lee la configuración la sesión todavía dice «error».
  */
 internal fun hayEsperaDeCuenta(
     selectionInProgress: Boolean,
     inFlightSwitch: Int?,
     authState: AngelPayAuthState,
-): Boolean = selectionInProgress || inFlightSwitch != null ||
+    reintentando: Boolean,
+): Boolean = reintentando || selectionInProgress || inFlightSwitch != null ||
     authState is AngelPayAuthState.Authenticating || authState is AngelPayAuthState.Recuperando

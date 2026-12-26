@@ -776,18 +776,15 @@ class PaymentViewModelTest {
 
     // ═══════════════════════════════════════════════════════════════════════════
     // D9 (12-nov) — la propina que el mesero escribió en «Mesas» se cobra con la tarjeta
-    // sin volver a preguntarla; la calificación sigue igual. Sólo la llave de Mesas la prende.
+    // sin volver a preguntarla. Sólo la llave de Mesas la prende.
     // ═══════════════════════════════════════════════════════════════════════════
 
     @Test
-    fun `D9 propina de la mesa - califica y va al comercio con esa propina, sin pantalla de propina`() = runTest {
+    fun `D9 propina de la mesa - va directo al comercio con esa propina, sin pantalla de propina ni de calificacion`() = runTest {
         every { mockTpvSettingsRepository.getCurrentSettings() } returns TpvSettings.DEFAULT // calificación y propina prendidas
         val viewModel = createViewModel()
         try {
             viewModel.submitAmountConPropinaYaElegida("845.50", propinaCents = 5_000L)
-            assertThat(viewModel.state.value).isInstanceOf(PaymentState.CollectingRating::class.java)
-
-            viewModel.submitRating("845.50", 5)
             testDispatcher.scheduler.advanceUntilIdle()
 
             val state = viewModel.state.value
@@ -795,7 +792,7 @@ class PaymentViewModelTest {
             state as PaymentState.SelectingMerchant
             assertThat(BigDecimal(state.tipAmount)).isEqualToIgnoringScale(BigDecimal("50.00"))
             assertThat(BigDecimal(state.totalAmount)).isEqualToIgnoringScale(BigDecimal("895.50"))
-            assertThat(state.rating).isEqualTo(5)
+            assertThat(state.rating).isNull()
         } finally {
             viewModel.viewModelScope.cancel()
         }
@@ -821,18 +818,15 @@ class PaymentViewModelTest {
     }
 
     @Test
-    fun `D9 propina de la mesa - atras desde el comercio regresa a la calificacion, nunca a la propina`() = runTest {
+    fun `D9 propina de la mesa - atras desde el comercio sale del cobro, nunca a la propina`() = runTest {
         every { mockTpvSettingsRepository.getCurrentSettings() } returns TpvSettings.DEFAULT
         val viewModel = createViewModel()
         try {
             viewModel.submitAmountConPropinaYaElegida("845.50", propinaCents = 5_000L)
-            viewModel.submitRating("845.50", 4)
             testDispatcher.scheduler.advanceUntilIdle()
             assertThat(viewModel.state.value).isInstanceOf(PaymentState.SelectingMerchant::class.java)
 
-            assertThat(viewModel.goBackOneStep()).isTrue()
-
-            assertThat(viewModel.state.value).isInstanceOf(PaymentState.CollectingRating::class.java)
+            assertThat(viewModel.goBackOneStep()).isFalse()
         } finally {
             viewModel.viewModelScope.cancel()
         }
@@ -848,7 +842,6 @@ class PaymentViewModelTest {
             testDispatcher.scheduler.advanceUntilIdle()
 
             viewModel.submitAmount("100.00")
-            viewModel.submitRating("100.00", 5)
 
             assertThat(viewModel.state.value).isInstanceOf(PaymentState.CollectingTip::class.java)
         } finally {
@@ -864,7 +857,6 @@ class PaymentViewModelTest {
             viewModel.submitAmountConPropinaYaElegida("845.50", propinaCents = 5_000L)
 
             viewModel.submitAmount("100.00")
-            viewModel.submitRating("100.00", 5)
 
             assertThat(viewModel.state.value).isInstanceOf(PaymentState.CollectingTip::class.java)
         } finally {
@@ -878,7 +870,6 @@ class PaymentViewModelTest {
         val viewModel = createViewModel()
         try {
             viewModel.submitAmountConPropinaYaElegida("100.00", propinaCents = 0L)
-            viewModel.submitRating("100.00", 5)
 
             assertThat(viewModel.state.value).isInstanceOf(PaymentState.CollectingTip::class.java)
         } finally {
@@ -1006,7 +997,7 @@ class PaymentViewModelTest {
     }
 
     @Test
-    fun `D10 con verificacion previa la propina del POS llega a la verificacion y atras sale del cobro, nunca a la calificacion`() = runTest {
+    fun `D10 con verificacion previa la propina del POS llega a la verificacion y atras sale del cobro`() = runTest {
         every { mockTpvSettingsRepository.getCurrentSettings() } returns
             TpvSettings.DEFAULT.copy(showReviewScreen = true, showTipScreen = false, showVerificationScreen = true)
         val viewModel = createViewModel()
@@ -1023,23 +1014,19 @@ class PaymentViewModelTest {
             // La flecha (y desde D10 también «← Volver») sale del cobro: no regresa a una calificación que, al seguir,
             // cobraría la propina en $0.
             assertThat(viewModel.goBackOneStep()).isFalse()
-            assertThat(viewModel.state.value).isNotInstanceOf(PaymentState.CollectingRating::class.java)
         } finally {
             viewModel.viewModelScope.cancel()
         }
     }
 
     @Test
-    fun `D10 el POS manda la propina sin calificacion - la terminal califica y cobra la propina del POS`() = runTest {
+    fun `D10 el POS manda la propina sin calificacion - la terminal cobra la propina del POS sin preguntar nada`() = runTest {
         every { mockTpvSettingsRepository.getCurrentSettings() } returns
             TpvSettings.DEFAULT.copy(showReviewScreen = true, showTipScreen = false)
         val viewModel = createViewModel()
         try {
             viewModel.setKioskPaymentMode(false)  // como PaymentScreen al entrar: la sesión lee los ajustes de la terminal
             viewModel.submitAmountWithExternalInputs(amount = "100.00", tipCents = 1_500L, rating = null, skipReview = false)
-            assertThat(viewModel.state.value).isInstanceOf(PaymentState.CollectingRating::class.java)
-
-            viewModel.submitRating("100.00", 5)
             testDispatcher.scheduler.advanceUntilIdle()
 
             val state = viewModel.state.value
@@ -1047,23 +1034,24 @@ class PaymentViewModelTest {
             state as PaymentState.SelectingMerchant
             assertThat(BigDecimal(state.tipAmount)).isEqualToIgnoringScale(BigDecimal("15.00"))
             assertThat(BigDecimal(state.totalAmount)).isEqualToIgnoringScale(BigDecimal("115.00"))
-            assertThat(state.rating).isEqualTo(5)
+            assertThat(state.rating).isNull()
         } finally {
             viewModel.viewModelScope.cancel()
         }
     }
 
     @Test
-    fun `D10 el POS manda la propina sin calificacion con la pantalla de propina PRENDIDA - la terminal sigue preguntando`() = runTest {
+    fun `D10 el POS manda la propina sin calificacion con la pantalla de propina PRENDIDA - tampoco se vuelve a preguntar`() = runTest {
         every { mockTpvSettingsRepository.getCurrentSettings() } returns
             TpvSettings.DEFAULT.copy(showReviewScreen = true, showTipScreen = true)
         val viewModel = createViewModel()
         try {
             viewModel.setKioskPaymentMode(false)  // como PaymentScreen al entrar: la sesión lee los ajustes de la terminal
             viewModel.submitAmountWithExternalInputs(amount = "100.00", tipCents = 1_500L, rating = null, skipReview = false)
-            viewModel.submitRating("100.00", 5)
+            testDispatcher.scheduler.advanceUntilIdle()
 
-            assertThat(viewModel.state.value).isInstanceOf(PaymentState.CollectingTip::class.java)
+            val state = viewModel.state.value as PaymentState.SelectingMerchant
+            assertThat(BigDecimal(state.tipAmount)).isEqualToIgnoringScale(BigDecimal("15.00"))
         } finally {
             viewModel.viewModelScope.cancel()
         }

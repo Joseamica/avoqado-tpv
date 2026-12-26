@@ -8,23 +8,17 @@ import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt
 /**
  * State machine for AngelPay payment flow on Nexgo N86 terminals.
  *
- * Mirrors Blumon's pre-payment UX (Rating → Tip → Merchant → Payment)
+ * Mirrors Blumon's pre-payment UX (Tip → Merchant → Payment)
  * but stays completely isolated from Blumon PaymentViewModel/PaymentScreen.
  *
  * Flow:
- * Idle → CollectingRating → CollectingTip → SelectingMerchant
+ * Idle → CollectingTip → SelectingMerchant
  *   ├─ Card → LaunchingAngelPay → WaitingForResult → RecordingPayment → Success
  *   └─ Cash → ProcessingCash → Success
  */
 sealed class AngelPayPaymentState {
 
     data object Idle : AngelPayPaymentState()
-
-    /** Rating screen (1-5 stars). Shown when showReviewScreen=true. */
-    data class CollectingRating(
-        val amount: String,
-        val rating: Int = 0,
-    ) : AngelPayPaymentState()
 
     /** Tip selection screen. Shown when showTipScreen=true. */
     data class CollectingTip(

@@ -60,6 +60,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.jaac.avoqado_tpv.features.calificacion.preguntaYaPagada
+import com.jaac.avoqado_tpv.features.calificacion.ticketPorCalificar
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import timber.log.Timber
 import com.avoqado.motorlab.AvisoDelLector
@@ -312,26 +314,19 @@ fun PaymentScreen(
     }
 
     // 📊 Dynamic step counter based on TPV settings
-    // PRE-PAYMENT screens: Review? → Tip? → Payment (always)
+    // PRE-PAYMENT screens: Tip? → Payment (always)
     // POST-PAYMENT: Verification? (separate, after success)
-    val showReview = tpvSettings?.showReviewScreen ?: false
     val showTip = tpvSettings?.showTipScreen ?: false
     val showVerification = tpvSettings?.showVerificationScreen ?: false
 
     // Only count PRE-PAYMENT steps (verification is post-payment)
-    val prePaymentSteps = listOf(showReview, showTip, true /* payment */).count { it }
+    val prePaymentSteps = listOf(showTip, true /* payment */).count { it }
 
     // Calculate current step number based on state and enabled screens
     fun getCurrentStep(currentState: PaymentState): Int {
         return when (currentState) {
-            is PaymentState.CollectingRating -> 1
-            is PaymentState.CollectingTip -> if (showReview) 2 else 1
-            is PaymentState.SelectingMerchant -> {
-                var step = 1
-                if (showReview) step++
-                if (showTip) step++
-                step
-            }
+            is PaymentState.CollectingTip -> 1
+            is PaymentState.SelectingMerchant -> prePaymentSteps
             else -> 0 // No step indicator for other states
         }
     }
@@ -339,10 +334,6 @@ fun PaymentScreen(
     // Dynamic topBar titles based on payment state
     // Note: EnteringAmount removed - amount now comes from WelcomeScreen modal
     val (topBarTitle, topBarSubtitle) = when (val currentState = state) {
-        is PaymentState.CollectingRating -> {
-            val step = getCurrentStep(currentState)
-            "Calificación" to "Paso $step de $prePaymentSteps · $${importeConDosDecimales(currentState.amount)}"
-        }
         is PaymentState.CollectingTip -> {
             val step = getCurrentStep(currentState)
             val tipAmount = currentState.tipAmount.toBigDecimalOrNull() ?: java.math.BigDecimal.ZERO
@@ -442,34 +433,6 @@ fun PaymentScreen(
                     // Show loading while navigating (prevents flash)
                     AvoqadoLoadingOverlay(
                         message = "Regresando..."
-                    )
-                }
-
-                is PaymentState.CollectingRating -> {
-                    ReviewScreen(
-                        currentReview = currentState.rating,
-                        amount = currentState.amount,
-                        onReviewChange = { rating ->
-                            // ⭐ NEW: Use combined function to avoid state race condition
-                            // This ensures correct rating value when auto-advancing
-                            viewModel.selectRatingAndProceed(currentState.amount, rating)
-                        },
-                        onContinue = {
-                            // This is now only called by "Saltar" button (kept for backward compatibility)
-                            viewModel.submitRating(currentState.amount, currentState.rating)
-                        },
-                        onSkip = {
-                            viewModel.skipRating(currentState.amount)
-                        },
-                        onNavigateBack = {
-                            // ✅ NEW: goBackOneStep() returns false (first step)
-                            // Navigate back to WelcomeScreen
-                            if (!viewModel.goBackOneStep()) {
-                                // 🔧 FIX: Reset ViewModel to Idle so next payment uses new initialAmount
-                                viewModel.resetPayment()
-                                navigateBack()
-                            }
-                        }
                     )
                 }
 
@@ -943,6 +906,18 @@ fun PaymentScreen(
                         }
                     }
 
+                    // Ya pagado se le pregunta al cliente (founder, 25-dic-2026); mientras no haya pregunta, la pantalla es la de siempre.
+                    val pregunta = preguntaYaPagada(
+                        ticketPorCalificar(
+                            recibo = currentState.receipt,
+                            noAplica = currentState.isRefund || isKioskPayment || effectiveOrigin == PaymentFlowOrigin.SERIALIZED ||
+                                currentState.pendingSyncMessage != null || currentState.recordingLostMessage != null,
+                            calificadaEnElPos = externalRating,
+                            skipReview = skipReview,
+                            externalSkipReview = externalSkipReview,
+                        )
+                    )
+
                     when {
                         // 🎉 Phase 1: Show approved animation
                         showApprovedAnimation -> {
@@ -979,6 +954,7 @@ fun PaymentScreen(
                                 tableId = tableId,
                                 // hz:59bd10f3:D2: lo dice el SERVIDOR; si todavía no contó este cobro, «Cobrar mesa».
                                 remainingBalance = currentState.remainingBalance ?: cobroDeMesa?.quedaPorPagar?.invoke(),
+                                pregunta = pregunta,
                                 showReceiptOptions = viewModel.showReceiptScreen,
                                 showPrintButton = viewModel.canPrintReceipt,
                                 recordingLostMessage = currentState.recordingLostMessage,  // 🚨 Money-safety alarm banner
@@ -1803,6 +1779,8 @@ private fun PaymentSuccessContent(
     orderItems: List<com.jaac.avoqado_tpv.features.ordering.domain.OrderItem>? = null,  // 🆕 Order items (for displaying itemized receipt)
     tableId: String? = null,  // 🆕 Table ID (for clearing table post-payment)
     remainingBalance: java.math.BigDecimal? = null,  // ⭐ NEW: Amount left to pay (for split payments)
+    /** La calificación ya pagado, con su QR: ocupa el lugar del QR y su texto. Recibe la liga del ticket. */
+    pregunta: (@Composable (ticketUrl: String?) -> Unit)? = null,
     showReceiptOptions: Boolean = true,  // ⚙️ TPV Settings: Show/hide QR code & print button
     showPrintButton: Boolean = true,  // 🖨️ Hide on terminals without built-in printer (e.g., N62)
     // 🚨 MONEY-SAFETY: non-null ONLY when the card charge succeeded but neither the backend NOR
@@ -2177,27 +2155,33 @@ private fun PaymentSuccessContent(
                     }
                 }
             }
+            pregunta?.let {
+                Box(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 12.dp)) {
+                    it(receipt?.receiptUrl?.takeIf { url -> QrDelRecibo.debeIntentarse(url) })
+                }
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 24.dp)
+                    .padding(horizontal = 16.dp, vertical = if (pregunta != null) 4.dp else 24.dp)
             ) {
                 val isSerializedFlow = flowOrigin == PaymentFlowOrigin.SERIALIZED
+                val sinQr = isSerializedFlow || pregunta != null
 
                 // Receipt background image (ticket paper texture)
                 Image(
                     painter = painterResource(R.drawable.ilu_ticket_background),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = if (isSerializedFlow) if (showProofOfSaleButton) 40.dp else 16.dp else 70.dp)
-                        .then(if (isSerializedFlow) Modifier.height(if (showProofOfSaleButton) 200.dp else 180.dp) else Modifier),
+                        .padding(top = if (sinQr) if (showProofOfSaleButton) 40.dp else 16.dp else 70.dp)
+                        .then(if (sinQr) Modifier.height(if (showProofOfSaleButton) 200.dp else 180.dp) else Modifier),
                     contentDescription = "",
                     contentScale = ContentScale.FillBounds,
                     colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.surfaceVariant)
                 )
 
                 // QR Code (normal mode) or proof-of-sale photo (serialized mode)
-                if (!isSerializedFlow) {
+                if (!sinQr) {
                     // Normal flow: show QR code
                     Box(
                         modifier = Modifier
@@ -2261,6 +2245,13 @@ private fun PaymentSuccessContent(
                                         )
                                     }
                                 }
+                                // hz:6e9bf65f:D12: una palomita, no un hueco blanco que parece roto.
+                                registradoSinTicket(receipt) -> Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.avoqadoColors.statusSuccess,
+                                    modifier = Modifier.size(64.dp).align(Alignment.Center)
+                                )
                                 // La carga sólo mientras el recibo NO ha llegado; si llegó sin dirección, no viene otro.
                                 recordingLostMessage == null && receipt == null -> {
                                     com.jaac.avoqado_tpv.core.presentation.components.ShimmerBox(
@@ -2273,7 +2264,7 @@ private fun PaymentSuccessContent(
                             }
                         }
                     }
-                } else if (showProofOfSaleButton) {
+                } else if (isSerializedFlow && showProofOfSaleButton) {
                     // Serialized flow: proof-of-sale photo at TopCenter (like QR)
                     ProofOfSalePhotoSection(
                         isPortabilidad = isPortabilidad,
@@ -2327,7 +2318,7 @@ private fun PaymentSuccessContent(
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
-                        recordingLostMessage != null -> Unit
+                        recordingLostMessage != null || pregunta != null -> Unit
                         pendingSyncMessage != null -> {
                             Text(
                                 // na783d44 (Codex r1 #5): cierto en los tres casos (en cola, sesión cerrada o sin guardar).
@@ -2341,7 +2332,7 @@ private fun PaymentSuccessContent(
                         }
                         else -> {
                             Text(
-                                text = "Escanea el código QR para descargar el ticket y dejar una calificación",
+                                text = textoBajoElQr(receipt),
                                 textAlign = TextAlign.Center,
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal),
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -2350,14 +2341,14 @@ private fun PaymentSuccessContent(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(if (isSerializedFlow) 4.dp else 20.dp))
+                    Spacer(modifier = Modifier.height(if (sinQr) 4.dp else 20.dp))
 
                     // Dashed divider (normal flow only — serialized has photo above)
-                    if (!isSerializedFlow) {
+                    if (!sinQr) {
                         DashedDivider()
                     }
 
-                    Spacer(modifier = Modifier.height(if (isSerializedFlow) 4.dp else 24.dp))
+                    Spacer(modifier = Modifier.height(if (sinQr) 4.dp else 24.dp))
 
                     // Total pagado / Total reembolsado
                     Row(
@@ -2474,7 +2465,8 @@ private fun PaymentSuccessContent(
             // state, since the record hasn't synced yet. Disable them here instead of letting the
             // cashier tap into a dialog that will always fail once submitted.
             // D20: con la sesión cerrada el SERVIDOR los rechazaría («Error al enviar…»): se apagan igual, con su razón.
-            val receiptActionsAwaitingSync = pendingSyncMessage != null || sesionCerrada
+            // hz:6e9bf65f:D12: y si ya quedó registrado pero esta terminal no recibió cuál pago es, no hay qué mandar.
+            val receiptActionsAwaitingSync = pendingSyncMessage != null || sesionCerrada || receipt?.paymentId?.isBlank() == true
             val disabledActionColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
 
             Row(
@@ -2608,6 +2600,7 @@ private fun PaymentSuccessContent(
                 Text(
                     text = when {
                         sesionCerrada -> "Para enviarlo por Email o WhatsApp, entra con tu PIN"
+                        pendingSyncMessage == null -> "Esta terminal no recibió el ticket para enviarlo por Email o WhatsApp"
                         isRefund -> "Email y WhatsApp estarán disponibles en cuanto Avoqado registre el reembolso"
                         else -> "Email y WhatsApp estarán disponibles en cuanto Avoqado registre el pago"
                     },
@@ -3771,6 +3764,15 @@ private fun ProofOfSalePlaceholder(
  */
 internal fun elReciboVuelveALaCuenta(restante: java.math.BigDecimal?, restoLoCobraElPos: Boolean, hayCuenta: Boolean): Boolean =
     if (restante != null) restante.signum() > 0 else restoLoCobraElPos && hayCuenta
+
+/** hz:6e9bf65f:D12: ya quedó registrado, pero sin liga (el SERVIDOR no mandó ticket): no hay QR que pintar ni que pedir que escaneen. */
+private fun registradoSinTicket(receipt: com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt?): Boolean =
+    receipt != null && !QrDelRecibo.debeIntentarse(receipt.receiptUrl) && receipt.veredictoDelServidor.esVentaNormal
+
+/** hz:6e9bf65f:D12: lo que dice bajo el cuadro del QR. */
+internal fun textoBajoElQr(receipt: com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt?): String =
+    if (registradoSinTicket(receipt)) "Ya quedó registrado en Avoqado"
+    else "Escanea el código QR para descargar el ticket y dejar una calificación"
 
 /**
  * D34: el botón de un cobro que dejó saldo. En la terminal dice «Continuar pagando $X» y abre la cuenta; en un abono que mandó

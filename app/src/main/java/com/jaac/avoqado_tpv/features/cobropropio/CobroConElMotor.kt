@@ -63,7 +63,7 @@ sealed interface FinalDelMotor {
 }
 
 /** Lo que la cajera puede hacer distinto en el siguiente cobro; su texto, en [textoDeLaCausa]. */
-enum class CausaDelNoSeCobro { NIP_NO_TECLEADO, NIP_INCORRECTO, TARJETA_RETIRADA, ACERCA_LA_TARJETA, REINICIAR }
+enum class CausaDelNoSeCobro { NIP_NO_TECLEADO, NIP_INCORRECTO, TARJETA_RETIRADA, ACERCA_LA_TARJETA, INSERTA_LA_TARJETA, REINICIAR }
 
 /** `null`: el motivo no es de la tarjeta ni del lector (sin red, un corte…) y se queda «No se cobró», el texto de hoy. */
 internal fun causaDelNoSeCobro(m: MotivoNoSalio?): CausaDelNoSeCobro? = when (m) {
@@ -71,6 +71,7 @@ internal fun causaDelNoSeCobro(m: MotivoNoSalio?): CausaDelNoSeCobro? = when (m)
     MotivoNoSalio.NIP_INCORRECTO -> CausaDelNoSeCobro.NIP_INCORRECTO
     MotivoNoSalio.TARJETA_RETIRADA -> CausaDelNoSeCobro.TARJETA_RETIRADA
     MotivoNoSalio.CHIP_NO_ADMITIDO -> CausaDelNoSeCobro.ACERCA_LA_TARJETA
+    MotivoNoSalio.NO_ADMITIDA -> CausaDelNoSeCobro.INSERTA_LA_TARJETA
     MotivoNoSalio.LECTOR_COLGADO -> CausaDelNoSeCobro.REINICIAR
     else -> null
 }

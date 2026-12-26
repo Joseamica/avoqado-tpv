@@ -114,7 +114,7 @@ class AngelPayPaymentScreenSalidaTest {
     fun `regresion - Idle con monto sigue pintando el cargando de preparar el cobro, sin salir por su cuenta`() {
         val inicio = pantalla.indexOf("is AngelPayPaymentState.Idle -> {\n                    if (initialAmount == null)")
         require(inicio >= 0) { "No encontré la rama Idle del when principal de AngelPayPaymentScreen" }
-        val rama = pantalla.substring(inicio, pantalla.indexOf("is AngelPayPaymentState.CollectingRating ->", inicio))
+        val rama = pantalla.substring(inicio, pantalla.indexOf("is AngelPayPaymentState.CollectingTip ->", inicio))
         assertTrue(
             "La rama Idle con monto debe seguir pintando el cargando (AvoqadoBrandLoader) mientras arranca el cobro.",
             rama.contains("AvoqadoBrandLoader("),

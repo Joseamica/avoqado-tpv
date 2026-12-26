@@ -7,10 +7,11 @@ import org.junit.Test
 class PaymentFlowGateTest {
 
     @Test
-    fun `nextAfterAmount respects review screen`() {
-        val settings = TpvSettings(showReviewScreen = true)
-        val step = PaymentFlowGate.nextAfterAmount(settings)
-        assertThat(step).isEqualTo(PrePaymentNextStep.COLLECT_RATING)
+    fun `la calificacion no es un paso antes de cobrar aunque este prendida (se pide ya pagado)`() {
+        val conPropina = TpvSettings(showReviewScreen = true, showTipScreen = true)
+        assertThat(PaymentFlowGate.nextAfterAmount(conPropina)).isEqualTo(PrePaymentNextStep.COLLECT_TIP)
+        val sinPropina = TpvSettings(showReviewScreen = true, showTipScreen = false, showVerificationScreen = false)
+        assertThat(PaymentFlowGate.nextAfterAmount(sinPropina)).isEqualTo(PrePaymentNextStep.SELECT_MERCHANT)
     }
 
     @Test
@@ -39,27 +40,6 @@ class PaymentFlowGateTest {
             showVerificationScreen = false
         )
         val step = PaymentFlowGate.nextAfterAmount(settings)
-        assertThat(step).isEqualTo(PrePaymentNextStep.SELECT_MERCHANT)
-    }
-
-    @Test
-    fun `nextAfterRating goes to tip when tip enabled`() {
-        val settings = TpvSettings(showTipScreen = true)
-        val step = PaymentFlowGate.nextAfterRating(settings)
-        assertThat(step).isEqualTo(PrePaymentNextStep.COLLECT_TIP)
-    }
-
-    @Test
-    fun `nextAfterRating goes to verification when tip disabled but verification enabled`() {
-        val settings = TpvSettings(showTipScreen = false, showVerificationScreen = true)
-        val step = PaymentFlowGate.nextAfterRating(settings)
-        assertThat(step).isEqualTo(PrePaymentNextStep.VERIFY_PRE_PAYMENT)
-    }
-
-    @Test
-    fun `nextAfterRating goes to merchant when tip and verification disabled`() {
-        val settings = TpvSettings(showTipScreen = false, showVerificationScreen = false)
-        val step = PaymentFlowGate.nextAfterRating(settings)
         assertThat(step).isEqualTo(PrePaymentNextStep.SELECT_MERCHANT)
     }
 

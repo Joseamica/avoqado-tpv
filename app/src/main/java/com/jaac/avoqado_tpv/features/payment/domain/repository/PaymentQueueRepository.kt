@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.payment.domain.repository
 
+import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt
 import com.jaac.avoqado_tpv.features.payment.domain.model.QueuedPayment
 
 /**
@@ -136,6 +137,15 @@ interface PaymentQueueRepository {
         kotlinx.coroutines.flow.emptyFlow()
 
     /**
+     * hz:6e9bf65f:D12: el ticket que el SERVIDOR devolvió al subir la venta de esa [llave]. Quien sube lo recuerda ANTES de [markSynced], para
+     * que el éxito que siga a la vista lo encuentre al ver su fila en SUCCESS. Sólo en memoria: si la app muere, ese éxito también.
+     */
+    fun recordarRecibo(llave: String?, recibo: PaymentReceipt) = Unit
+
+    /** El ticket de [recordarRecibo], o null si esta terminal no lo recibió. */
+    fun reciboDe(llave: String): PaymentReceipt? = null
+
+    /**
      * Get count of failed payments (for UI warning).
      *
      * **Use Case:** Show alert "2 payments failed - contact support"
@@ -235,4 +245,18 @@ data class EstadoEnCola(
     val propina: String,
     val revision: Boolean,
     val efectivo: Boolean,
-)
+) {
+    /**
+     * D4 + Codex r1: ¿esta fila es ESE cobro en efectivo y subió sin nada pendiente?
+     *  - `SUCCESS` y sin `requiere_revision`;
+     *  - en efectivo: en tarjeta, `SUCCESS` también cubre un cobro que el servidor guardó con duda (segunda captura,
+     *    pendiente), y eso no se debe dar por registrado;
+     *  - la MISMA llave (no nula) y el mismo monto y propina: una fila vieja con la misma referencia no presta su registro.
+     */
+    fun esElEfectivoRegistrado(llaveDelCobro: String?, montoDelCobro: String?, propinaDelCobro: String?): Boolean {
+        fun mismo(a: String?, b: String?) =
+            a?.toBigDecimalOrNull()?.let { x -> b?.toBigDecimalOrNull()?.let { x.compareTo(it) == 0 } } == true
+        return estado == "SUCCESS" && !revision && efectivo && llave != null && llave == llaveDelCobro &&
+            mismo(monto, montoDelCobro) && mismo(propina, propinaDelCobro)
+    }
+}

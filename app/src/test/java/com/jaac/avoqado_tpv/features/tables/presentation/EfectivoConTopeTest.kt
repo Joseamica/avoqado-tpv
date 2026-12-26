@@ -11,6 +11,7 @@ import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes.CLEAR_TABL
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes.PAY_CASH
 import com.jaac.avoqado_tpv.features.tables.presentation.MesaDePrueba.Companion.ORIGINAL
 import io.mockk.coEvery
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import org.junit.After
@@ -117,7 +118,10 @@ class EfectivoConTopeTest {
     /** En línea, «Liberar» le ganaba al cobro: el SERVIDOR decía que la mesa debe y «Tu mesa» se quedaba con una cuenta ya cobrada. */
     @Test
     fun `P1 la que se cobró completa y quedó guardada se libera detrás de su cobro`() {
-        servidor.alRecibir = { awaitCancellation() }
+        // Mudo hasta que vuelve, no para siempre: al vencer el tope la cuenta se relee y puede empujar la cola otra vez. Colgada sin fin, esa
+        // segunda subida se quedaba con el turno y la de abajo fallaba a veces en el CI (hz:6e9bf65f:D16). La app corta a los 25 s.
+        val vuelveElServidor = CompletableDeferred<Unit>()
+        servidor.alRecibir = { vuelveElServidor.await() }
         val cobrar = tocarEfectivo(centavos = 24_750)
         mesa.pasan(10)
         mesa.hasta("suelta la mesa") { mesa.session.current() == null }
@@ -125,7 +129,7 @@ class EfectivoConTopeTest {
         assertThat(filas()).containsExactly(PAY_CASH to STATUS_PENDING, CLEAR_TABLE to STATUS_PENDING).inOrder()
         assertThat(servidor.vecesQueSeLibero).isEqualTo(0)
 
-        servidor.alRecibir = {}
+        vuelveElServidor.complete(Unit)
         mesa.subirLaCola()
 
         assertThat(filas()).containsExactly(PAY_CASH to STATUS_ACKED, CLEAR_TABLE to STATUS_ACKED).inOrder()

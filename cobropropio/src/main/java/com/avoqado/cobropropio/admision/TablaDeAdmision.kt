@@ -145,10 +145,14 @@ internal object TablaDeAdmision {
             (c.entrada != Entrada.CHIP || c.marca == lectura.marcaPorAid()) &&
             lectura.resultado in perfil.resultadoKernel && lectura.codigoKernel in perfil.codigoKernel &&
             lectura.cvm in perfil.cvm &&
-            (if (perfil.nipFueraDeLinea) nipSinFirma(lectura) else perfil.tag9F34?.contains(tag9F34) ?: sinCvm(tag9F34)) &&
+            (if (perfil.nipFueraDeLinea) nipSinFirma(lectura) else perfil.tag9F34?.contains(tag9F34) ?:
+                if (lectura.cvm == Cvm.FIRMA) firma(tag9F34) else sinCvm(tag9F34)) &&
             presentes(perfil.exigeTags).all { it in tags } && presentes(perfil.prohibeTags).none { it in tags } &&
             (!perfil.emisorExtranjero || (pais != null && pais != MEXICO))
     }
+
+    /** 9F34 de firma: método 1E (sin importar los bits de control). */
+    private fun firma(tag9F34: String) = tag9F34.take(2).toInt(16) and 0x3F == 0x1E
 
     /** 9F34 de «sin CVM»: método 1F (sin importar los bits de control) y resultado 00 o 02. */
     private fun sinCvm(tag9F34: String) = tag9F34.take(2).toInt(16) and 0x3F == 0x1F && tag9F34.takeLast(2) in setOf("00", "02")

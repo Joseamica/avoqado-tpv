@@ -91,6 +91,8 @@ class CommandInboxTest {
         bandeja.complete("cmd-1", CommandResult.success("ok"))
         val fila = JsonParser.parseString(guardado.getValue(LLAVE)).asJsonArray.single().asJsonObject
         assertEquals(setOf("a", "b", "c", "d"), fila.keySet())
+        assertEquals("cmd-1", fila["a"].asJsonObject["commandId"].asString)
+        assertEquals("true SUCCESS false", "${fila["b"]} ${fila["c"].asJsonObject["status"].asString} ${fila["d"]}")
     }
 
     @Test
@@ -103,23 +105,41 @@ class CommandInboxTest {
         }
     }
 
+    /** Sin nada que diga qué orden era no hay a quién contestarle: se quita y se reporta. */
     @Test
-    fun `D1 un renglon que no se entiende se quita y los demas siguen`() {
-        val bandeja = bandejaCon(
-            """[{"x":1},null,7,{"a":${orden("tipo-de-otra-version", tipo = "ORDEN_QUE_NO_EXISTE")}},""" +
-                """{"a":${orden("buena")}}]""",
-        )
+    fun `D1 un renglon sin orden se quita y los demas siguen`() {
+        val bandeja = bandejaCon("""[{"x":1},null,7,{"a":{}},{"a":${orden("buena")}}]""")
         assertEquals(listOf("buena"), bandeja.pending().map { it.commandId })
-        // Quedó limpia: no se vuelve a avisar en cada latido.
+        // Quedó limpia: no se vuelve a reportar en cada latido.
         assertEquals(1, JsonParser.parseString(guardado.getValue(LLAVE)).asJsonArray.size())
     }
 
-    /** Si se quitara, el SERVIDOR la volvería a mandar y la terminal la haría dos veces. */
+    /** El SERVIDOR no vuelve a mandar lo que ya autorizó: si se quitara callada, se quedaría esperando la respuesta para siempre. */
     @Test
-    fun `D1 una orden cuyo resultado no se entiende se contesta y no se repite`() {
-        val bandeja = bandejaCon("""[{"a":${orden("resultado-raro")},"c":{"status":"OTRO","message":"?"},"d":false}]""")
-        assertEquals(listOf("resultado-raro"), bandeja.pending().map { it.commandId })
-        assertEquals(TpvCommandResultStatus.FAILED, bandeja.previousResult("resultado-raro")!!.status)
+    fun `D1 una orden que no se entiende se contesta y no se repite`() {
+        val raras = mapOf(
+            "tipo de otra versión" to """{"a":${orden("rara", tipo = "ORDEN_QUE_NO_EXISTE")}}""",
+            "tipo de otra versión, nombre largo" to """{"command":${orden("rara", tipo = "ORDEN_QUE_NO_EXISTE")}}""",
+            "sin fecha" to """{"a":{"commandId":"rara","type":"RESTART"},"b":true}""",
+            "fecha rota" to """{"a":{"commandId":"rara","type":"RESTART","expiresAt":"ayer"}}""",
+            "resultado de otra versión" to """{"a":${orden("rara")},"c":{"status":"OTRO"}}""",
+            "resultado que es un número" to """{"a":${orden("rara")},"c":7}""",
+            "resultado con otra forma" to """{"a":${orden("rara")},"c":{"status":"SUCCESS","data":"vieja"}}""",
+        )
+        for ((caso, fila) in raras) {
+            val bandeja = bandejaCon("[$fila,{\"a\":${orden("buena")}}]")
+            assertEquals(caso, listOf("rara", "buena"), bandeja.pending().map { it.commandId })
+            assertEquals(caso, TpvCommandResultStatus.FAILED, bandeja.previousResult("rara")!!.status)
+            assertNull(caso, bandeja.previousResult("buena"))
+            bandeja.acknowledge("rara")
+            assertEquals(caso, listOf("buena"), CommandInbox(almacen).pending().map { it.commandId })
+        }
+    }
+
+    @Test
+    fun `D1 una orden rara que ya se habia contestado no se contesta otra vez`() {
+        val bandeja = bandejaCon("""[{"a":${orden("rara", tipo = "ORDEN_QUE_NO_EXISTE")},"d":true}]""")
+        assertEquals(emptyList<String>(), bandeja.pending().map { it.commandId })
     }
 
     private companion object {

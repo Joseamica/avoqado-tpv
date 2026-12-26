@@ -601,6 +601,21 @@ class CommandExecutorTest {
         acusoFinal("unlock-8"); sinAcuseFinal("mant-8")
     }
 
+    /** hz:c833ea6b:D1: antes, una sola orden mal guardada dejaba a la terminal sin cumplir ninguna. */
+    @Test
+    fun `D1 con una orden guardada que no se entiende, la contesta sin hacerla y cumple la siguiente`() = runTest {
+        acusesComoElRepositorio()
+        mockSecureStorage.putStringDurably("tpv_command_inbox",
+            """[{"a":{"commandId":"rara","type":"ORDEN_QUE_NO_EXISTE"},"b":true,"d":false}]""")
+        listos("lock-9" to "LOCK")
+        commandExecutor.recoverPending()
+        coVerify(exactly = 1) { mockHeartbeatRepository.sendCommandAck("rara", any(), match { it.status == TpvCommandResultStatus.FAILED }) }
+        coVerify(exactly = 0) { mockHeartbeatRepository.permitCommand("rara", any()) }
+        verify(exactly = 1) { mockLockScreenManager.lock(any(), any(), any()) }
+        acusoFinal("lock-9")
+        assertThat(CommandInbox(mockSecureStorage).pending()).isEmpty()
+    }
+
     /** Como el repositorio real: un DEFERRED no sale a la red ni se confirma; lo demás sí. */
     private fun acusesComoElRepositorio() =
         coEvery { mockHeartbeatRepository.sendCommandAck(any(), any(), any()) } answers {

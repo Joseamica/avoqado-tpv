@@ -5,6 +5,8 @@ import com.google.gson.annotations.SerializedName
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.features.remote_command.data.model.CommandResult
 import com.jaac.avoqado_tpv.features.remote_command.data.model.TpvCommand
+import com.jaac.avoqado_tpv.features.remote_command.data.model.TpvCommandPriority
+import com.jaac.avoqado_tpv.features.remote_command.data.model.TpvCommandType
 import timber.log.Timber
 import java.time.Instant
 import javax.inject.Inject
@@ -29,29 +31,47 @@ class CommandInbox @Inject constructor(private val storage: SecureStorage) {
         .create()
 
     /**
-     * Un renglón que no se entiende se quita en vez de tronar: tronando, la terminal dejaba de cumplir TODAS las órdenes. Lo que
-     * siga pendiente lo vuelve a mandar el SERVIDOR.
+     * Un renglón que no se entiende no truena: tronando, la terminal dejaba de cumplir TODAS las órdenes. Sólo se atrapan errores
+     * de lo guardado, no los de la máquina (`Error`): una falta de memoria de ese momento no puede vaciar la bandeja.
      */
     private fun read(): MutableList<Receipt> {
         val guardado = storage.getString(KEY) ?: return mutableListOf()
-        val filas = runCatching { JsonParser.parseString(guardado).asJsonArray.toList() }.getOrNull()
-        val legibles = filas.orEmpty().mapNotNull(::leer).toMutableList()
-        if (filas == null || legibles.size < filas.size) {
+        val filas = try { gson.fromJson(guardado, JsonArray::class.java) } catch (e: JsonParseException) { null }
+        val raras = mutableListOf<String>()
+        val recibos = (filas ?: JsonArray()).mapNotNull { fila ->
+            entender(fila) ?: rescatar(fila).also { raras += it?.command?.commandId ?: "sin id" }
+        }.toMutableList()
+        if (filas == null || raras.isNotEmpty()) {
             Timber.e(IllegalStateException("Bandeja de comandos ilegible"),
-                "La bandeja de comandos traía ${filas?.size ?: "todo"} y se entendieron ${legibles.size}; se quita lo demás")
-            save(legibles)
+                "No se entendió lo guardado en la bandeja de comandos: ${if (filas == null) "todo" else raras.joinToString()}")
+            save(recibos)
         }
-        return legibles
+        return recibos
     }
 
     /** Gson deja en null lo que no reconoce, aunque Kotlin diga que no puede serlo: por eso se revisa a mano. */
     @Suppress("SENSELESS_COMPARISON")
-    private fun leer(fila: JsonElement): Receipt? = runCatching { gson.fromJson(fila, Receipt::class.java) }.getOrNull()
-        ?.takeIf { it.command != null && it.command.commandId != null && it.command.type != null && it.command.expiresAt != null }
-        ?.also {
-            // El resultado no se entiende pero la orden sí: cuenta como empezada, para contestar sin repetirla.
-            if (it.result != null && it.result?.status == null) { it.result = null; it.started = true }
+    private fun entender(fila: JsonElement): Receipt? = try {
+        gson.fromJson(fila, Receipt::class.java)?.takeIf {
+            it.command != null && it.command.commandId != null && it.command.type != null && it.command.expiresAt != null &&
+                (it.result == null || it.result?.status != null)
         }
+    } catch (e: RuntimeException) { null }
+
+    /**
+     * El SERVIDOR no vuelve a mandar una orden que ya autorizó, así que quitarla la dejaría esperando para siempre. Si se sabe cuál
+     * era, se le contesta que no se repitió. El tipo es de relleno: con resultado puesto nunca se ejecuta.
+     */
+    private fun rescatar(fila: JsonElement): Receipt? = try {
+        val renglon = fila.asJsonObject
+        val id = (renglon["a"] ?: renglon["command"]).asJsonObject["commandId"].asString
+        Receipt(
+            TpvCommand(id, "", TpvCommandType.SYNC_DATA, null, false, TpvCommandPriority.NORMAL, Instant.EPOCH, "", null),
+            started = true,
+            result = CommandResult.failed("La terminal no entendió esta orden guardada y no la repitió. Revisa la terminal y mándala otra vez."),
+            acknowledged = (renglon["d"] ?: renglon["acknowledged"])?.asBoolean == true,
+        )
+    } catch (e: RuntimeException) { null }
 
     private fun save(rows: List<Receipt>) = storage.putStringDurably(KEY, gson.toJson(rows))
     @Synchronized fun remember(command: TpvCommand): Boolean {

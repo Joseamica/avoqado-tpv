@@ -56,6 +56,8 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.jaac.avoqado_tpv.features.calificacion.preguntaYaPagada
+import com.jaac.avoqado_tpv.features.calificacion.ticketPorCalificar
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.angelpay.angelpaysdk.AngelPayPaymentContract
 import com.angelpay.angelpaysdk.models.PaymentResult
@@ -78,7 +80,6 @@ import com.jaac.avoqado_tpv.features.payment.presentation.rememberPuertaDelLecto
 import com.jaac.avoqado_tpv.features.payment.presentation.tarjetaEncendida
 import com.jaac.avoqado_tpv.features.payment.presentation.CobroRemotoDelPos
 import com.jaac.avoqado_tpv.features.payment.presentation.MerchantSelectionContent
-import com.jaac.avoqado_tpv.features.payment.presentation.ReviewScreen
 import com.jaac.avoqado_tpv.features.payment.presentation.TipScreen
 import com.jaac.avoqado_tpv.features.payment.presentation.components.CryptoPaymentLoadingScreen
 import com.jaac.avoqado_tpv.features.payment.presentation.components.CryptoPaymentQrScreen
@@ -100,9 +101,9 @@ private const val PAX_A910S = "spec:width=720px,height=1280px,dpi=320"
  * Uses its own ViewModel (AngelPayPaymentViewModel) and state machine.
  *
  * **Flow:**
- * Idle → [Rating] → [Tip] → Merchant Selection → Card/Cash → Success
+ * Idle → [Tip] → Merchant Selection → Card/Cash → Success
  *
- * Reuses: ReviewScreen, TipScreen, MerchantSelectionContent, PaymentApprovedScreen.
+ * Reuses: TipScreen, MerchantSelectionContent, PaymentApprovedScreen.
  */
 @Composable
 fun AngelPayPaymentScreen(
@@ -394,6 +395,19 @@ fun AngelPayPaymentScreen(
         Timber.d("🔙 [AngelPay] «atrás» abriendo el lector, o en el tramo del éxito sin recibo a la vista: se ignora")
     }
 
+    // Ya pagado se le pregunta al cliente (founder, 25-dic-2026); mientras no haya pregunta, la pantalla es la de siempre.
+    val pregunta = (state as? AngelPayPaymentState.Success)?.let { exito ->
+        preguntaYaPagada(
+            ticketPorCalificar(
+                recibo = exito.receipt,
+                noAplica = viewModel.isSerializedSale || exito.aviso != null || exito.pendingSyncMessage != null,
+                calificadaEnElPos = externalRating,
+                skipReview = skipReview,
+                externalSkipReview = externalSkipReview,
+            ),
+        )
+    }
+
     // ── Full-screen overlays (no scaffold) ───────────────────────────
     when {
         // 🪑 hz:1450a1e9:D6: con el cobro hecho, Idle sólo espera la salida («Nueva Orden» de Mesas libera la mesa y luego va al
@@ -480,6 +494,7 @@ fun AngelPayPaymentScreen(
                 val proofPaymentId = com.jaac.avoqado_tpv.features.verification.presentation.proofOfSalePaymentId(successState.receipt)
                 AngelPaySuccessContent(
                     state = successState,
+                    pregunta = pregunta,
                     showReceiptScreen = viewModel.showReceiptScreen,
                     showPrintButton = viewModel.canPrintReceipt,
                     onPrintReceipt = { viewModel.printReceipt(successState.receipt) },
@@ -549,7 +564,6 @@ fun AngelPayPaymentScreen(
 
     // ── Top bar title based on state ─────────────────────────────────
     val topBarTitle = when (val estadoDelTitulo = state) {
-        is AngelPayPaymentState.CollectingRating -> "Calificación"
         is AngelPayPaymentState.CollectingTip -> "Propina"
         is AngelPayPaymentState.SelectingMerchant -> "Forma de pago"
         is AngelPayPaymentState.WaitingForResult,
@@ -578,8 +592,7 @@ fun AngelPayPaymentScreen(
     BackHandler(
         // f84e3a: después de un cobro, nunca (lo atiende el manejador del tramo del éxito, arriba).
         enabled = atrasDelSistemaComoLaFlecha && !huboExito && (
-            state is AngelPayPaymentState.CollectingRating ||
-                state is AngelPayPaymentState.CollectingTip ||
+            state is AngelPayPaymentState.CollectingTip ||
                 state is AngelPayPaymentState.SelectingMerchant ||
                 state is AngelPayPaymentState.Error ||
                 state is AngelPayPaymentState.Cancelled ||
@@ -587,7 +600,6 @@ fun AngelPayPaymentScreen(
             ),
     ) {
         when (state) {
-            is AngelPayPaymentState.CollectingRating,
             is AngelPayPaymentState.CollectingTip,
             is AngelPayPaymentState.SelectingMerchant ->
                 if (preparandoLaTarjeta) puerta.soltar() else if (!viewModel.goBackOneStep()) onNavigateBack()
@@ -606,7 +618,6 @@ fun AngelPayPaymentScreen(
                     title = topBarTitle,
                     onNavigationClick = {
                         when (state) {
-                            is AngelPayPaymentState.CollectingRating,
                             is AngelPayPaymentState.CollectingTip,
                             is AngelPayPaymentState.SelectingMerchant -> {
                                 if (preparandoLaTarjeta) {
@@ -673,24 +684,6 @@ fun AngelPayPaymentScreen(
                     } else {
                         AvoqadoBrandLoader(size = 72.dp)
                     }
-                }
-
-                is AngelPayPaymentState.CollectingRating -> {
-                    ReviewScreen(
-                        currentReview = currentState.rating,
-                        amount = currentState.amount,
-                        onReviewChange = { rating ->
-                            // Auto-advance on star tap (matching Blumon behavior)
-                            viewModel.selectRatingAndProceed(currentState.amount, rating)
-                        },
-                        onContinue = {
-                            viewModel.selectRatingAndProceed(currentState.amount, currentState.rating)
-                        },
-                        onSkip = {
-                            viewModel.skipRating(currentState.amount)
-                        },
-                        onNavigateBack = null, // Back handled by Scaffold top bar
-                    )
                 }
 
                 is AngelPayPaymentState.CollectingTip -> {

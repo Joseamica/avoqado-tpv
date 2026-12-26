@@ -285,8 +285,8 @@ fun SettingsScreen(
                         onToggle = { paymentExpanded = !paymentExpanded }
                     ) {
                         SettingsToggleRow(
-                            label = "Pantalla de Calificación",
-                            description = "Mostrar estrellas después del monto",
+                            label = "Pedir calificación",
+                            description = "Ya pagado, el cliente toca de 1 a 5 estrellas",
                             enabled = state.tpvSettings.showReviewScreen,
                             isSaving = state.isSaving,
                             onToggle = { viewModel.toggleShowReviewScreen() }

@@ -555,13 +555,14 @@ class CobroDeVentaLocalNexgoTest {
             val original = callOriginal()
             kotlinx.coroutines.flow.flow { withContext(NonCancellable) { sigue.await() }; original.collect { emit(it) } }
         }
-        laColaLaRegistra()
+        vm.printReceipt(null) // «Imprimir» es quien vuelve a leer la cola
         esperar("No se puso a leer la cola") { leyendo.isCompleted }
         vm.resetPayment()
         cobrar(otraVenta())
         val segundo = exito()
+        laColaLaRegistra()
         sigue.complete(Unit)
-        Thread.sleep(300)
+        esperar("Se quedó imprimiendo") { !vm.isPrinting.value }
         assertThat(vm.state.value).isEqualTo(segundo)
     }
 

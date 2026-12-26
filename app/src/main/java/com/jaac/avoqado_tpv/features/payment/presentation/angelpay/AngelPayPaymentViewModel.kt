@@ -131,7 +131,7 @@ import javax.inject.Inject
  * initPayment → [Rating] → [Tip] → Merchant Selection → Card/Cash → Success
  *
  * Uses PaymentFlowGate for screen gating (same logic as Blumon).
- * Reuses ReviewScreen, TipScreen, MerchantSelectionContent composables.
+ * Reuses TipScreen, MerchantSelectionContent composables.
  */
 // Tick of the authorization watchdog (Task 3). Also the unit the elapsed time is
 // accumulated in — see startAuthorizationWatchdog().
@@ -1682,7 +1682,7 @@ class AngelPayPaymentViewModel @Inject constructor(
             // retrocedería a las pantallas que esta misma línea acaba de suprimir.
             isSkipReviewFlow = skipReview
             val effectiveSettings = if (skipReview) {
-                settings.copy(showReviewScreen = false, showTipScreen = false)
+                settings.copy(showTipScreen = false)
             } else {
                 settings
             }
@@ -1691,24 +1691,6 @@ class AngelPayPaymentViewModel @Inject constructor(
 
             navigateToStep(nextStep, amount)
         }
-    }
-
-    // ── Rating ────────────────────────────────────────────────────────
-
-    fun selectRatingAndProceed(amount: String, rating: Int) {
-        pendingRating = rating
-        val settings = ajustesDelFlujo()  // 🪑 D9: con propina de la mesa, sin pantalla de propina
-        val nextStep = PaymentFlowGate.nextAfterRating(settings)
-        Timber.d("🔶 [AngelPay] Rating=$rating → FlowGate.nextAfterRating → $nextStep")
-        navigateToStep(nextStep, amount)
-    }
-
-    fun skipRating(amount: String) {
-        pendingRating = null
-        val settings = ajustesDelFlujo()  // 🪑 D9: con propina de la mesa, sin pantalla de propina
-        val nextStep = PaymentFlowGate.nextAfterRating(settings)
-        Timber.d("🔶 [AngelPay] Rating skipped → FlowGate.nextAfterRating → $nextStep")
-        navigateToStep(nextStep, amount)
     }
 
     // ── Tip ──────────────────────────────────────────────────────────
@@ -5430,8 +5412,7 @@ class AngelPayPaymentViewModel @Inject constructor(
         // cualquier otro estado se cae al `when` de abajo, cuyo `else` devuelve false SIN
         // resetear — nunca hay que tirar el estado con un cobro en vuelo.
         // Espejo de Blumon (`if (isSkipReviewFlow) return false` en su back handler).
-        val enPasoDelWizard = _state.value is AngelPayPaymentState.CollectingRating ||
-            _state.value is AngelPayPaymentState.CollectingTip ||
+        val enPasoDelWizard = _state.value is AngelPayPaymentState.CollectingTip ||
             _state.value is AngelPayPaymentState.SelectingMerchant
         if (isSkipReviewFlow && enPasoDelWizard) {
             Timber.d("⬅️ [AngelPay] Back con skipReview → salir directo (no se mostró wizard)")
@@ -5443,34 +5424,16 @@ class AngelPayPaymentViewModel @Inject constructor(
         val amount = pendingAmount.toPlainString()
 
         when (_state.value) {
-            is AngelPayPaymentState.CollectingRating -> {
+            is AngelPayPaymentState.CollectingTip -> {
                 // At first step — caller should navigate back
                 resetPayment()
                 return false
-            }
-            is AngelPayPaymentState.CollectingTip -> {
-                if (settings.showReviewScreen) {
-                    _state.value = AngelPayPaymentState.CollectingRating(
-                        amount = amount,
-                        rating = pendingRating ?: 0,
-                    )
-                    return true
-                } else {
-                    resetPayment()
-                    return false
-                }
             }
             is AngelPayPaymentState.SelectingMerchant -> {
                 if (settings.showTipScreen) {
                     _state.value = AngelPayPaymentState.CollectingTip(
                         amount = amount,
                         rating = pendingRating,
-                    )
-                    return true
-                } else if (settings.showReviewScreen) {
-                    _state.value = AngelPayPaymentState.CollectingRating(
-                        amount = amount,
-                        rating = pendingRating ?: 0,
                     )
                     return true
                 } else {
@@ -6432,9 +6395,6 @@ class AngelPayPaymentViewModel @Inject constructor(
 
     private fun navigateToStep(step: PrePaymentNextStep, amount: String) {
         when (step) {
-            PrePaymentNextStep.COLLECT_RATING -> {
-                _state.value = AngelPayPaymentState.CollectingRating(amount = amount)
-            }
             PrePaymentNextStep.COLLECT_TIP -> {
                 _state.value = AngelPayPaymentState.CollectingTip(
                     amount = amount,
@@ -6615,7 +6575,6 @@ internal fun sinDineroEnVuelo(state: AngelPayPaymentState): Boolean = when (stat
     // `GeneratingCryptoQR` ni siquiera ha mostrado el QR al cliente.
     is AngelPayPaymentState.Idle,
     is AngelPayPaymentState.Cancelled,
-    is AngelPayPaymentState.CollectingRating,
     is AngelPayPaymentState.CollectingTip,
     is AngelPayPaymentState.SelectingMerchant,
     is AngelPayPaymentState.Switching,

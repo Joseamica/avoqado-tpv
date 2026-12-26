@@ -303,6 +303,19 @@ object NetworkModule {
     fun provideOnlineOrdersApiService(retrofit: Retrofit): com.jaac.avoqado_tpv.features.onlineorders.data.OnlineOrdersApiService =
         retrofit.create(com.jaac.avoqado_tpv.features.onlineorders.data.OnlineOrdersApiService::class.java)
 
+    /**
+     * La calificación ya pagado: por su propia fila y con tope corto. Es pública, así que no renueva la sesión; y si falla no pasa nada, por
+     * eso no espera ni le quita lugar a un cobro.
+     */
+    @Provides
+    @Singleton
+    fun provideCalificacionApi(okHttpClient: OkHttpClient, baseUrl: String): com.jaac.avoqado_tpv.features.calificacion.CalificacionApi = Retrofit.Builder()
+        .baseUrl(baseUrl)
+        .client(CarrilDeFondo.cliente(okHttpClient).newBuilder().callTimeout(8, TimeUnit.SECONDS).authenticator(okhttp3.Authenticator.NONE).build())
+        .addConverterFactory(GsonConverterFactory.create())
+        .build()
+        .create(com.jaac.avoqado_tpv.features.calificacion.CalificacionApi::class.java)
+
     /** hz:0e9fdf20:D11: «Cuentas por cobrar» (`features/cuentas/`). */
     @Provides
     @Singleton

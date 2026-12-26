@@ -106,29 +106,23 @@ enum class ReintentoDeEfectivo { EFECTIVO, KIOSCO }
  *
  * **New Flow (Pre-Payment Steps):**
  * 1. EnteringAmount → User inputs amount
- * 2. CollectingRating → User rates experience (optional, can skip)
- * 3. CollectingTip → User adds tip (optional, can skip)
- * 4. SelectingMerchant → User selects merchant account
+ * 2. CollectingTip → User adds tip (optional, can skip)
+ * 3. SelectingMerchant → User selects merchant account
  *
  * **Payment Processing (Existing Flow):**
- * 5. ConfiguringKernel → Blumon SDK PreTrans
- * 6. DetectingCard → Waiting for card
- * 7. Processing → EMV transaction
- * 8. Success/Error/Cancelled → Final states
+ * 4. ConfiguringKernel → Blumon SDK PreTrans
+ * 5. DetectingCard → Waiting for card
+ * 6. Processing → EMV transaction
+ * 7. Success/Error/Cancelled → Final states
  *
  * **Error Handling Philosophy:**
  * Error state preserves PaymentContext to enable smart retry.
  * User should NEVER have to re-enter amount/tip/rating after card error.
  */
 sealed class PaymentState {
-    // Pre-payment states (NEW - Rating/Tip flow)
+    // Pre-payment states (Tip flow; la calificación se pide ya pagado)
     data class EnteringAmount(
         val amount: String = ""
-    ) : PaymentState()
-
-    data class CollectingRating(
-        val amount: String,
-        val rating: Int = 0  // 0 = not rated, 1-5 = stars
     ) : PaymentState()
 
     data class CollectingTip(

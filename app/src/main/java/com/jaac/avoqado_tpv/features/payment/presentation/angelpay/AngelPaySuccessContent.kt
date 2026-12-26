@@ -82,6 +82,8 @@ private const val PAX_A910S = "spec:width=720px,height=1280px,dpi=320"
 fun AngelPaySuccessContent(
     state: AngelPayPaymentState.Success,
     showReceiptScreen: Boolean,
+    /** La calificación ya pagado, con su QR: ocupa el lugar del QR y su texto. Recibe la liga del ticket (null = sin «Opciones de ticket»). */
+    pregunta: (@Composable (ticketUrl: String?) -> Unit)? = null,
     showPrintButton: Boolean = true,
     onPrintReceipt: () -> Unit,
     /** hz:7a1c7b0b:D2: el ticket sigue en camino (espera la cuenta o la impresora): el botón dice «Imprimiendo…» y no se puede tocar. */
@@ -310,7 +312,7 @@ fun AngelPaySuccessContent(
             ReceiptTicketBackground(
                 modifier = Modifier.matchParentSize(),
                 // El QR mide 160dp: la mitad sobresale del borde de arriba.
-                topOverlap = if (isSerializedFlow) 16.dp else 80.dp,
+                topOverlap = if (isSerializedFlow || pregunta != null) 16.dp else 80.dp,
             )
             Column(
                 modifier = Modifier
@@ -323,7 +325,11 @@ fun AngelPaySuccessContent(
                     // Una dirección vacía no es dirección (misma regla que el ticket, QrDelRecibo): el
                     // servidor puede contestar sin recibo y la recuperación por S5/S6 lo deja en "".
                     val qrUrl = state.receipt?.receiptUrl?.takeIf { QrDelRecibo.debeIntentarse(it) }
-                    if (showReceiptScreen && qrUrl != null) {
+                    if (pregunta != null) {
+                        Spacer(modifier = Modifier.height(28.dp))
+                        pregunta(qrUrl?.takeIf { showReceiptScreen })
+                        Spacer(modifier = Modifier.height(12.dp))
+                    } else if (showReceiptScreen && qrUrl != null) {
                         Box(
                             modifier = Modifier
                                 .size(160.dp)
@@ -432,7 +438,7 @@ fun AngelPaySuccessContent(
                 // El flujo serializado la omite — ahi arriba va la foto, no el QR (igual que Blumon).
                 if (!isSerializedFlow) {
                     ReceiptPerforation()
-                    Spacer(modifier = Modifier.height(20.dp))
+                    Spacer(modifier = Modifier.height(if (pregunta != null) 8.dp else 20.dp))
                 }
 
                 // ── Total pagado ─────────────────────────────────────────────

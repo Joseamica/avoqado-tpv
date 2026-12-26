@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.calificacion
 
+import android.os.SystemClock
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,11 +70,13 @@ fun CalificacionYaPagadaContent(
         )
         AvoqadoRatingInput(rating = calificacion.estrellas, onRatingChange = onEstrellas, enabled = !calificacion.enviada)
         if (calificacion.pideMotivo) {
+            // En la Nexgo sin QR las estrellas suben y el motivo queda bajo el dedo: el segundo toque de un doble toque no lo elige.
+            val salieron = remember { SystemClock.uptimeMillis() }
             calificacion.motivos.chunked(2).forEach { par ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     par.forEach { motivo ->
                         OutlinedButton(
-                            onClick = { onMotivo(motivo) },
+                            onClick = { if (SystemClock.uptimeMillis() - salieron > 600) onMotivo(motivo) },
                             shape = RoundedCornerShape(12.dp),
                             contentPadding = PaddingValues(8.dp),
                             modifier = Modifier.weight(1f).heightIn(min = 52.dp),

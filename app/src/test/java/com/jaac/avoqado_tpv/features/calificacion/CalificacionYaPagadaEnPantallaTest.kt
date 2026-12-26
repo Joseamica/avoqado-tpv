@@ -77,7 +77,7 @@ class CalificacionYaPagadaEnPantallaTest {
         assertThat(textosCortados()).isEmpty()
     }
 
-    /** Codex código r1 #1: en la Nexgo sin QR las estrellas suben y el motivo queda donde estaba el dedo. */
+    /** Auditoría del código r1 #1: en la Nexgo sin QR las estrellas suben y el motivo queda donde estaba el dedo. */
     @Test
     fun `el segundo toque de un doble toque no elige el motivo que aparecio debajo`() {
         val p = pinta(nueva.copy(estrellas = 2), ticket = null)

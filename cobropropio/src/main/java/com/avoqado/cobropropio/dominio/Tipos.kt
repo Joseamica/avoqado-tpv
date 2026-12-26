@@ -133,7 +133,7 @@ public sealed interface ResultadoDeLectura {
     /** Una `Leida` por chip llega `SIN_ACREDITAR`: la ranura sigue abierta. */
     public data class Leida(val lectura: Lectura, override val cierre: CierreDelLector) : ResultadoDeLectura
 
-    /** [causa]: por qué se cortó una lectura por chip; `null` en las de hoy. */
+    /** [causa]: por qué se cortó, cuando la CAJERA puede hacer algo distinto; `null` en las demás. */
     public data class Cortada(val codigoKernel: Int, override val cierre: CierreDelLector, val causa: CausaDelChip? = null) :
         ResultadoDeLectura
     public data class Cancelada(override val cierre: CierreDelLector) : ResultadoDeLectura

@@ -1045,9 +1045,10 @@ public class MotorDeCobro internal constructor(
         return null
     }
 
-    /** Por qué el lector cortó la lectura; sin causa del chip, el motivo de siempre. */
+    /** Por qué el lector cortó la lectura; sin causa, el motivo de siempre. */
     private fun motivoDe(causa: CausaDelChip?): MotivoNoSalio = when (causa) {
         null -> MotivoNoSalio.LECTURA_CORTADA
+        CausaDelChip.SIN_CONTACTO_NEGADO -> MotivoNoSalio.NO_ADMITIDA
         CausaDelChip.NIP_NO_TECLEADO -> MotivoNoSalio.NIP_NO_TECLEADO
         CausaDelChip.NIP_INCORRECTO -> MotivoNoSalio.NIP_INCORRECTO
         CausaDelChip.TARJETA_RETIRADA -> MotivoNoSalio.TARJETA_RETIRADA

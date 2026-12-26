@@ -2,7 +2,7 @@ package com.jaac.avoqado_tpv.features.cobropropio
 
 import com.avoqado.motorlab.AvisoDelLector
 
-/** Bloque 2: lo que dice la pantalla cuando se cobra insertando la tarjeta. */
+/** Bloque 2: lo que dice la pantalla cuando se cobra insertando la tarjeta, o cuando hay que insertarla. */
 internal object TextosDelChip {
     const val TECLEA_TU_NIP = "Teclea tu NIP en la terminal"
 
@@ -30,7 +30,15 @@ internal object TextosDelChip {
     /** También sale con el NIP ya bloqueado: la terminal ni lo pide. */
     const val NIP_INCORRECTO = "No se cobró: NIP incorrecto o bloqueado"
     const val SE_RETIRO_LA_TARJETA = "No se cobró: se retiró la tarjeta"
-    const val ACERCA_LA_TARJETA = "No se cobró: toca «Reintentar» y acerca la tarjeta"
+
+    /** «o usa otra»: la que no pasa ni por el chip ni por la antena no se queda dando vueltas entre este texto y el que sigue. */
+    const val ACERCA_LA_TARJETA = "No se cobró: toca «Reintentar» y acerca la tarjeta, o usa otra"
+
+    /**
+     * Acercada no pasa: pide firma o NIP por el importe, o el lector la negó. Por el chip sí puede pasar (hz:6e9bf65f:D13). «o usa otra»: un
+     * celular no se puede insertar.
+     */
+    const val INSERTA_LA_TARJETA = "No se cobró: toca «Reintentar» e inserta la tarjeta, o usa otra"
     const val NECESITA_REINICIARSE = "No se cobró: la terminal necesita reiniciarse"
     const val REINICIAR = "Reiniciar"
 }
@@ -40,6 +48,7 @@ internal fun textoDeLaCausa(c: CausaDelNoSeCobro): String = when (c) {
     CausaDelNoSeCobro.NIP_INCORRECTO -> TextosDelChip.NIP_INCORRECTO
     CausaDelNoSeCobro.TARJETA_RETIRADA -> TextosDelChip.SE_RETIRO_LA_TARJETA
     CausaDelNoSeCobro.ACERCA_LA_TARJETA -> TextosDelChip.ACERCA_LA_TARJETA
+    CausaDelNoSeCobro.INSERTA_LA_TARJETA -> TextosDelChip.INSERTA_LA_TARJETA
     CausaDelNoSeCobro.REINICIAR -> TextosDelChip.NECESITA_REINICIARSE
 }
 

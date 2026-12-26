@@ -15,6 +15,7 @@ import com.avoqado.cobropropio.cripto.Dukpt
 import com.avoqado.cobropropio.cripto.hexABytes
 import com.avoqado.cobropropio.dominio.Ambiente
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.CausaDelChip
 import com.avoqado.cobropropio.dominio.CierreDelLector
 import com.avoqado.cobropropio.dominio.CierreDelLector.ACREDITADO
 import com.avoqado.cobropropio.dominio.CierreDelLector.NO_SE_ABRIO
@@ -2040,6 +2041,7 @@ class MotorDeCobroVentaTest {
     @Test fun `lectura que no sale cierra su fila`() = prueba {
         val casos = listOf<Pair<(Long) -> ResultadoDeLectura, EventoDeCobro>>(
             { _: Long -> ResultadoDeLectura.Cortada(-1, ACREDITADO) } to noSalio(MotivoNoSalio.LECTURA_CORTADA),
+            { _: Long -> ResultadoDeLectura.Cortada(-27, ACREDITADO, CausaDelChip.SIN_CONTACTO_NEGADO) } to noSalio(MotivoNoSalio.NO_ADMITIDA),
             { _: Long -> ResultadoDeLectura.Cancelada(NO_SE_ABRIO) } to noSalio(MotivoNoSalio.CANCELADA_EN_LECTOR),
             { _: Long -> ResultadoDeLectura.Vencida(ACREDITADO) } to noSalio(MotivoNoSalio.LECTURA_VENCIDA),
             { i: Long -> ResultadoDeLectura.Leida(LecturasDePrueba.visaPlasticoVenta(i + 1), ACREDITADO) } to

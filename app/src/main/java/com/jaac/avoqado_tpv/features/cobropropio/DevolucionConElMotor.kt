@@ -32,6 +32,8 @@ internal object TextosDeLaDevolucion {
     const val EN_OTRA_TERMINAL = "Esta venta se cobró en otra terminal. Haz el reembolso ahí."
     const val NO_DESDE_AQUI = "Esta venta no se puede reembolsar desde esta terminal. Escríbenos para regresarla a la tarjeta."
     const val OTRA_TARJETA = "Necesitamos la misma tarjeta con la que se pagó. No se devolvió nada."
+    const val NO_ADMITIDA =
+        "La terminal no aceptó esa tarjeta para el reembolso. No se devolvió nada. Acércala otra vez, o escríbenos para regresar el dinero a la tarjeta."
     const val EL_BANCO_YA_CERRO =
         "El banco ya cerró esta venta y no se puede reembolsar desde la terminal. No se devolvió nada. Escríbenos para regresarla a la tarjeta."
     const val EL_BANCO_YA_LA_CANCELO = "El banco dice que esta venta ya se canceló. No reembolses nada más y escríbenos."
@@ -101,6 +103,7 @@ internal fun finalDeLaDevolucion(evento: EventoDeCobro?, fila: IntentoEntity?): 
         is EventoDeCobro.Rechazado -> delBanco(evento.codigo, TextosDeLaDevolucion.NO_LO_ACEPTO)
         is EventoDeCobro.NoSalioAlBanco -> when (evento.motivo) {
             MotivoNoSalio.OTRA_TARJETA -> no(TextosDeLaDevolucion.OTRA_TARJETA, true)
+            MotivoNoSalio.NO_ADMITIDA -> no(TextosDeLaDevolucion.NO_ADMITIDA, true)
             MotivoNoSalio.CANCELACION_NO_PERMITIDA -> delBanco(fila?.codigo, TextosDeLaDevolucion.NO_SE_PUDO)
             MotivoNoSalio.CANCELACION_YA_EXISTE -> no(TextosDeLaDevolucion.VERIFICANDO, false)
             MotivoNoSalio.SIN_VENTA_APROBADA, MotivoNoSalio.OTRO_AMBITO -> no(TextosDeLaDevolucion.NO_DESDE_AQUI, false)

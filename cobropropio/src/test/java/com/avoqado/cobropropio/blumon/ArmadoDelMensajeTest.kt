@@ -9,6 +9,7 @@ import com.avoqado.cobropropio.cripto.aHex
 import com.avoqado.cobropropio.cripto.hexABytes
 import com.avoqado.cobropropio.dominio.Ambiente
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.Cvm
 import com.avoqado.cobropropio.dominio.Entrada
 import com.avoqado.cobropropio.dominio.IMPORTE_MAXIMO_CENTAVOS
 import com.avoqado.cobropropio.dominio.Identidad
@@ -80,6 +81,8 @@ class ArmadoDelMensajeTest {
     @Test fun `cancelacion arma el mismo cuerpo que la venta`() {
         val l = LecturasDePrueba.visaPlasticoCancelacion(importe)
         assertEquals(json(armado.venta(id, importe, l, dukpt(), meses = null)), json(armado.cancelacion(id, importe, l, dukpt())))
+        // D14: con firma sale el mismo mensaje
+        assertEquals(json(armado.cancelacion(id, importe, l, dukpt())), json(armado.cancelacion(id, importe, l.con(cvm = Cvm.FIRMA), dukpt())))
     }
 
     @Test fun `largo de cada tag en decimal contando caracteres hex`() {

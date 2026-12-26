@@ -126,6 +126,18 @@ class QueVentaSeDevuelveTest {
         }
     }
 
+    /** D14: antes decía «No se hizo el reembolso.», igual que cualquier otra falla. Ningún otro motivo lo dice. */
+    @Test fun `la tarjeta que la terminal no acepta lo dice, y se puede reintentar`() {
+        val esperado = FinalDeLaDevolucion.No(
+            "La terminal no aceptó esa tarjeta para el reembolso. No se devolvió nada. Acércala otra vez, o escríbenos para regresar el dinero a la tarjeta.",
+            reintentar = true,
+        )
+        assertEquals(
+            listOf(MotivoNoSalio.NO_ADMITIDA),
+            MotivoNoSalio.entries.filter { finalDeLaDevolucion(EventoDeCobro.NoSalioAlBanco(it, null), fila(NO_SALIO)) == esperado },
+        )
+    }
+
     /** Una tarjeta sólo se reembolsa a la tarjeta (founder, 30-sep), y para dinero se dice «reembolso» (glosario, 12-dic). */
     @Test fun `ningun texto sugiere efectivo ni dice devolucion`() {
         val textos = TextosDeLaDevolucion::class.java.declaredFields.filter { it.type == String::class.java }.map { it.isAccessible = true; it.get(null) as String }

@@ -1,25 +1,33 @@
 package com.jaac.avoqado_tpv.features.calificacion
 
 import android.app.Application
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.features.tables.presentation.TAMANO_DE_LA_TERMINAL
 import com.jaac.avoqado_tpv.features.tables.presentation.cerrarPantallas
 import com.jaac.avoqado_tpv.features.tables.presentation.conLetraGrande
 import com.jaac.avoqado_tpv.features.tables.presentation.dice
+import com.jaac.avoqado_tpv.features.tables.presentation.esperarMs
+import com.jaac.avoqado_tpv.features.tables.presentation.laPantallaAhora
 import com.jaac.avoqado_tpv.features.tables.presentation.nodos
 import com.jaac.avoqado_tpv.features.tables.presentation.queSeTocan
 import com.jaac.avoqado_tpv.features.tables.presentation.seLlama
 import com.jaac.avoqado_tpv.features.tables.presentation.textos
 import com.jaac.avoqado_tpv.features.tables.presentation.textosCortados
 import com.jaac.avoqado_tpv.features.tables.presentation.tocar
+import com.jaac.avoqado_tpv.features.tables.presentation.tocarConElDedo
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import org.robolectric.shadows.ShadowSystemClock
-import java.time.Duration
 
 /** Lo que ve y toca el CLIENTE en «Pago aprobado», igual en la PAX y en la Nexgo. */
 @RunWith(RobolectricTestRunner::class)
@@ -71,20 +79,49 @@ class CalificacionYaPagadaEnPantallaTest {
         conLetraGrande()
         val p = pinta(nueva.copy(estrellas = 2))
         assertThat(p.textos()).contains("¿Qué podemos mejorar?")
-        ShadowSystemClock.advanceBy(Duration.ofMillis(700))
         p.queSeTocan().single { it.dice("Tiempo de espera") }.tocar()
         assertThat(motivo).isEqualTo("Tiempo de espera")
         assertThat(textosCortados()).isEmpty()
     }
 
-    /** Auditoría del código r1 #1: en la Nexgo sin QR las estrellas suben y el motivo queda donde estaba el dedo. */
-    @Test
-    fun `el segundo toque de un doble toque no elige el motivo que aparecio debajo`() {
-        val p = pinta(nueva.copy(estrellas = 2), ticket = null)
-        p.queSeTocan().single { it.dice("Atención") }.tocar()
+    /**
+     * Auditoría del código r1 y r2 #1: en la Nexgo el ticket va centrado. Sin QR, al salir los motivos crecía, las estrellas subían y el
+     * siguiente toque en el mismo lugar mandaba un motivo que el cliente no eligió.
+     */
+    private fun tocarSiempreEnElMismoLugar(ticket: String?) {
+        var c by mutableStateOf(nueva)
+        val antes = nodos {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CalificacionYaPagadaContent(c, ticket, onEstrellas = { c = c.copy(estrellas = it, enviada = it > 3) }, onMotivo = { motivo = it })
+            }
+        }
+        val (dos, cuatro) = listOf(2, 4).map { n -> antes.single { it.seLlama("$n estrellas") }.boundsInRoot.center }
+        repeat(4) { tocarConElDedo(dos); esperarMs(310) }
+        assertThat(laPantallaAhora().textos()).contains("¿Qué podemos mejorar?")
         assertThat(motivo).isEmpty()
-        ShadowSystemClock.advanceBy(Duration.ofMillis(700))
-        p.queSeTocan().single { it.dice("Atención") }.tocar()
-        assertThat(motivo).isEqualTo("Atención")
+        if (ticket == null) {
+            tocarConElDedo(cuatro)
+            assertThat(c.estrellas).isEqualTo(4)
+        }
+        assertThat(motivo).isEmpty()
+    }
+
+    @Test
+    fun `sin QR las estrellas no se mueven y tocar otra vez ahi corrige, no elige motivo`() = tocarSiempreEnElMismoLugar(ticket = null)
+
+    @Test
+    fun `sin QR y con letra grande, igual`() {
+        conLetraGrande()
+        tocarSiempreEnElMismoLugar(ticket = null)
+    }
+
+    @Test
+    fun `con QR, tocar otra vez en el mismo lugar tampoco elige motivo`() = tocarSiempreEnElMismoLugar("https://x/receipt/t1")
+
+    @Test
+    fun `los motivos no se anuncian antes de calificar`() {
+        val p = pinta(nueva, ticket = null)
+        assertThat(p.textos()).doesNotContain("Atención")
+        assertThat(p.queSeTocan()).hasSize(5)
     }
 }

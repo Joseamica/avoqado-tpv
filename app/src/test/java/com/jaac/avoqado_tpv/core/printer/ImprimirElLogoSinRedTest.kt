@@ -177,12 +177,12 @@ class ImprimirElLogoSinRedTest {
 
     /** Codex r1 #5: se espera un rato para no gastar datos, pero la misma dirección se recupera sola. */
     @Test fun `si el sitio contesta otra cosa no se insiste en cada papel, y pasado el rato se recupera`() {
-        for ((ruta, mala) in listOf(
+        listOf(
             "/a-medias.png" to MockResponse().setBody(png(Color.RED)).setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY),
             "/404.png" to MockResponse().setResponseCode(404),
             "/texto.png" to MockResponse().setBody("<html>entra al WiFi</html>"),
             "/pesado.png" to MockResponse().setBody(Buffer().write(ByteArray(6 * 1024 * 1024))),
-        )) {
+        ).forEachIndexed { i, (ruta, mala) ->
             val antes = sitio.requestCount
             sitio.enqueue(mala)
             repeat(3) { logos.bajarSiFalta(url(ruta)) }
@@ -195,7 +195,7 @@ class ImprimirElLogoSinRedTest {
             espera[url(ruta)] = System.nanoTime() - 1 // pasaron los 10 min
             sitio.enqueue(MockResponse().setBody(png(Color.RED)))
             logos.bajarSiFalta(url(ruta))
-            assertWithMessage(ruta).that(imprime(url(ruta))).isEqualTo(Color.RED)
+            hastaQueSalga(Color.RED, url(ruta), guardados = i + 1) // la puede estar bajando el papel de arriba, en segundo plano
         }
     }
 

@@ -101,11 +101,13 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
@@ -2911,8 +2913,9 @@ class AngelPayPaymentViewModel @Inject constructor(
             val token = checkNotNull(guardada.getOrThrow().claimToken)
             // 📴 Con la franja de «sin servidor» no se sube aquí: la venta ya está guardada y la cola la manda (encargo 97042c: antes
             // esperaba ~25 s sin respuesta en cada venta). Sin intento no se suma intento; se despierta a la cola como siempre.
-            val resultado = if (connectionStateManager.servidorMudo()) null else subirVentaGuardadaUseCase(fila.toQueuedPayment())
-            when (resultado) {
+            val subida = if (connectionStateManager.servidorMudo()) null else subirVentaGuardadaUseCase.subir(fila.toQueuedPayment())
+            subida?.recibo?.let { paymentQueueRepository.recordarRecibo(venta.llave, it) } // hz:6e9bf65f:D17: lo lee [reciboDeLaVentaGuardada]
+            when (val resultado = subida?.desenlace) {
                 null -> {
                     paymentQueueRepository.release(fila.id, token, fila.retryCount, "Sin conexión con el servidor: se manda sola al volver")
                     runCatching { PaymentSyncScheduler.runNow(appContext) }
@@ -5639,6 +5642,21 @@ class AngelPayPaymentViewModel @Inject constructor(
         )
     }
 
+    /**
+     * hz:6e9bf65f:D17: el ticket de una venta guardada, para su papel; null mientras no conste que subió limpia (misma regla que la pantalla de la
+     * PAX). Sólo lee la cola de esta terminal: nunca espera a la red. Registrada sin ticket a la mano: liga vacía, el papel no inventa un QR.
+     */
+    private suspend fun reciboDeLaVentaGuardada(venta: VentaLocal, exito: AngelPayPaymentState.Success): PaymentReceipt? {
+        val fila = exito.referenceNumber?.let { ref ->
+            paymentQueueRepository.observarEstadoDeVenta(ref)
+                .catch { Timber.w(it, "🖨️ [AngelPay] No se pudo leer la cola; el papel sale como venta guardada") }
+                .firstOrNull()
+        }
+        val propina = exito.tipAmount ?: "0"
+        if (fila?.esElEfectivoRegistrado(venta.llave, exito.amount, propina) != true) return null
+        return paymentQueueRepository.reciboDe(venta.llave) ?: PaymentReceipt("", "", "", exito.amount.toBigDecimal(), propina.toBigDecimal())
+    }
+
     fun printReceipt(receipt: PaymentReceipt?) {
         if (!_isPrinting.compareAndSet(false, true)) return
         val venta = ventaLocal
@@ -5656,7 +5674,8 @@ class AngelPayPaymentViewModel @Inject constructor(
                     return@imprimirAunqueSalga
                 }
                 val propinaCents = exito.tipAmount?.toBigDecimal()?.movePointRight(2)?.intValueExact() ?: 0
-                impresoraDeVentaGuardada.imprimir(venta, propinaCents).onFailure { avisarQueNoSalio(it, exito.referenceNumber) }
+                impresoraDeVentaGuardada.imprimir(venta, propinaCents, reciboDeLaVentaGuardada(venta, exito))
+                    .onFailure { avisarQueNoSalio(it, exito.referenceNumber) }
                 return@imprimirAunqueSalga
             }
             if (receipt == null) {

@@ -678,6 +678,41 @@ class CobroDeVentaLocalTest {
         assertThat(ya.receipt!!.receiptUrl).isEqualTo(liga)
     }
 
+    // ─── hz:6e9bf65f:D17 · el papel de esa venta: con su QR en cuanto quedó registrada ───
+
+    /** `printReceipt` va por posición: 0 la liga del QR, 23 si se puede facturar, 25 el aviso «Venta guardada sin conexión». */
+    private fun imprimeCon(liga: String?, factura: Boolean, avisoDeGuardada: Boolean) {
+        impresiones.clear()
+        vm.printReceipt()
+        esperar("No imprimió") { impresiones.isNotEmpty() }
+        val papel = impresiones.single()
+        assertThat(papel[0]).isEqualTo(liga)
+        assertThat(papel[23]).isEqualTo(factura)
+        assertThat(papel[25]).isEqualTo(avisoDeGuardada)
+        esperar("Se quedó imprimiendo") { !vm.isPrinting.value }
+    }
+
+    @Test fun `D17 el papel sale sin QR mientras esta en la cola y con el de esa venta al registrarse`() = runTest {
+        vm.processCashPayment("100.00")
+        esperarFinal()
+        imprimeCon(liga = null, factura = false, avisoDeGuardada = true)
+
+        vuelveElServidor()
+        subeLaCola()
+        esperar("No se registró en pantalla") { (vm.state.value as PaymentState.Success).receipt != null }
+        imprimeCon(liga = liga, factura = true, avisoDeGuardada = false)
+        coVerify(exactly = 0) { ordenes.getOrder(any(), any()) } // imprimir sigue sin preguntar nada a la red
+    }
+
+    @Test fun `D17 si el servidor registro sin ticket el papel ya no dice guardada y no inventa un QR`() = runTest {
+        vm.processCashPayment("100.00")
+        esperarFinal()
+        vuelveElServidor(recibo = "null")
+        subeLaCola()
+        esperar("No se registró en pantalla") { (vm.state.value as PaymentState.Success).pendingSyncMessage == null }
+        imprimeCon(liga = "", factura = false, avisoDeGuardada = false) // el impresor no pinta QR con la liga vacía
+    }
+
     /** Pago rápido o una cuenta en efectivo: su registro falla, queda en la cola y lo sube el worker por el camino de siempre. */
     private fun pagoRapidoEnCola() {
         vm.resetPayment()

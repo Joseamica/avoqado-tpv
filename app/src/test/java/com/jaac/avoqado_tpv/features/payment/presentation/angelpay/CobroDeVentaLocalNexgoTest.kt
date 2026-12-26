@@ -65,6 +65,8 @@ class CobroDeVentaLocalNexgoTest {
     private lateinit var context: Context
     private lateinit var db: AvoqadoDatabase
     private lateinit var dao: PendingPaymentDao
+    /** La MISMA cola para la pantalla y para quien sube (en la app es un singleton). */
+    private lateinit var cola: PaymentQueueRepositoryImpl
     private lateinit var escritor: VentaLocalRepository
     private lateinit var api: VentaGuardadaApi
     private lateinit var registrar: RecordPaymentUseCase
@@ -91,6 +93,7 @@ class CobroDeVentaLocalNexgoTest {
         context = ApplicationProvider.getApplicationContext()
         db = Room.inMemoryDatabaseBuilder(context, AvoqadoDatabase::class.java).allowMainThreadQueries().build()
         dao = spyk(db.pendingPaymentDao())
+        cola = PaymentQueueRepositoryImpl(dao)
         escritor = VentaLocalRepository(dao, shiftRepository = com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture())
         api = mockk()
         coEvery { api.crearOrden(any(), any()) } throws IOException("sin conexión")
@@ -147,7 +150,7 @@ class CobroDeVentaLocalNexgoTest {
         paymentApiService = mockk(relaxed = true), apiService = mockk(relaxed = true),
         socketManager = mockk(relaxed = true) { every { events } returns MutableSharedFlow() },
         observability = mockk(relaxed = true),
-        paymentQueueRepository = PaymentQueueRepositoryImpl(dao),
+        paymentQueueRepository = cola,
         paymentAttemptLedger = mockk(relaxed = true) {
             coEvery { cobroSinResolver() } returns null
             coEvery { intentoDeLaSolicitud(any()) } returns null
@@ -331,6 +334,86 @@ class CobroDeVentaLocalNexgoTest {
         impresora.imprimir(venta.copy(totalCents = 0)).getOrThrow()
         comprobarTicket(tickets.single(), "\$0.00 MXN", null)
         coVerify(exactly = 0) { api.crearOrden(any(), any()) }
+    }
+
+    // ─── hz:6e9bf65f:D17 · el papel de esa venta: con su QR en cuanto quedó registrada ───
+
+    private val liga = "https://example.invalid/r/abc"
+
+    private fun papel(): String {
+        tickets.clear()
+        vm.printReceipt(null)
+        esperar("No entregó ticket al SDK") { tickets.isNotEmpty() }
+        esperar("Se quedó imprimiendo") { !vm.isPrinting.value }
+        return Gson().toJson(tickets.single())
+    }
+
+    /** Deja la fila como la dejaría otro desenlace, por el DAO. */
+    private suspend fun dejarFila(nueva: PendingPaymentEntity) { dao.delete(nueva); dao.insertRow(nueva) }
+
+    @Test fun `D17 si sube en el mismo cobro el papel lleva el QR de esa venta`() = runTest {
+        Assume.assumeFalse(BuildConfig.ENABLE_PAX_SDK)
+        coEvery { api.crearOrden(any(), any()) } returns Response.success(json("""{"success":true,"order":{"id":"o1","orderNumber":"T-123",
+            "paymentStatus":"PENDING","total":100,"items":[{"externalId":"$llave:0","total":120}],"priceChanges":[]}}"""))
+        coEvery { api.pagar(any(), any(), any()) } returns Response.success(json("""{"success":true,"payment":{"paymentId":"p1","orderId":"o1",
+            "status":"COMPLETED","orderTotalCents":10000,"digitalReceipt":{"accessKey":"abc","receiptUrl":"$liga","autofacturaAvailable":true}}}"""))
+        cobrar()
+        assertThat(fila()!!.syncStatus).isEqualTo("SUCCESS")
+        assertThat(cola.reciboDe(llave)!!.receiptUrl).isEqualTo(liga)
+        val papel = papel()
+        assertThat(papel).contains("IMAGE_BASE64")
+        assertThat(papel).contains("factura")
+        assertThat(papel).doesNotContain("Venta guardada sin conexión")
+    }
+
+    @Test fun `D17 el papel sale sin QR en la cola y con QR cuando la cola la registra`() = runTest {
+        Assume.assumeFalse(BuildConfig.ENABLE_PAX_SDK)
+        cobrar(tip = 500)
+        // Lo que hace el worker al subirla: recuerda el ticket y LUEGO cierra la fila. En medio todavía no está registrada.
+        cola.recordarRecibo(llave, PaymentReceipt("p1", liga, "abc", BigDecimal("100.00"), BigDecimal("5.00")))
+        papel().let {
+            assertThat(it).contains("Venta guardada sin conexión")
+            assertThat(it).doesNotContain("IMAGE_BASE64")
+        }
+        dejarFila(fila()!!.copy(syncStatus = "SUCCESS", claimToken = null))
+        papel().let {
+            assertThat(it).contains("IMAGE_BASE64")
+            assertThat(it).doesNotContain("Venta guardada sin conexión")
+        }
+    }
+
+    @Test fun `D17 el papel no lleva QR si la fila es de otra venta o no subio limpia`() = runTest {
+        Assume.assumeFalse(BuildConfig.ENABLE_PAX_SDK)
+        cobrar()
+        cola.recordarRecibo(llave, PaymentReceipt("p1", liga, "abc", BigDecimal("100.00"), BigDecimal.ZERO))
+        val subida = fila()!!.copy(syncStatus = "SUCCESS", claimToken = null)
+        listOf(
+            "en revisión" to subida.copy(requiereRevision = true),
+            "fallida" to subida.copy(syncStatus = "FAILED"),
+            "otra llave" to subida.copy(idempotencyKey = "c000000000000000000000099"),
+            "otro monto" to subida.copy(amount = "99.00"),
+        ).forEach { (caso, fila) ->
+            dejarFila(fila)
+            val papel = papel()
+            com.google.common.truth.Truth.assertWithMessage(caso).that(papel).contains("Venta guardada sin conexión")
+            com.google.common.truth.Truth.assertWithMessage(caso).that(papel).doesNotContain("IMAGE_BASE64")
+        }
+    }
+
+    @Test fun `D17 registrada sin ticket en esta terminal el papel no dice guardada ni inventa un QR`() = runTest {
+        Assume.assumeFalse(BuildConfig.ENABLE_PAX_SDK)
+        cobrar()
+        dejarFila(fila()!!.copy(syncStatus = "SUCCESS", claimToken = null))
+        val papel = papel()
+        assertThat(papel).doesNotContain("Venta guardada sin conexión")
+        assertThat(papel).doesNotContain("IMAGE_BASE64")
+    }
+
+    @Test fun `D17 si no se puede leer la cola el papel sale como siempre`() = runTest {
+        Assume.assumeFalse(BuildConfig.ENABLE_PAX_SDK)
+        cobrar()
+        io.mockk.every { dao.observarEstadoDeVenta(any()) } returns kotlinx.coroutines.flow.flow { throw IllegalStateException("disco lleno") }
+        assertThat(papel()).contains("Venta guardada sin conexión")
     }
 
     @Test fun `misma llave con otra propina nunca vuelve a tomar dinero`() = runTest {

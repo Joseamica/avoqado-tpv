@@ -9491,6 +9491,7 @@ class PaymentViewModel @Inject constructor(
                         currentState.tipAmount.orEmpty().ifBlank { "0" }.toBigDecimal().movePointRight(2).intValueExact(),
                         printerManager,
                         secureStorage,
+                        recibo = currentState.receipt, // hz:6e9bf65f:D17: sólo está cuando ESA venta ya quedó registrada (`mostrarEfectivoRegistrado`)
                     )
                 } else withContext(Dispatchers.IO) {
                     val fiscal = secureStorage.datosFiscalesDelTicket(negocioDelCobro)  // D50: sólo los del negocio del cobro

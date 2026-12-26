@@ -2261,6 +2261,13 @@ private fun PaymentSuccessContent(
                                         )
                                     }
                                 }
+                                // hz:6e9bf65f:D12: una palomita, no un hueco blanco que parece roto.
+                                registradoSinTicket(receipt) -> Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.avoqadoColors.statusSuccess,
+                                    modifier = Modifier.size(64.dp).align(Alignment.Center)
+                                )
                                 // La carga sólo mientras el recibo NO ha llegado; si llegó sin dirección, no viene otro.
                                 recordingLostMessage == null && receipt == null -> {
                                     com.jaac.avoqado_tpv.core.presentation.components.ShimmerBox(
@@ -3774,9 +3781,13 @@ private fun ProofOfSalePlaceholder(
 internal fun elReciboVuelveALaCuenta(restante: java.math.BigDecimal?, restoLoCobraElPos: Boolean, hayCuenta: Boolean): Boolean =
     if (restante != null) restante.signum() > 0 else restoLoCobraElPos && hayCuenta
 
-/** hz:6e9bf65f:D12: lo que dice bajo el cuadro del QR. Registrado sin liga (el SERVIDOR no mandó ticket): no pide escanear un QR que no está. */
+/** hz:6e9bf65f:D12: ya quedó registrado, pero sin liga (el SERVIDOR no mandó ticket): no hay QR que pintar ni que pedir que escaneen. */
+private fun registradoSinTicket(receipt: com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt?): Boolean =
+    receipt != null && !QrDelRecibo.debeIntentarse(receipt.receiptUrl) && receipt.veredictoDelServidor.esVentaNormal
+
+/** hz:6e9bf65f:D12: lo que dice bajo el cuadro del QR. */
 internal fun textoBajoElQr(receipt: com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt?): String =
-    if (receipt != null && !QrDelRecibo.debeIntentarse(receipt.receiptUrl) && receipt.veredictoDelServidor.esVentaNormal) "Ya quedó registrado en Avoqado"
+    if (registradoSinTicket(receipt)) "Ya quedó registrado en Avoqado"
     else "Escanea el código QR para descargar el ticket y dejar una calificación"
 
 /**

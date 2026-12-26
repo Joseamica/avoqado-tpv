@@ -1216,7 +1216,8 @@ class PaymentViewModel @Inject constructor(
     /**
      * 🧾 hz:6e9bf65f:D12: un cobro en efectivo que quedó en la cola se registra solo al volver el internet, pero su pantalla seguía en
      * «Ticket pendiente» (o cargando el QR). Mientras ESE éxito siga a la vista se vigila su fila; al salir, el flatMapLatest deja de vigilar.
-     * Unconfined, como el vigía de la Nexgo: sólo lee y cambia un StateFlow, y pedir Dispatchers.Main tronaba las pruebas.
+     * Se vigila en Unconfined, como en la Nexgo (pedir Main al crear la pantalla tronaba las pruebas), y se escribe en Main, como todos los que
+     * cambian la pantalla: así «Cerrar» de «No se pudo imprimir», que lee el éxito y luego lo escribe, no pisa el recibo que llega en ese instante.
      */
     private fun vigilarEfectivoEnCola() {
         viewModelScope.launch(Dispatchers.Unconfined) {
@@ -1227,7 +1228,7 @@ class PaymentViewModel @Inject constructor(
                     else paymentQueueRepository.observarEstadoDeVenta(ref)
                         .catch { Timber.w(it, "🧾 [Efectivo en cola] No se pudo vigilar la fila; el éxito se queda como está") }
                 }
-                .collect { fila -> if (fila != null) mostrarEfectivoRegistrado(fila) }
+                .collect { fila -> if (fila != null) withContext(Dispatchers.Main.immediate) { mostrarEfectivoRegistrado(fila) } }
         }
     }
 
@@ -6718,6 +6719,7 @@ class PaymentViewModel @Inject constructor(
         check(authRepository.getVenueId() == venta.venueId && authRepository.getStaffId() == venta.staffId) {
             "La venta pertenece a otra sesión. Regresa a Cobrar y pide apoyo al gerente."
         }
+        currentVenueId = venta.venueId // hz:6e9bf65f:D12: «Email», «WhatsApp» y sus clientes salen con éste; en blanco, el SERVIDOR contestaba 404
         check(seleccion.subtotal.toBigDecimal().movePointRight(2).intValueExact() == venta.totalCents) {
             "El importe de la venta cambió. Regresa a Cobrar y pide apoyo al gerente."
         }

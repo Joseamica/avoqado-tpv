@@ -79,6 +79,8 @@ class CobroDeVentaLocalTest {
     private lateinit var vm: PaymentViewModel
     private lateinit var impresor: com.jaac.avoqado_tpv.core.printer.PrinterManager
     private val impresiones = mutableListOf<List<Any?>>()
+    /** Quien manda el ticket por Email y WhatsApp. */
+    private val envios = mockk<com.jaac.avoqado_tpv.features.payment.data.api.PaymentApiService>(relaxed = true)
     /** La MISMA cola para la pantalla y para quien sube (en la app es un singleton). */
     private lateinit var cola: PaymentQueueRepositoryImpl
     /** Sin internet (como siempre en este arnés): ahí la subida se intenta y falla al instante. La franja se prueba aparte (97042c). */
@@ -411,7 +413,7 @@ class CobroDeVentaLocalTest {
         shiftRepository = mockk(relaxed = true) { every { isShiftSystemEnabled() } returns false },
         orderRepository = ordenes, orderSyncCoordinator = mockk(relaxed = true),
         tpvSettingsRepository = mockk(relaxed = true) { every { getCurrentSettings() } returns TpvSettings.DEFAULT },
-        verificationUploadManager = mockk(relaxed = true), paymentApiService = mockk(relaxed = true), apiService = mockk(relaxed = true),
+        verificationUploadManager = mockk(relaxed = true), paymentApiService = envios, apiService = mockk(relaxed = true),
         customerRepository = mockk(relaxed = true), secureStorage = mockk(relaxed = true) { every { getSerialNumber() } returns "AVQD-1" },
         modulesRepository = mockk(relaxed = true) { every { modules } returns MutableStateFlow(emptyList()) },
         connectionStateManager = conexion,
@@ -536,6 +538,21 @@ class CobroDeVentaLocalTest {
         coVerify(exactly = 0) { ordenes.getOrder(any(), any()) } // sin peticiones nuevas
     }
 
+    @Test fun `D12 Email y WhatsApp mandan ese ticket con el negocio de la venta guardada`() = runTest {
+        vm.processCashPayment("100.00")
+        esperarFinal()
+        vuelveElServidor()
+        subeLaCola()
+        esperar("No se registró en pantalla") { (vm.state.value as PaymentState.Success).receipt != null }
+
+        vm.sendReceiptByEmail("ana@example.com")
+        vm.sendReceiptByWhatsApp("5215512345678")
+
+        // Con el negocio vacío la dirección no existe en el SERVIDOR: contestaba 404 en cada intento.
+        coVerify(exactly = 1) { envios.sendReceipt("venue-1", "pago-1", any()) }
+        coVerify(exactly = 1) { envios.sendReceiptWhatsApp("venue-1", "pago-1", any()) }
+    }
+
     @Test fun `D12 con propina el recibo separa la venta de la propina`() = runTest {
         seleccionar(venta, propina = "5.00")
         vm.processCashPayment("105.00")
@@ -634,6 +651,20 @@ class CobroDeVentaLocalTest {
         val ya = vm.state.value as PaymentState.Success
         assertThat(ya.pendingSyncMessage).isNull()
         assertThat(ya.receipt!!.receiptUrl).isEqualTo(liga)
+    }
+
+    @Test fun `D12 el registro se pinta en el hilo de la pantalla para que un toque no lo pise`() = runTest {
+        vm.processCashPayment("100.00")
+        esperarFinal()
+        vuelveElServidor()
+        val ocupada = kotlinx.coroutines.test.StandardTestDispatcher(kotlinx.coroutines.test.TestCoroutineScheduler()) // reloj propio: runTest no lo adelanta
+        Dispatchers.setMain(ocupada) // la pantalla está atendiendo un toque («Cerrar» de «No se pudo imprimir» lee el éxito y luego lo escribe)
+        subeLaCola()
+        Thread.sleep(500)
+        assertThat((vm.state.value as PaymentState.Success).receipt).isNull()
+
+        ocupada.scheduler.runCurrent()
+        assertThat((vm.state.value as PaymentState.Success).receipt!!.receiptUrl).isEqualTo(liga)
     }
 
     @Test fun `D12 si la venta se registra antes de pintar el exito nace con su recibo`() = runTest {

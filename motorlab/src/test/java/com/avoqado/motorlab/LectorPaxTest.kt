@@ -197,6 +197,14 @@ class LectorPaxTest {
         }
     }
 
+    /** El mismo aviso del kernel dice cosas distintas según la marca: si ésta no llegara a `cvmDe`, el celular dejaría de pagar arriba del límite (D15). */
+    @Test fun `la lectura sin contacto trae el CVM de su marca`() {
+        for ((tipo, cvm) in listOf(KernType.KERNTYPE_MC to Cvm.DISPOSITIVO, KernType.KERNTYPE_VIS to Cvm.PIN)) {
+            val pax = PaxDeMentira().also { it.kernel = Kernel(tipo, 0, TransResultEnum.RESULT_REQ_ONLINE, CvmResultEnum.CVM_OFFLINE_PIN) }
+            assertEquals(cvm, (lector(pax).leerYa() as ResultadoDeLectura.Leida).lectura.cvm)
+        }
+    }
+
     /** Sin red justo antes de sondear: no sondea, no abre nada y lo dice. */
     @Test fun `sin red no sondea`() {
         val pax = PaxDeMentira()

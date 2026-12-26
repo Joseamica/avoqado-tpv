@@ -44,7 +44,7 @@ public enum class Ambiente { SANDBOX, PRODUCCION }
 /** Lo que decidió el kernel: sólo `PIDE_BANCO` puede ser una venta; los «sin banco» sólo valen en la cancelación medida. */
 public enum class ResultadoKernel { PIDE_BANCO, APROBADA_SIN_BANCO, NEGADA_SIN_BANCO, OTRO }
 
-/** La verificación que pidió el kernel. `DISPOSITIVO` = el teléfono ya verificó al dueño (CVM_CONSUMER_DEVICE de Visa). */
+/** La verificación que pidió el kernel. `DISPOSITIVO` = el teléfono ya verificó al dueño (Visa y Mastercard; en Amex lo dice su 9F71). */
 public enum class Cvm { SIN_CVM, DISPOSITIVO, FIRMA, PIN, OTRO }
 
 /**

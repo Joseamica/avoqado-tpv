@@ -39,11 +39,18 @@ internal object Perfiles {
     /** Mastercard en Apple Pay: «la terminal no hizo CVM, resultado exitoso». */
     private val MASTERCARD_CELULAR = setOf("3F0002")
 
+    /** Mastercard arriba del límite en Apple Pay: «el celular comprobó a su dueño, resultado exitoso» (EMV Book C-2 7.5.3). */
+    private val MASTERCARD_COMPROBADA = setOf("010002")
+
+    /** Amex arriba del límite en Apple Pay: el lector dice «sin CVM»; el 9F34, que ya se comprobó (medido, 41; 01 es sin «seguir si falla»). */
+    private val AMEX_COMPROBADA = setOf("410302", "010302")
+
     /** CLSS_DECLINE: la cancelación de una Visa dentro del celular (10-nov). El único código ≠ 0 que se manda. */
     private const val CLSS_DECLINE = -27
 
     private val PIDE_BANCO = setOf(ResultadoKernel.PIDE_BANCO)
     private val SIN_CVM = setOf(Cvm.SIN_CVM)
+    private val DISPOSITIVO = setOf(Cvm.DISPOSITIVO)
     private val SIN_CVM_O_FIRMA = setOf(Cvm.SIN_CVM, Cvm.FIRMA)
     private val CERO = setOf(0)
 
@@ -66,8 +73,9 @@ internal object Perfiles {
 
     /**
      * Las 13 filas medidas con $1 real, sin contacto, sin NIP y sin firma (9 y 10-nov, cruzadas en ELEMENT; DEC §4 y LAB §4 5 y 7).
-     * Arriba del límite sin CVM el lector reporta firma: el plástico la admite sólo al devolver (D14). De eso está medida la LECTURA de una
-     * Mastercard (25-dic, sin cobrar); faltan las de Visa y Amex, y devolver con dinero real.
+     * Arriba del límite sin CVM está medida la LECTURA de cada una (25-dic, también con los parámetros de producción), no con dinero real:
+     * - el plástico de Mastercard y Amex reporta firma, y se admite sólo al devolver (D14); el de Visa contesta como la del celular;
+     * - el celular ya comprobó a su dueño: se cobra y se devuelve, con las 4 filas del final (D15).
      * Una lectura que no encaja en exactamente una no sale al banco.
      */
     val MEDIDOS: List<PerfilMedido> = listOf(
@@ -92,6 +100,12 @@ internal object Perfiles {
         perfil(Marca.AMEX, Medio.PLASTICO, Operacion.CANCELACION, cvm = SIN_CVM_O_FIRMA, exige = setOf("9F67"), prohibe = setOf("9F71")),
         perfil(Marca.AMEX, Medio.CELULAR, Operacion.VENTA, exige = setOf("9F71"), prohibe = setOf("9F67")),
         perfil(Marca.AMEX, Medio.CELULAR, Operacion.CANCELACION, exige = setOf("9F71"), prohibe = setOf("9F67")),
+        // Arriba del límite sin CVM el celular dice que ya comprobó a su dueño (D15).
+        perfil(Marca.MASTERCARD, Medio.CELULAR, Operacion.VENTA, cvm = DISPOSITIVO, tag9F34 = MASTERCARD_COMPROBADA),
+        perfil(Marca.MASTERCARD, Medio.CELULAR, Operacion.CANCELACION, resultado = setOf(ResultadoKernel.NEGADA_SIN_BANCO), cvm = DISPOSITIVO,
+            tag9F34 = MASTERCARD_COMPROBADA),
+        perfil(Marca.AMEX, Medio.CELULAR, Operacion.VENTA, tag9F34 = AMEX_COMPROBADA, exige = setOf("9F71"), prohibe = setOf("9F67")),
+        perfil(Marca.AMEX, Medio.CELULAR, Operacion.CANCELACION, tag9F34 = AMEX_COMPROBADA, exige = setOf("9F71"), prohibe = setOf("9F67")),
     )
 
     /** Sólo documentación: lo que todavía NO se admite y cómo entra (lectura que no sale → regla → revisión → $1 real). */
@@ -102,6 +116,6 @@ internal object Perfiles {
             "NIP en línea, NIP más firma, sólo firma, sin CVM y cancelaciones por chip no se admiten",
         "Carnet: falta saber qué kernel lo lee y medirlo con \$1 real",
         "Vales (Visa, Mastercard o Carnet de débito): \$1 real con un vale",
-        "NIP sin contacto, banda, meses sin intereses (salvo por chip) y la venta arriba del límite sin CVM",
+        "NIP sin contacto, banda, meses sin intereses (salvo por chip) y la venta con el plástico arriba del límite sin CVM",
     )
 }

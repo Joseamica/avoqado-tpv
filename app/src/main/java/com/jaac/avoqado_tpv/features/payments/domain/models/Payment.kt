@@ -9,6 +9,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.UUID
 
 /**
  * Payment Domain Model
@@ -83,10 +84,11 @@ data class Payment(
     // Detected by negative totalAmount or explicit flag from backend
     val isRefundTransaction: Boolean = false,
 
-    // Para el «Origen»: PaymentType del cobro y `source`/`type` de su orden. Null con un servidor que no los mande.
+    // Para el «Origen»: PaymentType del cobro y `source`/`type`/`externalId` de su orden. Null con un servidor que no los mande.
     val paymentType: String? = null,
     val orderSource: String? = null,
     val orderType: String? = null,
+    val orderExternalId: String? = null,
 ) {
     /**
      * Check if this payment is a refund transaction
@@ -162,15 +164,19 @@ data class Payment(
      * Get display label for payment source
      * Example: "Mesa 5", "Pago rápido" or "Cobrar". Null = no se sabe: la pantalla no muestra origen.
      *
-     * «Cobrar» con productos crea una orden TPV + TAKEOUT y la cobra como REGULAR. Un cobro de sólo importes
-     * (venga de «Cobrar» o de «Pago rápido») se registra como FAST y son indistinguibles.
+     * «Cobrar» con productos crea una orden TPV con su llave (un UUID) y la cobra como REGULAR. Antes de hz:0dc01bdd:D2 la
+     * guardaba TAKEOUT: con eso basta para las ventas viejas. Un cobro de sólo importes (venga de «Cobrar» o de «Pago
+     * rápido») se registra como FAST y son indistinguibles.
      */
     fun getSourceLabel(): String? = when {
         tableName != null -> etiquetaDeMesa(tableName)
         paymentType == "FAST" -> "Pago rápido"
-        paymentType == "REGULAR" && orderSource == "TPV" && orderType == "TAKEOUT" -> "Cobrar"
+        paymentType == "REGULAR" && orderSource == "TPV" && (orderType == "TAKEOUT" || tieneLlaveDeCobrar) -> "Cobrar"
         else -> null
     }
+
+    private val tieneLlaveDeCobrar: Boolean
+        get() = orderExternalId != null && runCatching { UUID.fromString(orderExternalId) }.isSuccess
 
     /**
      * Check if this payment can be refunded

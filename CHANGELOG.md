@@ -8,6 +8,7 @@
 ## [Unreleased]
 
 ### **Changed**
+- **Cobrar: la venta se guarda «En el local», como dice el carrito (hz:0dc01bdd:D2)**: se guardaba «Para llevar» y así salía en los reportes del dueño. Vale con internet y sin él; lo ya vendido no cambia. Pide el SERVIDOR que ya la reconoce: con uno anterior, la venta que se deja sin cobrar se quedaría abierta.
 - **CI: las pruebas corren en 2 procesos (sólo CI y pruebas; hz:99798b09:D2)**: en GitHub las pruebas de cada variante pasan de un proceso a dos. Con eso se destapó una prueba que dependía del orden de dos hilos («la pantalla que se va espera el corte»), que se arregla: la app no cambia.
 - **CI: el APK firmado vuelve a salir (sólo CI; hz:52f9dbb7:D6)**: el firmado repetía las pruebas de `ci.yml` y desde el 24-dic pasaba de su tope de 60 min, así que no publicaba nada. Ahora `ci.yml` lo llama al final, sólo en `main` y con las pruebas en verde; el tope del CI sube de 45 a 75 min.
 

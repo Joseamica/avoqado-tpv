@@ -154,12 +154,15 @@ data class OrderSummaryDto(
     @SerializedName("table")
     val table: TableDto?,
 
-    // OrderSource y OrderType, para el «Origen». Un SERVIDOR viejo no los manda.
+    // OrderSource, OrderType y la llave de la venta, para el «Origen». Un SERVIDOR viejo no los manda.
     @SerializedName("source")
     val source: String? = null,
 
     @SerializedName("type")
-    val type: String? = null
+    val type: String? = null,
+
+    @SerializedName("externalId")
+    val externalId: String? = null
 )
 
 /**
@@ -314,6 +317,7 @@ fun PaymentDto.toDomain(): Payment {
         processor = processor,
         paymentType = type,
         orderSource = order?.source,
-        orderType = order?.type
+        orderType = order?.type,
+        orderExternalId = order?.externalId
     )
 }

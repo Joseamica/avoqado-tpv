@@ -67,7 +67,7 @@ class PedidoParaMobileTest {
 
         val esperado = """
             {
-              "staffId": "staff-1", "orderType": "TAKEOUT", "source": "TPV", "externalId": "$llave",
+              "staffId": "staff-1", "orderType": "DINE_IN", "source": "TPV", "externalId": "$llave",
               "subtotal": 27000, "tip": 0, "total": 24000, "discount": 0,
               "isOfflineReplay": true, "createdAtLocal": 1760000000000, "shiftIdDeLaVenta": "shift-1",
               "items": [

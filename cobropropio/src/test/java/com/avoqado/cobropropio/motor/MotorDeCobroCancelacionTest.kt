@@ -214,6 +214,7 @@ class MotorDeCobroCancelacionTest {
         val identidad: Identidad = sandbox,
         val archivo: File = File(carpeta.root, "${UUID.randomUUID()}.db"),
         proceso: String = Libreta.PROCESO_ID,
+        chip: Boolean = false,
     ) {
         val ahora: () -> Long = { prueba.testScheduler.currentTime }
         val io = IoDetenible(StandardTestDispatcher(prueba.testScheduler))
@@ -234,7 +235,7 @@ class MotorDeCobroCancelacionTest {
         val servidor = ServidorFalso()
         val motor = MotorDeCobro(
             identidad, lector, object : Red { override fun hayRed() = true }, blumon, libreta,
-            ColaDeResultados(libreta, servidor, io), huella, CatalogoDeRechazos.BLUMON, Relojes(), fondo, ahora, { pared }, io,
+            ColaDeResultados(libreta, servidor, io), huella, CatalogoDeRechazos.BLUMON, Relojes(), fondo, ahora, { pared }, io, chip,
         )
         val tardias = mutableListOf<Pair<AttemptId, EventoDeCobro>>()
         private val escucha = fondo.launch(start = CoroutineStart.UNDISPATCHED) { motor.resolucionesTardias.collect { tardias += it } }
@@ -250,9 +251,9 @@ class MotorDeCobroCancelacionTest {
         suspend fun terminal(c: SolicitudDeCancelacion): EventoDeCobro = cancelar(c).last().first
 
         /** Una venta aprobada por el motor (la fila trae sus huellas de verdad). */
-        suspend fun ventaAprobada(venue: String = "venue-1"): SolicitudDeVenta {
+        suspend fun ventaAprobada(venue: String = "venue-1", entrada: Entrada = Entrada.SIN_CONTACTO): SolicitudDeVenta {
             val v = SolicitudDeVenta(AttemptId.nuevo(), venue, 10_000, Origen.VINCULADO_AL_POS, tocadoEn = 0)
-            assertEquals(APROBADO_VISA, motor.cobrar(v, Toque(v.id, v.tocadoEn)).toList().last())
+            assertEquals(APROBADO_VISA.copy(entrada = entrada), motor.cobrar(v, Toque(v.id, v.tocadoEn)).toList().last())
             esperarTodo()
             return v
         }
@@ -290,8 +291,8 @@ class MotorDeCobroCancelacionTest {
         }
     }
 
-    private fun prueba(identidad: Identidad = sandbox, bloque: suspend Mundo.() -> Unit) = runTest {
-        val m = Mundo(this, identidad)
+    private fun prueba(identidad: Identidad = sandbox, chip: Boolean = false, bloque: suspend Mundo.() -> Unit) = runTest {
+        val m = Mundo(this, identidad, chip = chip)
         m.motor.recuperar() // Task 5: el motor nace RECUPERANDO
         try {
             m.bloque()
@@ -407,6 +408,18 @@ class MotorDeCobroCancelacionTest {
         assertEquals(listOf(12345L), blumon.cancelaciones.map { it.first })
         assertEquals(EstadoDelIntento.CANCELADA, fila(c.id).estado)
         assertEquals(0, blumon.reversos)
+    }
+
+    /** Arriba del límite el motor sólo cobra insertando la tarjeta, y el reembolso la pide acercándola. */
+    @Test fun `una venta por chip se devuelve acercando la misma tarjeta`() = prueba(chip = true) {
+        lector.venta = LecturasDePrueba::visaChipVenta
+        val v = ventaAprobada(entrada = Entrada.CHIP)
+        lector.cancelacion = { LecturasDePrueba.visaPlasticoCancelacion(it).otraVez(2).con(cvm = Cvm.FIRMA) }
+        val c = cancelacionDe(v)
+        assertEquals(Cancelada(22222), terminal(c))
+        esperarTodo()
+        assertEquals(listOf(12345L), blumon.cancelaciones.map { it.first })
+        assertEquals(EstadoDelIntento.CANCELADA, fila(c.id).estado)
     }
 
     @Test fun `con firma, otra tarjeta tampoco sale`() = prueba {

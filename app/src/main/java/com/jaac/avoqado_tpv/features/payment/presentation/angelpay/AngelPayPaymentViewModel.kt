@@ -101,6 +101,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
@@ -111,6 +112,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import com.jaac.avoqado_tpv.features.modules.domain.repository.linkingNumberEnabled
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -1359,6 +1361,24 @@ class AngelPayPaymentViewModel @Inject constructor(
                     if (_state.compareAndSet(enCola, enCola.copy(registrado = true, message = MENSAJE_REGISTRADO))) {
                         Timber.i("🧾 [AngelPay] La venta en cola ya quedó registrada: ref=%s", ref)
                     }
+                }
+        }
+
+        // 🧾 hz:23711749:D2: lo mismo para la venta de «Cobrar» sin internet, cuyo éxito nace sin ticket. Con cada cambio de su fila, y
+        // mientras ESE éxito siga a la vista, [ticketSiYaSeRegistro] lo completa. Si la cola no se deja leer, la pantalla queda como estaba.
+        viewModelScope.launch(Dispatchers.Unconfined) {
+            @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+            state.map { (it as? AngelPayPaymentState.Success)?.takeIf { e -> e.isCash && e.receipt == null && ventaLocal != null }?.referenceNumber }
+                .distinctUntilChanged()
+                .flatMapLatest { ref ->
+                    if (ref == null) emptyFlow()
+                    else paymentQueueRepository.observarEstadoDeVenta(ref)
+                        .catch { Timber.w(it, "🧾 [AngelPay] No se pudo vigilar la venta guardada; la pantalla queda como estaba") }
+                }
+                .collect {
+                    val venta = ventaLocal ?: return@collect
+                    val exito = _state.value as? AngelPayPaymentState.Success ?: return@collect
+                    ticketSiYaSeRegistro(venta, exito)
                 }
         }
 
@@ -2895,7 +2915,7 @@ class AngelPayPaymentViewModel @Inject constructor(
             // 📴 Con la franja de «sin servidor» no se sube aquí: la venta ya está guardada y la cola la manda (encargo 97042c: antes
             // esperaba ~25 s sin respuesta en cada venta). Sin intento no se suma intento; se despierta a la cola como siempre.
             val subida = if (connectionStateManager.servidorMudo()) null else subirVentaGuardadaUseCase.subir(fila.toQueuedPayment())
-            subida?.recibo?.let { paymentQueueRepository.recordarRecibo(venta.llave, it) } // hz:6e9bf65f:D17: lo lee [reciboDelPapel]
+            subida?.recibo?.let { paymentQueueRepository.recordarRecibo(venta.llave, it) } // hz:6e9bf65f:D17: con él nace el éxito
             when (val resultado = subida?.desenlace) {
                 null -> {
                     paymentQueueRepository.release(fila.id, token, fila.retryCount, "Sin conexión con el servidor: se manda sola al volver")
@@ -2927,11 +2947,13 @@ class AngelPayPaymentViewModel @Inject constructor(
             fila.syncStatus == PendingPaymentEntity.SYNC_STATUS_SUCCESS -> null
             else -> "Venta guardada sin conexión: se manda sola al volver el internet"
         }
-        if (aviso == null) (paymentQueueRepository.reciboDe(ventaDelTicket.llave) ?: PaymentReceipt("", "", "", fila.amount.toBigDecimal(), fila.tip.toBigDecimal()))
-            .takeIf { it.veredictoDelServidor.esVentaNormal }?.let { reciboConfirmado = ventaDelTicket.llave to it }
+        // Ya registrada: el éxito nace con su ticket (con la liga vacía si el SERVIDOR no lo mandó). Si no, lo completa el vigía del init.
+        val recibo = if (aviso != null) null
+        else (paymentQueueRepository.reciboDe(ventaDelTicket.llave) ?: PaymentReceipt("", "", "", fila.amount.toBigDecimal(), fila.tip.toBigDecimal()))
+            .takeIf { it.veredictoDelServidor.esVentaNormal }
         val exito = AngelPayPaymentState.Success(
             authCode = "EFECTIVO", amount = fila.amount,
-            tipAmount = fila.tip, receipt = null, isCash = true,
+            tipAmount = fila.tip, receipt = recibo, isCash = true,
             referenceNumber = fila.referenceNumber, orderId = fila.orderId, orderNumber = fila.orderNumber,
             orderItems = renglonesParaImprimir(ventaDelTicket),
             pendingSyncMessage = aviso,
@@ -5606,13 +5628,31 @@ class AngelPayPaymentViewModel @Inject constructor(
         )
     }
 
-    /** hz:6e9bf65f:D17: la llave y el ticket ya confirmados: manda sobre volver a leer la cola, así otra copia de ESA venta siempre sale igual. */
-    private var reciboConfirmado: Pair<String, PaymentReceipt>? = null
+    /** El éxito de ESA venta en efectivo, si es el que está a la vista. Por referencia y no con ===: su ticket puede llegar en cualquier momento. */
+    private fun exitoALaVista(referencia: String?) =
+        (_state.value as? AngelPayPaymentState.Success)?.takeIf { it.isCash && it.referenceNumber == referencia }
 
-    private suspend fun reciboDelPapel(venta: VentaLocal, propinaCents: Int): PaymentReceipt? =
-        reciboConfirmado?.takeIf { it.first == venta.llave }?.second
-            ?: com.jaac.avoqado_tpv.features.checkout.data.ImpresoraDeVentaGuardada
-                .reciboSiYaSeRegistro(paymentQueueRepository, venta, propinaCents)?.also { reciboConfirmado = venta.llave to it }
+    /**
+     * hz:6e9bf65f:D17 y hz:23711749:D2: el ticket de la venta guardada, para la pantalla y para el papel, que así nunca se contradicen. El que
+     * ya tiene el éxito manda sobre volver a leer la cola; si apenas consta que subió limpia, se lo pone al éxito que siga a la vista, y sólo
+     * si es el de ESA venta. null mientras no conste.
+     */
+    private suspend fun ticketSiYaSeRegistro(venta: VentaLocal, exito: AngelPayPaymentState.Success): PaymentReceipt? {
+        val referencia = referenciaDeEfectivo(venta.llave)
+        if (exito.referenceNumber != referencia) return null
+        (exitoALaVista(referencia) ?: exito).receipt?.let { return it }
+        val recibo = com.jaac.avoqado_tpv.features.checkout.data.ImpresoraDeVentaGuardada
+            .reciboSiYaSeRegistro(paymentQueueRepository, venta, propinaEnCentavos(exito)) ?: return null
+        _state.update { actual ->
+            if (actual is AngelPayPaymentState.Success && actual.isCash && actual.receipt == null && actual.referenceNumber == referencia) {
+                actual.copy(receipt = recibo, pendingSyncMessage = null)
+            } else actual
+        }
+        return recibo
+    }
+
+    private fun propinaEnCentavos(exito: AngelPayPaymentState.Success) =
+        exito.tipAmount?.toBigDecimal()?.movePointRight(2)?.intValueExact() ?: 0
 
     fun printReceipt(receipt: PaymentReceipt?) {
         if (!_isPrinting.compareAndSet(false, true)) return
@@ -5627,11 +5667,10 @@ class AngelPayPaymentViewModel @Inject constructor(
         imprimirAunqueSalga {
             if (venta != null && exito?.isCash == true) {
                 if (!canPrintReceipt) {
-                    if (ventaLocal === venta && _state.value === exito) _sendReceiptMessage.value = "Esta terminal no tiene impresora"
+                    if (ventaLocal === venta && exitoALaVista(exito.referenceNumber) != null) _sendReceiptMessage.value = "Esta terminal no tiene impresora"
                     return@imprimirAunqueSalga
                 }
-                val propinaCents = exito.tipAmount?.toBigDecimal()?.movePointRight(2)?.intValueExact() ?: 0
-                impresoraDeVentaGuardada.imprimir(venta, propinaCents, reciboDelPapel(venta, propinaCents))
+                impresoraDeVentaGuardada.imprimir(venta, propinaEnCentavos(exito), ticketSiYaSeRegistro(venta, exito))
                     .onFailure { avisarQueNoSalio(it, exito.referenceNumber) }
                 return@imprimirAunqueSalga
             }

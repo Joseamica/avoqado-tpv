@@ -450,6 +450,7 @@ sealed class PaymentState {
          * Renders an amber "queued, don't recharge" note (never red — the charge did NOT fail) and
          * is cleared back to null the moment a reconnect-triggered retry actually records the
          * payment (`applyRecordedReceiptToSuccessState` clears it alongside `recordingLostMessage`).
+         * hz:6e9bf65f:D12: en EFECTIVO lo quita `vigilarEfectivoEnCola` cuando la cola registra esa venta, con el éxito a la vista.
          * If the cashier has already navigated away by the time `PaymentSyncWorker`'s background
          * sync succeeds, this flag is never live to clear — same accepted limitation as
          * `recordingLostMessage` (the worker has no reference back to this ViewModel/state).

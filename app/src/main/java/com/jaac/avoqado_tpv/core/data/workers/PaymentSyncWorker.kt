@@ -439,6 +439,7 @@ class PaymentSyncWorker @AssistedInject constructor(
         }
         return when (val outcome = subida.desenlace) {
             is SyncOutcome.Synced -> {
+                subida.recibo?.let { paymentQueueRepository.recordarRecibo(payment.idempotencyKey, it) } // hz:6e9bf65f:D12
                 markSyncedChecked(payment)
             }
             is SyncOutcome.Permanent -> {
@@ -507,6 +508,7 @@ class PaymentSyncWorker @AssistedInject constructor(
                 releaseClaim(payment, payment.retryCount + 1, "El veredicto del servidor no quedó guardado en la libreta; se reintenta")
                 return false
             }
+            paymentQueueRepository.recordarRecibo(payment.idempotencyKey, result.getOrThrow()) // hz:6e9bf65f:D12
             return markSyncedChecked(payment)
         }
 

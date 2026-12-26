@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
+import com.google.gson.Gson
 import com.jaac.avoqado_tpv.core.util.VenueTimeZone
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItem
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItemType
@@ -238,6 +239,33 @@ class AvisosDeAnticipoEnLaPaxTest {
                 "en «Cuentas por cobrar» (o en «Mesas», si es de una mesa), ya con el anticipo descontado. Si no pueden marcarla, cóbrale " +
                 "lo que falta y pide que en el panel contesten «Le cobramos sólo lo que faltaba».",
         )
+    }
+
+    /** hz:0e9fdf20:D4 · Una cita con anticipo y otra con depósito: cada recuadro usa su palabra, también en qué hacer. */
+    @Test
+    fun `en la hoja, el anticipo y el deposito se dicen cada uno con su palabra`() {
+        val anticipo = aviso("Luis", "80.5")
+        val deposito = textoDelAnticipo(
+            Gson().fromJson(
+                """{"guestName":"Ana","startsAt":"2026-12-25T22:00:00.000Z","amount":"300","paidWhenBooking":true}""",
+                AnticipoSinUsarDto::class.java,
+            ),
+            VenueTimeZone.MEXICO,
+        )!!
+        fun queHacer(avisos: List<AvisoDeAnticipo>): String {
+            hoja(avisos)
+            assertThat(pintados()).containsAtLeastElementsIn(avisos.dropLast(1).map { it.completo })
+            return pintados().single { "Pide que marquen su llegada" in it }
+        }
+
+        val conDeposito = queHacer(listOf(anticipo, deposito))
+        assertThat(conDeposito).startsWith("Ana trae $300.00 de depósito (cita de hoy, 4:00 p. m.). Pide que marquen su llegada")
+        assertThat(conDeposito).contains("ya con el depósito descontado")
+        assertThat(conDeposito).doesNotContain("anticipo")
+
+        val conAnticipo = queHacer(listOf(deposito, anticipo))
+        assertThat(conAnticipo).contains("ya con el anticipo descontado")
+        assertThat(conAnticipo).doesNotContain("depósito")
     }
 
     @Test

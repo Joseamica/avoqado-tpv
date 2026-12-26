@@ -1317,7 +1317,7 @@ class AngelPayPaymentViewModelTest {
     }
 
     @Test
-    fun `initPayment with skipReview false keeps rating when enabled`() = runTest(testDispatcher) {
+    fun `initPayment con las estrellas prendidas empieza en la propina (la calificacion se pide ya pagado)`() = runTest(testDispatcher) {
         every { authRepository.getVenueId() } returns "v1"
         every { authRepository.getStaffId() } returns "s1"
         every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(
@@ -1332,7 +1332,7 @@ class AngelPayPaymentViewModelTest {
             vm.initPayment(amount = "100.00", orderId = "order_1", skipReview = false)
             runCurrent()
 
-            assertThat(vm.state.value).isInstanceOf(AngelPayPaymentState.CollectingRating::class.java)
+            assertThat(vm.state.value).isInstanceOf(AngelPayPaymentState.CollectingTip::class.java)
         } finally {
             vm.viewModelScope.cancel()
         }
@@ -2939,7 +2939,6 @@ class AngelPayPaymentViewModelTest {
         val preDinero = listOf(
             AngelPayPaymentState.Idle,
             AngelPayPaymentState.Cancelled,
-            AngelPayPaymentState.CollectingRating(amount = "100.00"),
             AngelPayPaymentState.CollectingTip(amount = "100.00", rating = 5),
             AngelPayPaymentState.SelectingMerchant(
                 subtotal = "100.00", tipAmount = "0", totalAmount = "100.00", rating = null,
@@ -3235,33 +3234,32 @@ class AngelPayPaymentViewModelTest {
         )
         val vm = createViewModel()
         try {
-            // Sin skipReview el wizard ARRANCA en Calificación; avanzamos un paso para tener
-            // de dónde retroceder.
+            // Sin skipReview el wizard ARRANCA en Propina; avanzamos un paso para tener de dónde retroceder.
             vm.initPayment(amount = "100.00", skipReview = false)
-            runCurrent()
-            assertThat(vm.state.value).isInstanceOf(AngelPayPaymentState.CollectingRating::class.java)
-
-            vm.selectRatingAndProceed(amount = "100.00", rating = 5)
             runCurrent()
             assertThat(vm.state.value).isInstanceOf(AngelPayPaymentState.CollectingTip::class.java)
 
-            val consumed = vm.goBackOneStep()
+            vm.selectTipAndProceed(amount = "100.00", rating = null, tipAmount = "10.00")
             runCurrent()
+            assertThat(vm.state.value).isInstanceOf(AngelPayPaymentState.SelectingMerchant::class.java)
 
-            assertThat(consumed).isTrue()
-            assertThat(vm.state.value).isInstanceOf(AngelPayPaymentState.CollectingRating::class.java)
+            assertThat(vm.goBackOneStep()).isTrue()
+            runCurrent()
+            assertThat(vm.state.value).isInstanceOf(AngelPayPaymentState.CollectingTip::class.java)
+
+            assertThat(vm.goBackOneStep()).isFalse()
         } finally {
             vm.viewModelScope.cancel()
         }
     }
 
     // ----------------------------------------------------------------------
-    // D9 (12-nov): la propina que el mesero escribió en «Mesas» se cobra sin volver a preguntarla;
-    // la calificación sigue igual. Sólo la prende la llave de Mesas (`propinaYaElegidaCents`).
+    // D9 (12-nov): la propina que el mesero escribió en «Mesas» se cobra sin volver a preguntarla.
+    // Sólo la prende la llave de Mesas (`propinaYaElegidaCents`).
     // ----------------------------------------------------------------------
 
     @Test
-    fun `D9 propina de la mesa - califica y va al comercio con esa propina, sin pantalla de propina`() = runTest(testDispatcher) {
+    fun `D9 propina de la mesa - va directo al comercio con esa propina, sin pantalla de propina ni de calificacion`() = runTest(testDispatcher) {
         every { authRepository.getVenueId() } returns "v1"
         every { authRepository.getStaffId() } returns "s1"
         every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(
@@ -3270,38 +3268,12 @@ class AngelPayPaymentViewModelTest {
         val vm = createViewModel()
         try {
             vm.initPayment(amount = "845.50", orderId = "order_1", propinaYaElegidaCents = 5_000L)
-            runCurrent()
-            assertThat(vm.state.value).isInstanceOf(AngelPayPaymentState.CollectingRating::class.java)
-
-            vm.selectRatingAndProceed(amount = "845.50", rating = 5)
             runCurrent()
 
             val selectingMerchant = vm.state.value as AngelPayPaymentState.SelectingMerchant
             assertThat(java.math.BigDecimal(selectingMerchant.tipAmount)).isEqualToIgnoringScale(java.math.BigDecimal("50.00"))
             assertThat(java.math.BigDecimal(selectingMerchant.totalAmount)).isEqualToIgnoringScale(java.math.BigDecimal("895.50"))
-            assertThat(selectingMerchant.rating).isEqualTo(5)
-        } finally {
-            vm.viewModelScope.cancel()
-        }
-    }
-
-    @Test
-    fun `D9 propina de la mesa - sin calificar tambien va al comercio con esa propina`() = runTest(testDispatcher) {
-        every { authRepository.getVenueId() } returns "v1"
-        every { authRepository.getStaffId() } returns "s1"
-        every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(
-            enableShifts = false, showTipScreen = true, showReviewScreen = true,
-        )
-        val vm = createViewModel()
-        try {
-            vm.initPayment(amount = "845.50", orderId = "order_1", propinaYaElegidaCents = 5_000L)
-            runCurrent()
-
-            vm.skipRating(amount = "845.50")
-            runCurrent()
-
-            val selectingMerchant = vm.state.value as AngelPayPaymentState.SelectingMerchant
-            assertThat(java.math.BigDecimal(selectingMerchant.tipAmount)).isEqualToIgnoringScale(java.math.BigDecimal("50.00"))
+            assertThat(selectingMerchant.rating).isNull()
         } finally {
             vm.viewModelScope.cancel()
         }
@@ -3328,7 +3300,7 @@ class AngelPayPaymentViewModelTest {
     }
 
     @Test
-    fun `D9 propina de la mesa - atras desde el comercio regresa a la calificacion, nunca a la propina`() = runTest(testDispatcher) {
+    fun `D9 propina de la mesa - atras desde el comercio sale del cobro, nunca a la propina`() = runTest(testDispatcher) {
         every { authRepository.getVenueId() } returns "v1"
         every { authRepository.getStaffId() } returns "s1"
         every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(
@@ -3338,13 +3310,8 @@ class AngelPayPaymentViewModelTest {
         try {
             vm.initPayment(amount = "845.50", orderId = "order_1", propinaYaElegidaCents = 5_000L)
             runCurrent()
-            vm.selectRatingAndProceed(amount = "845.50", rating = 5)
-            runCurrent()
 
-            assertThat(vm.goBackOneStep()).isTrue()
-            runCurrent()
-
-            assertThat(vm.state.value).isInstanceOf(AngelPayPaymentState.CollectingRating::class.java)
+            assertThat(vm.goBackOneStep()).isFalse()
         } finally {
             vm.viewModelScope.cancel()
         }
@@ -3365,8 +3332,6 @@ class AngelPayPaymentViewModelTest {
             runCurrent()
 
             vm.initPayment(amount = "100.00")
-            runCurrent()
-            vm.selectRatingAndProceed(amount = "100.00", rating = 5)
             runCurrent()
 
             assertThat(vm.state.value).isInstanceOf(AngelPayPaymentState.CollectingTip::class.java)
@@ -3430,7 +3395,7 @@ class AngelPayPaymentViewModelTest {
     }
 
     @Test
-    fun `ruteo - califica con la propina APAGADA y al llegar al selector se evaluan las reglas`() = runTest(testDispatcher) {
+    fun `ruteo - con las estrellas prendidas y la propina APAGADA llega al selector y se evaluan las reglas`() = runTest(testDispatcher) {
         every { authRepository.getVenueId() } returns "v1"
         every { authRepository.getStaffId() } returns "s1"
         every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(
@@ -3440,12 +3405,6 @@ class AngelPayPaymentViewModelTest {
         val vm = createViewModel(merchantEligibilityRepository = reglasQueContestan(soloLaCuentaB(), totales))
         try {
             vm.initPayment(amount = "6000.00")
-            runCurrent()
-            assertThat(vm.state.value).isInstanceOf(AngelPayPaymentState.CollectingRating::class.java)
-            // En la calificación todavía no hay selector: nada que evaluar.
-            assertThat(totales).isEmpty()
-
-            vm.selectRatingAndProceed(amount = "6000.00", rating = 4)
             runCurrent()
 
             assertThat(vm.state.value).isInstanceOf(AngelPayPaymentState.SelectingMerchant::class.java)
@@ -3515,8 +3474,6 @@ class AngelPayPaymentViewModelTest {
         val vm = createViewModel(merchantEligibilityRepository = reglasQueContestan(soloLaCuentaB(), totales))
         try {
             vm.initPayment(amount = "845.50", orderId = "order_1", propinaYaElegidaCents = 5_000L)
-            runCurrent()
-            vm.selectRatingAndProceed(amount = "845.50", rating = 5)
             runCurrent()
 
             assertThat(vm.state.value).isInstanceOf(AngelPayPaymentState.SelectingMerchant::class.java)

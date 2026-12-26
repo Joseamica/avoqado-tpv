@@ -133,9 +133,19 @@ sealed interface AvisoDescuentoDelCliente {
 /**
  * hz:0e9fdf20:D1 · Un anticipo en línea del cliente elegido: [sinUsar], o ya descontado en la cuenta de su cita. [corto] sale junto al
  * teclado, donde cada renglón le quita alto a las teclas; [completo], en la hoja de la cuenta, y si está sin usar, seguido de qué hacer
- * ([AvisosDeAnticipo]). Con [soloCon], sale sólo mientras la venta traiga uno de esos productos o un importe suelto, que no dice qué es.
+ * ([AvisosDeAnticipo]), con la misma [palabra]. Con [soloCon], sale sólo mientras la venta traiga uno de esos productos o un importe
+ * suelto, que no dice qué es.
  */
-data class AvisoDeAnticipo(val corto: String, val completo: String, val sinUsar: Boolean = true, val soloCon: List<String>? = null)
+data class AvisoDeAnticipo(
+    val corto: String,
+    val completo: String,
+    val sinUsar: Boolean = true,
+    val soloCon: List<String>? = null,
+    val palabra: String = "anticipo",
+)
+
+/** hz:0e9fdf20:D4 · Lo que se paga al reservar es un «depósito»; lo que se paga después, un «anticipo». */
+private fun palabra(pagadoAlReservar: Boolean) = if (pagadoAlReservar) "depósito" else "anticipo"
 
 /** `<Nombre>` de los textos del descuento del cliente: su nombre de pila; si está en blanco, su apellido, teléfono o correo; si nada, «El cliente». */
 internal fun nombreParaElDescuento(c: Customer?): String =
@@ -155,9 +165,11 @@ internal fun textoDelAnticipo(a: AnticipoSinUsarDto, zona: ZoneId): AvisoDeAntic
     val importe = ReportPaymentBlock.money(BigDecimal(a.amount))
     val hora = horaDeLaCita(a.startsAt, zona)
     val nombre = a.guestName?.trim()?.takeIf { it.isNotEmpty() }
+    val palabra = palabra(a.paidWhenBooking)
     AvisoDeAnticipo(
-        corto = "No le cobres completo: ${nombre ?: "este cliente"} trae $importe de anticipo de su cita de hoy.",
-        completo = "${nombre ?: "Este cliente"} trae $importe de anticipo (cita de hoy, $hora).",
+        corto = "No le cobres completo: ${nombre ?: "este cliente"} trae $importe de $palabra de su cita de hoy.",
+        completo = "${nombre ?: "Este cliente"} trae $importe de $palabra (cita de hoy, $hora).",
+        palabra = palabra,
     )
 }.getOrNull()
 
@@ -181,8 +193,9 @@ internal fun textoDeLaCuenta(c: CuentaDeCitaDto, zona: ZoneId): AvisoDeAnticipo?
         val folio = c.orderNumber?.trim()?.takeIf { it.isNotEmpty() }?.let { " ($it)" }.orEmpty()
         AvisoDeAnticipo(
             corto = "No cobres aquí la $cita: su cuenta está en $donde.",
-            completo = "La cuenta de la $citaConHora ya está abierta, con su anticipo descontado: faltan ${ReportPaymentBlock.money(falta)}. " +
-                "En el inicio, toca $donde y cóbrala ahí$folio. Si su servicio está en esta venta, quítalo.",
+            completo = "La cuenta de la $citaConHora ya está abierta, con su ${palabra(c.paidWhenBooking)} descontado: " +
+                "faltan ${ReportPaymentBlock.money(falta)}. En el inicio, toca $donde y cóbrala ahí$folio. " +
+                "Si su servicio está en esta venta, quítalo.",
             sinUsar = false,
         )
     } else {

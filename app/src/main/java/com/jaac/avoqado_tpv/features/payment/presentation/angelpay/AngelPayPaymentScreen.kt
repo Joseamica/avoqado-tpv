@@ -56,6 +56,8 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.jaac.avoqado_tpv.features.calificacion.preguntaYaPagada
+import com.jaac.avoqado_tpv.features.calificacion.ticketPorCalificar
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.angelpay.angelpaysdk.AngelPayPaymentContract
 import com.angelpay.angelpaysdk.models.PaymentResult
@@ -394,6 +396,19 @@ fun AngelPayPaymentScreen(
         Timber.d("🔙 [AngelPay] «atrás» abriendo el lector, o en el tramo del éxito sin recibo a la vista: se ignora")
     }
 
+    // Ya pagado se le pregunta al cliente (founder, 25-dic-2026); mientras no haya pregunta, la pantalla es la de siempre.
+    val pregunta = (state as? AngelPayPaymentState.Success)?.let { exito ->
+        preguntaYaPagada(
+            ticketPorCalificar(
+                recibo = exito.receipt,
+                noAplica = viewModel.isSerializedSale || exito.aviso != null || exito.pendingSyncMessage != null,
+                calificadaEnElPos = externalRating,
+                skipReview = skipReview,
+                externalSkipReview = externalSkipReview,
+            ),
+        )
+    }
+
     // ── Full-screen overlays (no scaffold) ───────────────────────────
     when {
         // 🪑 hz:1450a1e9:D6: con el cobro hecho, Idle sólo espera la salida («Nueva Orden» de Mesas libera la mesa y luego va al
@@ -480,6 +495,7 @@ fun AngelPayPaymentScreen(
                 val proofPaymentId = com.jaac.avoqado_tpv.features.verification.presentation.proofOfSalePaymentId(successState.receipt)
                 AngelPaySuccessContent(
                     state = successState,
+                    pregunta = pregunta,
                     showReceiptScreen = viewModel.showReceiptScreen,
                     showPrintButton = viewModel.canPrintReceipt,
                     onPrintReceipt = { viewModel.printReceipt(successState.receipt) },

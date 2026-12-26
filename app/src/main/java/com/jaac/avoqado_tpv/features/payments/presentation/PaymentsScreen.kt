@@ -11,6 +11,7 @@ import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.Modifier
@@ -110,7 +111,8 @@ fun PaymentsScreen(
     // once the list loads (used by AngelPay success → "Ver en Pagos").
     // Guarded by `autoOpenedKey` so we only fire ONCE per nav arg — if the
     // user dismisses the sheet, it won't re-open on subsequent recomposes.
-    var autoOpenedKey by remember { mutableStateOf<String?>(null) }
+    // Guardable: al volver de la devolución la pantalla se arma de nuevo, y con `remember` la hoja se reabría con el pago sin devolver.
+    var autoOpenedKey by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(state, autoOpenPaymentId) {
         val pid = autoOpenPaymentId ?: return@LaunchedEffect
         if (autoOpenedKey == pid) return@LaunchedEffect

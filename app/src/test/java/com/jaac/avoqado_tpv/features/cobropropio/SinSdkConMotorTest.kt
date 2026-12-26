@@ -1282,7 +1282,8 @@ internal class ArmadoDelMotor(
         }
     }
 
-    fun esperar(que: String, ms: Long = 5_000, cumple: () -> Boolean) {
+    /** Sale en cuanto se cumple; el tope es sólo para no colgarse: con la Mac cargada, 5 s no alcanzaban (hz:6e9bf65f:D14). */
+    fun esperar(que: String, ms: Long = 20_000, cumple: () -> Boolean) {
         val limite = System.currentTimeMillis() + ms
         while (System.currentTimeMillis() < limite) {
             if (cumple()) return

@@ -1647,7 +1647,8 @@ class CheckoutViewModel @Inject constructor(
         return TpvCreateOrderWithItemsRequest(
             items = requestItems,
             staffId = staffId,
-            orderType = OrderType.TAKEOUT,
+            // Lo que dice el carrito («En el local», `CartDetailsSheet`): así sale en los reportes del dueño (hz:0dc01bdd:D2).
+            orderType = OrderType.DINE_IN,
             source = "TPV",
             customerId = customerId,
             discount = discountForWire.centsToPesos(),

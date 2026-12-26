@@ -766,6 +766,20 @@ class CheckoutViewModelTest {
         vm.viewModelScope.cancel()
     }
 
+    // hz:0dc01bdd:D2: el carrito dice «En el local» y la venta se guardaba «Para llevar»: así salía en los reportes del dueño.
+    @Test
+    fun `Cobrar guarda la venta En el local, como dice el carrito`() = runTest {
+        coEvery { orderRepository.createOrderWithItems(any(), any()) } returns
+            Result.success(fakeOrder(id = "ord-1", orderNumber = "T-001", version = 1))
+        val vm = createViewModel()
+        vm.addProduct(fakeProduct(id = "p-1", priceCents = 5000), quantity = 1)
+
+        assertTrue(vm.prepareForPayment().isSuccess)
+
+        coVerify(exactly = 1) { orderRepository.createOrderWithItems("venue-1", match { it.orderType == OrderType.DINE_IN }) }
+        vm.viewModelScope.cancel()
+    }
+
     @Test
     fun `D36 Pagar despues declara la cuenta abierta a proposito (payLater true)`() = runTest {
         coEvery { orderRepository.createOrderWithItems(any(), any()) } returns

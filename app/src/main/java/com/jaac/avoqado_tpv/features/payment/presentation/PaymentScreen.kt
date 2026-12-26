@@ -58,6 +58,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.jaac.avoqado_tpv.features.calificacion.preguntaYaPagada
@@ -2517,7 +2518,7 @@ private fun PaymentSuccessContent(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = if (isPrinting) "..." else "Imprimir",
-                                style = MaterialTheme.typography.labelMedium,
+                                style = letraDeLosBotonesDelTicket(),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
@@ -2563,7 +2564,7 @@ private fun PaymentSuccessContent(
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = if (enviando) "Enviando…" else "Email",
-                            style = MaterialTheme.typography.labelMedium,
+                            style = letraDeLosBotonesDelTicket(),
                             color = if (receiptActionsAwaitingSync) disabledActionColor else MaterialTheme.colorScheme.onSurface
                         )
                     }
@@ -2600,7 +2601,7 @@ private fun PaymentSuccessContent(
                         } else {
                             Text(
                                 text = "WA",
-                                style = MaterialTheme.typography.labelMedium,
+                                style = letraDeLosBotonesDelTicket(),
                                 fontWeight = FontWeight.Bold,
                                 color = if (receiptActionsAwaitingSync) disabledActionColor else Color(0xFF25D366),
                             )
@@ -2608,7 +2609,7 @@ private fun PaymentSuccessContent(
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = if (enviando) "Enviando…" else "WhatsApp",
-                            style = MaterialTheme.typography.labelMedium,
+                            style = letraDeLosBotonesDelTicket(),
                             color = if (receiptActionsAwaitingSync) disabledActionColor else MaterialTheme.colorScheme.onSurface
                         )
                     }
@@ -3791,6 +3792,12 @@ internal fun elReciboVuelveALaCuenta(restante: java.math.BigDecimal?, restoLoCob
 /** hz:6e9bf65f:D12: ya quedó registrado, pero sin liga (el SERVIDOR no mandó ticket): no hay QR que pintar ni que pedir que escaneen. */
 private fun registradoSinTicket(receipt: com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt?): Boolean =
     receipt != null && !QrDelRecibo.debeIntentarse(receipt.receiptUrl) && receipt.veredictoDelServidor.esVentaNormal
+
+/** hz:828283a6:D13: los tres botones del ticket caben justos; su letra no crece con la de la terminal, o «WhatsApp» se parte en dos renglones. */
+@Composable
+internal fun letraDeLosBotonesDelTicket() = MaterialTheme.typography.labelMedium.let { letra ->
+    letra.copy(fontSize = with(LocalDensity.current) { letra.fontSize.value.dp.toSp() })
+}
 
 /** hz:6e9bf65f:D12: lo que dice bajo el cuadro del QR. */
 internal fun textoBajoElQr(receipt: com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt?): String =

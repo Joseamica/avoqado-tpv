@@ -59,6 +59,7 @@ import com.jaac.avoqado_tpv.features.payment.presentation.components.ReceiptPerf
 import com.jaac.avoqado_tpv.features.payment.presentation.components.ReceiptTicketBackground
 import com.jaac.avoqado_tpv.features.payment.presentation.components.WhatsAppReceiptDialog
 import com.jaac.avoqado_tpv.features.payment.presentation.components.receiptChromeFill
+import com.jaac.avoqado_tpv.features.payment.presentation.letraDeLosBotonesDelTicket
 import com.jaac.avoqado_tpv.features.verification.data.ProofSlot
 import com.jaac.avoqado_tpv.features.verification.presentation.numberKind
 import java.math.BigDecimal
@@ -612,9 +613,9 @@ fun AngelPaySuccessContent(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = if (isPrinting) "Imprimiendo…" else "Imprimir",
-                                maxLines = 1, // con letra grande no cabe entera: se corta, no se parte en dos renglones
+                                maxLines = 1, // si algún día no cabe, se corta: no se parte en dos renglones
                                 overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelMedium,
+                                style = letraDeLosBotonesDelTicket(),
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                         }
@@ -663,7 +664,7 @@ fun AngelPaySuccessContent(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = if (enviando) "Enviando…" else "Email",
-                                style = MaterialTheme.typography.labelMedium,
+                                style = letraDeLosBotonesDelTicket(),
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                         }
@@ -700,7 +701,7 @@ fun AngelPaySuccessContent(
                             } else {
                                 Text(
                                     text = "WA",
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = letraDeLosBotonesDelTicket(),
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFF25D366),
                                 )
@@ -708,7 +709,7 @@ fun AngelPaySuccessContent(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = if (enviando) "Enviando…" else "WhatsApp",
-                                style = MaterialTheme.typography.labelMedium,
+                                style = letraDeLosBotonesDelTicket(),
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                         }

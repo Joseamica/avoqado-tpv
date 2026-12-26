@@ -416,9 +416,11 @@ class SecureStorage @Inject constructor(
 
     /**
      * Save venue ID for multi-tenant isolation
+     * hz:23711749:D1: al cambiar de negocio se olvida el logo del anterior; el nuevo llega con sus datos.
      * @param venueId Venue identifier
      */
     fun saveVenueId(venueId: String) {
+        if (getVenueId() != venueId) saveVenueLogo(null)
         encryptedPrefs.edit().putString(KEY_VENUE_ID, venueId).apply()
     }
 

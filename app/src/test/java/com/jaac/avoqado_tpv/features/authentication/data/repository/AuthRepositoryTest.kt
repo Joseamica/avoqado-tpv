@@ -806,19 +806,19 @@ class AuthRepositoryTest {
     )
 
     @Test
-    fun `hz23711749 D1 los datos del negocio apuntan su logo para el ticket, y los de otro negocio no`() = runTest {
+    fun `hz23711749 D1 los datos del negocio mandan bajar su logo para el ticket, y los de otro negocio no`() = runTest {
         every { secureStorage.getVenueId() } returns testVenueId
         respuesta(negocio().copy(logo = "https://sitio/logo.png"))
         authRepository.refrescarDatosDelNegocio(testVenueId)
-        verify(exactly = 1) { logoDelTicket.apuntar(testVenueId, "https://sitio/logo.png") }
+        verify(exactly = 1) { logoDelTicket.bajarAparte("https://sitio/logo.png") }
 
         respuesta(negocio()) // el dueño lo quitó
         authRepository.refrescarDatosDelNegocio(testVenueId)
-        verify(exactly = 1) { logoDelTicket.apuntar(testVenueId, null) }
+        verify(exactly = 1) { logoDelTicket.bajarAparte(null) }
 
         every { secureStorage.getVenueId() } returns "otro-negocio" // la terminal cambió mientras viajaba la respuesta
         authRepository.refrescarDatosDelNegocio(testVenueId)
-        verify(exactly = 2) { logoDelTicket.apuntar(any(), any()) }
+        verify(exactly = 2) { logoDelTicket.bajarAparte(any()) }
     }
 
     @Test

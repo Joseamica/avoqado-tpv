@@ -579,6 +579,21 @@ class CobroDeVentaLocalNexgoTest {
         esperar("El vigía murió con la lectura que falló") { exito().pendingSyncMessage == null }
     }
 
+    /** Codex r1 #2: el vigía recibe la fila y no vuelve a leerla; si la lectura falla, insiste con ESA misma venta. */
+    @Test fun `D2 si falla la lectura de la cola se recupera sola con la misma venta a la vista`() = runTest {
+        val lecturas = java.util.concurrent.atomic.AtomicInteger()
+        io.mockk.every { dao.observarEstadoDeVenta(any()) } answers {
+            val real = callOriginal()
+            kotlinx.coroutines.flow.flow { if (lecturas.incrementAndGet() == 1) throw IllegalStateException("disco lleno"); real.collect { emit(it) } }
+        }
+        cobrar()
+        assertThat(exito().pendingSyncMessage).isNotNull()
+        laColaLaRegistra()
+        esperar("La pantalla no se recuperó de la lectura que falló") { exito().receipt != null }
+        assertThat(exito().pendingSyncMessage).isNull()
+        assertThat(lecturas.get()).isEqualTo(2)
+    }
+
     @Test fun `D2 si el ticket llega mientras imprime el papel sale y su aviso es el de este cobro`() = runTest {
         Assume.assumeFalse(BuildConfig.ENABLE_PAX_SDK)
         val imprimiendo = CompletableDeferred<Unit>()

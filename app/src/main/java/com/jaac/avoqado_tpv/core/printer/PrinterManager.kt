@@ -54,7 +54,7 @@ class PrinterManager @Inject constructor(
     @ApplicationContext private val context: Context,
     private val secureStorage: SecureStorage,
     private val angelPaySdkGateway: Provider<AngelPaySdkGateway>,
-    private val logoDelTicket: LogoDelTicket = LogoDelTicket(context, secureStorage),
+    private val logoDelTicket: LogoDelTicket = LogoDelTicket(context),
 ) {
     /** Venue timezone for formatting dates on receipts */
     private val venueTimeZone: java.util.TimeZone
@@ -728,7 +728,7 @@ class PrinterManager @Inject constructor(
     private fun printLogo(printerInstance: ImpresoraTermica, venueLogoUrl: String?) {
         try {
             // hz:23711749:D1: el guardado en la terminal; aquí nunca se toca la red.
-            val venueLogoBitmap = if (venueLogoUrl.isNullOrBlank()) null else logoDelTicket.guardado()
+            val venueLogoBitmap = venueLogoUrl?.takeIf { it.isNotBlank() }?.let(logoDelTicket::guardado)
             val fallbackLogo = android.graphics.BitmapFactory.decodeResource(
                 context.resources,
                 R.drawable.logo_avoqado_black

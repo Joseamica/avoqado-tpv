@@ -6,6 +6,7 @@ import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity
 import com.jaac.avoqado_tpv.features.checkout.data.VentaLocalYaGuardadaException
+import com.jaac.avoqado_tpv.features.checkout.data.ImpresoraDeVentaGuardada
 import com.jaac.avoqado_tpv.features.checkout.domain.model.VentaLocal
 import com.jaac.avoqado_tpv.features.checkout.domain.model.RenglonDeTicket
 import com.jaac.avoqado_tpv.features.checkout.domain.renglonesParaImprimir
@@ -84,6 +85,7 @@ import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt
 import com.jaac.avoqado_tpv.features.payment.domain.model.QueuedPayment
 import com.jaac.avoqado_tpv.features.payment.domain.processor.ProcessorType
 import com.jaac.avoqado_tpv.features.payment.domain.repository.MerchantRepository
+import com.jaac.avoqado_tpv.features.payment.domain.repository.EstadoEnCola
 import com.jaac.avoqado_tpv.features.payment.domain.repository.PaymentQueueRepository
 import com.jaac.avoqado_tpv.features.payment.domain.usecase.RecordPaymentUseCase
 import com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository
@@ -101,7 +103,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
@@ -109,6 +110,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.retry
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -1365,7 +1367,7 @@ class AngelPayPaymentViewModel @Inject constructor(
         }
 
         // 🧾 hz:23711749:D2: lo mismo para la venta de «Cobrar» sin internet, cuyo éxito nace sin ticket. Con cada cambio de su fila, y
-        // mientras ESE éxito siga a la vista, [ticketSiYaSeRegistro] lo completa. Si la cola no se deja leer, la pantalla queda como estaba.
+        // mientras ESE éxito siga a la vista, [ticketSiYaSeRegistro] lo completa. Si la cola no se deja leer, la pantalla queda como estaba y se vuelve a intentar.
         viewModelScope.launch(Dispatchers.Unconfined) {
             @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
             state.map { (it as? AngelPayPaymentState.Success)?.takeIf { e -> e.isCash && e.receipt == null && ventaLocal != null }?.referenceNumber }
@@ -1373,12 +1375,13 @@ class AngelPayPaymentViewModel @Inject constructor(
                 .flatMapLatest { ref ->
                     if (ref == null) emptyFlow()
                     else paymentQueueRepository.observarEstadoDeVenta(ref)
-                        .catch { Timber.w(it, "🧾 [AngelPay] No se pudo vigilar la venta guardada; la pantalla queda como estaba") }
+                        .retry { Timber.w(it, "🧾 [AngelPay] No se pudo leer la venta guardada; se reintenta"); delay(3_000); true }
                 }
-                .collect {
+                .collect { fila ->
+                    if (fila == null) return@collect
                     val venta = ventaLocal ?: return@collect
                     val exito = _state.value as? AngelPayPaymentState.Success ?: return@collect
-                    ticketSiYaSeRegistro(venta, exito)
+                    ticketSiYaSeRegistro(venta, exito, fila)
                 }
         }
 
@@ -5637,12 +5640,13 @@ class AngelPayPaymentViewModel @Inject constructor(
      * ya tiene el éxito manda sobre volver a leer la cola; si apenas consta que subió limpia, se lo pone al éxito que siga a la vista, y sólo
      * si es el de ESA venta. null mientras no conste.
      */
-    private suspend fun ticketSiYaSeRegistro(venta: VentaLocal, exito: AngelPayPaymentState.Success): PaymentReceipt? {
+    private suspend fun ticketSiYaSeRegistro(venta: VentaLocal, exito: AngelPayPaymentState.Success, fila: EstadoEnCola? = null): PaymentReceipt? {
         val referencia = referenciaDeEfectivo(venta.llave)
         if (exito.referenceNumber != referencia) return null
         (exitoALaVista(referencia) ?: exito).receipt?.let { return it }
-        val recibo = com.jaac.avoqado_tpv.features.checkout.data.ImpresoraDeVentaGuardada
-            .reciboSiYaSeRegistro(paymentQueueRepository, venta, propinaEnCentavos(exito)) ?: return null
+        val propina = propinaEnCentavos(exito)
+        val recibo = (if (fila != null) ImpresoraDeVentaGuardada.reciboDeLaFila(paymentQueueRepository, fila, venta, propina)
+        else ImpresoraDeVentaGuardada.reciboSiYaSeRegistro(paymentQueueRepository, venta, propina)) ?: return null
         _state.update { actual ->
             if (actual is AngelPayPaymentState.Success && actual.isCash && actual.receipt == null && actual.referenceNumber == referencia) {
                 actual.copy(receipt = recibo, pendingSyncMessage = null)

@@ -66,6 +66,24 @@ class TicketDeVentaGuardadaTest {
         return texto.joinToString("")
     }
 
+    @Test fun `hz23711749 D1 la venta guardada lleva el logo de su negocio y nunca el de otro`() = runTest {
+        val printer = mockk<PrinterManager>(relaxed = true)
+        val storage = mockk<SecureStorage>(relaxed = true)
+        every { storage.getVenueLogo() } returns "https://sitio/logo.png"
+        for ((terminal, logo) in listOf(venta.venueId to "https://sitio/logo.png", "otro" to null)) {
+            every { storage.getVenueId() } returns terminal
+            ImpresoraDeVentaGuardada.imprimirEnPax(venta, 0, printer, storage)
+            io.mockk.verify(exactly = 1) {
+                printer.printReceipt(
+                    receiptUrl = any(), amount = any(), authCode = any(), tipAmount = any(), cardDetails = any(), referenceNumber = any(),
+                    venueName = any(), venueLogoUrl = logo, venueLegalName = any(), venueRfc = any(), venueRegimenFiscal = any(),
+                    venueAddress = any(), venueCity = any(), venueState = any(), venueZipCode = any(), staffName = any(), orderNumber = any(),
+                    orderItems = any(), discountAmount = any(), autofacturaAvailable = any(), ventaGuardadaSinConexion = any(), textosDelPie = any(),
+                )
+            }
+        }
+    }
+
     @Test fun `control D50 el ticket de la venta guardada lleva el emisor de su negocio`() = runTest {
         val papel = papelDe(venta)
         assertThat(papel).contains("Boutique SA de CV")

@@ -268,6 +268,7 @@ class AuthRepository @Inject constructor(
 
         // Save venue info for UI (logo, name, slug)
         secureStorage.saveVenueLogo(authResponse.venue.logo)
+        logoDelTicket.bajarAparte(authResponse.venue.logo) // hz:23711749:D1
         secureStorage.saveVenueName(authResponse.venue.name)
 
         // 📸 Save venue slug for Firebase Storage path (venues/{slug}/verifications/)
@@ -354,7 +355,7 @@ class AuthRepository @Inject constructor(
                     turnoNegocio = turno
                     secureStorage.saveVenueName(venue.name)
                     secureStorage.saveVenueLogo(venue.logo)
-                    logoDelTicket.apuntar(venueId, venue.logo) // hz:23711749:D1: sólo lo apunta; se baja aparte
+                    logoDelTicket.bajarAparte(venue.logo) // hz:23711749:D1: no espera a la red
                     secureStorage.saveVenueAddress(venue.address)
                     secureStorage.saveVenueCity(venue.city)
                     secureStorage.saveVenueState(venue.state)

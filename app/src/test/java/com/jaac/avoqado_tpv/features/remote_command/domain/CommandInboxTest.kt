@@ -13,6 +13,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import timber.log.Timber
 import java.time.Instant
 
 /**
@@ -105,41 +106,40 @@ class CommandInboxTest {
         }
     }
 
-    /** Sin nada que diga qué orden era no hay a quién contestarle: se quita y se reporta. */
+    /** Una sola orden que no se entiende dejaba a la terminal sin cumplir ninguna. */
     @Test
-    fun `D1 un renglon sin orden se quita y los demas siguen`() {
-        val bandeja = bandejaCon("""[{"x":1},null,7,{"a":{}},{"a":${orden("buena")}}]""")
-        assertEquals(listOf("buena"), bandeja.pending().map { it.commandId })
-        // Quedó limpia: no se vuelve a reportar en cada latido.
-        assertEquals(1, JsonParser.parseString(guardado.getValue(LLAVE)).asJsonArray.size())
-    }
-
-    /** El SERVIDOR no vuelve a mandar lo que ya autorizó: si se quitara callada, se quedaría esperando la respuesta para siempre. */
-    @Test
-    fun `D1 una orden que no se entiende se contesta y no se repite`() {
+    fun `D1 una orden que no se entiende se quita y las demas siguen`() {
         val raras = mapOf(
+            "sin orden" to """{"x":1}""",
+            "nada" to "null",
+            "un número" to "7",
             "tipo de otra versión" to """{"a":${orden("rara", tipo = "ORDEN_QUE_NO_EXISTE")}}""",
-            "tipo de otra versión, nombre largo" to """{"command":${orden("rara", tipo = "ORDEN_QUE_NO_EXISTE")}}""",
             "sin fecha" to """{"a":{"commandId":"rara","type":"RESTART"},"b":true}""",
             "fecha rota" to """{"a":{"commandId":"rara","type":"RESTART","expiresAt":"ayer"}}""",
             "resultado de otra versión" to """{"a":${orden("rara")},"c":{"status":"OTRO"}}""",
             "resultado que es un número" to """{"a":${orden("rara")},"c":7}""",
-            "resultado con otra forma" to """{"a":${orden("rara")},"c":{"status":"SUCCESS","data":"vieja"}}""",
+            "confirmación con otra forma" to """{"a":${orden("rara")},"d":{}}""",
         )
         for ((caso, fila) in raras) {
             val bandeja = bandejaCon("[$fila,{\"a\":${orden("buena")}}]")
-            assertEquals(caso, listOf("rara", "buena"), bandeja.pending().map { it.commandId })
-            assertEquals(caso, TpvCommandResultStatus.FAILED, bandeja.previousResult("rara")!!.status)
-            assertNull(caso, bandeja.previousResult("buena"))
-            bandeja.acknowledge("rara")
-            assertEquals(caso, listOf("buena"), CommandInbox(almacen).pending().map { it.commandId })
+            assertEquals(caso, listOf("buena"), bandeja.pending().map { it.commandId })
+            // Quedó limpia: no se vuelve a reportar en cada latido.
+            assertEquals(caso, 1, JsonParser.parseString(guardado.getValue(LLAVE)).asJsonArray.size())
         }
     }
 
+    /** El reporte dice cuáles se quitaron, para poder cerrarlas en el SERVIDOR; el contenido de la orden no sale. */
     @Test
-    fun `D1 una orden rara que ya se habia contestado no se contesta otra vez`() {
-        val bandeja = bandejaCon("""[{"a":${orden("rara", tipo = "ORDEN_QUE_NO_EXISTE")},"d":true}]""")
-        assertEquals(emptyList<String>(), bandeja.pending().map { it.commandId })
+    fun `D1 el reporte dice que ordenes se quitaron`() {
+        val avisos = mutableListOf<String>()
+        val arbol = object : Timber.Tree() {
+            override fun log(priority: Int, tag: String?, message: String, t: Throwable?) { avisos += message.lineSequence().first() }
+        }
+        Timber.plant(arbol)
+        try {
+            bandejaCon("""[{"a":${orden("rara", tipo = "ORDEN_QUE_NO_EXISTE")}},{"a":${orden("buena")}}]""").pending()
+        } finally { Timber.uproot(arbol) }
+        assertEquals(listOf("Órdenes guardadas que no se entendieron y se quitaron: [rara]"), avisos)
     }
 
     private companion object {

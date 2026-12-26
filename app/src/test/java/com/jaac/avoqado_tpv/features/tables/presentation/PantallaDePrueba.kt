@@ -28,6 +28,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import com.jaac.avoqado_tpv.esperarHilosDeFondo
 import kotlinx.coroutines.CancellationException
 import org.robolectric.Robolectric
 import org.robolectric.RuntimeEnvironment
@@ -69,6 +70,9 @@ internal fun cerrarPantallas() {
     deEstaPrueba.forEach { it.pause().stop().destroy() }
     // El reloj de Robolectric empieza de cero en cada prueba: los toques de la anterior no cuentan.
     listOf("rachaHasta", "ultimoToqueMs").forEach { ReflectionHelpers.setStaticField(Class.forName("com.jaac.avoqado_tpv.features.tables.presentation.SinDobleToqueKt"), it, -SIN_PAUSA_MS) }
+    // Un QR se dibuja en un hilo de fondo. Si termina entre esta prueba y la siguiente, Robolectric tira el aviso de que cambió y Compose, que lo
+    // da por pedido, ya no avisa de nada: las que siguen en ese proceso pintan una vez y se quedan congeladas (hz:6e9bf65f:D18).
+    esperarHilosDeFondo()
     esperar()
 }
 

@@ -139,6 +139,22 @@ class AngelPayBannerYMetodosTest {
     }
 
     @Test
+    fun `D2 con la cuenta ya lista, el Reintentar que sigue mandando su reporte no pinta espera`() {
+        // «Lista» también es entrar con diferencias de configuración, y elegir comercio ya no es esperar a que entre.
+        for (yaContesto in listOf(
+            AngelPayAuthState.Authenticated,
+            AngelPayAuthState.ConfigMismatchBanner(onlyInSdk = setOf(11), onlyInAvoqado = emptySet()),
+            AngelPayAuthState.SelectingMerchant(emptyList(), "token"),
+        )) {
+            assertThat(hayEsperaDeCuenta(false, null, yaContesto, reintentando = true)).isFalse()
+        }
+        // Antes de quedar lista sí se espera, venga de «error» o de «sin entrar».
+        assertThat(hayEsperaDeCuenta(false, null, AngelPayAuthState.Unauthenticated, reintentando = true)).isTrue()
+        // Y un cambio de comercio en curso se sigue esperando aunque la sesión diga lista.
+        assertThat(hayEsperaDeCuenta(true, null, AngelPayAuthState.Authenticated, reintentando = true)).isTrue()
+    }
+
+    @Test
     fun `D2 sin nada en curso no hay espera`() {
         assertThat(hayEsperaDeCuenta(false, null, AngelPayAuthState.Authenticated, reintentando = false)).isFalse()
         assertThat(hayEsperaDeCuenta(false, null, AngelPayAuthState.Unauthenticated, reintentando = false)).isFalse()

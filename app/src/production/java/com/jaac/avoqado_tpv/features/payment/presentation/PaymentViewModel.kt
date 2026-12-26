@@ -9477,10 +9477,10 @@ class PaymentViewModel @Inject constructor(
             return
         }
 
+        if (!_isSendingReceipt.compareAndSet(false, true)) return // dos toques seguidos mandan un solo ticket
         viewModelScope.launch {
             try {
                 Timber.i("📧 [SendReceipt] Sending receipt to: $email")
-                _isSendingReceipt.value = true
 
                 val request = com.jaac.avoqado_tpv.features.payment.data.dto.SendReceiptRequest(
                     recipientEmail = email
@@ -9496,13 +9496,13 @@ class PaymentViewModel @Inject constructor(
                     Timber.i("✅ [SendReceipt] Receipt sent successfully to $email")
                     _sendReceiptMessage.value = "✓ Ticket enviado a $email"
                 } else {
-                    val errorMessage = response.body()?.message ?: "Error al enviar ticket"
+                    val errorMessage = response.body()?.message ?: "No se pudo enviar el ticket. Revisa el correo o intenta más tarde."
                     Timber.e("❌ [SendReceipt] Failed: $errorMessage")
-                    _sendReceiptMessage.value = "Error: $errorMessage"
+                    _sendReceiptMessage.value = errorMessage
                 }
             } catch (e: Exception) {
                 Timber.e(e, "❌ [SendReceipt] Unexpected error sending receipt")
-                _sendReceiptMessage.value = "Error de conexión: ${e.message}"
+                _sendReceiptMessage.value = "No pudimos confirmar el envío. Revisa el internet y, si no llegó, mándalo otra vez."
             } finally {
                 _isSendingReceipt.value = false
             }
@@ -9533,10 +9533,10 @@ class PaymentViewModel @Inject constructor(
             return
         }
 
+        if (!_isSendingReceipt.compareAndSet(false, true)) return // dos toques seguidos mandan un solo ticket
         viewModelScope.launch {
             try {
                 Timber.i("💬 [SendWhatsApp] Sending receipt to: $phone")
-                _isSendingReceipt.value = true
 
                 val request = com.jaac.avoqado_tpv.features.payment.data.dto.SendWhatsAppReceiptRequest(
                     recipientPhone = phone
@@ -9552,13 +9552,13 @@ class PaymentViewModel @Inject constructor(
                     Timber.i("✅ [SendWhatsApp] Receipt sent successfully to $phone")
                     _sendReceiptMessage.value = "✓ Ticket enviado por WhatsApp"
                 } else {
-                    val errorMessage = response.body()?.message ?: "Error al enviar por WhatsApp"
+                    val errorMessage = response.body()?.message ?: "No se pudo enviar el ticket. Revisa el número o intenta más tarde."
                     Timber.e("❌ [SendWhatsApp] Failed: $errorMessage")
-                    _sendReceiptMessage.value = "Error: $errorMessage"
+                    _sendReceiptMessage.value = errorMessage
                 }
             } catch (e: Exception) {
                 Timber.e(e, "❌ [SendWhatsApp] Unexpected error sending receipt")
-                _sendReceiptMessage.value = "Error de conexión: ${e.message}"
+                _sendReceiptMessage.value = "No pudimos confirmar el envío. Revisa el internet y, si no llegó, mándalo otra vez."
             } finally {
                 _isSendingReceipt.value = false
             }

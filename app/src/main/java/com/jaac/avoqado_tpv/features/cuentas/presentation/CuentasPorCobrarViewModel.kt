@@ -7,6 +7,7 @@ import com.jaac.avoqado_tpv.core.data.local.dao.PendingPaymentDao
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.VenueTimeZone
+import com.jaac.avoqado_tpv.core.util.cosaQueSeReserva
 import com.jaac.avoqado_tpv.features.cuentas.data.CuentaPorCobrar
 import com.jaac.avoqado_tpv.features.cuentas.data.CuentasPorCobrarRepository
 import com.jaac.avoqado_tpv.features.onlineorders.presentation.cuandoSale
@@ -37,7 +38,7 @@ object TextosDeCuentas {
     const val BUSCAR = "Nombre, teléfono o folio"
     const val LEYENDO = "Leyendo cuentas…"
     const val VACIO = "No hay cuentas por cobrar"
-    const val VACIO_AYUDA = "Al marcar que un cliente llegó a su cita, su cuenta aparece aquí."
+    fun vacioAyuda(cosa: String) = "Al marcar que un cliente llegó a su $cosa, su cuenta aparece aquí."
     fun sinResultados(texto: String) = "No encontramos «$texto»"
     const val SIN_RESULTADOS_AYUDA = "Revisa que esté bien escrito. Si ya se pagó, está en «Pagos»."
     fun hayMas(vistas: Int, total: Int) = "Se ven $vistas de $total. Busca por nombre o folio para encontrar las demás."
@@ -94,6 +95,7 @@ class CuentasPorCobrarViewModel @Inject constructor(
     private val _ui = MutableStateFlow(CuentasUi())
     val ui: StateFlow<CuentasUi> = _ui.asStateFlow()
     val zona: ZoneId get() = VenueTimeZone.get(storage)
+    val cosa: String get() = cosaQueSeReserva(storage.getVenueType())
     private var lectura: Job? = null
 
     /**
@@ -176,9 +178,9 @@ class CuentasPorCobrarViewModel @Inject constructor(
     }
 }
 
-/** «Cita a las 16:30 · Corte y 1 más» o «Abierta el 24 dic a las 12:10 · Café, Pan», en la hora del negocio. */
-internal fun detalleDeCuenta(c: CuentaPorCobrar, ahora: Instant, zona: ZoneId): String {
-    val cuando = c.citaAt?.let { "Cita ${cuandoSale(it, ahora, zona)}" } ?: "Abierta ${cuandoSale(c.abiertaEn, ahora, zona)}"
+/** «Cita (o «Reserva», según [cosa]) a las 16:30 · Corte y 1 más» o «Abierta el 24 dic a las 12:10 · Café, Pan», en la hora del negocio. */
+internal fun detalleDeCuenta(c: CuentaPorCobrar, ahora: Instant, zona: ZoneId, cosa: String = "cita"): String {
+    val cuando = c.citaAt?.let { "${cosa.replaceFirstChar(Char::uppercase)} ${cuandoSale(it, ahora, zona)}" } ?: "Abierta ${cuandoSale(c.abiertaEn, ahora, zona)}"
     if (c.productos.isEmpty()) return cuando
     val faltan = c.totalDeProductos - c.productos.size
     return "$cuando · ${c.productos.joinToString(", ")}" + if (faltan > 0) " y $faltan más" else ""

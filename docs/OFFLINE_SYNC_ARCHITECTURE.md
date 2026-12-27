@@ -57,6 +57,8 @@ quitan el lugar a la undécima.
 
 | Qué pasó | Cuenta intento | Vuelve a subir |
 |---|---|---|
+| Actualización obligatoria (426) | no, incluso después de 24 h | a partir de 30 s, con la misma venta y su misma llave |
+| Efectivo agotado en versiones que contaban el 426 | se recupera una vez al reclamar la tanda | sólo FAILED transitorio con los 10 intentos y cita no negativa. Los nuevos agotados quedan sin cita (-1). La versión vieja no siempre guardaba la causa, así que también se recupera el efectivo agotado por otro error transitorio. |
 | Respuesta pasajera del SERVIDOR (5xx, 429, 408, 409, 401) o corte a media respuesta | sí | 30 s, 1, 2, 4 y luego cada 5 min; al 10.º, `FAILED` (≈ 32 min) |
 | Nadie contestó, o cambió la sesión (hasta 24 h) | no | 30 s |
 | La apertura de su caja no está confirmada | no se reclama | en cuanto se confirme |

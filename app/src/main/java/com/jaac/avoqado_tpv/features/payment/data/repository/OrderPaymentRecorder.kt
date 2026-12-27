@@ -127,7 +127,8 @@ class OrderPaymentRecorder @Inject constructor(
                 request = wireRequest
             )
 
-            if (context.shiftMembership == "MANAGED") shiftReplayGate!!.reference(context, referenceNumber)
+            // Un cambio de usuario durante el envío no debe ocultar el 426. No hay pago que confirmar.
+            if (response.code() != 426 && context.shiftMembership == "MANAGED") shiftReplayGate!!.reference(context, referenceNumber)
 
             // 4. Procesar response (idéntico a FastPaymentRecorder)
             when {

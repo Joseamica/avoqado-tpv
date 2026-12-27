@@ -308,6 +308,27 @@ class PaymentSyncWorkerVentaGuardadaTest {
         coVerify(exactly = 0) { legacy(any(), any(), any(), referenciaDeEfectivo(llave), true) }
     }
 
+    @Test fun `P1 una actualizacion obligatoria al crear y pagar conserva la fila hasta que sube sola`() = runTest {
+        guardar()
+        coEvery { api.crearOrden("venue-1", any()) } returns error(426)
+        repeat(PendingPaymentEntity.MAX_RETRY_ATTEMPTS + 1) { pasadaASuHora() }
+        assertThat(fila().retryCount).isEqualTo(0)
+        assertThat(fila().syncStatus).isEqualTo("PENDING")
+
+        coEvery { api.crearOrden("venue-1", any()) } returns orden()
+        coEvery { api.pagar("venue-1", orderId, any()) } returns error(426)
+        pasadaASuHora()
+        assertThat(fila().retryCount).isEqualTo(0)
+        assertThat(fila().claimToken).isNull()
+        assertThat(fila().idempotencyKey).isEqualTo(llave)
+
+        coEvery { api.pagar("venue-1", orderId, any()) } returns pago()
+        pasadaASuHora()
+        pasadaASuHora()
+        assertThat(fila().syncStatus).isEqualTo("SUCCESS")
+        coVerify(exactly = 2) { api.pagar("venue-1", orderId, match { it.idempotencyKey == llave }) }
+    }
+
     @Test fun `diez intentos separados agotan la fila y la conservan contada como fallida`() = runTest {
         guardar()
         coEvery { api.crearOrden("venue-1", any()) } returns error(503)

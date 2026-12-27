@@ -265,6 +265,8 @@ data class PendingPaymentEntity(
         const val SYNC_STATUS_SUCCESS = "SUCCESS" // Successfully synced (can be deleted)
         const val SYNC_STATUS_FAILED = "FAILED" // Failed after max retries (manual review needed)
 
+        // En FAILED, distingue los intentos agotados aquí de los de versiones que contaban la actualización como error.
+        const val SIN_PROXIMO_INTENTO = -1L
         const val MAX_RETRY_ATTEMPTS = 10 // Max retry attempts before marking as FAILED
 
         const val PAUSA_INICIAL_MS = 30_000L

@@ -7474,7 +7474,7 @@ class PaymentViewModel @Inject constructor(
                 SyncOutcome.Synced -> paymentQueueRepository.markSynced(fila.id, token)
                 is SyncOutcome.Permanent -> paymentQueueRepository.markPermanentlyFailed(fila.id, token, resultado.reason)
                 SyncOutcome.Retryable -> {
-                    paymentQueueRepository.release(fila.id, token, fila.retryCount + 1, "Pendiente de sincronizar con el servidor")
+                    paymentQueueRepository.release(fila.id, token, subida.intentosTrasFallo(fila.retryCount), "Pendiente de sincronizar con el servidor")
                     runCatching { PaymentSyncScheduler.runNow(appContext) }
                 }
             }

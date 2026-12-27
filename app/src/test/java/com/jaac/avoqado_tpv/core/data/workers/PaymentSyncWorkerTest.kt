@@ -166,7 +166,7 @@ class PaymentSyncWorkerTest {
     private fun ventaGuardadaQueFalla(rechazoDeSesion: Boolean) =
         mockk<com.jaac.avoqado_tpv.features.payment.domain.usecase.SubirVentaGuardadaUseCase>().also {
             coEvery { it.subir(any()) } returns com.jaac.avoqado_tpv.features.payment.domain.usecase.SubirVentaGuardadaUseCase.Subida(
-                com.jaac.avoqado_tpv.features.payment.domain.sync.SyncOutcome.Retryable, sinRespuesta = false, rechazoDeSesion = rechazoDeSesion,
+                com.jaac.avoqado_tpv.features.payment.domain.sync.SyncOutcome.Retryable, sinRespuesta = false, codigoHttp = if (rechazoDeSesion) 401 else null,
             )
         }
 
@@ -225,7 +225,7 @@ class PaymentSyncWorkerTest {
         val payment = queuedPayment(reference = "ref-guardada", retryCount = 9).copy(orderRequestJson = "{}")
         coEvery { repo.claimBatch(any()) } returns listOf(payment)
         coEvery { ventaGuardada.subir(any()) } returns com.jaac.avoqado_tpv.features.payment.domain.usecase.SubirVentaGuardadaUseCase.Subida(
-            com.jaac.avoqado_tpv.features.payment.domain.sync.SyncOutcome.Retryable, sinRespuesta = false, rechazoDeSesion = true,
+            com.jaac.avoqado_tpv.features.payment.domain.sync.SyncOutcome.Retryable, sinRespuesta = false, codigoHttp = 401,
         )
 
         buildWorker(repo, mockk(), ventaGuardada = ventaGuardada, secureStorage = sesiones("refresh-A", "refresh-B")).doWork()
@@ -240,7 +240,7 @@ class PaymentSyncWorkerTest {
         val payment = queuedPayment(reference = "ref-guardada-401", retryCount = 4).copy(orderRequestJson = "{}")
         coEvery { repo.claimBatch(any()) } returns listOf(payment)
         coEvery { ventaGuardada.subir(any()) } returns com.jaac.avoqado_tpv.features.payment.domain.usecase.SubirVentaGuardadaUseCase.Subida(
-            com.jaac.avoqado_tpv.features.payment.domain.sync.SyncOutcome.Retryable, sinRespuesta = false, rechazoDeSesion = true,
+            com.jaac.avoqado_tpv.features.payment.domain.sync.SyncOutcome.Retryable, sinRespuesta = false, codigoHttp = 401,
         )
 
         buildWorker(repo, mockk(), ventaGuardada = ventaGuardada, secureStorage = sesiones("refresh-A", "refresh-A")).doWork()
@@ -277,6 +277,21 @@ class PaymentSyncWorkerTest {
 
         coVerify(exactly = 2) { useCase(any(), any(), any(), any(), true) }
         coVerify(exactly = 1) { repo.release(queueId = payment.queueId, token = any(), retryCount = 4, error = any(), esperaMs = any()) }
+    }
+
+    @Test
+    fun `P1 el 426 conserva el ultimo intento de una venta rapida de ayer`() = runTest {
+        val repo = mockk<PaymentQueueRepository>(relaxed = true)
+        val useCase = mockk<RecordPaymentUseCase>()
+        val payment = queuedPayment("ref-426", retryCount = 9).copy(
+            createdAt = System.currentTimeMillis() - PaymentSyncWorker.VENTANA_SIN_CONTAR_MS - 60_000,
+        )
+        coEvery { repo.claimBatch(any()) } returns listOf(payment)
+        coEvery { useCase(any(), any(), any(), any(), true) } returns Result.failure(BackendHttpException(426, "Upgrade Required"))
+
+        buildWorker(repo, useCase).doWork()
+
+        coVerify(exactly = 1) { repo.release(payment.queueId, any(), 9, any(), any()) }
     }
 
     @Test

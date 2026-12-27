@@ -223,6 +223,16 @@ class SubirVentaGuardadaUseCaseTest {
         assertThat(fila().orderId).isEqualTo(orderId)
     }
 
+    @Test fun `esperar actualizacion no gasta el primer intento ni al crear ni al pagar`() = runTest {
+        val guardada = guardar()
+        coEvery { api.crearOrden(any(), any()) } returns error(426)
+        assertThat(subir.subir(guardada.toQueuedPayment()).intentosTrasFallo(0)).isEqualTo(0)
+        coEvery { api.crearOrden(any(), any()) } returns orden()
+        coEvery { api.pagar(any(), any(), any()) } returns error(426)
+        assertThat(subir.subir(guardada.toQueuedPayment()).intentosTrasFallo(0)).isEqualTo(0)
+        assertThat(fila().orderId).isEqualTo(orderId)
+    }
+
     @Test fun `D2 un 401 al pagar se reporta como rechazo de sesion y sigue reintentable`() = runTest {
         val guardada = guardar()
         coEvery { api.pagar(any(), any(), any()) } returns error(401)

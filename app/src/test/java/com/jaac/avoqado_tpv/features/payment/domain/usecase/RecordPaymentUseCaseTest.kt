@@ -311,6 +311,17 @@ class RecordPaymentUseCaseTest {
     }
 
     @Test
+    fun `un 426 interrumpe los reintentos internos y llega intacto a la cola`() = runTest {
+        val actualizar = BackendHttpException(426, "Upgrade Required")
+        coEvery { fastRecorder.recordPayment(any(), any(), any(), any()) } returnsMany listOf(
+            Result.failure(actualizar), Result.failure(IOException("sin red")),
+        )
+        val result = useCase(cashContext, CardDetails.CASH, authorization, reference, alreadyQueued = true)
+        assertThat(result.exceptionOrNull()).isSameInstanceAs(actualizar)
+        coVerify(exactly = 1) { fastRecorder.recordPayment(any(), any(), any(), reference) }
+    }
+
+    @Test
     fun `P1 un 500 seguido de plazos viaja pegado al error final y la cola cuenta la pasada (encargo 29ef3d)`() = runTest {
         val plazo = java.net.SocketTimeoutException("timeout")
         coEvery { fastRecorder.recordPayment(any(), any(), any(), any()) } returnsMany listOf(

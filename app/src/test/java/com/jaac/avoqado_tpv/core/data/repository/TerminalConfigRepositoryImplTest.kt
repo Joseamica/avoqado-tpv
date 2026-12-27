@@ -1,10 +1,13 @@
 package com.jaac.avoqado_tpv.core.data.repository
 
 import com.google.common.truth.Truth.assertThat
+import com.google.gson.Gson
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.network.ApiService
+import com.jaac.avoqado_tpv.core.data.network.dto.TerminalConfigResponse
 import io.mockk.coEvery
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.test.runTest
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Test
@@ -117,5 +120,19 @@ class TerminalConfigRepositoryImplTest {
 
         assertThat(error).isNotNull()
         assertThat(error).isNotInstanceOf(TerminalConfigUnreachableException::class.java)
+    }
+
+    /** hz:4088e050:D1: al activar, la terminal pasa al inicio de sesión sin reiniciar; sin esto un restaurante leía «cita» esa primera vez. */
+    @Test
+    fun `fetchConfig guarda el giro del negocio`() = runTest {
+        val api = mockk<ApiService>()
+        val guardado = mockk<SecureStorage>(relaxed = true)
+        val config = """{"success":true,"data":{"terminal":{"id":"t1","serialNumber":"S1","venueId":"v1",
+            "venue":{"id":"v1","name":"Prueba","slug":"prueba","type":"RESTAURANT"}},"merchantAccounts":[]}}"""
+        coEvery { api.getTerminalConfig(any()) } returns Response.success(Gson().fromJson(config, TerminalConfigResponse::class.java))
+
+        assertThat(TerminalConfigRepositoryImpl(apiService = api, secureStorage = guardado).fetchConfig("S1").isSuccess).isTrue()
+
+        verify { guardado.saveVenueType("RESTAURANT") }
     }
 }

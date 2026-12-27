@@ -22,6 +22,7 @@ import com.jaac.avoqado_tpv.core.domain.variantes.EntradaDeCatalogo
 import com.jaac.avoqado_tpv.core.domain.variantes.Familia
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.VenueTimeZone
+import com.jaac.avoqado_tpv.core.util.cosaQueSeReserva
 import com.jaac.avoqado_tpv.features.checkout.data.ActiveCartState
 import com.jaac.avoqado_tpv.features.checkout.data.ImpresoraDeVentaGuardada
 import com.jaac.avoqado_tpv.features.checkout.data.VentaLocalYaGuardadaException
@@ -161,14 +162,14 @@ fun textoDelValor(d: DescuentoDelCliente): String = when (d.tipo) {
  * hz:0e9fdf20:D1 · Lo que lee quien va a cobrarle a un cliente que ya pagó en línea el anticipo de su cita de hoy, con la hora del
  * negocio. `null` si el importe o la hora no se leen (Gson deja en null lo que no venga): sin dato seguro no hay aviso.
  */
-internal fun textoDelAnticipo(a: AnticipoSinUsarDto, zona: ZoneId): AvisoDeAnticipo? = runCatching {
+internal fun textoDelAnticipo(a: AnticipoSinUsarDto, zona: ZoneId, cosa: String = "cita"): AvisoDeAnticipo? = runCatching {
     val importe = ReportPaymentBlock.money(BigDecimal(a.amount))
     val hora = horaDeLaCita(a.startsAt, zona)
     val nombre = a.guestName?.trim()?.takeIf { it.isNotEmpty() }
     val palabra = palabra(a.paidWhenBooking)
     AvisoDeAnticipo(
-        corto = "No le cobres completo: ${nombre ?: "este cliente"} trae $importe de $palabra de su cita de hoy.",
-        completo = "${nombre ?: "Este cliente"} trae $importe de $palabra (cita de hoy, $hora).",
+        corto = "No le cobres completo: ${nombre ?: "este cliente"} trae $importe de $palabra de su $cosa de hoy.",
+        completo = "${nombre ?: "Este cliente"} trae $importe de $palabra ($cosa de hoy, $hora).",
         palabra = palabra,
     )
 }.getOrNull()
@@ -183,10 +184,10 @@ private fun horaDeLaCita(startsAt: String, zona: ZoneId): String = Instant.parse
  * por cobrar, sale siempre; ya cobrada, sólo si la venta trae un servicio de la cita o un importe suelto. El SERVIDOR también manda «0» si
  * lo cobrado se reembolsó: por eso dice qué hacer entonces. `null` como en [textoDelAnticipo].
  */
-internal fun textoDeLaCuenta(c: CuentaDeCitaDto, zona: ZoneId): AvisoDeAnticipo? = runCatching {
+internal fun textoDeLaCuenta(c: CuentaDeCitaDto, zona: ZoneId, cosa: String = "cita"): AvisoDeAnticipo? = runCatching {
     val falta = BigDecimal(c.remaining)
     val hora = horaDeLaCita(c.startsAt, zona)
-    val cita = "cita de ${c.guestName?.trim()?.takeIf { it.isNotEmpty() } ?: "este cliente"}"
+    val cita = "$cosa de ${c.guestName?.trim()?.takeIf { it.isNotEmpty() } ?: "este cliente"}"
     val citaConHora = "$cita de hoy ${if (hora.startsWith("1:")) "a la" else "a las"} $hora"
     if (falta.signum() > 0) {
         val donde = if (c.isTableOrder == true) "«Mesas»" else "«Cuentas por cobrar»"
@@ -195,7 +196,7 @@ internal fun textoDeLaCuenta(c: CuentaDeCitaDto, zona: ZoneId): AvisoDeAnticipo?
             corto = "No cobres aquí la $cita: su cuenta está en $donde.",
             completo = "La cuenta de la $citaConHora ya está abierta, con su ${palabra(c.paidWhenBooking)} descontado: " +
                 "faltan ${ReportPaymentBlock.money(falta)}. En el inicio, toca $donde y cóbrala ahí$folio. " +
-                "Si su servicio está en esta venta, quítalo.",
+                "Si ${if (cosa == "reserva") "algo de esa cuenta" else "su servicio"} está en esta venta, quítalo.",
             sinUsar = false,
         )
     } else {
@@ -310,8 +311,9 @@ class CheckoutViewModel @Inject constructor(
             val avisos = try {
                 val citas = withTimeoutOrNull(5_000) { customerRepository.anticiposSinUsar(venueId, clienteId) }?.getOrNull()
                 val zona = VenueTimeZone.get(secureStorage)
-                citas?.deposits.orEmpty().mapNotNull { textoDelAnticipo(it, zona) } +
-                    citas?.accounts.orEmpty().mapNotNull { textoDeLaCuenta(it, zona) }.sortedBy { it.soloCon != null }
+                val cosa = cosaQueSeReserva(secureStorage.getVenueType())
+                citas?.deposits.orEmpty().mapNotNull { textoDelAnticipo(it, zona, cosa) } +
+                    citas?.accounts.orEmpty().mapNotNull { textoDeLaCuenta(it, zona, cosa) }.sortedBy { it.soloCon != null }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

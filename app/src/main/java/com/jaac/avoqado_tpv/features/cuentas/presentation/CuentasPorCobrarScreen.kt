@@ -79,6 +79,7 @@ fun CuentasPorCobrarScreen(
         ui = ui,
         ahora = Instant.now(),
         zona = remember { viewModel.zona },
+        cosa = remember { viewModel.cosa },
         sinPermiso = rememberMotivoSinPermisoDeCobrar(),
         onBack = onBack,
         onBuscar = viewModel::buscar,
@@ -94,6 +95,8 @@ internal fun CuentasPorCobrarContenido(
     ui: CuentasUi,
     ahora: Instant,
     zona: ZoneId,
+    /** «cita» o «reserva», según el giro. */
+    cosa: String,
     /** Por qué quien tiene la sesión no puede empezar un cobro; null = sí puede. */
     sinPermiso: String?,
     onBack: () -> Unit,
@@ -128,10 +131,10 @@ internal fun CuentasPorCobrarContenido(
                 cuentas == null -> Cargando(TextosDeCuentas.LEYENDO)
                 cuentas.isEmpty() && ui.busqueda.isNotBlank() ->
                     Vacio(TextosDeCuentas.sinResultados(ui.busqueda.trim()), TextosDeCuentas.SIN_RESULTADOS_AYUDA)
-                cuentas.isEmpty() -> Vacio(TextosDeCuentas.VACIO, TextosDeCuentas.VACIO_AYUDA)
+                cuentas.isEmpty() -> Vacio(TextosDeCuentas.VACIO, TextosDeCuentas.vacioAyuda(cosa))
                 else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
                     sinPermiso?.let { item(key = "sin-permiso") { Nota(it) } }
-                    items(cuentas, key = { it.id }) { c -> Renglon(c, ui.abriendo, sinPermiso == null && !sinConexion, ahora, zona, onCobrar) }
+                    items(cuentas, key = { it.id }) { c -> Renglon(c, ui.abriendo, sinPermiso == null && !sinConexion, ahora, zona, cosa, onCobrar) }
                     if (ui.total > cuentas.size) item(key = "hay-mas") { Nota(TextosDeCuentas.hayMas(cuentas.size, ui.total)) }
                 }
             }
@@ -157,7 +160,8 @@ private fun Nota(texto: String) = Text(
 
 @Composable
 private fun Renglon(
-    c: CuentaPorCobrar, abriendo: String?, sePuedeCobrar: Boolean, ahora: Instant, zona: ZoneId, onCobrar: (CuentaPorCobrar) -> Unit,
+    c: CuentaPorCobrar, abriendo: String?, sePuedeCobrar: Boolean, ahora: Instant, zona: ZoneId, cosa: String,
+    onCobrar: (CuentaPorCobrar) -> Unit,
 ) {
     Tarjeta(onClick = null) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -169,7 +173,7 @@ private fun Renglon(
             Text(CurrencyFormatter.format(c.falta), fontSize = 17.sp, fontWeight = FontWeight.Bold)
         }
         Text(
-            detalleDeCuenta(c, ahora, zona),
+            detalleDeCuenta(c, ahora, zona, cosa),
             Modifier.padding(top = 4.dp, bottom = 8.dp),
             fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -190,7 +194,7 @@ private val PREVIA = listOf(
 
 @Composable
 private fun Previa(ui: CuentasUi) = AvoqadoTheme {
-    CuentasPorCobrarContenido(ui, Instant.parse("2026-12-25T18:30:00Z"), ZoneOffset.ofHours(-6), null, {}, {}, {}, {}, {})
+    CuentasPorCobrarContenido(ui, Instant.parse("2026-12-25T18:30:00Z"), ZoneOffset.ofHours(-6), "cita", null, {}, {}, {}, {}, {})
 }
 
 @Preview(widthDp = 360, heightDp = 640)

@@ -63,14 +63,17 @@ class AvisosDeAnticipoEnLaPaxTest {
     @After
     fun cerrar() = cerrarPantallas()
 
-    private fun aviso(nombre: String = "Ana", importe: String = "300") =
-        textoDelAnticipo(AnticipoSinUsarDto("r-1", nombre, "2026-12-25T22:00:00.000Z", "Corte", importe), VenueTimeZone.MEXICO)!!
+    private fun aviso(nombre: String = "Ana", importe: String = "300", cosa: String = "cita") =
+        textoDelAnticipo(AnticipoSinUsarDto("r-1", nombre, "2026-12-25T22:00:00.000Z", "Corte", importe), VenueTimeZone.MEXICO, cosa)!!
 
     private val nombreLargo = aviso("Ana Sofía Hernández", "1300")
 
-    private fun cuenta(falta: String, nombre: String = "Ana Sofía Hernández") = textoDeLaCuenta(
-        CuentaDeCitaDto(nombre, "2026-12-25T16:00:00.000Z", "RES-12241430", listOf("p-1"), falta), VenueTimeZone.MEXICO,
+    private fun cuenta(falta: String, nombre: String = "Ana Sofía Hernández", cosa: String = "cita") = textoDeLaCuenta(
+        CuentaDeCitaDto(nombre, "2026-12-25T16:00:00.000Z", "RES-12241430", listOf("p-1"), falta), VenueTimeZone.MEXICO, cosa,
     )!!
+
+    /** hz:4088e050:D1 · «reserva», donde se reservan mesas, es más larga que «cita». */
+    private val cosas = listOf("cita", "reserva")
 
     /** El más alto de los dos que salen con red: dos renglones y su botón. */
     private val sinPermiso = AvisoDescuentoDelCliente.SinPermiso("Ana", "10 %", puedePedirPin = true)
@@ -145,8 +148,11 @@ class AvisosDeAnticipoEnLaPaxTest {
 
     @Test
     fun `con el descuento ya puesto el aviso cabe entero y las teclas quedan en 43 dp, tambien con un nombre completo`() {
-        for (anticipo in listOf(aviso(), nombreLargo, cuenta("1300"), cuenta("0"))) {
-            assertThat(altoDeLaTecla(listOf(anticipo), venta = conDescuentoPuesto)).isAtLeast(43f) // 62 sin el anticipo
+        // Con «reserva» y un nombre completo son tres renglones, no dos: 5 dp menos por tecla (en la PAX, 14 más que aquí).
+        for ((cosa, tecla) in listOf("cita" to 43f, "reserva" to 38f)) for (anticipo in listOf(
+            aviso(cosa = cosa), aviso("Ana Sofía Hernández", "1300", cosa), cuenta("1300", cosa = cosa), cuenta("0", cosa = cosa),
+        )) {
+            assertWithMessage(anticipo.corto).that(altoDeLaTecla(listOf(anticipo), venta = conDescuentoPuesto)).isAtLeast(tecla) // 62 sin el anticipo
             assertThat(pintados()).containsAtLeast(anticipo.corto, "Quitar") // el descuento ya cambió el total: no se esconde
             assertThat(textosCortados()).doesNotContain(anticipo.corto)
         }
@@ -164,7 +170,7 @@ class AvisosDeAnticipoEnLaPaxTest {
     @Test
     fun `con letra grande la cuenta de la cita se lee entera`() {
         conLetraGrande()
-        for (cuenta in listOf(cuenta("1300"), cuenta("0"))) {
+        for (cuenta in cosas.flatMap { listOf(cuenta("1300", cosa = it), cuenta("0", cosa = it)) }) {
             assertThat(altoDeLaTecla(listOf(cuenta), venta = conDescuentoPuesto)).isAtLeast(29f) // 58 sin el aviso
             assertThat(pintados()).contains(cuenta.corto)
             assertThat(textosCortados()).doesNotContain(cuenta.corto)
@@ -193,9 +199,9 @@ class AvisosDeAnticipoEnLaPaxTest {
     /** Con el aviso de su descuento arriba, que es el caso con menos lugar. */
     @Test
     fun `en la hoja, la cita ya cobrada se lee entera sin deslizar, tambien con letra grande`() {
-        for (letraGrande in listOf(false, true)) {
+        for ((letraGrande, cosa) in listOf(false, true).flatMap { grande -> cosas.map { grande to it } }) {
             if (letraGrande) conLetraGrande()
-            hoja(listOf(cuenta("0")))
+            hoja(listOf(cuenta("0", cosa = cosa)))
             val completo = pintados().single { "ya se cobró" in it }
             assertThat(completo).endsWith("quítala de esta venta. Si se la reembolsaron, cobra sólo lo que le devolvieron.")
             assertWithMessage("letra grande: $letraGrande").that(textosCortados()).doesNotContain(completo)

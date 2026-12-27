@@ -651,9 +651,6 @@ class MainActivity : ComponentActivity() {
             // Replace MerchantRepository fallback accounts with fetched merchants from backend
             merchantRepository.updateMerchants(merchantAccounts)
 
-            // Save venue type for conditional UI (table service visibility)
-            secureStorage.saveVenueType(terminalInfo.venueType)
-
             Timber.i("✅ [TerminalConfig] Successfully loaded dynamic config from backend")
         }.onFailure { error ->
             // Silently fail with log warning (doesn't block app startup)

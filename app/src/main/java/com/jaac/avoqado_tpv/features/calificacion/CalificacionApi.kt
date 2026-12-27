@@ -10,7 +10,8 @@ import retrofit2.http.Path
 
 /** La reseña del ticket digital, por su llave: la misma que contesta el cliente en su celular. Rutas públicas, sin sesión. */
 interface CalificacionApi {
-    @GET("public/receipt/{ticket}/review/status")
+    /** `pantalla`: el SERVIDOR decide si esta venta se califica en la terminal (hz:736a17d8:D1); si no, contesta `canSubmit: false`. */
+    @GET("public/receipt/{ticket}/review/status?pantalla=terminal")
     suspend fun estado(@Path("ticket") ticket: String): Response<EstadoDeCalificacion>
 
     @POST("public/receipt/{ticket}/review")

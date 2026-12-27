@@ -116,4 +116,22 @@ class PaymentSyncSchedulerTest {
 
         verify(exactly = 1) { workManager.enqueueUniqueWork(any<String>(), any(), any<OneTimeWorkRequest>()) }
     }
+
+    // hz:1122f93f:D4: sin sesión, cada intento es un 401 y en ~33 min la venta queda FAILED. Quien entra con su PIN la vuelve a subir.
+    @Test
+    fun `al entrar con PIN la pasada revive las ventas detenidas`() {
+        val workManager = mockk<WorkManager>(relaxed = true)
+        val context = mockk<android.content.Context>(relaxed = true)
+        mockkStatic(WorkManager::class)
+        every { WorkManager.getInstance(context) } returns workManager
+        val pedida = io.mockk.slot<OneTimeWorkRequest>()
+
+        PaymentSyncScheduler.start(context)
+
+        // APPEND: la que corra sin sesión no se traga ésta (con KEEP se perdía).
+        verify(exactly = 1) {
+            workManager.enqueueUniqueWork(PaymentSyncScheduler.IMMEDIATE_WORK_NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, capture(pedida))
+        }
+        assertThat(pedida.captured.workSpec.input.getBoolean(PaymentSyncScheduler.REVIVIR_FALLIDAS, false)).isTrue()
+    }
 }

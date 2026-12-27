@@ -186,6 +186,13 @@ class PaymentSyncWorker @AssistedInject constructor(
         Result.success()
     }
 
+    /**
+     * hz:1122f93f:D4: ¿hay alguien adentro? Sin sesión el SERVIDOR sólo contesta 401, y cada uno gastaba un intento: a los ~32 min un cobro
+     * guardado quedaba FAILED y entrar con PIN ya no lo movía. Si no se pudo leer, se intenta como siempre. Los reembolsos no lo necesitan:
+     * nunca se detienen por intentos (`PendingRefundDao.release`).
+     */
+    private fun haySesion(): Boolean = runCatching { secureStorage == null || secureStorage?.getToken() != null }.getOrDefault(true)
+
     /** La sesión de la terminal (su refresh token, que renovar no cambia); null si no hay o no se pudo leer. */
     private fun sesionDeLaTerminal(): String? = runCatching { secureStorage?.getRefreshToken() }.getOrNull()
 
@@ -262,7 +269,8 @@ class PaymentSyncWorker @AssistedInject constructor(
             // NonCancellable: si WorkManager cancela justo cuando Room ya confirmó el reclamo, un
             // withContext cancelable tira el resultado y nadie sabría qué filas soltar (Codex r1,
             // hallazgo 1). La cancelación se nota en la siguiente suspensión, con la lista ya guardada.
-            val batch = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+            // Sin sesión no se reclama ninguno: esperan enteros a que alguien ponga su PIN (hz:1122f93f:D4).
+            val batch = if (!haySesion()) emptyList() else kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                 paymentQueueRepository.claimBatch(MAX_PAYMENTS_PER_RUN)
             }
             sinTerminar = batch

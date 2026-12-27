@@ -60,11 +60,12 @@ quitan el lugar a la undécima.
 | Respuesta pasajera del SERVIDOR (5xx, 429, 408, 409, 401) o corte a media respuesta | sí | 30 s, 1, 2, 4 y luego cada 5 min; al 10.º, `FAILED` (≈ 32 min) |
 | Nadie contestó, o cambió la sesión (hasta 24 h) | no | 30 s |
 | La apertura de su caja no está confirmada | no se reclama | en cuanto se confirme |
-| No hay sesión, es de una caja de otra sucursal o contradice su caja | no | 30 s (sin llamar al SERVIDOR) |
+| No hay sesión (cobros y reembolsos, hz:1122f93f:D4) | no se reclama | en cuanto alguien entre con su PIN |
+| Es de una caja de otra sucursal o contradice su caja | no | 30 s (sin llamar al SERVIDOR) |
 | Android detuvo la pasada | no | ya |
 
-**Quién pide una pasada:** cada venta que se guarda (`runNow`); el arranque, entrar con PIN y la reconexión declarada (reviven las `FAILED` pasajeras y
-adelantan todas las citas), el periódico de 15 min y **el aviso de conexión**: cada vez que el SERVIDOR contesta (30 s), si hay una venta que ya puede subir, pide la
+**Quién pide una pasada:** cada venta que se guarda (`runNow`), el arranque, la reconexión declarada (revive las `FAILED` pasajeras y adelanta todas las
+citas), el periódico de 15 min y **el aviso de conexión**: cada vez que el SERVIDOR contesta (30 s), si hay una venta que ya puede subir, pide la
 pasada sólo de ventas (`pedirPasadaDeVentas`: ventas y el cierre que las espera). «Reintentar» adelanta todas las citas; cerrar caja, las que ese
 cierre espera.
 

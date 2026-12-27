@@ -104,9 +104,7 @@ object PaymentSyncScheduler {
             paymentSyncWorkRequest
         )
 
-        // Arranque/reingreso: también puede haber sólo aperturas o cierres, sin pagos pendientes. Y revive las ventas FAILED pasajeras:
-        // sin sesión, cada intento es un 401 y en ~33 min se quedaban detenidas hasta la siguiente reconexión (hz:1122f93f:D4).
-        alVolverElServidor(context)
+        runNow(context) // Arranque/reingreso: también puede haber sólo aperturas o cierres, sin pagos pendientes.
         Timber.d("✅ Payment sync scheduler started")
     }
 

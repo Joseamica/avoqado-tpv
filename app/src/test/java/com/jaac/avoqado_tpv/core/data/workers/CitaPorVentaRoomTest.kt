@@ -297,18 +297,45 @@ class CitaPorVentaRoomTest {
         assertThat(cola.hayVentasPorSubir()).isTrue()
     }
 
+    /**
+     * hz:1122f93f:D4 · Se venció la sesión con una venta y una devolución por subir y nadie pone su PIN en toda la noche. Antes cada intento era
+     * un 401 y a los ~32 min las dos quedaban FAILED: entrar ya no las movía. Ahora esperan, y suben en cuanto alguien entra.
+     */
+    @Test
+    fun `P1 sin sesion nadie gasta sus intentos y todo sube al entrar`() = runBlocking<Unit> {
+        val devoluciones = mockk<com.jaac.avoqado_tpv.features.payment.domain.repository.RefundQueueRepository>(relaxed = true)
+        coEvery { devoluciones.claimBatch(any()) } returns emptyList()
+        guardar("A"); sesion = null
+        repeat(8 * 60) { reloj += 60_000; pasada(devoluciones = devoluciones) }
+
+        assertThat(envios).isEmpty()
+        assertThat(fila("A").let { it.syncStatus to it.retryCount }).isEqualTo("PENDING" to 0)
+        io.mockk.coVerify(exactly = 0) { devoluciones.claimBatch(any()) }
+
+        sesion = "la-de-hoy"; pasada(devoluciones = devoluciones)
+        assertThat(fila("A").syncStatus).isEqualTo("SUCCESS")
+        io.mockk.coVerify(exactly = 1) { devoluciones.claimBatch(any()) }
+    }
+
     // ─── Ayudantes ──────────────────────────────────────────────────────────────
 
     private suspend fun fila(referencia: String, sucursal: String = VENUE) = checkNotNull(db.pendingPaymentDao().findByReference(referencia, sucursal))
 
-    private suspend fun pasada(datos: Data = Data.EMPTY) = TestListenableWorkerBuilder<PaymentSyncWorker>(context)
+    private var sesion: String? = "la-de-ayer"
+
+    private suspend fun pasada(
+        datos: Data = Data.EMPTY,
+        devoluciones: com.jaac.avoqado_tpv.features.payment.domain.repository.RefundQueueRepository =
+            RefundQueueRepositoryImpl(db.pendingRefundDao(), mockk(), PaymentQueueStateManager()),
+    ) = TestListenableWorkerBuilder<PaymentSyncWorker>(context)
         .setInputData(datos)
         .setWorkerFactory(object : WorkerFactory() {
             override fun createWorker(appContext: Context, workerClassName: String, workerParameters: WorkerParameters): ListenableWorker =
                 PaymentSyncWorker(
                     appContext, workerParameters, cola, servidor, PaymentQueueStateManager(),
-                    RefundQueueRepositoryImpl(db.pendingRefundDao(), mockk(), PaymentQueueStateManager()), libretaSinFila, mockk(),
+                    devoluciones, libretaSinFila, mockk(),
                     tableSyncCoordinator = com.jaac.avoqado_tpv.features.shift.data.emptyTableReplayFixture(),
+                    secureStorage = mockk { every { getToken() } answers { sesion } },
                 )
         })
         .build().doWork()

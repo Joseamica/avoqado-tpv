@@ -60,7 +60,7 @@ quitan el lugar a la undécima.
 | Respuesta pasajera del SERVIDOR (5xx, 429, 408, 409, 401) o corte a media respuesta | sí | 30 s, 1, 2, 4 y luego cada 5 min; al 10.º, `FAILED` (≈ 32 min) |
 | Nadie contestó, o cambió la sesión (hasta 24 h) | no | 30 s |
 | La apertura de su caja no está confirmada | no se reclama | en cuanto se confirme |
-| No hay sesión (cobros y reembolsos, hz:1122f93f:D4) | no se reclama | en cuanto alguien entre con su PIN |
+| No hay sesión (hz:1122f93f:D4) | no se reclama | en cuanto alguien entre con su PIN |
 | Es de una caja de otra sucursal o contradice su caja | no | 30 s (sin llamar al SERVIDOR) |
 | Android detuvo la pasada | no | ya |
 

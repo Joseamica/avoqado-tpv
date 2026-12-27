@@ -251,6 +251,31 @@ class CheckoutAnticipoDelClienteTest {
         assertEquals("La cita de este cliente de hoy ya se cobró.", textoDeLaCuenta(cuenta("0", nombre = null), zona)?.corto)
     }
 
+    /** hz:4088e050:D1 · El giro sale del aparato; sin él, «cita», como antes. */
+    @Test
+    fun `en un restaurante dice reserva y nunca cita ni servicio`() = runTest {
+        every { almacen.getVenueType() } returns "RESTAURANT"
+        trae(ana, anticipo("Ana"), cuentas = listOf(cuenta("500"), cuenta("0")))
+        val vm = viewModel()
+        vm.selectCustomer(ana)
+        vm.addCustomAmount("", 80000)
+
+        val avisos = vm.avisosDeAnticipo.value
+        assertEquals(
+            listOf(
+                "No le cobres completo: Ana trae $300.00 de anticipo de su reserva de hoy.",
+                "Ana trae $300.00 de anticipo (reserva de hoy, 4:00 p. m.).",
+                "No cobres aquí la reserva de Ana: su cuenta está en «Cuentas por cobrar».",
+                "La cuenta de la reserva de Ana de hoy a las 10:00 a. m. ya está abierta, con su anticipo descontado: faltan $500.00. En el " +
+                    "inicio, toca «Cuentas por cobrar» y cóbrala ahí (RES-12241430). Si algo de esa cuenta está en esta venta, quítalo.",
+                "La reserva de Ana de hoy ya se cobró.",
+                "La reserva de Ana de hoy a las 10:00 a. m. ya se cobró. Si es la que estás cobrando, quítala de esta venta. Si se la " +
+                    "reembolsaron, cobra sólo lo que le devolvieron.",
+            ),
+            avisos.flatMap { listOf(it.corto, it.completo) },
+        )
+    }
+
     /** hz:0e9fdf20:D4 · Con el JSON del SERVIDOR: uno anterior no manda `paidWhenBooking`. */
     @Test
     fun `lo pagado al reservar es un deposito, y sin el campo sigue siendo un anticipo`() {

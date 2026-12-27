@@ -1,5 +1,9 @@
 package com.jaac.avoqado_tpv.core.presentation.navigation
 
+import android.net.Uri
+import androidx.navigation.NavType
+import androidx.navigation.navArgument
+
 /**
  * Navigation routes for Avoqado TPV
  *
@@ -103,19 +107,24 @@ sealed class NavRoute(val route: String) {
      * - Date range filter (7d, 30d, 90d, all time)
      * - Payment method filter (CASH, CARD, all)
      */
-    data object Payments : NavRoute("payments?autoOpenPaymentId={autoOpenPaymentId}") {
+    data object Payments : NavRoute("payments?autoOpenPaymentId={autoOpenPaymentId}&solicitud={solicitud}") {
+        val argumentos get() = listOf("autoOpenPaymentId", "solicitud").map { navArgument(it) { type = NavType.StringType; nullable = true; defaultValue = null } }
+
         /**
          * Build a Payments route URL. Pass [autoOpenPaymentId] to auto-open
          * the detail bottom sheet for that payment as soon as the list
          * finishes loading — used as a deep-link from the post-payment
          * success screen so the operator lands directly on the just-made
          * payment with refund options visible.
+         *
+         * [solicitud] distingue cada vez que la caja pide la devolución: la hoja se abre sola una vez por solicitud, y la segunda del
+         * mismo pago también la abre.
          */
-        fun createRoute(autoOpenPaymentId: String? = null): String {
+        fun createRoute(autoOpenPaymentId: String? = null, solicitud: String? = null): String {
             return if (autoOpenPaymentId.isNullOrBlank()) {
                 "payments"
             } else {
-                "payments?autoOpenPaymentId=$autoOpenPaymentId"
+                "payments?autoOpenPaymentId=$autoOpenPaymentId" + solicitud?.let { "&solicitud=${Uri.encode(it)}" }.orEmpty()
             }
         }
     }

@@ -228,5 +228,15 @@ class CuentasPorCobrarViewModelTest {
         val apartada = ana.copy(citaAt = null, productos = listOf("Café", "Pan"), abiertaEn = Instant.parse("2026-12-24T18:10:00Z"))
         assertThat(detalleDeCuenta(apartada, ahora, mexico)).isEqualTo("Abierta el 24 dic a las 12:10 · Café, Pan")
         assertThat(detalleDeCuenta(ana.copy(productos = emptyList(), totalDeProductos = 0), ahora, mexico)).isEqualTo("Cita a las 16:30")
+        assertThat(detalleDeCuenta(ana, ahora, mexico, "reserva")).isEqualTo("Reserva a las 16:30 · Corte y 1 más")
+    }
+
+    /** hz:4088e050:D1 */
+    @Test fun `donde se reservan mesas se dice reserva, y en los demas giros o sin saberlo, cita`() {
+        for ((giro, cosa) in listOf("RESTAURANT" to "reserva", " bar " to "reserva", "SALON" to "cita", "RETAIL_STORE" to "cita", null to "cita")) {
+            every { storage.getVenueType() } returns giro
+            assertThat(vm().cosa).isEqualTo(cosa)
+        }
+        assertThat(TextosDeCuentas.vacioAyuda("reserva")).isEqualTo("Aquí salen las cuentas sin mesa que se dejan con «Pagar después».")
     }
 }

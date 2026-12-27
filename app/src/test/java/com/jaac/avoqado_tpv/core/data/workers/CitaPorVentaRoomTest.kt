@@ -269,6 +269,62 @@ class CitaPorVentaRoomTest {
     }
 
     @Test
+    fun `la pasada normal tras actualizar rescata solo el efectivo agotado por la app anterior`() = runBlocking<Unit> {
+        guardar("B"); contesta["B"] = Result.failure(BackendHttpException(422, "rechazado"))
+        guardar("C", cita = reloj + 120_000)
+        pasada()
+        val rechazo = fila("B")
+        val pendiente = fila("C")
+        assertThat(rechazo.permanent).isTrue()
+        assertThat(pendiente.proximoIntentoEn).isGreaterThan(reloj)
+        guardar("A"); guardar("CASH-2"); guardar("T")
+        val sql = db.openHelper.writableDatabase
+        sql.execSQL("UPDATE pending_payments SET authorization_number = 'otra' WHERE reference_number IN ('CASH-2', 'T')")
+        sql.execSQL("""UPDATE pending_payments SET sync_status = 'FAILED', retry_count = 10, last_error = 'error'
+            WHERE reference_number IN ('A', 'CASH-2', 'T')""")
+        val tarjeta = fila("T")
+        val original = fila("A")
+        db.close(); abrirBase()
+        envios.clear()
+        contesta["A"] = OCUPADO
+        pasada()
+
+        assertThat(envios.map { it.first }).containsExactly("A", "CASH-2")
+        assertThat(fila("CASH-2").syncStatus).isEqualTo("SUCCESS")
+        assertThat(fila("A").idempotencyKey).isEqualTo(original.idempotencyKey)
+        assertThat(fila("A").retryCount).isEqualTo(1)
+        assertThat(fila("B")).isEqualTo(rechazo)
+        assertThat(fila("C")).isEqualTo(pendiente)
+        assertThat(fila("T")).isEqualTo(tarjeta)
+
+        // Si la nueva versión agota los intentos por otra causa, ni reiniciar ni el periódico los renuevan.
+        reloj += 30_000
+        val venta = cola.claimBatch(1).single()
+        cola.release(venta.queueId, checkNotNull(venta.claimToken), PendingPaymentEntity.MAX_RETRY_ATTEMPTS, "error")
+        db.close(); abrirBase()
+        pasada()
+        assertThat(fila("A").syncStatus).isEqualTo("FAILED")
+        assertThat(envios.count { it.first == "A" }).isEqualTo(1)
+    }
+
+    @Test
+    fun `si se interrumpe el reclamo se revierte el rescate y la siguiente pasada lo recupera`() = runBlocking<Unit> {
+        guardar("A")
+        val sql = db.openHelper.writableDatabase
+        sql.execSQL("UPDATE pending_payments SET sync_status = 'FAILED', retry_count = 10, proximo_intento_en = 1")
+        val original = fila("A")
+        sql.execSQL("""CREATE TRIGGER interrumpir BEFORE UPDATE OF sync_status ON pending_payments
+            WHEN NEW.sync_status = 'SYNCING' BEGIN SELECT RAISE(ABORT, 'interrumpido'); END""")
+        assertThat(runCatching { cola.claimBatch(1) }.isFailure).isTrue()
+        assertThat(fila("A")).isEqualTo(original)
+        sql.execSQL("DROP TRIGGER interrumpir")
+        db.close(); abrirBase()
+        pasada(); pasada()
+        assertThat(envios.map { it.first }).containsExactly("A")
+        assertThat(fila("A").syncStatus).isEqualTo("SUCCESS")
+    }
+
+    @Test
     fun `P1 reiniciar la app conserva la cita y los intentos`() = runBlocking<Unit> {
         guardar("A"); contesta["A"] = OCUPADO
         pasada()

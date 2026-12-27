@@ -17,6 +17,8 @@ import com.jaac.avoqado_tpv.features.payment.domain.model.IssuerCountrySource
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentContext
 import com.jaac.avoqado_tpv.features.payment.domain.model.QueuedPayment
 import com.jaac.avoqado_tpv.features.payment.domain.model.SplitType
+import com.jaac.avoqado_tpv.features.shift.data.repository.ShiftMappingPendingException
+import com.jaac.avoqado_tpv.features.shift.data.repository.ShiftReplayGate
 import io.mockk.coEvery
 import io.mockk.mockk
 import io.mockk.slot
@@ -179,6 +181,30 @@ class OrderPaymentRecorderTest {
         assertThat(captured.captured.isInternational).isFalse()
         assertThat(captured.captured.issuerCountryCode).isEqualTo("US")
         assertThat(captured.captured.issuerCountrySource).isEqualTo("PROCESSOR")
+    }
+
+    @Test
+    fun `si cambia la sesion durante el envio se conserva el 426 y se revalida una respuesta exitosa`() = runTest {
+        val gate = mockk<ShiftReplayGate>()
+        val grabador = OrderPaymentRecorder(apiService, gate)
+        val contexto = cashContextWithLeakedMerchantId().copy(shiftMembership = "MANAGED", localShiftSessionId = "local")
+        var cambio = false
+        coEvery { gate.reference(any(), any()) } coAnswers {
+            if (cambio) throw ShiftMappingPendingException()
+            "shift_789"
+        }
+        suspend fun enviar(respuesta: Response<PaymentResponse>): Throwable? {
+            cambio = false
+            coEvery { apiService.recordOrderPayment(any(), any(), any()) } coAnswers {
+                cambio = true
+                respuesta
+            }
+            return grabador.recordPayment(contexto, CardDetails.CASH, "EFECTIVO", "CASH-1").exceptionOrNull()
+        }
+
+        val error = enviar(Response.error(426, "{}".toResponseBody()))
+        assertThat((error as? BackendHttpException)?.statusCode).isEqualTo(426)
+        assertThat(enviar(successResponse())).isInstanceOf(ShiftMappingPendingException::class.java)
     }
 
     @Test

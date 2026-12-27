@@ -205,7 +205,7 @@ class SerializedSaleRepositoryImpl @Inject constructor(
                 val userMessage = when (response.code()) {
                     401 -> "Sesión expirada. Por favor inicia sesión de nuevo."
                     403 -> "No tienes permiso para vender. Contacta al administrador."
-                    // Vendido, dañado o sin aceptar: lo dice el SERVIDOR. El texto fijo decía «ya fue vendido» de una serie dañada (hz:3d4be3d8:D4)
+                    // Vendido o dañado: lo dice el SERVIDOR. El texto fijo decía «ya fue vendido» de una serie dañada (hz:3d4be3d8:D4)
                     400, 409 -> razonDelServidor(errorBody) ?: "No se pudo vender. Escanéalo otra vez."
                     422 -> "Datos inválidos. Verifica el precio y categoría."
                     in 500..599 -> "Error del servidor. Intenta de nuevo en unos momentos."

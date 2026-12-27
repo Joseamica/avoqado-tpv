@@ -54,7 +54,7 @@ class SerializedSaleRepositoryImpl @Inject constructor(
             } else {
                 val errorBody = response.errorBody()?.string()
                 Log.e(TAG, "Scan failed: ${response.code()} - $errorBody")
-                Result.failure(Exception(parseScanError(errorBody, response.code())))
+                Result.failure(Exception(razonDelServidor(errorBody) ?: "Error al escanear (${response.code()})"))
             }
         } catch (e: CancellationException) {
             throw e // Must re-throw to allow coroutine cancellation
@@ -205,7 +205,8 @@ class SerializedSaleRepositoryImpl @Inject constructor(
                 val userMessage = when (response.code()) {
                     401 -> "Sesión expirada. Por favor inicia sesión de nuevo."
                     403 -> "No tienes permiso para vender. Contacta al administrador."
-                    409 -> "Este producto ya fue vendido por otro usuario."
+                    // Vendido, dañado o sin aceptar: lo dice el SERVIDOR. El texto fijo decía «ya fue vendido» de una serie dañada (hz:3d4be3d8:D4)
+                    400, 409 -> razonDelServidor(errorBody) ?: "No se pudo vender. Escanéalo otra vez."
                     422 -> "Datos inválidos. Verifica el precio y categoría."
                     in 500..599 -> "Error del servidor. Intenta de nuevo en unos momentos."
                     else -> "Error de conexión (${response.code()}). Verifica tu red."
@@ -266,31 +267,25 @@ class SerializedSaleRepositoryImpl @Inject constructor(
     // ========== Private Helpers ==========
 
     /**
-     * Build a user-facing message from the scan error body.
+     * La razón que manda el servidor al rechazar un escaneo o una venta, sin el JSON crudo; null si no trae una legible.
      *
      * The backend returns structured custody errors like
      * `{"error":"SIM_NOT_ACCEPTED","message":"Debes aceptar la recepción..."}`
-     * (avoqado-server `sim-custody-error-codes.ts` + `tpv.routes.ts`). We surface
-     * the human `message` instead of the raw JSON the user used to see.
+     * (avoqado-server `sim-custody-error-codes.ts` + `tpv.routes.ts`).
      *
      * The "aceptar la recepción" / "SIM_NOT_ACCEPTED" text is preserved verbatim so
      * [SerializedSaleViewModel] can route it to the "Mis SIMs" deep-link dialog,
-     * matching the sale-path handling in `onConfirmSale`.
+     * al escanear y en `onConfirmSale`.
      */
-    private fun parseScanError(errorBody: String?, statusCode: Int): String {
-        if (errorBody.isNullOrBlank()) return "Error al escanear ($statusCode)"
-        return try {
-            val parsed = Gson().fromJson(errorBody, ScanErrorBody::class.java)
-            parsed?.message?.takeIf { it.isNotBlank() }
-                ?: parsed?.error?.takeIf { it.isNotBlank() }
-                ?: "Error al escanear ($statusCode)"
-        } catch (e: Exception) {
-            Log.w(TAG, "Could not parse scan error body, using generic message", e)
-            "Error al escanear ($statusCode)"
-        }
+    private fun razonDelServidor(errorBody: String?): String? = try {
+        val parsed = Gson().fromJson(errorBody, ScanErrorBody::class.java)
+        parsed?.message?.takeIf { it.isNotBlank() } ?: parsed?.error?.takeIf { it.isNotBlank() }
+    } catch (e: Exception) {
+        Log.w(TAG, "Could not parse error body, using generic message", e)
+        null
     }
 
-    /** Minimal shape of the backend error body for [parseScanError]. */
+    /** Minimal shape of the backend error body for [razonDelServidor]. */
     private data class ScanErrorBody(
         val error: String? = null,
         val message: String? = null

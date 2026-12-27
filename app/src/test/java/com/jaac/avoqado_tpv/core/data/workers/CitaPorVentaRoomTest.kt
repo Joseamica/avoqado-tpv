@@ -297,9 +297,27 @@ class CitaPorVentaRoomTest {
         assertThat(cola.hayVentasPorSubir()).isTrue()
     }
 
+    /**
+     * hz:1122f93f:D4 · Se venció la sesión con una venta por subir y nadie pone su PIN en toda la noche. Antes cada intento era un 401 y a los
+     * ~32 min quedaba FAILED: entrar ya no la movía. Ahora espera, y sube en cuanto alguien entra.
+     */
+    @Test
+    fun `P1 sin sesion la venta no gasta sus intentos y sube al entrar`() = runBlocking<Unit> {
+        guardar("A"); sesion = null
+        repeat(8 * 60) { reloj += 60_000; pasada() }
+
+        assertThat(envios).isEmpty()
+        assertThat(fila("A").let { it.syncStatus to it.retryCount }).isEqualTo("PENDING" to 0)
+
+        sesion = "la-de-hoy"; pasada()
+        assertThat(fila("A").syncStatus).isEqualTo("SUCCESS")
+    }
+
     // ─── Ayudantes ──────────────────────────────────────────────────────────────
 
     private suspend fun fila(referencia: String, sucursal: String = VENUE) = checkNotNull(db.pendingPaymentDao().findByReference(referencia, sucursal))
+
+    private var sesion: String? = "la-de-ayer"
 
     private suspend fun pasada(datos: Data = Data.EMPTY) = TestListenableWorkerBuilder<PaymentSyncWorker>(context)
         .setInputData(datos)
@@ -309,6 +327,7 @@ class CitaPorVentaRoomTest {
                     appContext, workerParameters, cola, servidor, PaymentQueueStateManager(),
                     RefundQueueRepositoryImpl(db.pendingRefundDao(), mockk(), PaymentQueueStateManager()), libretaSinFila, mockk(),
                     tableSyncCoordinator = com.jaac.avoqado_tpv.features.shift.data.emptyTableReplayFixture(),
+                    secureStorage = mockk { every { getToken() } answers { sesion } },
                 )
         })
         .build().doWork()

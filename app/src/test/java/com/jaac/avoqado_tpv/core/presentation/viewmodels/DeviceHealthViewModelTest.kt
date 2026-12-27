@@ -570,6 +570,26 @@ class DeviceHealthViewModelTest {
     }
 
     @Test
+    fun `cerrar el pendiente no oculta un pago fallido ni un reembolso rechazado`() = runTest(testDispatcher) {
+        paymentQueueStateManager.refreshPaymentCounts(1, 0)
+        val vm = createViewModel()
+        fun aviso() = vm.activeAlerts.value.filterIsInstance<DeviceAlert.PendingPayments>().single()
+        vm.dismissAlert(aviso())
+
+        paymentQueueStateManager.refreshPaymentCounts(0, 1)
+        assertThat(aviso().message).isEqualTo("1 pago fallido")
+        vm.dismissAlert(aviso())
+        assertThat(vm.activeAlerts.value.none { it is DeviceAlert.PendingPayments }).isTrue()
+
+        paymentQueueStateManager.refreshRefundCounts(0, 1)
+        assertThat(aviso().message).contains("1 reembolso rechazado")
+        paymentQueueStateManager.refreshCounts(0, 0, 0, 0)
+        paymentQueueStateManager.refreshPaymentCounts(0, 1)
+        assertThat(aviso().failedCount).isEqualTo(1)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
     fun `pending payments alert is dismissable`() = runTest(testDispatcher) {
         paymentQueueStateManager.refreshPaymentCounts(pendingCount = 2, failedCount = 0)
 

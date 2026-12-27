@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.serialized_inventory.presentation
 
 import com.google.common.truth.Truth.assertThat
+import com.google.gson.JsonSyntaxException
 import com.jaac.avoqado_tpv.MainDispatcherRule
 import com.jaac.avoqado_tpv.features.modules.domain.repository.ModulesRepository
 import com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository
@@ -12,11 +13,13 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import java.io.IOException
 
 /**
  * SerializedInventoryViewModelTest
@@ -260,6 +263,37 @@ class SerializedInventoryViewModelTest {
         assertThat(capturedResult).isInstanceOf(InventoryScanResult.Added::class.java)
         // Stored canonical form should have uppercase F
         assertThat(viewModel.uiState.value.scannedSerialNumbers).contains(realIccid)
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Rechazo del servidor o falta de señal (hz:3d4be3d8:D4)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /** Escanea [realIccid] con el servidor contestando [falla]; devuelve el aviso del escaneo y el de la pantalla. */
+    private fun TestScope.avisosAlFallarCon(falla: Throwable): Pair<String, String?> {
+        coEvery { serializedSaleRepository.scanItem(realIccid) } returns Result.failure(falla)
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+        var resultado: InventoryScanResult? = null
+        viewModel.onBarcodeScanned(realIccid) { resultado = it }
+        advanceUntilIdle()
+        assertThat(viewModel.uiState.value.scannedSerialNumbers).isEmpty()
+        return (resultado as InventoryScanResult.Error).message to viewModel.uiState.value.error
+    }
+
+    @Test
+    fun `un rechazo del servidor dice su razon, no que fallo la conexion`() = runTest {
+        val razon = "«$realIccid» está marcado como dañado y no se puede vender. Avísale a tu gerente."
+
+        assertThat(avisosAlFallarCon(Exception(razon))).isEqualTo(razon to razon)
+    }
+
+    @Test
+    fun `sin senal, o con una pagina de WiFi en lugar de la respuesta, dice que fallo la conexion`() = runTest {
+        for (falla in listOf(IOException("timeout"), JsonSyntaxException("Expected BEGIN_OBJECT but was STRING"))) {
+            assertThat(avisosAlFallarCon(falla))
+                .isEqualTo("Error de conexión, reintenta" to "Error de conexión al validar producto. Intenta de nuevo.")
+        }
     }
 
     // ─────────────────────────────────────────────────────────────────────────

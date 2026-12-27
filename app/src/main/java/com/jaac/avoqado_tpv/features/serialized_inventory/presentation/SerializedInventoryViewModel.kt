@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import timber.log.Timber
+import java.io.IOException
 import java.math.BigDecimal
 import javax.inject.Inject
 
@@ -297,10 +298,13 @@ class SerializedInventoryViewModel @Inject constructor(
                     }
                     .onFailure { error ->
                         Timber.e(error, "Failed to validate serial number")
+                        // Un rechazo del servidor llega como Exception a secas con su razón (la serie está marcada como dañada, falta
+                        // un permiso…): se dice ésa. Sin señal (IOException) o con una respuesta ilegible (RuntimeException), la conexión.
+                        val razon = error.message.takeUnless { error is IOException || error is RuntimeException || it.isNullOrBlank() }
                         _uiState.update {
-                            it.copy(error = "Error de conexión al validar ${getItemLabel()}. Intenta de nuevo.")
+                            it.copy(error = razon ?: "Error de conexión al validar ${getItemLabel()}. Intenta de nuevo.")
                         }
-                        onResult(InventoryScanResult.Error(serialNumber, error.message ?: "Error de conexión"))
+                        onResult(InventoryScanResult.Error(serialNumber, razon ?: "Error de conexión, reintenta"))
                     }
             } finally {
                 _validatingSerials.remove(serialNumber)

@@ -144,7 +144,7 @@ fun SerializedInventoryScreen(
                                     is InventoryScanResult.AlreadyScanned -> "Ya escaneado: $barcode"
                                     is InventoryScanResult.Duplicate -> "⚠ Ya registrado: ${result.serialNumber}"
                                     is InventoryScanResult.NeedsConfirmation -> "⚠ Verifica el ICCID en el sticker"
-                                    is InventoryScanResult.Error -> "⚠ Error de conexión, reintenta"
+                                    is InventoryScanResult.Error -> "⚠ ${result.message}"
                                 }
                             }
                             // Don't close scanner - allow continuous scanning
@@ -563,7 +563,7 @@ private fun InventoryFormContent(
                                             is InventoryScanResult.AlreadyScanned -> "⚠ Ya escaneado"
                                             is InventoryScanResult.Duplicate -> "⚠ Ya registrado: ${result.serialNumber}"
                                             is InventoryScanResult.NeedsConfirmation -> "⚠ Verifica sticker"
-                                            is InventoryScanResult.Error -> "⚠ Error, reintenta"
+                                            is InventoryScanResult.Error -> "⚠ ${result.message}"
                                         }
                                     }
                                     physicalScannerInput = ""
@@ -621,7 +621,7 @@ private fun InventoryFormContent(
                                 is InventoryScanResult.AlreadyScanned -> "⚠ Ya escaneado"
                                 is InventoryScanResult.Duplicate -> "⚠ Ya registrado: ${result.serialNumber}"
                                 is InventoryScanResult.NeedsConfirmation -> "⚠ Verifica sticker"
-                                is InventoryScanResult.Error -> "⚠ Error, reintenta"
+                                is InventoryScanResult.Error -> "⚠ ${result.message}"
                             }
                             Timber.d("📦 Scan result: $scanFeedback")
                         }

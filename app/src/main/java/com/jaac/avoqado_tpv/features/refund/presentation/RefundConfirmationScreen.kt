@@ -383,7 +383,7 @@ fun RefundConfirmationScreen(
                                 text = if (includeTip) {
                                     "Se divide proporcionalmente entre venta y propina del pago original."
                                 } else {
-                                    "Solo se reembolsa el producto; la propina del mesero queda intacta."
+                                    "Solo se reembolsa el producto; la propina queda intacta."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.payment.domain.usecase
 
 import androidx.annotation.VisibleForTesting
+import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.core.data.network.interceptors.RespuestaAjenaException
 import com.jaac.avoqado_tpv.features.payment.domain.model.withShiftBelonging
 import com.jaac.avoqado_tpv.features.payment.data.repository.FastPaymentRecorder
@@ -383,6 +384,8 @@ class RecordPaymentUseCase @Inject constructor(
 
             // ❌ Analizar el error
             val exception = result.exceptionOrNull()
+            // Otro intento con la misma versión sólo puede ocultar el 426 con un error de red.
+            if (exception is BackendHttpException && exception.statusCode == 426) return result
             lastError = exception as? Exception
             if (exception != null && !com.jaac.avoqado_tpv.features.payment.domain.sync.nadieContesto(exception)) {
                 ultimoConRespuesta = exception

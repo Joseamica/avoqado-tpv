@@ -232,6 +232,9 @@ interface PendingPaymentDao {
         UPDATE pending_payments
         SET retry_count = :retryCount,
             last_error = :error,
+            proximo_intento_en = CASE
+                WHEN :retryCount >= ${PendingPaymentEntity.MAX_RETRY_ATTEMPTS} THEN ${PendingPaymentEntity.SIN_PROXIMO_INTENTO}
+                ELSE proximo_intento_en END,
             sync_status = CASE
                 WHEN :retryCount >= ${PendingPaymentEntity.MAX_RETRY_ATTEMPTS} THEN 'FAILED'
                 ELSE sync_status
@@ -533,10 +536,21 @@ interface PendingPaymentDao {
      */
     @Transaction
     suspend fun claimBatch(limit: Int, token: String, now: Long, staleBefore: Long): List<PendingPaymentEntity> {
+        recuperarEfectivoAgotadoAnterior()
         normalizarClaimsFuturos(now, staleBefore)
         markClaimed(limit, token, now, staleBefore)
         return getClaimed(token)
     }
+
+    // hz:3f3914c2:D3 · La app anterior gastaba intentos con 426 y no siempre guardaba la causa.
+    // Sólo ella dejaba cita no negativa al agotar. El reclamo y el rescate se confirman juntos.
+    @Query("""
+        UPDATE pending_payments
+        SET sync_status = 'PENDING', retry_count = 0, proximo_intento_en = 0
+        WHERE sync_status = 'FAILED' AND permanent = 0 AND retry_count >= 10 AND proximo_intento_en >= 0
+          AND (UPPER(reference_number) LIKE 'CASH-%' OR UPPER(authorization_number) LIKE 'EFECTIVO%')
+    """)
+    suspend fun recuperarEfectivoAgotadoAnterior()
 
     // Una corrección grande del reloj conserva el dueño y le da un lease completo antes del relevo.
     @Query("""
@@ -584,7 +598,9 @@ interface PendingPaymentDao {
         UPDATE pending_payments
         SET retry_count = :retryCount,
             last_error = :error,
-            proximo_intento_en = :proximoIntentoEn,
+            proximo_intento_en = CASE
+                WHEN :retryCount >= ${PendingPaymentEntity.MAX_RETRY_ATTEMPTS} THEN ${PendingPaymentEntity.SIN_PROXIMO_INTENTO}
+                ELSE :proximoIntentoEn END,
             claim_token = NULL,
             claimed_at = NULL,
             sync_status = CASE

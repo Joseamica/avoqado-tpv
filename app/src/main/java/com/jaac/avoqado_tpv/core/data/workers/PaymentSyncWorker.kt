@@ -155,7 +155,12 @@ class PaymentSyncWorker @AssistedInject constructor(
         internal const val VENTANA_SIN_CONTAR_MS = 24L * 60 * 60 * 1000
     }
 
-    /** ¿Este intento fallido se deja sin contar? Sólo sin respuesta y dentro de [VENTANA_SIN_CONTAR_MS] desde la venta. */
+    // Un 426 pide actualizar la terminal, incluso pasadas 24 h. No es un rechazo de esta venta.
+    private suspend fun esperarActualizacion(payment: com.jaac.avoqado_tpv.features.payment.domain.model.QueuedPayment) {
+        releaseClaim(payment, payment.retryCount, "Se reintenta al actualizar la terminal", PendingPaymentEntity.PAUSA_INICIAL_MS)
+    }
+
+    /** Plazo de gracia para cortes de red o cambio de sesión. */
     private fun noGastaIntento(
         payment: com.jaac.avoqado_tpv.features.payment.domain.model.QueuedPayment,
         sinRespuesta: Boolean,
@@ -442,7 +447,7 @@ class PaymentSyncWorker @AssistedInject constructor(
         } catch (e: Exception) {
             SubirVentaGuardadaUseCase.Subida(
                 classifySyncFailure(e), sinRespuesta = nadieContesto(e),
-                rechazoDeSesion = e is BackendHttpException && e.statusCode == 401,
+                codigoHttp = (e as? BackendHttpException)?.statusCode,
             )
         }
         return when (val outcome = subida.desenlace) {
@@ -456,7 +461,9 @@ class PaymentSyncWorker @AssistedInject constructor(
             }
             is SyncOutcome.Retryable -> {
                 // Encargo 29ef3d: sin respuesta del servidor no se gasta intento (un corte largo no la manda a FAILED).
-                if (noGastaIntento(payment, subida.sinRespuesta || entroOtraSesion(subida.rechazoDeSesion, sesionAntes))) {
+                if (subida.codigoHttp == 426) {
+                    esperarActualizacion(payment)
+                } else if (noGastaIntento(payment, subida.sinRespuesta || entroOtraSesion(subida.rechazoDeSesion, sesionAntes))) {
                     releaseClaim(payment, payment.retryCount, "El servidor no contestó o cambió la sesión; se reintenta sin contar el intento",
                         PendingPaymentEntity.PAUSA_INICIAL_MS)
                 } else {
@@ -584,7 +591,9 @@ class PaymentSyncWorker @AssistedInject constructor(
                 // una pasada; contándolas, a las 10 una venta en efectivo quedaba FAILED y ya no subía sola. Sólo una
                 // respuesta real (500, 429, 401…) acerca la fila a revisión.
                 val sinRespuesta = !huboRespuestaAntes && nadieContesto(result.exceptionOrNull())
-                if (noGastaIntento(payment, sinRespuesta)) {
+                if ((result.exceptionOrNull() as? BackendHttpException)?.statusCode == 426) {
+                    esperarActualizacion(payment)
+                } else if (noGastaIntento(payment, sinRespuesta)) {
                     releaseClaim(payment, payment.retryCount, transientError, PendingPaymentEntity.PAUSA_INICIAL_MS)
                 } else {
                     releaseClaim(payment, payment.retryCount + 1, transientError)

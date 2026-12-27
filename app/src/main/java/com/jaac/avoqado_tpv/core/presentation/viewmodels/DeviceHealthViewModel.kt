@@ -140,6 +140,7 @@ class DeviceHealthViewModel @Inject constructor(
 
     // Dismissed alerts (user can dismiss non-critical alerts)
     private val dismissedAlerts = mutableSetOf<DeviceAlertType>()
+    private var dismissedPayments: DeviceAlert.PendingPayments? = null
 
     /** Activo mientras la franja dice «Conectado» ([DeviceAlert.Conectado]). */
     private var conectadoJob: Job? = null
@@ -182,7 +183,7 @@ class DeviceHealthViewModel @Inject constructor(
      */
     fun dismissAlert(alert: DeviceAlert) {
         if (alert.priority > 2) { // Only non-critical alerts can be dismissed
-            dismissedAlerts.add(alert.type)
+            if (alert is DeviceAlert.PendingPayments) dismissedPayments = alert else dismissedAlerts.add(alert.type)
             updateAlerts()
             Timber.d("🏥 [DeviceHealth] Alert dismissed: ${alert.type}")
         }
@@ -193,6 +194,7 @@ class DeviceHealthViewModel @Inject constructor(
      */
     fun clearDismissedAlerts() {
         dismissedAlerts.clear()
+        dismissedPayments = null
         updateAlerts()
     }
 
@@ -417,14 +419,15 @@ class DeviceHealthViewModel @Inject constructor(
         val queueState = paymentQueueStateManager.queueState.value
         // Sin conexión, los cobros que esperan ya los explica su franja: «Lo cobrado se guarda y sube solo».
         val yaLoDice = queueState.totalCount == queueState.pendingCount && alerts.any { it is DeviceAlert.NoInternet || it is DeviceAlert.ServerDown }
-        if (queueState.hasAnyPayments && !yaLoDice) {
-            alerts.add(DeviceAlert.PendingPayments(
-                pendingCount = queueState.pendingCount,
-                failedCount = queueState.failedCount,
-                pendingRefundCount = queueState.pendingRefundCount,
-                failedRefundCount = queueState.failedRefundCount,
-            ))
-        }
+        val payments = DeviceAlert.PendingPayments(
+            pendingCount = queueState.pendingCount,
+            failedCount = queueState.failedCount,
+            pendingRefundCount = queueState.pendingRefundCount,
+            failedRefundCount = queueState.failedRefundCount,
+        )
+        // Cerrar el pendiente sólo oculta ese aviso, nunca una falla posterior.
+        if (payments != dismissedPayments) dismissedPayments = null
+        if (queueState.hasAnyPayments && !yaLoDice && payments != dismissedPayments) alerts.add(payments)
 
         // ══════════════════════════════════════════════════════════════════════
         // SIMULATED ALERTS (for testing)

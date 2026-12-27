@@ -75,6 +75,6 @@ sealed class InventoryScanResult {
      * User must visually verify the sticker matches before adding to batch.
      */
     data class NeedsConfirmation(val serialNumber: String) : InventoryScanResult()
-    /** Network/server error — NOT a duplicate, user should retry */
+    /** No se agregó, y no por repetida. [message] es lo que lee la persona: la razón del servidor o que falló la conexión. */
     data class Error(val serialNumber: String, val message: String) : InventoryScanResult()
 }

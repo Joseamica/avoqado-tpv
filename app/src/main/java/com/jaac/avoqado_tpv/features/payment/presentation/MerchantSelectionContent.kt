@@ -92,6 +92,8 @@ fun MerchantSelectionContent(
     // T26: el efectivo puede tener su propio bloqueo (AngelPay: la auth en fondo no lo apaga).
     // Por default es el mismo que el de la tarjeta → Blumon y el kiosco quedan idénticos.
     cashSwitchingLoading: Boolean = merchantSwitchingLoading,
+    // Nexgo: la tarjeta puede estar apagada sin nada en curso (AngelPay no pudo entrar); ahí no se pinta la espera.
+    mostrarEspera: Boolean = merchantSwitchingLoading,
     // 💵 D2 «Cobrar sin red» (21-oct-2026): no nulo ⇒ sólo efectivo. Tarjeta, MSI y cripto en gris con este
     // texto debajo; el efectivo sigue encendido y la lista de cuentas no se muestra (el efectivo no la usa).
     motivoSinTarjeta: String? = null,
@@ -569,7 +571,7 @@ fun MerchantSelectionContent(
         }
 
         // Loading overlay during merchant switch or fallback refresh
-        if (merchantSwitchingLoading) {
+        if (mostrarEspera) {
             AvoqadoLoadingOverlay(
                 message = merchantSwitchMessage ?: "Cambiando cuenta..."
             )

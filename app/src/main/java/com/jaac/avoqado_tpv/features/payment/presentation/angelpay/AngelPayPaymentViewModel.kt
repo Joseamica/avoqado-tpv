@@ -214,6 +214,9 @@ class AngelPayPaymentViewModel @Inject constructor(
     /** Live auth state machine (Authenticated / SelectingMerchant / ConfigMismatchBanner / AuthError / …). */
     val authState: StateFlow<AngelPayAuthState> = angelPayAuthRepository.state
 
+    /** Ver [AngelPayAuthRepository.cuentaEnTrabajo]. */
+    val cuentaEnTrabajo: StateFlow<Boolean> = angelPayAuthRepository.cuentaEnTrabajo
+
     /** Active merchant ID per AngelPay SDK session — null when no merchant selected yet. */
     val activeAngelPayMerchantId: StateFlow<Int?> = angelPayMerchantRepository.activeAngelPayMerchantId
 
@@ -311,6 +314,11 @@ class AngelPayPaymentViewModel @Inject constructor(
      */
     private val _selectionInProgress = MutableStateFlow(false)
     val selectionInProgress: StateFlow<Boolean> = _selectionInProgress.asStateFlow()
+
+    private val _reintentandoAngelPay = MutableStateFlow(false)
+
+    /** El «Reintentar» del aviso de AngelPay está corriendo, de principio a fin (hz:f90179f7:D2). */
+    val reintentandoAngelPay: StateFlow<Boolean> = _reintentandoAngelPay.asStateFlow()
 
     // TpvSettings for tip suggestions / default tip percentage
     val tipSuggestions: List<Int> get() = tpvSettingsRepository.getCurrentSettings().tipSuggestions
@@ -1851,14 +1859,20 @@ class AngelPayPaymentViewModel @Inject constructor(
                 estado is AngelPayPaymentState.Error ||
                 estado is AngelPayPaymentState.Cancelled
             )
+        // Un segundo toque no hace nada: apagaría la espera del primero, que sigue corriendo.
+        if (!_reintentandoAngelPay.compareAndSet(expect = false, update = true)) return
         viewModelScope.launch {
-            val resultado = angelPayAuthRecovery.recoverIfStuck(
-                com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.DisparadorRecuperacion.MANUAL,
-                pantallaDeCobroQuieta = pantallaQuieta,
-                // En multicuenta, la cuenta del comercio elegido en pantalla — nunca la primaria.
-                cuentaDelComercioElegido = _currentMerchant.value?.angelpayUserAccountId,
-            )
-            Timber.i("🔁 [AngelPay] Reintento manual de la auth → $resultado")
+            try {
+                val resultado = angelPayAuthRecovery.recoverIfStuck(
+                    com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.DisparadorRecuperacion.MANUAL,
+                    pantallaDeCobroQuieta = pantallaQuieta,
+                    // En multicuenta, la cuenta del comercio elegido en pantalla — nunca la primaria.
+                    cuentaDelComercioElegido = _currentMerchant.value?.angelpayUserAccountId,
+                )
+                Timber.i("🔁 [AngelPay] Reintento manual de la auth → $resultado")
+            } finally {
+                _reintentandoAngelPay.value = false
+            }
         }
     }
 

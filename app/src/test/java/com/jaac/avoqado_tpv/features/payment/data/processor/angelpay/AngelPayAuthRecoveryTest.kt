@@ -21,6 +21,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -604,5 +605,23 @@ class AngelPayAuthRecoveryTest {
     fun `D2 una entrada que falla no deja la cuenta en trabajo`() = runTest(dispatcher) {
         arrancarSinRed()
         assertFalse(repo.cuentaEnTrabajo.value)
+    }
+
+    @Test
+    fun `D2 cuando AngelPay contesta error la espera termina aunque el reporte siga en camino`() = runTest(dispatcher) {
+        arrancarSinRed()
+        hayRed = true
+        coEvery { sdkGateway.authenticateSimple(any(), any()) } returns Result.failure(UnknownHostException("angelpay"))
+        val reporte = CompletableDeferred<Result<Unit>>()
+        coEvery { reportApi.reportValidation(any(), any(), any(), any(), any(), any()) } coAnswers { reporte.await() }
+
+        val corrida = async { recovery.recoverIfStuck(DisparadorRecuperacion.MANUAL) }
+        advanceUntilIdle()
+        assertTrue("falta mandar el reporte", corrida.isActive)
+        assertTrue(repo.state.value is AngelPayAuthState.AuthError)
+        assertFalse(repo.cuentaEnTrabajo.value)
+
+        reporte.complete(Result.success(Unit))
+        assertEquals(ResultadoRecuperacion.FALLIDA, corrida.await())
     }
 }

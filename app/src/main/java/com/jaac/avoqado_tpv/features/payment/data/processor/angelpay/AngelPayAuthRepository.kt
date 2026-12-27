@@ -82,7 +82,8 @@ class AngelPayAuthRepository @Inject constructor(
     /**
      * Alguien está dejando lista la cuenta AHORA, lo haya pedido quien lo haya pedido: el arranque, la recuperación
      * sola, el «Reintentar», el panel o el cobro. Hace falta porque mientras se lee la configuración [state] todavía
-     * dice «error», igual que cuando ya nadie trabaja (hz:f90179f7:D2).
+     * dice «error», igual que cuando ya nadie trabaja (hz:f90179f7:D2). Termina cuando la sesión CONTESTA, no cuando se
+     * manda el reporte: con [state] en «error», verdadera sólo puede ser otro intento que empezó después.
      */
     val cuentaEnTrabajo: StateFlow<Boolean> = _cuentaEnTrabajo.asStateFlow()
 
@@ -322,7 +323,7 @@ class AngelPayAuthRepository @Inject constructor(
         val desde = atoradaDesdeMs ?: clock.nowMs().also { atoradaDesdeMs = it }
         val cambioDeTipo = ultimoTipoAtorada != kind
         ultimoTipoAtorada = kind
-        _state.value = AngelPayAuthState.AuthError(mensaje, kind)
+        contestarError(AngelPayAuthState.AuthError(mensaje, kind))
         if (nuevaRacha || cambioDeTipo) {
             runCatching {
                 crashlytics.setCustomKey(
@@ -333,6 +334,12 @@ class AngelPayAuthRepository @Inject constructor(
             }
         }
         return falla
+    }
+
+    /** El único punto que publica «error»: apaga [cuentaEnTrabajo] antes, porque ya nadie está intentando entrar. */
+    private fun contestarError(error: AngelPayAuthState.AuthError) {
+        _cuentaEnTrabajo.value = false
+        _state.value = error
     }
 
     /** T26: la auth salió bien — termina la racha de error, si la había. */
@@ -744,7 +751,7 @@ class AngelPayAuthRepository @Inject constructor(
         merchantId: Int,
         temporaryToken: String,
         reportMerchants: Boolean = false,
-    ): Result<Unit> = nucleo.withLock {
+    ): Result<Unit> = trabajandoEnLaCuenta {
         var result = merchantRepository.completeInitialSelection(merchantId, temporaryToken)
         // D7 (27-oct-2026, N86 real): el token de selección vence a los pocos minutos y se pidió al
         // arrancar. Un login nuevo de la MISMA cuenta trae otro y se elige UNA vez más. Es antes de
@@ -768,7 +775,7 @@ class AngelPayAuthRepository @Inject constructor(
                     // activo y un estado que cobra, ya quedó elegido; si no, se falla sin pisar ese estado.
                     val estado = _state.value
                     val cobra = estado is AngelPayAuthState.Authenticated || estado is AngelPayAuthState.ConfigMismatchBanner
-                    return@withLock if (cobra && merchantRepository.activeAngelPayMerchantId.value == merchantId) {
+                    return@trabajandoEnLaCuenta if (cobra && merchantRepository.activeAngelPayMerchantId.value == merchantId) {
                         Result.success(Unit)
                     } else {
                         result
@@ -947,7 +954,7 @@ class AngelPayAuthRepository @Inject constructor(
                 }
             }
             is ValidationResult.HardBlock -> {
-                _state.value = AngelPayAuthState.AuthError(result.message)
+                contestarError(AngelPayAuthState.AuthError(result.message))
             }
             is ValidationResult.Unavailable -> {
                 // Transport failure querying the SDK — drift UNKNOWN. Keep the

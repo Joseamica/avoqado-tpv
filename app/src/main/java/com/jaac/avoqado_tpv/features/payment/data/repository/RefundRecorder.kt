@@ -6,6 +6,10 @@ import com.jaac.avoqado_tpv.features.payment.domain.model.CardDetails
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentContext
 import com.jaac.avoqado_tpv.features.payment.domain.model.RefundReceipt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.features.payment.domain.sync.PERMANENT_HTTP_CODES
@@ -72,6 +76,18 @@ import javax.inject.Inject
 class RefundRecorder @Inject constructor(
     private val apiService: PaymentApiService,
 ) {
+    companion object {
+        private val _registrados = MutableStateFlow(0)
+
+        /**
+         * Sube cada vez que Avoqado confirma un reembolso, venga de la PAX, de la Nexgo o de la cola sin red. «Pagos» lo observa para
+         * recargar: el registro puede acabar cuando la cajera ya está en otra pantalla (hz:736a17d8:D3).
+         */
+        val registrados: StateFlow<Int> = _registrados.asStateFlow()
+
+        internal fun avisarRegistrado() = _registrados.update { it + 1 }
+    }
+
     /**
      * Records a refund in the backend.
      *
@@ -154,6 +170,7 @@ class RefundRecorder @Inject constructor(
                         "originalPayment=${receipt.originalPaymentId} | amount=${receipt.amount}"
                     )
 
+                    avisarRegistrado()
                     Result.success(receipt)
                 }
 

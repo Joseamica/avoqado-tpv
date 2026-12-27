@@ -18,6 +18,7 @@ import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.ANGELPAY_SW
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPaySdkGateway
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AuthErrorKind
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.DisparadorRecuperacion
+import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.ResultadoRecuperacion
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.PaymentStateHolder
 import com.jaac.avoqado_tpv.features.payment.data.repository.TpvSettingsRepository
 import com.jaac.avoqado_tpv.features.payment.domain.model.MerchantAccount
@@ -557,6 +558,28 @@ class AngelPayAuthPreviaCobroTest {
             coVerify(exactly = 1) { angelPayAuthRepository.ensureAuthenticatedAs("acc-A") }
             coVerify(exactly = 0) { angelPayMerchantRepository.switchActiveMerchant(any()) }
             assertThat(vm.state.value).isInstanceOf(AngelPayPaymentState.LaunchingAngelPaySdk::class.java)
+        } finally {
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `D2 Reintentar avisa que esta trabajando hasta que termina y un segundo toque no lo apaga antes`() = runTest(testDispatcher) {
+        val puerta = CompletableDeferred<ResultadoRecuperacion>()
+        coEvery { angelPayAuthRecovery.recoverIfStuck(any(), any(), any()) } coAnswers { puerta.await() }
+        val vm = createViewModel()
+        try {
+            assertThat(vm.reintentandoAngelPay.value).isFalse()
+            vm.retryAngelPayAuth()
+            runCurrent()
+            vm.retryAngelPayAuth()
+            runCurrent()
+            assertThat(vm.reintentandoAngelPay.value).isTrue()
+            coVerify(exactly = 1) { angelPayAuthRecovery.recoverIfStuck(any(), any(), any()) }
+
+            puerta.complete(ResultadoRecuperacion.FALLIDA)
+            runCurrent()
+            assertThat(vm.reintentandoAngelPay.value).isFalse()
         } finally {
             vm.viewModelScope.cancel()
         }

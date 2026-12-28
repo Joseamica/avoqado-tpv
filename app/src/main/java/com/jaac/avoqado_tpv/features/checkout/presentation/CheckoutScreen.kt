@@ -455,6 +455,7 @@ fun CheckoutScreen(
                 onPedirAutorizacionDescuento = { viewModel.pedirAutorizacionDescuentoDelCliente() },
                 onUsarDescuentoDelCliente = { viewModel.usarDescuentoDelCliente() },
                 avisosDeAnticipo = avisosDeAnticipo,
+                onElegirTipo = if (viewModel.ofreceTipoDePedido) viewModel::setOrderType else null,
                 onClose = { showCartDetailsSheet = false },
                 onClearCart = {
                     if (!ventaEnPreparacion) {

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,6 +25,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
@@ -49,6 +52,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -63,9 +68,12 @@ import androidx.compose.ui.window.PopupProperties
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
+import com.jaac.avoqado_tpv.features.checkout.domain.etiqueta
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItem
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItemType
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
+import com.jaac.avoqado_tpv.features.checkout.domain.model.hasProductItems
+import com.jaac.avoqado_tpv.features.ordering.domain.OrderType
 
 /**
  * Expanded cart contents shown in a `ModalBottomSheet`, modeled after Square's
@@ -75,8 +83,9 @@ import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
  * 1. Top row: [X close] [⋮ kebab]
  * 2. Customer header: "Agregar cliente" / customer name (tappable, large)
  *    + "X artículos" subtitle (small, gray)
- * 3. "En el local" items card — list with stepper/delete + "Agregar impuesto"
- *    link
+ * 3. Items card — header with "Tipo de pedido · En el local ▾" (or just "En el
+ *    local" where it isn't chosen), list with stepper/delete + "Agregar
+ *    impuesto" link
  * 4. Bottom row: [Guardar carrito] [Cobrar $X.XX]
  *
  * The kebab menu carries deferred actions: Agregar nota, Aplicar IVA,
@@ -112,8 +121,13 @@ fun CartDetailsSheet(
     onPedirAutorizacionDescuento: () -> Unit = {},
     onUsarDescuentoDelCliente: () -> Unit = {},
     avisosDeAnticipo: List<AvisoDeAnticipo> = emptyList(),
+    /** hz:0dc01bdd:D3 · Elegir cómo se entrega la venta; null = este negocio no lo elige. */
+    onElegirTipo: ((OrderType) -> Unit)? = null,
 ) {
     var showMenu by remember { mutableStateOf(false) }
+    var menuDeTipo by remember { mutableStateOf(false) }
+    val tipoSeElige = onElegirTipo != null && cartState.hasProductItems && !isChargeInFlight
+    val hayMenuAbierto = showMenu || (menuDeTipo && tipoSeElige)
 
     BackHandler(enabled = showMenu) {
         showMenu = false
@@ -123,6 +137,12 @@ fun CartDetailsSheet(
         modifier = modifier
             .fillMaxWidth()
             .fillMaxHeight()
+            // Un menú sin foco deja pasar el toque que lo cierra: con uno abierto, tocar «Cobrar» cobraba (visto en la PAX).
+            .pointerInput(hayMenuAbierto) {
+                if (hayMenuAbierto) awaitPointerEventScope {
+                    while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+                }
+            }
             .padding(horizontal = 16.dp),
     ) {
         // 1. Top row — close + kebab
@@ -252,6 +272,11 @@ fun CartDetailsSheet(
                     onIncrementQuantity = onIncrementQuantity,
                     onDecrementQuantity = onDecrementQuantity,
                     onApplyTax = onApplyTax,
+                    // Una venta de puros importes se cobra sin cuenta: no hay dónde guardar el tipo, así que no se ofrece.
+                    onElegirTipo = onElegirTipo?.takeIf { cartState.hasProductItems },
+                    tipoHabilitado = tipoSeElige,
+                    menuDeTipo = menuDeTipo,
+                    onMenuDeTipo = { menuDeTipo = it },
                 )
 
                 if (referralSection != null) {
@@ -270,7 +295,7 @@ fun CartDetailsSheet(
         // 4. Footer — full-width Cobrar button. Pay-later moved to the
         //    kebab menu so the primary CTA stays unambiguous.
         Button(
-            onClick = onCharge,
+            onClick = { if (!hayMenuAbierto) onCharge() }, // el teclado y TalkBack no pasan por el `pointerInput` de arriba
             enabled = !cartState.isEmpty && !isChargeInFlight,
             modifier = Modifier
                 .fillMaxWidth()
@@ -300,6 +325,57 @@ fun CartDetailsSheet(
     }
 }
 
+/** hz:0dc01bdd:D3 · Cómo se entrega la venta, a un toque. Como en el POS de Android, lo que no se queda ahí resalta. */
+@Composable
+private fun RenglonDeTipoDePedido(tipo: OrderType, habilitado: Boolean, abierto: Boolean, onAbrir: (Boolean) -> Unit, onElegir: (OrderType) -> Unit) {
+    BackHandler(enabled = abierto) { onAbrir(false) }
+    val resalta = tipo != OrderType.DINE_IN
+    val fondo = if (resalta) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.surfaceVariant
+    val letra = if (resalta) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "Tipo de pedido",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        Box {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(fondo)
+                    .clickable(enabled = habilitado, onClickLabel = "Cambiar tipo de pedido") { onAbrir(true) }
+                    .heightIn(min = 48.dp)
+                    .padding(start = 16.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(text = tipo.etiqueta, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = letra, maxLines = 1)
+                Icon(imageVector = Icons.Filled.ArrowDropDown, contentDescription = null, tint = letra)
+            }
+            // Sin foco, como el ⋮: con foco, la barra del sistema aparece encima de la terminal.
+            DropdownMenu(expanded = abierto && habilitado, onDismissRequest = { onAbrir(false) }, properties = PopupProperties(focusable = false)) {
+                OrderType.entries.forEach { opcion ->
+                    DropdownMenuItem(
+                        text = { Text(opcion.etiqueta) },
+                        trailingIcon = if (opcion == tipo) { { Icon(Icons.Filled.Check, contentDescription = "Elegido") } } else null,
+                        onClick = {
+                            onAbrir(false)
+                            onElegir(opcion)
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun ItemsCard(
     cartState: CartState,
@@ -307,6 +383,10 @@ private fun ItemsCard(
     onIncrementQuantity: (String) -> Unit,
     onDecrementQuantity: (String) -> Unit,
     onApplyTax: (() -> Unit)?,
+    onElegirTipo: ((OrderType) -> Unit)?,
+    tipoHabilitado: Boolean,
+    menuDeTipo: Boolean,
+    onMenuDeTipo: (Boolean) -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -319,13 +399,17 @@ private fun ItemsCard(
             ),
     ) {
         // Section header
-        Text(
-            text = "En el local", // la palabra del POS: le queda a todos los giros (hz:7192648a:D3)
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-        )
+        if (onElegirTipo != null) {
+            RenglonDeTipoDePedido(cartState.tipoDelPedido, tipoHabilitado, menuDeTipo, onMenuDeTipo, onElegirTipo)
+        } else {
+            Text(
+                text = cartState.tipoDelPedido.etiqueta,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            )
+        }
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 

@@ -13,6 +13,7 @@ import com.jaac.avoqado_tpv.features.ordering.domain.DiscountConditions
 import com.jaac.avoqado_tpv.features.ordering.domain.DiscountScope
 import com.jaac.avoqado_tpv.features.ordering.domain.DiscountType
 import com.jaac.avoqado_tpv.features.ordering.domain.DayOfWeek
+import com.jaac.avoqado_tpv.features.ordering.domain.OrderType
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -118,6 +119,8 @@ internal data class CarritoDto(
     /** Gson no llama al constructor: lo guardado antes de este campo (o con el `descuentoDelClienteQuitadoDe` de una versión de prueba) llega null = ninguno. */
     val descuentosDelClienteQuitados: List<String>? = null,
     val autorizacionDelDescuento: String? = null,
+    /** hz:0dc01bdd:D3. Nulo en lo guardado antes de este campo = «En el local». */
+    val orderType: String? = null,
 ) {
     fun aCarrito() = CartState(
         items = items.map { it.aRenglon() },
@@ -132,6 +135,7 @@ internal data class CarritoDto(
         descuentoEsDelCliente = descuentoEsDelCliente,
         descuentosDelClienteQuitados = descuentosDelClienteQuitados.orEmpty().toSet(),
         autorizacionDelDescuento = autorizacionDelDescuento,
+        orderType = OrderType.entries.firstOrNull { it.name == orderType } ?: OrderType.DINE_IN,
     )
 
     companion object {
@@ -149,6 +153,7 @@ internal data class CarritoDto(
             descuentoEsDelCliente = cart.descuentoEsDelCliente,
             descuentosDelClienteQuitados = cart.descuentosDelClienteQuitados.toList(),
             autorizacionDelDescuento = cart.autorizacionDelDescuento,
+            orderType = cart.orderType.name,
         )
     }
 }

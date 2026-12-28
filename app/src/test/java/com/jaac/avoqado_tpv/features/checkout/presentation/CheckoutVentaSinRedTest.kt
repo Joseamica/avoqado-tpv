@@ -270,6 +270,125 @@ class CheckoutVentaSinRedTest {
         vm.viewModelScope.cancel()
     }
 
+    // hz:0dc01bdd:D3 · Se perdió la respuesta: lo guardado para subir después dice lo mismo que lo que quizá ya se creó.
+    @Test
+    fun `con el socket cortado, la venta local lleva la misma llave y el mismo tipo elegido`() = runTest {
+        val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
+        coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados)) } returns
+            Result.failure(ApiException.NetworkError(java.net.SocketTimeoutException("timeout")))
+        val vm = viewModel()
+        vm.addProduct(producto())
+        vm.setOrderType(OrderType.TAKEOUT)
+
+        val venta = ventaDe(vm.prepareForPayment().getOrThrow())
+
+        assertEquals(OrderType.TAKEOUT, enviados.single().orderType)
+        assertEquals("TAKEOUT", pedido(venta).get("orderType").asString)
+        assertEquals(enviados.single().externalId, venta.llave)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `si la app muere a medias, la venta vuelve con su tipo y con la misma llave`() = runTest {
+        coEvery { orderRepository.createOrderWithItems(any(), any()) } returns Result.failure(error422)
+        val antes = viewModel()
+        antes.addProduct(producto())
+        antes.setOrderType(OrderType.PICKUP)
+        antes.prepareForPayment()
+        val llave = aparato.carritos["venue-1"]?.llave
+        antes.viewModelScope.cancel()
+
+        val vm = viewModel() // el proceso que se reabrió
+        assertEquals(OrderType.PICKUP, vm.cartState.value.orderType)
+        vm.setOrderType(OrderType.TAKEOUT)
+        vm.prepareForPayment()
+
+        assertNotNull(llave)
+        assertEquals(llave, aparato.carritos["venue-1"]?.llave)
+        vm.viewModelScope.cancel()
+    }
+
+    // Codex terminal r1 #1 y r2 #1: con otro tipo nacía otra llave, y la que quizá ya se creó se quedaba de más (en $0, con su
+    // inventario restado). El tipo no hace otra venta: el SERVIDOR devuelve la que ya existía, con el tipo corregido.
+    @Test
+    fun `si se perdio la respuesta y se cambia el tipo, el reintento es la misma venta`() = runTest {
+        val sinRespuesta = ApiException.NetworkError(java.net.SocketTimeoutException("timeout"))
+        for (fallo in listOf(sinRespuesta, ApiException.HttpError(500, "x", "x"), IllegalStateException("cuerpo ilegible"), error422)) {
+            val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
+            coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados)) } returns Result.failure(fallo)
+            val vm = viewModel()
+            vm.addProduct(producto())
+            vm.setOrderType(OrderType.PICKUP)
+            vm.prepareForPayment()
+            vm.setOrderType(OrderType.DELIVERY)
+            vm.prepareForPayment()
+
+            assertEquals("$fallo", listOf(OrderType.PICKUP, OrderType.DELIVERY), enviados.map { it.orderType })
+            assertEquals("$fallo", 1, enviados.map { it.externalId }.distinct().size)
+            vm.clearCart()
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    // Codex terminal r3 #1 y r2 #2: con la misma llave, la cortesía del cliente que sigue se confundía con la del que se fue (el SERVIDOR
+    // devolvía la primera), y al reabrir «Cobrar» regresaba la venta que la cajera ya había quitado. r4 #1 y #3: y su descuento pasaba
+    // a la que sigue, así que volver a agregar el producto repetía la misma cortesía con otra llave.
+    @Test
+    fun `quitar el ultimo renglon termina esa venta - la que sigue es otra, y lo guardado se borra`() = runTest {
+        for (quitar in listOf<CheckoutViewModel.(String) -> Unit>({ decrementQuantity(it) }, { removeItem(it) })) {
+            val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
+            coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados)) } returns Result.failure(ApiException.HttpError(500, "x", "x"))
+            val vm = viewModel()
+            vm.addProduct(producto())
+            vm.applyManualOrderDiscount(1000, "Cliente frecuente")
+            vm.setOrderNote("sin cebolla")
+            vm.prepareForPayment()
+            assertNotNull(aparato.carritos["venue-1"])
+
+            vm.quitar(vm.cartState.value.items.single().id)
+            assertNull("no regresa al reabrir", aparato.carritos["venue-1"])
+            assertEquals("como «Limpiar carrito»", CartState(), vm.cartState.value)
+            vm.addProduct(producto())
+            vm.prepareForPayment()
+
+            assertEquals(2, enviados.map { it.externalId }.distinct().size)
+            vm.clearCart()
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `sin internet, cambiar el tipo conserva la llave y se guarda el ultimo`() = runTest {
+        connectionStateManager.setInternetConnected(false)
+        val vm = viewModel()
+        vm.addProduct(producto())
+        vm.setOrderType(OrderType.PICKUP)
+        val primera = ventaDe(vm.prepareForPayment().getOrThrow())
+        vm.setOrderType(OrderType.TAKEOUT)
+        val segunda = ventaDe(vm.prepareForPayment().getOrThrow())
+
+        assertEquals(primera.llave, segunda.llave)
+        assertEquals("TAKEOUT", pedido(segunda).get("orderType").asString)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `mientras la venta se prepara, el tipo no cambia`() = runTest {
+        val respuesta = CompletableDeferred<Result<Order>>()
+        coEvery { orderRepository.createOrderWithItems(any(), any()) } coAnswers { respuesta.await() }
+        val vm = viewModel()
+        vm.addProduct(producto())
+        vm.setOrderType(OrderType.TAKEOUT)
+        val cobro = arrancar { vm.prepareForPayment() }
+
+        vm.setOrderType(OrderType.DINE_IN)
+
+        assertEquals(OrderType.TAKEOUT, vm.cartState.value.orderType)
+        respuesta.complete(Result.success(ordenDelServidor(BigDecimal("50.00"))))
+        cobro.await()
+        vm.viewModelScope.cancel()
+    }
+
     @Test
     fun `createOrder con el socket cortado ⇒ VentaLocal con la misma llave`() = runTest {
         val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()

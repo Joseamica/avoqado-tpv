@@ -38,6 +38,7 @@ import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItemType
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
 import com.jaac.avoqado_tpv.features.checkout.domain.model.MosaicShortcut
 import com.jaac.avoqado_tpv.features.checkout.domain.model.PaymentNavigationPayload
+import com.jaac.avoqado_tpv.features.checkout.domain.model.ReferidoDeLaVenta
 import com.jaac.avoqado_tpv.features.checkout.domain.model.SavedCart
 import com.jaac.avoqado_tpv.features.checkout.domain.model.SavedCartItem
 import com.jaac.avoqado_tpv.features.checkout.domain.model.SavedDiscount
@@ -67,8 +68,6 @@ import com.jaac.avoqado_tpv.features.ordering.domain.TpvCreateOrderWithItemsItem
 import com.jaac.avoqado_tpv.features.ordering.data.repository.TEXTO_CUPON_SIN_RED_AL_VALIDAR
 import com.jaac.avoqado_tpv.features.ordering.domain.TpvCreateOrderWithItemsRequest
 import com.jaac.avoqado_tpv.features.referrals.domain.model.ValidationResult as ReferralValidationResult
-import com.jaac.avoqado_tpv.features.referrals.domain.repository.ReferralValidationException
-import com.jaac.avoqado_tpv.features.referrals.domain.usecase.CaptureReferralUseCase
 import com.jaac.avoqado_tpv.features.referrals.domain.usecase.ValidateReferralUseCase
 import com.jaac.avoqado_tpv.features.referrals.presentation.ReferralCaptureUiState
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -222,7 +221,6 @@ class CheckoutViewModel @Inject constructor(
     private val activeCartState: ActiveCartState,
     private val secureStorage: SecureStorage,
     private val validateReferralUseCase: ValidateReferralUseCase,
-    private val captureReferralUseCase: CaptureReferralUseCase,
     private val productDao: ProductDao,
     private val productCategoryDao: ProductCategoryDao,
     private val catalogoGuardado: CatalogoGuardado,
@@ -471,6 +469,7 @@ class CheckoutViewModel @Inject constructor(
         soltarValidacionDelReferido()
         _referralCode.value = ""
         _referralValidation.value = ReferralCaptureUiState.Idle
+        _cartState.update { it.copy(referido = null) }
     }
 
     /** El catálogo COMPLETO: con él se arma la venta, así que lo que ya estaba en ella se cobra aunque apaguen su categoría. */
@@ -959,6 +958,7 @@ class CheckoutViewModel @Inject constructor(
             _referralValidation.value !is ReferralCaptureUiState.Validating
         ) {
             _referralValidation.value = ReferralCaptureUiState.Idle
+            clearReferralDiscountOnly()
         }
     }
 
@@ -1007,6 +1007,10 @@ class CheckoutViewModel @Inject constructor(
                                 referrerName = result.referrerName,
                                 discountPercent = result.discountPercent,
                             )
+                            // Aunque el programa no dé descuento: quien recomendó cuenta igual.
+                            _cartState.update {
+                                it.copy(referido = ReferidoDeLaVenta(code.uppercase(), result.referrerName, result.discountPercent))
+                            }
                             applyReferralDiscount(result.discountPercent, result.referrerName)
                         }
                         is ReferralValidationResult.Invalid -> {
@@ -1033,7 +1037,7 @@ class CheckoutViewModel @Inject constructor(
         clearReferralDiscountOnly()
     }
 
-    /** Clears the cart discount only if it originated from a referral. */
+    /** Quita el referido de la venta, y su descuento sólo si salió de él. */
     private fun clearReferralDiscountOnly() {
         _cartState.update { current ->
             if (current.manualDiscountSource == REFERRAL_DISCOUNT_SOURCE) {
@@ -1041,9 +1045,10 @@ class CheckoutViewModel @Inject constructor(
                     manualDiscountCents = 0,
                     manualDiscountReason = null,
                     manualDiscountSource = null,
+                    referido = null,
                 )
             } else {
-                current
+                current.copy(referido = null)
             }
         }
     }
@@ -1065,45 +1070,6 @@ class CheckoutViewModel @Inject constructor(
             reason = "Referido por $referrerName ($pct%)",
             source = REFERRAL_DISCOUNT_SOURCE,
         )
-    }
-
-    /**
-     * Persists the PENDING Referral row right before the payment is
-     * initiated. Idempotent: no-op when the validation state isn't Valid.
-     *
-     * Returns true on success (or no-op), false if the backend rejected
-     * persistence. The caller can decide whether to block payment on a
-     * failed capture; the recommendation is NOT to block (record locally
-     * and let the user finish the charge), since the discount was already
-     * applied to the cart.
-     */
-    suspend fun captureReferralOnPayment(orderId: String? = null): Boolean {
-        if (!connectionStateManager.hasInternet()) return false
-        val state = _referralValidation.value
-        if (state !is ReferralCaptureUiState.Valid) return true
-        val venueId = secureStorage.getVenueId() ?: return false
-        val customer = _selectedCustomer.value ?: return false
-        val staffVenueId = secureStorage.getStaffId() ?: return false
-        val code = _referralCode.value.trim()
-        if (code.isEmpty()) return false
-
-        val result = captureReferralUseCase(
-            venueId = venueId,
-            referralCode = code,
-            newCustomerId = customer.id,
-            capturedByStaffVenueId = staffVenueId,
-            intendedOrderId = orderId,
-        )
-        result.onFailure { e ->
-            // If the validation reason changed between validate + capture,
-            // surface it in the UI so the next attempt sees the new reason.
-            (e as? ReferralValidationException)?.let { ex ->
-                _referralValidation.value = ReferralCaptureUiState.Invalid(ex.reason)
-                clearReferralDiscountOnly()
-            }
-            Timber.e(e, "🎁 captureReferralOnPayment failed")
-        }
-        return result.isSuccess
     }
 
     fun updateCustomerSearchQuery(query: String) {
@@ -1429,20 +1395,17 @@ class CheckoutViewModel @Inject constructor(
         val hayServidor = connectionStateManager.isFullyConnected()
         // 🔴 D5: el cupón necesita al SERVIDOR: sin red no se guarda como venta local (se subiría como un descuento libre), se dice. Y un
         // cobro rápido no tiene orden donde ligarlo: con cupón siempre hay orden, aunque sean puros importes. Igual con el descuento del
-        // cliente (D1): se registra como lo que es, en su orden.
+        // cliente (D1): se registra como lo que es, en su orden. Y con un referido (hz:0dc01bdd:D17), que sólo cuenta si su venta se paga.
         if (current.couponCode != null && !hayServidor) return Result.failure(IllegalStateException(TEXTO_CUPON_SIN_RED))
         // 4d (ajuste 3): con el PIN del gerente, también «Sólo importes» crea primero la venta autorizada y luego cobra.
         val pinDelDescuento = descuentoAManoSinPermiso(current)
-        val llevaOrden = current.hasProductItems || current.couponCode != null || current.descuentoEsDelCliente || pinDelDescuento
+        val llevaOrden = current.hasProductItems || current.couponCode != null || current.descuentoEsDelCliente ||
+            pinDelDescuento || current.referido != null
         val hayRed = if (llevaOrden) hayServidor else connectionStateManager.hasInternet()
         return when (caminoDelCobro(llevaOrden, current.totalCents, hayRed)) {
             CaminoDelCobro.RAPIDO -> {
                 // Sin orden y sin carrito durable (como hoy). Un carrito a medias de un intento anterior ya no es esta venta.
                 secureStorage.getVenueId()?.let { ventaSinRed.borrarCarrito(it) }
-                // No order is created here, but the referral can still be captured with no `intendedOrderId`. The qualifying-order
-                // webhook on the backend will pick it up via the customerId attached to the fast-payment Order shadow row.
-                // 📴 Con la franja de «sin servidor» no se espera la captura (~25 s y fallaba igual): como sin internet (97042c, Codex r2 #7).
-                if (hayServidor) capturarReferido(orderId = null)
                 Result.success(PaymentNavigationPayload.Fast(amountPesos))
             }
             CaminoDelCobro.EN_LINEA -> cobrarEnLinea(current, amountPesos)
@@ -1455,8 +1418,6 @@ class CheckoutViewModel @Inject constructor(
                         (if (hayRed) "" else "Sin conexión: ") + "el PIN del gerente necesita internet. Quita la cortesía o cobra cuando vuelva la red",
                     ))
                 }
-                // Sólo importes en $0 con red: hasta hoy salía como Fast y capturaba el referido sin orden; eso se conserva.
-                if (hayRed && !current.hasProductItems) capturarReferido(orderId = null)
                 ventaLocal(current, amountPesos, llaveYaUsada = null)
             }
         }
@@ -1486,9 +1447,6 @@ class CheckoutViewModel @Inject constructor(
         val order = creada.getOrThrow()
         // La venta en línea terminó de prepararse: la orden ya existe y el cobro sigue en la pantalla de pago.
         ventaSinRed.borrarCarrito(venueId)
-        // Persist the referral right before we hand off to PaymentScreen. Failures are swallowed: the cart already has the discount
-        // applied, so blocking the charge over a transient backend failure would punish the customer for a backend hiccup.
-        capturarReferido(orderId = order.id)
         // D5 (Codex r1 #7): con cupón manda el total del SERVIDOR, que acepta un centavo de redondeo: ése se cobra, y sólo es cortesía si
         // allá quedó en $0 (si no, la cuenta se quedaba debiendo $0.01 con la pantalla diciendo «completada»).
         // hz:5fad4f26:D14: sin cupón pasa lo mismo (descuento del cliente que el dueño cambió con el carrito abierto, descuento libre,
@@ -1574,11 +1532,6 @@ class CheckoutViewModel @Inject constructor(
             )
         }
         return Result.success(PaymentNavigationPayload.VentaLocal(amountPesos, Gson().toJson(venta)))
-    }
-
-    private suspend fun capturarReferido(orderId: String?) {
-        runCatching { captureReferralOnPayment(orderId = orderId) }
-            .onFailure { e -> Timber.e(e, "🎁 captureReferralOnPayment threw (orderId=$orderId)") }
     }
 
     /**
@@ -1746,6 +1699,7 @@ class CheckoutViewModel @Inject constructor(
             externalId = llave,
             autorizacionDelDescuento = _cartState.value.let { c -> c.autorizacionDelDescuento.takeIf { c.descuentoEsDelCliente } },
             payLater = pagarDespues,
+            referralCode = _cartState.value.referido?.codigo,
         )
         var token: String? = null
         // 4d: el PIN del descuento a mano o del cupón viaja en el CUERPO, atado a ESTA llave y a ESTE importe; el servidor lo gasta al
@@ -1925,6 +1879,10 @@ class CheckoutViewModel @Inject constructor(
         val staffId = staffDe(cart) ?: return
         _cartState.value = cart
         _selectedCustomer.value = aMedias.cliente
+        cart.referido?.let {
+            _referralCode.value = it.codigo
+            _referralValidation.value = ReferralCaptureUiState.Valid(it.nombre, it.porcentaje)
+        }
         // Su llave para su carrito: el siguiente «Cobrar» sin cambios reusa la misma (ver [llaveDelIntento]).
         orderAttemptExternalId = aMedias.llave
         llaveRecuperada = aMedias.llave // pudo salir antes de morir el proceso: no sabemos

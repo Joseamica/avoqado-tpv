@@ -84,7 +84,6 @@ class CheckoutViewModelTest {
     private lateinit var secureStorage: SecureStorage
     private lateinit var activeCartState: ActiveCartState
     private lateinit var validateReferralUseCase: com.jaac.avoqado_tpv.features.referrals.domain.usecase.ValidateReferralUseCase
-    private lateinit var captureReferralUseCase: com.jaac.avoqado_tpv.features.referrals.domain.usecase.CaptureReferralUseCase
     private lateinit var productDao: ProductDao
     private lateinit var productCategoryDao: ProductCategoryDao
     private lateinit var catalogoGuardado: CatalogoGuardado
@@ -109,7 +108,6 @@ class CheckoutViewModelTest {
         secureStorage = mockk(relaxed = true)
         activeCartState = ActiveCartState() // real instance — no behavior to mock
         validateReferralUseCase = mockk(relaxed = true)
-        captureReferralUseCase = mockk(relaxed = true)
         productDao = mockk(relaxed = true)
         productCategoryDao = mockk(relaxed = true)
         catalogoGuardado = mockk()
@@ -150,7 +148,6 @@ class CheckoutViewModelTest {
         activeCartState = activeCartState,
         secureStorage = secureStorage,
         validateReferralUseCase = validateReferralUseCase,
-        captureReferralUseCase = captureReferralUseCase,
         productDao = productDao,
         productCategoryDao = productCategoryDao,
         catalogoGuardado = catalogoGuardado,

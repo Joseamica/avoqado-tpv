@@ -140,7 +140,6 @@ class AtrasEnCobrarTest {
             every { getStaffName() } returns "María"
         },
         validateReferralUseCase = mockk(relaxed = true),
-        captureReferralUseCase = mockk(relaxed = true),
         productDao = mockk(relaxed = true) { coEvery { getAllProducts(any()) } returns emptyList() },
         productCategoryDao = mockk(relaxed = true) { coEvery { getAllCategories(any()) } returns emptyList() },
         catalogoGuardado = mockk { coEvery { refrescar(any()) } returns Result.success(emptyList()) },

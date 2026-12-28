@@ -44,6 +44,7 @@ fun armarPedidoParaMobile(
     raiz.addProperty("source", "TPV")
     raiz.addProperty("externalId", llave)
     customerId?.let { raiz.addProperty("customerId", it) }
+    cart.referido?.let { raiz.addProperty("referralCode", it.codigo) }
     raiz.addProperty("subtotal", cart.items.sumOf { it.grossLineCents() })
     raiz.addProperty("tip", 0)
     raiz.addProperty("total", cart.totalCents)

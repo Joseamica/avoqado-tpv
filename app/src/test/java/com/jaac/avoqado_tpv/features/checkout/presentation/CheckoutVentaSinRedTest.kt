@@ -148,7 +148,6 @@ class CheckoutVentaSinRedTest {
             activeCartState = ActiveCartState(),
             secureStorage = secureStorage,
             validateReferralUseCase = validarReferido,
-            captureReferralUseCase = mockk(relaxed = true),
             productDao = productDao,
             productCategoryDao = productCategoryDao,
             catalogoGuardado = catalogoGuardado,

@@ -262,6 +262,18 @@ class ArmadoDelMensajeTest {
         assertEquals("pin", b.get("authentication").asString)
     }
 
+    /** D2: sin NIP va `signature`, lo que el SDK de Blumon manda hoy en todo chip. Lo demás del cuerpo no cambia: el 9F34 dice la verdad al banco. */
+    @Test fun `k1b chip sin NIP lleva authentication signature y su 9F34, de contado y a meses`() {
+        for ((tag9F34, cvm) in listOf("1E0300" to Cvm.FIRMA, "1F0302" to Cvm.SIN_CVM)) for (meses in listOf(null, 3)) {
+            val sinNip = chipCompleta.con(cvm = cvm, tags = mapOf(0x9F34 to tag9F34))
+            assertEquals(
+                texto(armado.venta(id, importe, chipCompleta, dukpt(), meses))
+                    .replace(""""authentication":"pin"""", """"authentication":"signature"""").replace("9F3406440302", "9F3406$tag9F34"),
+                texto(armado.venta(id, importe, sinNip, dukpt(), meses)),
+            )
+        }
+    }
+
     @Test fun `k2 chip manda los 21 tags en orden con largo decimal y sin 9F6E`() {
         val esperados = listOf(
             "9F270280", "9F2616A1B2C3D4E5F60718", "9F3708A1B2C3D4", "9F36040001", "9C0200", "82042000", "9F3306E0B8C8", "9F3406440302",

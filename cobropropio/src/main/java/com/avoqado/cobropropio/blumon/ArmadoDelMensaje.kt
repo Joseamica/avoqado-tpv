@@ -3,6 +3,7 @@ package com.avoqado.cobropropio.blumon
 import com.avoqado.cobropropio.cripto.Dukpt
 import com.avoqado.cobropropio.cripto.aHex
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.Cvm
 import com.avoqado.cobropropio.dominio.Entrada
 import com.avoqado.cobropropio.dominio.Identidad
 import com.avoqado.cobropropio.dominio.Lectura
@@ -126,7 +127,7 @@ internal class ArmadoDelMensaje(identidad: Identidad) {
                 addProperty("reference", id.valor)
                 addProperty("currency", "484")
                 addProperty("entryMode", if (chip) "chip" else "contactless")
-                addProperty("authentication", if (chip) "pin" else "signature")
+                addProperty("authentication", if (chip && lectura.cvm == Cvm.PIN) "pin" else "signature")
                 if (meses != null) {
                     add(
                         "promotion",

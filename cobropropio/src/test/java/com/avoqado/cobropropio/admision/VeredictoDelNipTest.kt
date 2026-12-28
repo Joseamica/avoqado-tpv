@@ -32,6 +32,9 @@ class VeredictoDelNipTest {
             Triple("410302", "0000100000", VeredictoDelNip.FALLIDO), // requerido y sin teclado: no queda verificado
             Triple("1E0300", "0080208000", VeredictoDelNip.FALLIDO), // medido el 23-dic: NIP bloqueado, el kernel pasó a firma
             Triple("1E0300", "0000100000", VeredictoDelNip.DESCONOCIDO), // exige el NIP en línea, que no se ofrece: nadie lo falló
+            // La comprobación falló y no fue por un NIP: ni sin NIP ni NIP incorrecto.
+            Triple("1E0300", "0000800000", VeredictoDelNip.DESCONOCIDO),
+            Triple("3F0000", "0000800000", VeredictoDelNip.DESCONOCIDO),
         )
         // Toda la tabla de una vez: si falla, el diff dice qué renglones.
         assertEquals(

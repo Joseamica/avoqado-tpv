@@ -361,10 +361,63 @@ class TablaDeAdmisionTest {
         for (buena in buenas.values) for (tag9F34 in listOf("020300", "420302")) niegaChip(MotivoNoAdmitida.NIP_NO_PERMITIDO, buena.nip(tag9F34))
     }
 
+    /**
+     * 9F34 de una tarjeta que no pide NIP, con lo que el lector dice de cada uno: firma, «sin CVM» cumplido y, si su 82 dice que no comprueba
+     * a nadie, el 3F0000 de «no se hizo CVM». Con y sin el bit «seguir si falla».
+     */
+    private val sinNip = mapOf("1E0300" to Cvm.FIRMA, "5E0300" to Cvm.FIRMA, "1F0302" to Cvm.SIN_CVM, "5F0002" to Cvm.SIN_CVM, "3F0000" to Cvm.SIN_CVM)
+
+    /** Una tarjeta de verdad: la de firma o «sin CVM» sí comprueba a su dueño (82, 3000); sólo la de 3F0000 dice que no (2000). */
+    private fun Lectura.sinNip(tag9F34: String, cvm: Cvm, tvr: String = "0000000000") =
+        nip(tag9F34, tvr).con(cvm = cvm, tags = mapOf(0x82 to if (tag9F34 == "3F0000") "2000" else "3000"))
+
+    /** D2: su banco la deja pasar con firma o sin comprobación. */
+    @Test fun `c7 la tarjeta que no pide NIP se admite por chip en las tres marcas y por cualquier importe`() {
+        for ((marca, buena) in buenas) for ((tag9F34, cvm) in sinNip) for (tvr in listOf("0000000000", "0080008000", "0000400000")) {
+            val lectura = buena.sinNip(tag9F34, cvm, tvr)
+            admiteChip(marca, lectura)
+            admiteChip(marca, lectura.con(tags = mapOf(0x9F02 to "000000250000")), 250_000)
+        }
+    }
+
+    /** 0x10 dice lo mismo si quería el NIP en línea que si el teclado falló: no se sabe, no sale. */
+    @Test fun `c7b sin NIP pero con la comprobacion fallida, bloqueada o sin teclear no se admite`() {
+        for (buena in buenas.values) for ((tag9F34, cvm) in sinNip) {
+            val lectura = { tvr: String -> buena.sinNip(tag9F34, cvm, tvr) }
+            for (tvr in listOf("0000800000", "0000100000", "0000900000")) niegaChip(MotivoNoAdmitida.NIP_NO_PERMITIDO, lectura(tvr))
+            for (tvr in listOf("0000200000", "0000A00000", "0000300000")) niegaChip(MotivoNoAdmitida.NIP_FALLIDO, lectura(tvr))
+            for (tvr in listOf("0000080000", "0000180000", "0000880000")) niegaChip(MotivoNoAdmitida.NIP_NO_TECLEADO, lectura(tvr))
+        }
+    }
+
     /** El 1E0302 es lo que el kernel SIN contacto le rellena a toda Visa, haya o no NIP: por chip no prueba nada y nunca se admite. */
-    @Test fun `c7 firma o sin CVM por chip es NIP_NO_PERMITIDO aunque el 95 este limpio`() {
-        for (buena in buenas.values) for (tag9F34 in listOf("1E0300", "1E0302", "1F0002", "3F0002", "1F0000")) for (cvm in Cvm.entries)
-            niegaChip(MotivoNoAdmitida.NIP_NO_PERMITIDO, buena.nip(tag9F34, "0000000000").con(cvm = cvm))
+    @Test fun `c7c un 9F34 que no es de firma ni de sin CVM, o con otro resultado, no se admite`() {
+        val malos = listOf("1E0302", "1E0301", "1F0300", "1F0000", "1F0301", "3F0001", "3F0002", "000000", "060302", "1D0302", "200302")
+        for (buena in buenas.values) {
+            for (tag9F34 in malos) for (cvm in Cvm.entries)
+                niegaChip(MotivoNoAdmitida.NIP_NO_PERMITIDO, buena.nip(tag9F34, "0000000000").con(cvm = cvm))
+            // La tarjeta sí comprueba (82, 0x10) y no se hizo, o no se sabe si comprueba.
+            val noSeHizo = buena.nip("3F0000", "0000000000").con(cvm = Cvm.SIN_CVM)
+            for (tag82 in listOf("3000", "1800")) niegaChip(MotivoNoAdmitida.NIP_NO_PERMITIDO, noSeHizo.con(tags = mapOf(0x82 to tag82)))
+            niegaChip(MotivoNoAdmitida.NIP_NO_PERMITIDO, noSeHizo.con(sin = setOf(0x82)))
+        }
+    }
+
+    /** OTRO es lo que dice el lector cuando el NIP se pidió y el kernel acabó en firma o sin CVM. */
+    @Test fun `c7d sin NIP el lector y el 9F34 tienen que decir lo mismo`() {
+        for (buena in buenas.values) for ((tag9F34, suyo) in sinNip) for (cvm in Cvm.entries - suyo)
+            niegaChip(MotivoNoAdmitida.PERFIL_NO_MEDIDO, buena.sinNip(tag9F34, cvm))
+    }
+
+    @Test fun `c7e sin NIP tampoco se admite una cancelacion ni otra marca, y valen las reglas comunes`() {
+        for (buena in buenas.values) {
+            val lectura = buena.sinNip("1E0300", Cvm.FIRMA)
+            niegaChip(MotivoNoAdmitida.CHIP_TODAVIA_NO, lectura.con(tags = mapOf(0x9C to "20")), cancelacion)
+            niegaChip(MotivoNoAdmitida.CHIP_TODAVIA_NO, lectura.con(kernel = null, tags = mapOf(0x84 to "A0000000651010")))
+            niegaChip(MotivoNoAdmitida.CRIPTOGRAMA, lectura.con(tags = mapOf(0x9F27 to "00")))
+            niegaChip(MotivoNoAdmitida.LECTURA_INCOMPLETA, lectura.con(sin = setOf(0x57)))
+            niega(MotivoNoAdmitida.CHIP_TODAVIA_NO, lectura) // con MEDIDOS, el chip sigue cerrado
+        }
     }
 
     @Test fun `c8 una cancelacion por chip es CHIP_TODAVIA_NO`() {
@@ -446,5 +499,8 @@ class TablaDeAdmisionTest {
 
     /** Escritas una por una y en este orden: con `Marca.entries` una marca nueva entraría al banco sin medirla, y así truena desde hoy. */
     @Test fun `c18 por chip solo tienen perfil Mastercard, Visa y Amex`() =
-        assertEquals(listOf(Marca.MASTERCARD, Marca.VISA, Marca.AMEX), Perfiles.CHIP.map { it.combinacion.marca })
+        assertEquals(
+            listOf(Marca.MASTERCARD, Marca.VISA, Marca.AMEX).flatMap { listOf(it to true, it to false) },
+            Perfiles.CHIP.map { it.combinacion.marca to it.nipFueraDeLinea },
+        )
 }

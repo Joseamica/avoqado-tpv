@@ -1905,6 +1905,21 @@ class CheckoutVentaSinRedTest {
         vm.viewModelScope.cancel()
     }
 
+    @Test fun `D17 con otro descuento en lugar del suyo, quien recomendo cuenta igual`() = runTest {
+        val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
+        coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados)) } returns Result.success(orden())
+        val vm = viewModel()
+        vm.addProduct(producto())
+        conReferido(vm)
+        vm.applyManualOrderDiscount(1_000, "Gerente")
+
+        vm.prepareForPayment().getOrThrow()
+
+        assertEquals("ANA-2026", enviados.single().referralCode)
+        assertEquals(BigDecimal("10.00"), enviados.single().discount.setScale(2))
+        vm.viewModelScope.cancel()
+    }
+
     @Test fun `D17 quitar el referido, cambiar de clienta, cambiar el codigo o vaciar no deja ni codigo ni descuento`() = runTest {
         val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
         coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados)) } returns Result.success(orden())

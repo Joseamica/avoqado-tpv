@@ -51,6 +51,8 @@ data class CartState(
     val autorizacionDelDescuento: String? = null,
     /** hz:0dc01bdd:D3 · Lo que eligió la cajera en la hoja. Lo que se guarda y se enseña es [tipoDelPedido]. */
     val orderType: OrderType = OrderType.DINE_IN,
+    /** hz:0dc01bdd:D17 · El referido que «Validar» aceptó. Es de la venta: viaja y se guarda con ella, y el SERVIDOR lo registra al crearla. */
+    val referido: ReferidoDeLaVenta? = null,
 ) {
     /** Cómo se entrega la venta. Sin productos no se ofrece elegirlo, así que tampoco viaja uno que la pantalla no enseña. */
     val tipoDelPedido: OrderType
@@ -113,6 +115,10 @@ data class CartState(
     val taxDisplay: String get() = formatCents(taxCents)
     val totalDisplay: String get() = formatCents(totalCents)
 }
+
+/** Quién recomendó a la clienta de esta venta. [nombre] y [porcentaje] sólo son para volver a enseñarlo. */
+@Immutable
+data class ReferidoDeLaVenta(val codigo: String, val nombre: String, val porcentaje: Int)
 
 private fun formatCents(cents: Int): String =
     "$${String.format(java.util.Locale.US, "%,.2f", cents / 100.0)}"

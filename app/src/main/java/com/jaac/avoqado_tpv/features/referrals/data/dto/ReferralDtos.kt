@@ -7,7 +7,6 @@ import com.google.gson.annotations.SerializedName
  *
  * **Backend contract (moved to /tpv, superficie /tpv Plan B, 2026-07-27):**
  * - POST /api/v1/tpv/venues/{venueId}/referrals/validate
- * - POST /api/v1/tpv/venues/{venueId}/referrals/capture
  * - POST /api/v1/tpv/venues/{venueId}/referrals/force-override
  *
  * All endpoints are venue-scoped. Auth is via Bearer token; the backend
@@ -64,17 +63,6 @@ data class ReferrerDto(
     val firstName: String? = null,
     @SerializedName("lastName")
     val lastName: String? = null,
-)
-
-data class ReferralCaptureRequest(
-    @SerializedName("referralCode")
-    val referralCode: String,
-    @SerializedName("newCustomerId")
-    val newCustomerId: String,
-    @SerializedName("capturedByStaffVenueId")
-    val capturedByStaffVenueId: String,
-    @SerializedName("intendedOrderId")
-    val intendedOrderId: String? = null,
 )
 
 /**

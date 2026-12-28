@@ -18,8 +18,6 @@ import com.jaac.avoqado_tpv.features.ordering.domain.OrderRepository
 import com.jaac.avoqado_tpv.features.ordering.domain.Product
 import com.jaac.avoqado_tpv.features.ordering.domain.ProductRepository
 import com.jaac.avoqado_tpv.features.referrals.domain.model.ValidationResult as ReferralValidationResult
-import com.jaac.avoqado_tpv.features.referrals.domain.repository.ReferralValidationException
-import com.jaac.avoqado_tpv.features.referrals.domain.usecase.CaptureReferralUseCase
 import com.jaac.avoqado_tpv.features.referrals.domain.usecase.ValidateReferralUseCase
 import com.jaac.avoqado_tpv.features.referrals.presentation.ReferralCaptureUiState
 import com.jaac.avoqado_tpv.features.checkout.domain.model.PaymentNavigationPayload
@@ -38,7 +36,7 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -67,7 +65,6 @@ class CheckoutViewModelReferralTest {
     private lateinit var secureStorage: SecureStorage
     private lateinit var activeCartState: ActiveCartState
     private lateinit var validateReferralUseCase: ValidateReferralUseCase
-    private lateinit var captureReferralUseCase: CaptureReferralUseCase
     private val conexion = ConnectionStateManager()
 
     private val savedCartsFlow = MutableStateFlow<List<SavedCart>>(emptyList())
@@ -87,7 +84,6 @@ class CheckoutViewModelReferralTest {
         secureStorage = mockk(relaxed = true)
         activeCartState = ActiveCartState()
         validateReferralUseCase = mockk()
-        captureReferralUseCase = mockk()
 
         coEvery { secureStorage.getVenueId() } returns "venue-1"
         coEvery { secureStorage.getStaffId() } returns "staff-1"
@@ -116,7 +112,6 @@ class CheckoutViewModelReferralTest {
         activeCartState = activeCartState,
         secureStorage = secureStorage,
         validateReferralUseCase = validateReferralUseCase,
-        captureReferralUseCase = captureReferralUseCase,
         productDao = mockk(relaxed = true) { coEvery { getAllProducts(any()) } returns emptyList() },
         productCategoryDao = mockk(relaxed = true) { coEvery { getAllCategories(any()) } returns emptyList() },
         catalogoGuardado = mockk { coEvery { refrescar(any()) } coAnswers { productRepository.getProducts(firstArg()) } },
@@ -296,6 +291,8 @@ class CheckoutViewModelReferralTest {
         viewModel.onReferralCodeChange("ANA-2027")
 
         assertEquals(ReferralCaptureUiState.Idle, viewModel.referralValidation.value)
+        assertEquals(0, viewModel.cartState.value.manualDiscountCents)
+        assertNull(viewModel.cartState.value.referido)
 
         viewModel.viewModelScope.cancel()
     }
@@ -395,146 +392,6 @@ class CheckoutViewModelReferralTest {
             ReferralValidationResult.Reason.UNKNOWN,
             (ui as ReferralCaptureUiState.Invalid).reason,
         )
-
-        viewModel.viewModelScope.cancel()
-    }
-
-    // ─────────────────────────────────────────────────────────────────────
-    // Capture-on-payment behavior
-    // ─────────────────────────────────────────────────────────────────────
-
-    @Test
-    fun `captureReferralOnPayment is a noop when state is not Valid`() = runTest {
-        val viewModel = createViewModel()
-        viewModel.selectCustomer(fakeCustomer())
-
-        val ok = viewModel.captureReferralOnPayment(orderId = "ord_1")
-
-        assertTrue(ok)
-        coVerify(exactly = 0) { captureReferralUseCase(any(), any(), any(), any(), any()) }
-
-        viewModel.viewModelScope.cancel()
-    }
-
-    @Test
-    fun `captureReferralOnPayment calls use case when state is Valid`() = runTest {
-        val viewModel = createViewModel()
-        viewModel.selectCustomer(fakeCustomer())
-        viewModel.addProduct(fakeProduct(priceCents = 10_000))
-
-        coEvery {
-            validateReferralUseCase(any(), any(), any())
-        } returns Result.success(
-            ReferralValidationResult.Valid(
-                referrerName = "Ana",
-                discountPercent = 10,
-                referrerCustomerId = "c-2",
-            ),
-        )
-        coEvery {
-            captureReferralUseCase(
-                venueId = "venue-1",
-                referralCode = "ANA-2026",
-                newCustomerId = "c-1",
-                capturedByStaffVenueId = "staff-1",
-                intendedOrderId = "ord_1",
-            )
-        } returns Result.success("ref_1")
-
-        viewModel.onReferralCodeChange("ANA-2026")
-        viewModel.validateReferralCode()
-
-        val ok = viewModel.captureReferralOnPayment(orderId = "ord_1")
-
-        assertTrue(ok)
-        coVerify(exactly = 1) {
-            captureReferralUseCase(
-                venueId = "venue-1",
-                referralCode = "ANA-2026",
-                newCustomerId = "c-1",
-                capturedByStaffVenueId = "staff-1",
-                intendedOrderId = "ord_1",
-            )
-        }
-
-        viewModel.viewModelScope.cancel()
-    }
-
-    private suspend fun importesConReferidoValido(viewModel: CheckoutViewModel) {
-        viewModel.selectCustomer(fakeCustomer())
-        viewModel.addCustomAmount("Servicio", 10_000)
-        coEvery { validateReferralUseCase(any(), any(), any()) } returns Result.success(
-            ReferralValidationResult.Valid(referrerName = "Ana", discountPercent = 10, referrerCustomerId = "c-2"),
-        )
-        coEvery { captureReferralUseCase(any(), any(), any(), any(), any()) } returns Result.success("ref_1")
-        viewModel.onReferralCodeChange("ANA-2026")
-        viewModel.validateReferralCode()
-        assertTrue(viewModel.referralValidation.value is ReferralCaptureUiState.Valid)
-    }
-
-    @Test
-    fun `P1 sólo importes con referido válido y servidor - Fast captura el referido como hoy`() = runTest {
-        val viewModel = createViewModel()
-        importesConReferidoValido(viewModel)
-
-        val payload = viewModel.prepareForPayment().getOrThrow()
-
-        assertTrue("Se esperaba Fast y salió $payload", payload is PaymentNavigationPayload.Fast)
-        coVerify(exactly = 1) { captureReferralUseCase(any(), "ANA-2026", "c-1", any(), null) }
-        viewModel.viewModelScope.cancel()
-    }
-
-    @Test
-    fun `P1 sólo importes con referido válido y la franja de sin servidor - Fast sin esperar la captura`() = runTest {
-        // Encargo 97042c (Codex r2 #7 / r3 #4): la captura esperaba ~25 s contra el servidor mudo y fallaba igual.
-        val viewModel = createViewModel()
-        importesConReferidoValido(viewModel)
-        conexion.setServerConnected(false)
-
-        val payload = viewModel.prepareForPayment().getOrThrow()
-
-        assertTrue("Se esperaba Fast y salió $payload", payload is PaymentNavigationPayload.Fast)
-        coVerify(exactly = 0) { captureReferralUseCase(any(), any(), any(), any(), any()) }
-        viewModel.viewModelScope.cancel()
-    }
-
-    @Test
-    fun `captureReferralOnPayment surfaces ReferralValidationException as Invalid state`() = runTest {
-        val viewModel = createViewModel()
-        viewModel.selectCustomer(fakeCustomer())
-        viewModel.addProduct(fakeProduct(priceCents = 10_000))
-
-        coEvery {
-            validateReferralUseCase(any(), any(), any())
-        } returns Result.success(
-            ReferralValidationResult.Valid(
-                referrerName = "Ana",
-                discountPercent = 10,
-                referrerCustomerId = "c-2",
-            ),
-        )
-        // Backend now says EXISTING_CUSTOMER between validate + capture
-        // (e.g., a duplicate order race). The ViewModel should reflect it.
-        coEvery {
-            captureReferralUseCase(any(), any(), any(), any(), any())
-        } returns Result.failure(
-            ReferralValidationException(ReferralValidationResult.Reason.EXISTING_CUSTOMER),
-        )
-
-        viewModel.onReferralCodeChange("ANA-2026")
-        viewModel.validateReferralCode()
-
-        val ok = viewModel.captureReferralOnPayment(orderId = "ord_2")
-
-        assertFalse(ok)
-        val ui = viewModel.referralValidation.value
-        assertTrue(ui is ReferralCaptureUiState.Invalid)
-        assertEquals(
-            ReferralValidationResult.Reason.EXISTING_CUSTOMER,
-            (ui as ReferralCaptureUiState.Invalid).reason,
-        )
-        // Discount was wiped because capture rejected.
-        assertEquals(0, viewModel.cartState.value.manualDiscountCents)
 
         viewModel.viewModelScope.cancel()
     }
@@ -684,7 +541,6 @@ class CheckoutViewModelReferralTest {
 
         assertEquals(ReferralCaptureUiState.Idle, viewModel.referralValidation.value)
         assertEquals(10_000, viewModel.cartState.value.totalCents)
-        coVerify(exactly = 0) { captureReferralUseCase(any(), any(), any(), any(), any()) }
         viewModel.viewModelScope.cancel()
     }
 

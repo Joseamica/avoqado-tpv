@@ -120,7 +120,7 @@ class CheckoutLecturasTest {
         val guardados = mockk<SavedCartsRepository> { coEvery { observeAll() } returns MutableStateFlow(emptyList()) }
         val mosaico = mockk<MosaicRepository> { coEvery { observe(any()) } returns MutableStateFlow(emptyList()) }
         val modelo = CheckoutViewModel(red, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), guardados,
-            mosaico, ActiveCartState(), storage, mockk(relaxed = true), mockk(relaxed = true), productos, db.productCategoryDao(),
+            mosaico, ActiveCartState(), storage, mockk(relaxed = true), productos, db.productCategoryDao(),
             CatalogoGuardado(red, productos), conexion, ventas, mockk(relaxed = true), db.pendingPaymentDao(), mockk {
                 coEvery { hasPermission(any()) } returns true
             }, mockk(relaxed = true))

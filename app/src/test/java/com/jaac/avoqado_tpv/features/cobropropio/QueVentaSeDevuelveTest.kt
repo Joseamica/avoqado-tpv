@@ -126,6 +126,27 @@ class QueVentaSeDevuelveTest {
         }
     }
 
+    /** hz:c833ea6b:D3: se acabó la espera (la insertaron, o nadie la acercó). Dice qué hacer; ningún otro motivo lo dice. */
+    @Test fun `la espera que se acaba pide acercarla y no insertarla`() {
+        val esperado = FinalDeLaDevolucion.No("No se hizo el reembolso: toca «Reintentar» y acerca la tarjeta, no la insertes", reintentar = true)
+        assertEquals(
+            listOf(MotivoNoSalio.LECTURA_VENCIDA),
+            MotivoNoSalio.entries.filter { finalDeLaDevolucion(EventoDeCobro.NoSalioAlBanco(it, null), fila(NO_SALIO)) == esperado },
+        )
+    }
+
+    /** «Cancelar» en el mismo instante en que se acaba la espera no enseña un error; una duda o un «no» del banco sí se dicen. */
+    @Test fun `cortada con la espera vencida se va sin error`() {
+        fun no(texto: String) = FinalDeLaDevolucion.No(texto, reintentar = true)
+        for (texto in listOf(TextosDeLaDevolucion.NO_SE_HIZO, TextosDeLaDevolucion.NO_LA_ACERCARON)) {
+            assertEquals(texto, FinalDeLaDevolucion.Cortada, finalSiLaCortaron(true, no(texto)))
+            assertEquals(texto, no(texto), finalSiLaCortaron(false, no(texto)))
+        }
+        for (final in listOf(no(TextosDeLaDevolucion.VERIFICANDO), no(TextosDeLaDevolucion.NO_LO_ACEPTO), FinalDeLaDevolucion.Hecha)) {
+            assertEquals("$final", final, finalSiLaCortaron(true, final))
+        }
+    }
+
     /** D14: antes decía «No se hizo el reembolso.», igual que cualquier otra falla. Ningún otro motivo lo dice. */
     @Test fun `la tarjeta que la terminal no acepta lo dice, y se puede reintentar`() {
         val esperado = FinalDeLaDevolucion.No(

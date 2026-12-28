@@ -23,7 +23,7 @@ import timber.log.Timber
 /** Lo que lee la cajera de un reembolso con el motor. Una tarjeta sólo se reembolsa a la tarjeta (founder, 30-sep): ninguno sugiere efectivo. */
 internal object TextosDeLaDevolucion {
     const val PREPARANDO = "Preparando reembolso..."
-    const val ACERCA_LA_MISMA = "Acerca la misma tarjeta con la que se pagó"
+    const val ACERCA_LA_MISMA = "Acerca la misma tarjeta con la que se pagó. No la insertes."
     const val AUTORIZANDO = "Autorizando reembolso..."
     const val NO_SE_PUDO_PREPARAR = "No se pudo preparar el reembolso. No se devolvió nada."
     const val YA_TIENE_UNO = "Esta venta ya tiene un reembolso. Con tarjeta sólo se puede reembolsar completa."
@@ -41,6 +41,9 @@ internal object TextosDeLaDevolucion {
     const val NO_LO_ACEPTO = "El banco no aceptó el reembolso. No se devolvió nada."
     const val SIN_CONEXION = "Sin conexión. No se devolvió nada."
     const val NO_SE_HIZO = "No se hizo el reembolso."
+
+    /** Se acabó la espera: nadie la acercó, o la insertaron, y así no se lee. */
+    const val NO_LA_ACERCARON = "No se hizo el reembolso: toca «Reintentar» y acerca la tarjeta, no la insertes"
 }
 
 /** ¿Esta terminal puede devolver esa venta con el motor? */
@@ -108,11 +111,19 @@ internal fun finalDeLaDevolucion(evento: EventoDeCobro?, fila: IntentoEntity?): 
             MotivoNoSalio.CANCELACION_YA_EXISTE -> no(TextosDeLaDevolucion.VERIFICANDO, false)
             MotivoNoSalio.SIN_VENTA_APROBADA, MotivoNoSalio.OTRO_AMBITO -> no(TextosDeLaDevolucion.NO_DESDE_AQUI, false)
             MotivoNoSalio.SIN_RED -> no(TextosDeLaDevolucion.SIN_CONEXION, true)
+            MotivoNoSalio.LECTURA_VENCIDA -> no(TextosDeLaDevolucion.NO_LA_ACERCARON, true)
             else -> no(TextosDeLaDevolucion.NO_SE_HIZO, true)
         }
         EventoDeCobro.TerminalOcupada, EventoDeCobro.Cortado -> no(TextosDeLaDevolucion.NO_SE_HIZO, true)
         else -> no(TextosDeLaDevolucion.VERIFICANDO, false)
     }
+}
+
+/** Tocaron «Cancelar» y nada salió al banco: la pantalla se va sin error, también si la espera se acabó en ese mismo instante. */
+internal fun finalSiLaCortaron(cortada: Boolean, final: FinalDeLaDevolucion): FinalDeLaDevolucion {
+    val nadaSalio = final is FinalDeLaDevolucion.No &&
+        (final.texto == TextosDeLaDevolucion.NO_SE_HIZO || final.texto == TextosDeLaDevolucion.NO_LA_ACERCARON)
+    return if (cortada && nadaSalio) FinalDeLaDevolucion.Cortada else final
 }
 
 /**
@@ -140,7 +151,7 @@ internal class DevolucionConElMotor(
             Timber.e("🧾 [Motor] no se pudo preparar la devolución: %s", e.javaClass.simpleName)
             NO_SE_PUDO_PREPARAR
         }
-        return if (cortada && final == NO_SE_HIZO) FinalDeLaDevolucion.Cortada else final
+        return finalSiLaCortaron(cortada, final)
     }
 
     /** «Cancelar» o salir de la pantalla. El final lo da [devolver]; si ya salió al banco, sigue. */

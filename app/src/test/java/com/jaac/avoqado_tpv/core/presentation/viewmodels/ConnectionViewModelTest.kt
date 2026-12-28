@@ -349,8 +349,27 @@ class ConnectionViewModelTest {
             runCurrent()
             assertThat(latidos).isEqualTo(2)
             assertThat(viewModel.state.value).isEqualTo(ConnectionState.Connected)
+            verify { connectionStateManager.updateState(hasInternet = true, hasServer = true, latencyMs = null) }
             advanceTimeBy(60_000)
             assertThat(latidos).isEqualTo(2)
+        } finally {
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
+    /** N86, 28-dic: la retiraron sin red; al volver, «Activar Terminal» seguía con la banda «Sin internet» encima. */
+    @Test
+    fun `retirada, la banda Sin internet se quita al volver la red y no antes`() = runTest(testDispatcher) {
+        every { deviceInfoManager.isDeviceActivated() } returns false
+        every { networkMonitor.getCurrentNetworkInfo() } returns disconnectedNetworkInfo
+        val viewModel = createViewModel()
+        try {
+            runCurrent()
+            verify(exactly = 0) { connectionStateManager.updateState(any(), any(), any()) }
+            every { networkMonitor.getCurrentNetworkInfo() } returns connectedNetworkInfo
+            fakeNetworkStatus.emit(NetworkStatus.Available)
+            advanceTimeBy(ConnectionViewModel.ONLINE_STABILIZATION_MS + 1)
+            verify { connectionStateManager.updateState(hasInternet = true, hasServer = true, latencyMs = null) }
         } finally {
             viewModel.viewModelScope.cancel()
         }

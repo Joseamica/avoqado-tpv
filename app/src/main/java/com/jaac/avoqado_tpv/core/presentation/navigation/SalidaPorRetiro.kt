@@ -10,13 +10,16 @@ internal object SalidaPorRetiro {
     /** Lo que se le contesta al POS que le manda un cobro a esta terminal. */
     const val MOTIVO = "Avoqado retiró esta terminal; cobra en otra"
 
+    /** Donde se cobra y se ve el resultado. En `table_checkout`, el efectivo de Mesas: se guarda y enseña su recibo ahí mismo. */
+    val RUTAS_DEL_COBRO: Set<String> by lazy { NavRoute.RUTAS_DEL_COBRO_CON_TARJETA + NavRoute.TableCheckout.route }
+
     /** [sinCobroMs]: cuánto lleva retirada y sin nada en curso. */
     fun toca(ruta: String?, kiosco: Boolean, cobroEnCurso: Boolean, sinCobroMs: Long): Boolean = when {
         cobroEnCurso -> false
         kiosco -> true
         ruta == null || ruta == NavRoute.Splash.route || ruta == NavRoute.Activation.route -> false
         // Aquí ve su «Aprobado» y su recibo, y el reembolso de la NEXGO termina de registrarse: sale ella, con el tope de D20.
-        ruta in NavRoute.RUTAS_DEL_COBRO_CON_TARJETA -> sinCobroMs >= SalidaAlPin.TOPE_MS
+        ruta in RUTAS_DEL_COBRO -> sinCobroMs >= SalidaAlPin.TOPE_MS
         else -> true
     }
 }

@@ -29,9 +29,10 @@ class SalidaPorRetiroTest {
         }
     }
 
-    @Test fun `ve su resultado y sale ella, en la PAX, en la NEXGO y en la devolucion, con tope`() {
-        assertEquals(3, NavRoute.RUTAS_DEL_COBRO_CON_TARJETA.size)
-        for (ruta in NavRoute.RUTAS_DEL_COBRO_CON_TARJETA) {
+    // N86, 28-dic: en Mesas le quitaba «Cobro registrado», con su QR e «Imprimir ticket», a los 26 s.
+    @Test fun `ve su resultado y sale ella, en la PAX, en la NEXGO, en la devolucion y en el efectivo de Mesas, con tope`() {
+        assertEquals(NavRoute.RUTAS_DEL_COBRO_CON_TARJETA + NavRoute.TableCheckout.route, SalidaPorRetiro.RUTAS_DEL_COBRO)
+        for (ruta in SalidaPorRetiro.RUTAS_DEL_COBRO) {
             assertFalse(ruta, toca(ruta, llevaMs = SalidaAlPin.TOPE_MS - 1))
             assertTrue("$ruta: a los 10 min la clienta ya se fue", toca(ruta, llevaMs = SalidaAlPin.TOPE_MS))
         }

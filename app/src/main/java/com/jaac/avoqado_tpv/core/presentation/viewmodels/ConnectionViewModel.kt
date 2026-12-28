@@ -350,6 +350,12 @@ class ConnectionViewModel @Inject constructor(
     // CONNECTIVITY CHECKS (Split: UI probe vs full heartbeat)
     // ══════════════════════════════════════════════════════════════════════
 
+    /** Sin activar o retirada no hay latido que quite la banda «Sin internet»: se quita aquí, en cuanto hay red (hz:44e1b3e6:D1). */
+    private fun sinActivar() {
+        _state.value = ConnectionState.Connected
+        if (networkMonitor.getCurrentNetworkInfo().isConnected) connectionStateManager.updateState(hasInternet = true, hasServer = true)
+    }
+
     /**
      * Fast UI-only connectivity probe
      *
@@ -361,7 +367,7 @@ class ConnectionViewModel @Inject constructor(
      */
     private suspend fun probeConnectivity(version: Int) {
         if (!deviceInfoManager.isDeviceActivated()) {
-            if (isLatest(version)) _state.value = ConnectionState.Connected
+            if (isLatest(version)) sinActivar()
             return
         }
 
@@ -440,7 +446,7 @@ class ConnectionViewModel @Inject constructor(
      */
     private suspend fun performFullHeartbeat(version: Int) {
         if (!deviceInfoManager.isDeviceActivated()) {
-            if (isLatest(version)) _state.value = ConnectionState.Connected
+            if (isLatest(version)) sinActivar()
             return
         }
 
@@ -523,7 +529,7 @@ class ConnectionViewModel @Inject constructor(
     private fun markServerProbeFailed(source: String, cause: Throwable? = null) {
         // hz:44e1b3e6:D1: este latido contestó que Avoqado retiró la terminal: hay conexión, no es «Sin conexión con Avoqado».
         if (!deviceInfoManager.isDeviceActivated()) {
-            _state.value = ConnectionState.Connected
+            sinActivar()
             return
         }
         ultimaCausaFallo = generateSequence(cause) { it.cause }.lastOrNull()?.javaClass?.simpleName ?: source

@@ -21,6 +21,7 @@ import com.jaac.avoqado_tpv.features.tables.presentation.queSeTocan
 import com.jaac.avoqado_tpv.features.tables.presentation.seLlama
 import com.jaac.avoqado_tpv.features.tables.presentation.textos
 import com.jaac.avoqado_tpv.features.tables.presentation.textosCortados
+import com.jaac.avoqado_tpv.features.tables.presentation.tocar
 import com.jaac.avoqado_tpv.features.tables.presentation.tocarConElDedo
 import org.junit.After
 import org.junit.Test
@@ -43,11 +44,11 @@ class TipoDePedidoEnLaHojaTest {
 
     private var cobros = 0
 
-    private fun hoja(venta: CartState, seOfrece: Boolean = true, preparando: Boolean = false, tipoFijo: Boolean = false): List<SemanticsNode> = nodos {
+    private fun hoja(venta: CartState, seOfrece: Boolean = true, preparando: Boolean = false): List<SemanticsNode> = nodos {
         CartDetailsSheet(
             cartState = venta, customerName = null, onCustomerTap = {}, onClose = {}, onClearCart = {}, onRemoveItem = {},
             onIncrementQuantity = {}, onDecrementQuantity = {}, onAddNote = {}, onApplyTax = null, onCharge = { cobros++ },
-            isChargeInFlight = preparando, onElegirTipo = if (seOfrece) { {} } else null, tipoFijo = tipoFijo,
+            isChargeInFlight = preparando, onElegirTipo = if (seOfrece) { {} } else null,
         )
     }
 
@@ -90,33 +91,24 @@ class TipoDePedidoEnLaHojaTest {
         assertThat(pastilla.apagado()).isTrue()
     }
 
-    @Test
-    fun `una venta a medias dice por que el tipo no se cambia, entero tambien con letra grande`() {
-        val porque = "Esta venta quedó a medias: se cobra con este tipo."
-        for (letraGrande in listOf(false, true)) {
-            if (letraGrande) conLetraGrande()
-            val pantalla = hoja(CartState(items = listOf(latte), orderType = OrderType.PICKUP), tipoFijo = true)
-            assertThat(pantalla.textos()).contains(porque)
-            assertThat(pantalla.single { it.dice("Recoger") }.apagado()).isTrue()
-            assertThat(textosCortados()).doesNotContain(porque)
-        }
-        assertThat(hoja(CartState(items = listOf(latte))).textos()).doesNotContain(porque)
-    }
-
     /** Codex terminal r1 #4, visto en la PAX: el toque que cierra el menú también cobraba. Igual con el ⋮, que ya estaba. */
     @Test
-    fun `con un menu abierto, tocar Cobrar no cobra - al siguiente toque si`() {
+    fun `con un menu abierto, tocar Cobrar no cobra - ni con teclado ni TalkBack`() {
         for (menu in listOf("En el local", "Más opciones")) {
             cobros = 0
             val pantalla = hoja(CartState(items = listOf(latte)))
-            val cobrar = pantalla.queSeTocan().single { it.dice("Cobrar $65.00") }.boundsInRoot.center
+            val cobrar = pantalla.queSeTocan().single { it.dice("Cobrar $65.00") }
             tocarConElDedo(pantalla.queSeTocan().single { it.dice(menu) || it.seLlama(menu) }.boundsInRoot.center)
             esperar()
 
-            tocarConElDedo(cobrar)
+            tocarConElDedo(cobrar.boundsInRoot.center)
+            cobrar.tocar() // la acción que usan el teclado y TalkBack
             assertWithMessage("con «$menu» abierto").that(cobros).isEqualTo(0)
         }
-        cobros = 0
+    }
+
+    @Test
+    fun `sin menu abierto, tocar Cobrar cobra`() {
         val pantalla = hoja(CartState(items = listOf(latte)))
         tocarConElDedo(pantalla.queSeTocan().single { it.dice("Cobrar $65.00") }.boundsInRoot.center)
         assertThat(cobros).isEqualTo(1)
@@ -127,6 +119,5 @@ class TipoDePedidoEnLaHojaTest {
     fun `la pantalla de Cobrar conecta el tipo con el carrito`() {
         val pantalla = java.io.File("src/main/java/com/jaac/avoqado_tpv/features/checkout/presentation/CheckoutScreen.kt").readText()
         assertThat(pantalla).contains("onElegirTipo = if (viewModel.ofreceTipoDePedido) viewModel::setOrderType else null")
-        assertThat(pantalla).contains("tipoFijo = tipoFijo,")
     }
 }

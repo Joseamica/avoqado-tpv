@@ -801,22 +801,22 @@ class CheckoutViewModelTest {
     }
 
     @Test
-    fun `cambiar el tipo tras un rechazo del SERVIDOR es otra venta - otra llave`() = runTest {
+    fun `cambiar el tipo no hace otra venta - la misma llave, con lo ultimo elegido`() = runTest {
         val pedidos = mutableListOf<com.jaac.avoqado_tpv.features.ordering.domain.TpvCreateOrderWithItemsRequest>()
         coEvery { orderRepository.createOrderWithItems(any(), capture(pedidos)) } returns
-            Result.failure(com.jaac.avoqado_tpv.core.domain.models.ApiException.HttpError(400, "no", "no"))
+            Result.failure(com.jaac.avoqado_tpv.core.domain.models.ApiException.HttpError(500, "no", "no"))
         val vm = createViewModel()
         vm.addProduct(fakeProduct(id = "p-1", priceCents = 5000), quantity = 1)
 
         vm.prepareForPayment()
-        vm.prepareForPayment() // sin cambios: la misma venta
         vm.setOrderType(OrderType.TAKEOUT)
         vm.prepareForPayment()
 
-        assertEquals(3, pedidos.size)
-        assertEquals(pedidos[0].externalId, pedidos[1].externalId)
-        assertNotEquals(pedidos[1].externalId, pedidos[2].externalId) // con la misma, el SERVIDOR devolvería la de «En el local»
-        assertEquals(OrderType.TAKEOUT, pedidos[2].orderType)
+        assertEquals(listOf(OrderType.DINE_IN, OrderType.TAKEOUT), pedidos.map { it.orderType })
+        assertEquals(pedidos[0].externalId, pedidos[1].externalId) // si la primera sí se creó, el SERVIDOR le corrige el tipo
+        vm.addProduct(fakeProduct(id = "p-2", priceCents = 3000), quantity = 1)
+        vm.prepareForPayment()
+        assertNotEquals("otros productos sí son otra venta", pedidos[1].externalId, pedidos[2].externalId)
         vm.viewModelScope.cancel()
     }
 

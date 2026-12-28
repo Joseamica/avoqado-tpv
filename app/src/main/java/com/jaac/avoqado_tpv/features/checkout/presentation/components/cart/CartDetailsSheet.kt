@@ -123,12 +123,10 @@ fun CartDetailsSheet(
     avisosDeAnticipo: List<AvisoDeAnticipo> = emptyList(),
     /** hz:0dc01bdd:D3 · Elegir cómo se entrega la venta; null = este negocio no lo elige. */
     onElegirTipo: ((OrderType) -> Unit)? = null,
-    /** La venta quedó a medias: el tipo se lee, con su porqué, y no se cambia. */
-    tipoFijo: Boolean = false,
 ) {
     var showMenu by remember { mutableStateOf(false) }
     var menuDeTipo by remember { mutableStateOf(false) }
-    val tipoSeElige = onElegirTipo != null && cartState.hasProductItems && !isChargeInFlight && !tipoFijo
+    val tipoSeElige = onElegirTipo != null && cartState.hasProductItems && !isChargeInFlight
     val hayMenuAbierto = showMenu || (menuDeTipo && tipoSeElige)
 
     BackHandler(enabled = showMenu) {
@@ -277,7 +275,6 @@ fun CartDetailsSheet(
                     // Una venta de puros importes se cobra sin cuenta: no hay dónde guardar el tipo, así que no se ofrece.
                     onElegirTipo = onElegirTipo?.takeIf { cartState.hasProductItems },
                     tipoHabilitado = tipoSeElige,
-                    tipoFijo = tipoFijo,
                     menuDeTipo = menuDeTipo,
                     onMenuDeTipo = { menuDeTipo = it },
                 )
@@ -298,7 +295,7 @@ fun CartDetailsSheet(
         // 4. Footer — full-width Cobrar button. Pay-later moved to the
         //    kebab menu so the primary CTA stays unambiguous.
         Button(
-            onClick = onCharge,
+            onClick = { if (!hayMenuAbierto) onCharge() }, // el teclado y TalkBack no pasan por el `pointerInput` de arriba
             enabled = !cartState.isEmpty && !isChargeInFlight,
             modifier = Modifier
                 .fillMaxWidth()
@@ -388,7 +385,6 @@ private fun ItemsCard(
     onApplyTax: (() -> Unit)?,
     onElegirTipo: ((OrderType) -> Unit)?,
     tipoHabilitado: Boolean,
-    tipoFijo: Boolean,
     menuDeTipo: Boolean,
     onMenuDeTipo: (Boolean) -> Unit,
 ) {
@@ -405,14 +401,6 @@ private fun ItemsCard(
         // Section header
         if (onElegirTipo != null) {
             RenglonDeTipoDePedido(cartState.tipoDelPedido, tipoHabilitado, menuDeTipo, onMenuDeTipo, onElegirTipo)
-            if (tipoFijo) {
-                Text(
-                    text = "Esta venta quedó a medias: se cobra con este tipo.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                )
-            }
         } else {
             Text(
                 text = cartState.tipoDelPedido.etiqueta,

@@ -300,7 +300,6 @@ class CheckoutVentaSinRedTest {
 
         val vm = viewModel() // el proceso que se reabrió
         assertEquals(OrderType.PICKUP, vm.cartState.value.orderType)
-        assertTrue("pudo salir antes de morir", vm.tipoFijo.value)
         vm.setOrderType(OrderType.TAKEOUT)
         vm.prepareForPayment()
 
@@ -309,58 +308,40 @@ class CheckoutVentaSinRedTest {
         vm.viewModelScope.cancel()
     }
 
-    // Codex terminal r1 #1: con otro tipo nacía otra llave, y la que quizá ya se creó se quedaba de más (en $0, con su inventario restado).
+    // Codex terminal r1 #1 y r2 #1: con otro tipo nacía otra llave, y la que quizá ya se creó se quedaba de más (en $0, con su
+    // inventario restado). El tipo no hace otra venta: el SERVIDOR devuelve la que ya existía, con el tipo corregido.
     @Test
-    fun `si no se supo si la venta se creo, el tipo ya no cambia y el reintento es la misma venta`() = runTest {
-        for (fallo in listOf(ApiException.NetworkError(java.net.SocketTimeoutException("timeout")), ApiException.HttpError(500, "x", "x"), IllegalStateException("cuerpo ilegible"))) {
+    fun `si se perdio la respuesta y se cambia el tipo, el reintento es la misma venta`() = runTest {
+        val sinRespuesta = ApiException.NetworkError(java.net.SocketTimeoutException("timeout"))
+        for (fallo in listOf(sinRespuesta, ApiException.HttpError(500, "x", "x"), IllegalStateException("cuerpo ilegible"), error422)) {
             val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
             coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados)) } returns Result.failure(fallo)
             val vm = viewModel()
             vm.addProduct(producto())
             vm.setOrderType(OrderType.PICKUP)
             vm.prepareForPayment()
-
-            assertTrue("$fallo", vm.tipoFijo.value)
             vm.setOrderType(OrderType.DELIVERY)
             vm.prepareForPayment()
 
-            assertEquals("$fallo", OrderType.PICKUP, vm.cartState.value.orderType)
-            assertEquals("$fallo", 1, enviados.map { it.externalId to it.orderType }.distinct().size)
+            assertEquals("$fallo", listOf(OrderType.PICKUP, OrderType.DELIVERY), enviados.map { it.orderType })
+            assertEquals("$fallo", 1, enviados.map { it.externalId }.distinct().size)
             vm.clearCart()
-            assertFalse("vaciar empieza otra venta", vm.tipoFijo.value)
             vm.viewModelScope.cancel()
         }
     }
 
     @Test
-    fun `un rechazo suelta el tipo, pero no si antes ya habia duda`() = runTest {
-        val respuestas = ArrayDeque(listOf<Result<Order>>(
-            Result.failure(error422), Result.failure(ApiException.NetworkError(java.net.SocketTimeoutException("timeout"))), Result.failure(error422),
-        ))
-        coEvery { orderRepository.createOrderWithItems(any(), any()) } coAnswers { respuestas.removeFirst() }
-        val vm = viewModel()
-        vm.addProduct(producto())
-
-        vm.prepareForPayment()
-        assertFalse("el SERVIDOR dijo que no: no hay venta", vm.tipoFijo.value)
-        vm.prepareForPayment()
-        assertTrue("sin respuesta", vm.tipoFijo.value)
-        vm.prepareForPayment()
-        assertTrue("el rechazo del reintento no dice que fue de la primera", vm.tipoFijo.value)
-        vm.viewModelScope.cancel()
-    }
-
-    @Test
-    fun `sin internet nada salio, asi que el tipo todavia se puede cambiar`() = runTest {
+    fun `sin internet, cambiar el tipo conserva la llave y se guarda el ultimo`() = runTest {
         connectionStateManager.setInternetConnected(false)
         val vm = viewModel()
         vm.addProduct(producto())
         vm.setOrderType(OrderType.PICKUP)
-        vm.prepareForPayment()
-
-        assertFalse(vm.tipoFijo.value)
+        val primera = ventaDe(vm.prepareForPayment().getOrThrow())
         vm.setOrderType(OrderType.TAKEOUT)
-        assertEquals("TAKEOUT", pedido(ventaDe(vm.prepareForPayment().getOrThrow())).get("orderType").asString)
+        val segunda = ventaDe(vm.prepareForPayment().getOrThrow())
+
+        assertEquals(primera.llave, segunda.llave)
+        assertEquals("TAKEOUT", pedido(segunda).get("orderType").asString)
         vm.viewModelScope.cancel()
     }
 

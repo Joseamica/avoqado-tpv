@@ -9,13 +9,18 @@ import com.jaac.avoqado_tpv.core.domain.models.ApiException
 import com.jaac.avoqado_tpv.core.domain.models.Result
 import com.jaac.avoqado_tpv.core.domain.repository.TerminalConfigRepository
 import com.jaac.avoqado_tpv.core.domain.repository.TerminalInfo
+import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.features.authentication.data.dto.AuthResponseDto
 import com.jaac.avoqado_tpv.features.authentication.data.dto.RefreshTokenResponseDto
 import com.jaac.avoqado_tpv.features.authentication.data.dto.StaffMemberDto
 import com.jaac.avoqado_tpv.features.authentication.data.dto.VenueInfoDto
 import com.jaac.avoqado_tpv.features.authentication.domain.models.StaffRole
 import com.jaac.avoqado_tpv.features.modules.domain.repository.ModulesRepository
+import com.jaac.avoqado_tpv.features.payment.data.MerchantRepositoryImpl
 import com.jaac.avoqado_tpv.features.payment.data.repository.TpvSettingsRepository
+import com.jaac.avoqado_tpv.features.payment.domain.model.MerchantAccount
+import com.jaac.avoqado_tpv.features.payment.domain.processor.ProcessorType
+import com.jaac.avoqado_tpv.features.payment.domain.repository.MerchantRepository
 import com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository
 import io.mockk.*
 import kotlinx.coroutines.CancellationException
@@ -23,6 +28,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -63,6 +69,7 @@ class AuthRepositoryTest {
     private lateinit var permissionsRepository: PermissionsRepository
     private lateinit var modulesRepository: ModulesRepository
     private lateinit var terminalConfigRepository: TerminalConfigRepository
+    private lateinit var merchantRepository: MerchantRepository // el de verdad: es quien guarda las cuentas
     private val logoDelTicket = mockk<com.jaac.avoqado_tpv.core.printer.LogoDelTicket>(relaxed = true)
     private lateinit var authRepository: AuthRepository
 
@@ -84,6 +91,10 @@ class AuthRepositoryTest {
         permissionsRepository = mockk(relaxed = true)
         modulesRepository = mockk(relaxed = true)
         terminalConfigRepository = mockk(relaxed = true)
+        merchantRepository = MerchantRepositoryImpl(
+            terminalConfigRepository,
+            mockk<DeviceInfoManager> { every { getSerialNumber() } returns testSerialNumber },
+        )
 
         // Default: Device is activated (has serial number)
         every { secureStorage.getSerialNumber() } returns testSerialNumber
@@ -95,7 +106,7 @@ class AuthRepositoryTest {
             tpvSettingsRepository = tpvSettingsRepository,
             permissionsRepository = permissionsRepository,
             modulesRepository = modulesRepository,
-            terminalConfigRepository = terminalConfigRepository,
+            merchantRepository = merchantRepository,
             logoDelTicket = logoDelTicket,
         )
     }
@@ -389,6 +400,45 @@ class AuthRepositoryTest {
         advanceUntilIdle()
         assertEquals(lasCinco, canceladas)
         assertEquals("ninguna siguió sola", emptySet<String>(), terminadas)
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════
+    // hz:4c6cc82a:D13: al entrar con PIN quedan guardadas las cuentas de cobro de la terminal
+    // ═════════════════════════════════════════════════════════════════════════
+
+    private fun cuenta(id: String) =
+        MerchantAccount(id = id, serialNumber = "", displayName = id, processorType = ProcessorType.ANGELPAY)
+
+    private suspend fun entraCon(config: kotlin.Result<Pair<TerminalInfo, List<MerchantAccount>>>) {
+        coEvery { apiService.loginWithPin(testVenueId, any()) } returns Response.success(createAuthResponseDto())
+        coEvery { terminalConfigRepository.fetchConfig(testSerialNumber) } returns config
+        assertTrue("se entra", authRepository.loginWithPin(testPin, testVenueId) is Result.Success)
+    }
+
+    @Test
+    fun `P1 D13 al entrar con PIN quedan guardadas las cuentas de la terminal sin reiniciar la app`() = runTest {
+        assertTrue("recién activada sin código sólo tiene las de respaldo", merchantRepository.isUsingFallback())
+
+        entraCon(kotlin.Result.success(mockk<TerminalInfo>() to listOf(cuenta("A"))))
+        assertEquals(listOf(cuenta("A")), merchantRepository.getMerchants().first())
+        assertFalse(merchantRepository.isUsingFallback())
+        coVerify(exactly = 1) { terminalConfigRepository.fetchConfig(any()) } // la misma petición de siempre, no otra
+
+        entraCon(kotlin.Result.success(mockk<TerminalInfo>() to listOf(cuenta("B"))))
+        assertEquals("lo que cambió en el panel llega con el siguiente PIN", listOf(cuenta("B")), merchantRepository.getMerchants().first())
+    }
+
+    @Test
+    fun `P1 D13 si la configuracion no llega se entra igual y se conservan las cuentas que habia`() = runTest {
+        val deRespaldo = merchantRepository.getMerchants().first()
+        entraCon(kotlin.Result.failure(java.io.IOException("sin red")))
+        assertEquals(deRespaldo, merchantRepository.getMerchants().first())
+        assertTrue("siguen siendo las de respaldo: la primera venta vuelve a pedirlas", merchantRepository.isUsingFallback())
+
+        merchantRepository.updateMerchants(listOf(cuenta("A")))
+        entraCon(kotlin.Result.failure(java.io.IOException("HTTP 500")))
+        assertEquals("una falla no cambia una lista buena", listOf(cuenta("A")), merchantRepository.getMerchants().first())
+        assertFalse(merchantRepository.isUsingFallback())
     }
 
     // ═════════════════════════════════════════════════════════════════════════
@@ -912,7 +962,7 @@ class AuthRepositoryTest {
             tpvSettingsRepository = tpvSettingsRepository,
             permissionsRepository = permissionsRepository,
             modulesRepository = modulesRepository,
-            terminalConfigRepository = terminalConfigRepository,
+            merchantRepository = merchantRepository,
             logoDelTicket = logoDelTicket,
             apiDeFondo = apiDeFondo,
         )

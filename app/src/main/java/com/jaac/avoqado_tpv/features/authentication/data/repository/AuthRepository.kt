@@ -7,7 +7,6 @@ import com.jaac.avoqado_tpv.core.domain.models.ApiException
 import com.jaac.avoqado_tpv.core.printer.LogoDelTicket
 import com.jaac.avoqado_tpv.core.printer.TextosDelPie
 import com.jaac.avoqado_tpv.core.domain.models.Result
-import com.jaac.avoqado_tpv.core.domain.repository.TerminalConfigRepository
 import com.jaac.avoqado_tpv.features.authentication.data.dto.MasterLoginRequestDto
 import com.jaac.avoqado_tpv.features.authentication.data.dto.toDomain
 import com.jaac.avoqado_tpv.features.authentication.data.dto.toDto
@@ -17,6 +16,7 @@ import com.jaac.avoqado_tpv.features.authentication.domain.models.RefreshTokenRe
 import com.jaac.avoqado_tpv.features.authentication.domain.models.StaffRole
 import com.jaac.avoqado_tpv.features.modules.domain.repository.ModulesRepository
 import com.jaac.avoqado_tpv.features.payment.data.repository.TpvSettingsRepository
+import com.jaac.avoqado_tpv.features.payment.domain.repository.MerchantRepository
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -66,7 +66,7 @@ class AuthRepository @Inject constructor(
     private val tpvSettingsRepository: TpvSettingsRepository,
     private val permissionsRepository: com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository,
     private val modulesRepository: ModulesRepository,
-    private val terminalConfigRepository: TerminalConfigRepository,
+    private val merchantRepository: MerchantRepository,
     private val logoDelTicket: LogoDelTicket,
     // hz:41d22374:D2 · Codex r17: el ticket pedido en segundo plano va por su propio carril (CarrilDeFondo).
     @com.jaac.avoqado_tpv.core.di.TicketDeFondo private val apiDeFondo: ApiService = apiService,
@@ -156,7 +156,7 @@ class AuthRepository @Inject constructor(
                 // Save session to SecureStorage
                 saveSession(authResponse)
 
-                cargarAntesDeInicio(authResponse.venueId, serialNumber)
+                cargarAntesDeInicio(authResponse.venueId)
 
                 // 🛡️ Tag every Crashlytics report (fatal + non-fatal) with the active
                 // session context so Operations can filter "all errors at venue X" or
@@ -223,7 +223,7 @@ class AuthRepository @Inject constructor(
      * hz:d4e88578:D1: lo que necesita Inicio, pedido a la vez y ya con la sesión nueva guardada; regresa cuando terminó la última. En
      * fila eran cinco esperas (~20 s con 3 s por respuesta). Cada una atrapa su falla: ni tumba la entrada ni corta a las otras cuatro.
      */
-    private suspend fun cargarAntesDeInicio(venueId: String, serialNumber: String): Unit = coroutineScope {
+    private suspend fun cargarAntesDeInicio(venueId: String): Unit = coroutineScope {
         fun cargar(que: String, pedir: suspend () -> Unit) = launch {
             try {
                 pedir()
@@ -237,9 +237,9 @@ class AuthRepository @Inject constructor(
         cargar("los permisos") { permissionsRepository.getPermissions(forceRefresh = true) } // los botones que ve esta persona
         // Salir las borra, y sin ellas la bienvenida sale con otros botones.
         cargar("las funciones") { modulesRepository.fetchAndCache() }
-        // Trae la cuenta de AngelPay, que sólo vive en memoria: sin ella, el primer cobro falla con
-        // «AngelPay requiere autenticación».
-        cargar("la configuración") { terminalConfigRepository.fetchConfig(serialNumber) }
+        // Trae la cuenta de AngelPay y guarda las cuentas de cobro (hz:4c6cc82a:D13), que sólo viven en memoria: sin la primera, el
+        // primer cobro falla con «AngelPay requiere autenticación»; sin las otras, «Tarjeta» sale apagada hasta abrir otra vez la app.
+        cargar("la configuración") { merchantRepository.refreshMerchants() }
     }
 
     /**

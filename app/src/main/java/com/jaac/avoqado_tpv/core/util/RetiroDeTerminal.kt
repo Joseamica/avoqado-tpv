@@ -27,7 +27,8 @@ class RetiroDeTerminal @Inject constructor(
      * ([SecureStorage.estaRetirada]) y contesta false: quien pregunta vuelve a llamar (la pantalla de activación, cada 10 s).
      */
     suspend fun borrarSiYaSubio(): Boolean {
-        if (quedaPorSubir()) {
+        // Si no se pudo leer, no se sabe: se conserva, como en el borrado de fábrica (`CommandExecutor`).
+        if (tieneConQueSubir() && leer(true) { quedaPorSubir() }) {
             secureStorage.marcarRetirada()
             leer(0) { pendingPaymentDao().resetAllFailed() } // las que agotaron sus intentos por la red también suben; las rechazadas, no
             PaymentSyncScheduler.runNow(context)
@@ -36,6 +37,7 @@ class RetiroDeTerminal @Inject constructor(
             return false
         }
         secureStorage.clearAll()
+        secureStorage.marcarRetirada() // al volver a abrirla, también sin internet, dice que la retiraron y si le quedaron cobros
         return true
     }
 
@@ -44,9 +46,12 @@ class RetiroDeTerminal @Inject constructor(
 
     /** Lo que lee quien tiene la terminal en la mano. */
     suspend fun aviso(): String {
-        val cobros = leer(0) { syncIntentDao().contarCobrosPorSubir() + pendingPaymentDao().contarPorSubir() + tarjetasSinResolver() }
+        // Las dos cosas en la misma foto: si el cobro entra entre una y otra, diría que hay dinero atorado. Si no se pudo leer, se cuida igual.
+        val (cobros, subiendo) = leer(0 to true) {
+            syncIntentDao().contarCobrosPorSubir() + pendingPaymentDao().contarPorSubir() + tarjetasSinResolver() to
+                (tieneConQueSubir() && quedaPorSubir())
+        }
         val cuantos = if (cobros == 1) "1 cobro" else "$cobros cobros"
-        val subiendo = quedaPorSubir()
         return "Esta terminal fue retirada. " + when {
             // Lo que ya no puede subir solo (un cierre detrás de un cobro rechazado, la caja de otro negocio) se queda aquí: lo destraba Avoqado.
             subiendo && cobros > 0 -> "Está subiendo $cuantos: déjala prendida y con internet. $SI_NO_AVANZA"
@@ -56,16 +61,16 @@ class RetiroDeTerminal @Inject constructor(
         }
     }
 
-    /** Las mismas tres cosas que pide [com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox] para subir, y algo en alguna cola. */
-    private suspend fun quedaPorSubir(): Boolean {
-        val venueId = secureStorage.getVenueId()
-        if (venueId.isNullOrBlank() || secureStorage.getStaffId().isNullOrBlank() || secureStorage.getToken().isNullOrBlank()) return false
-        // Si no se pudo leer, no se sabe: se conserva, como en el borrado de fábrica (`CommandExecutor`).
-        return leer(true) {
-            syncIntentDao().hasPendingForVenue(venueId) || pendingPaymentDao().contarPorSubir() > 0 ||
-                pendingRefundDao().getPendingCount() > 0 || localShiftSessionDao().porReproducir(venueId).isNotEmpty() ||
-                tarjetasSinResolver() > 0 || libretaDao().candidatosAlRegistro(venueId, Long.MAX_VALUE).isNotEmpty()
-        }
+    /** Las mismas tres cosas que pide [com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox] para subir. */
+    private fun tieneConQueSubir(): Boolean =
+        listOf(secureStorage.getVenueId(), secureStorage.getStaffId(), secureStorage.getToken()).none { it.isNullOrBlank() }
+
+    /** Algo en alguna cola. */
+    private suspend fun AvoqadoDatabase.quedaPorSubir(): Boolean {
+        val venueId = secureStorage.getVenueId().orEmpty()
+        return syncIntentDao().hasPendingForVenue(venueId) || pendingPaymentDao().contarPorSubir() > 0 ||
+            pendingRefundDao().getPendingCount() > 0 || localShiftSessionDao().porReproducir(venueId).isNotEmpty() ||
+            tarjetasSinResolver() > 0 || libretaDao().candidatosAlRegistro(venueId, Long.MAX_VALUE).isNotEmpty()
     }
 
     /** Cobros con tarjeta aprobados sin registrar o en duda, de los dos motores: los mismos que espera el borrado de fábrica (`CommandExecutor`). */

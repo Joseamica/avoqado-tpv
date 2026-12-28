@@ -4,6 +4,9 @@ import android.app.Application
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.WorkerFactory
+import androidx.work.WorkerParameters
+import androidx.work.testing.TestListenableWorkerBuilder
 import com.avoqado.cobropropio.dominio.Ambiente
 import com.avoqado.cobropropio.dominio.Operacion
 import com.avoqado.cobropropio.dominio.Origen
@@ -16,11 +19,14 @@ import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity
 import com.jaac.avoqado_tpv.core.data.network.ApiService
 import com.jaac.avoqado_tpv.core.data.network.dto.ActivationStatusResponse
+import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
+import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerShadowSweepWorker
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerSweepScheduler
 import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity
 import com.jaac.avoqado_tpv.features.payment.domain.processor.ProcessorType
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
@@ -91,7 +97,7 @@ class RetiroDeTerminalRoomTest {
     private fun quedoBorrada() {
         assertThat(storage.getVenueId()).isNull()
         assertThat(storage.getToken()).isNull()
-        assertThat(storage.estaRetirada()).isFalse()
+        assertThat(storage.estaRetirada()).isTrue() // para decirlo al volver a abrirla sin internet
     }
 
     @Test fun `sin nada guardado se borra al momento, como siempre`() = runBlocking {
@@ -204,7 +210,31 @@ class RetiroDeTerminalRoomTest {
         storage.clearSession()
         aparato.checkActivationStatusWithBackend()
         quedoBorrada()
-        assertThat(retiro.aviso()).isEqualTo("Esta terminal fue retirada. Tiene 3 cobros por subir: no la borres y avisa a Avoqado.")
+        // La cajera llega a «Activar Terminal» y se va el internet: el aviso sale igual, sin esperar otra respuesta del SERVIDOR.
+        assertThat(retiro.avisoAlAbrir()).isEqualTo("Esta terminal fue retirada. Tiene 3 cobros por subir: no la borres y avisa a Avoqado.")
+    }
+
+    @Test fun `ya borrada, volver a activarla la deja como nueva`() = runBlocking {
+        aparato.checkActivationStatusWithBackend()
+        respuesta = estado("ACTIVE", activada = true)
+        aparato.checkActivationStatusWithBackend()
+        assertThat(aparato.isDeviceActivated()).isTrue()
+        assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
+        assertThat(storage.getSerialNumber()).isEqualTo("AVQD-1")
+        assertThat(retiro.avisoAlAbrir()).isNull()
+    }
+
+    /** La vuelta del motor propio toma la sucursal del `/config`, que una retirada ya no pide: sin esto, esperaría para siempre. */
+    @Test fun `la pasada que pide la retirada registra tambien los aprobados del motor propio`() = runBlocking {
+        every { LedgerSweepScheduler.runServerRecoveryNow(any()) } returns Unit
+        val aprobados = mockk<LedgerApprovalRecovery>(relaxed = true)
+        val pasada = TestListenableWorkerBuilder<LedgerShadowSweepWorker>(context).setWorkerFactory(object : WorkerFactory() {
+            override fun createWorker(appContext: Context, workerClassName: String, workerParameters: WorkerParameters) = LedgerShadowSweepWorker(
+                appContext, workerParameters, db.paymentAttemptDao(), mockk(relaxed = true), storage, mockk(relaxed = true), aprobados, mockk(relaxed = true),
+            )
+        }).build()
+        pasada.doWork()
+        coVerify(exactly = 1) { aprobados.recoverDelMotor(NEGOCIO, any(), any(), any()) }
     }
 
     @Test fun `si la reactivan en el mismo negocio sigue con su memoria`() = runBlocking {

@@ -426,8 +426,8 @@ class SecureStorage @Inject constructor(
     }
 
     /**
-     * hz:4c6cc82a:D12: Avoqado la retiró y todavía sube lo guardado, así que la sucursal y la sesión siguen aquí. Mientras, nadie trabaja en
-     * ella, tampoco al abrirla sin internet. La quitan [clearAll] y volver a activarla ([saveVenueId]).
+     * hz:4c6cc82a:D12: Avoqado la retiró. Mientras sube lo guardado, la sucursal y la sesión siguen aquí, pero nadie trabaja en ella, tampoco
+     * al abrirla sin internet. La quita volver a activarla ([saveVenueId]).
      */
     fun marcarRetirada() {
         encryptedPrefs.edit().putBoolean(KEY_RETIRADA, true).commit()

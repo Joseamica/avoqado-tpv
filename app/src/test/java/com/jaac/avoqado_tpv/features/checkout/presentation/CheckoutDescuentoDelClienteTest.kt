@@ -294,29 +294,56 @@ class CheckoutDescuentoDelClienteTest {
         vm.viewModelScope.cancel()
     }
 
+    private fun cuponPromo5() = com.jaac.avoqado_tpv.features.ordering.domain.CouponCode(
+        id = "cup-1", code = "PROMO5", name = "Promo", type = DiscountType.PERCENTAGE, value = BigDecimal(5),
+        usesRemaining = null, validFrom = null, validUntil = null, isValid = true, invalidReason = null, scope = "ORDER",
+    )
+
     @Test
-    fun `D16 usar el del cliente mientras se valida un cupon - el cupon que llega tarde no lo reemplaza`() = runTest {
+    fun `D16 usar el del cliente, con permiso o con PIN, mientras se valida un cupon - el que llega tarde no lo reemplaza`() = runTest {
+        coEvery { autorizacion.paraPermiso(any(), any(), any(), any(), any(), any()) } returns Autorizacion.ConPin("tok-d")
+        listOf<Pair<Boolean, (CheckoutViewModel) -> Unit>>(
+            true to { it.usarDescuentoDelCliente() },
+            false to { it.pedirAutorizacionDescuentoDelCliente() },
+        ).forEach { (conPermiso, usar) ->
+            coEvery { permisos.hasPermission("discounts:apply") } returns conPermiso
+            val respuesta = kotlinx.coroutines.CompletableDeferred<Result<com.jaac.avoqado_tpv.features.ordering.domain.CouponCode>>()
+            coEvery { discountRepository.validateCoupon(any(), any(), any(), any()) } coAnswers { respuesta.await() }
+            val vm = createViewModel()
+            vm.addProduct(producto())
+            vm.applyManualOrderDiscount(500, "5 %")
+            vm.selectCustomer(cecilia)
+            val resultado = async(testDispatcher) { vm.validateAndApplyCoupon("PROMO5") }
+
+            usar(vm)
+            respuesta.complete(Result.success(cuponPromo5()))
+
+            assertEquals(TEXTO_CUPON_DE_OTRA_VENTA, resultado.await().exceptionOrNull()?.message)
+            assertEquals(diez.comoDescuento(), vm.cartState.value.orderDiscount)
+            assertTrue(vm.cartState.value.descuentoEsDelCliente)
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    // Codex r1 #1: el permiso puede ir a la red; lo que la cajera hizo mientras tanto es más nuevo que ese «Usar».
+    @Test
+    fun `D16 un cupon pedido despues de Usar el del cliente no se pierde cuando por fin contesta el permiso`() = runTest {
+        val permiso = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        coEvery { permisos.hasPermission("discounts:apply") } coAnswers { permiso.await() }
         val respuesta = kotlinx.coroutines.CompletableDeferred<Result<com.jaac.avoqado_tpv.features.ordering.domain.CouponCode>>()
         coEvery { discountRepository.validateCoupon(any(), any(), any(), any()) } coAnswers { respuesta.await() }
         val vm = createViewModel()
         vm.addProduct(producto())
         vm.applyManualOrderDiscount(500, "5 %")
         vm.selectCustomer(cecilia)
+        vm.usarDescuentoDelCliente()
         val resultado = async(testDispatcher) { vm.validateAndApplyCoupon("PROMO5") }
 
-        vm.usarDescuentoDelCliente()
-        respuesta.complete(
-            Result.success(
-                com.jaac.avoqado_tpv.features.ordering.domain.CouponCode(
-                    id = "cup-1", code = "PROMO5", name = "Promo", type = DiscountType.PERCENTAGE, value = BigDecimal(5),
-                    usesRemaining = null, validFrom = null, validUntil = null, isValid = true, invalidReason = null, scope = "ORDER",
-                ),
-            ),
-        )
+        permiso.complete(true)
+        respuesta.complete(Result.success(cuponPromo5()))
 
-        assertEquals(TEXTO_CUPON_DE_OTRA_VENTA, resultado.await().exceptionOrNull()?.message)
-        assertEquals(diez.comoDescuento(), vm.cartState.value.orderDiscount)
-        assertTrue(vm.cartState.value.descuentoEsDelCliente)
+        assertTrue(resultado.await().isSuccess)
+        assertEquals("PROMO5", vm.cartState.value.couponCode)
         vm.viewModelScope.cancel()
     }
 

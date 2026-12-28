@@ -816,6 +816,7 @@ class CheckoutViewModelReferralTest {
             assertEquals(10_000, viewModel.cartState.value.totalCents)
             viewModel.viewModelScope.cancel()
         }
+        coVerify(exactly = 2) { orderRepository.createOrderWithItems(any(), any(), any()) } // las dos sí salieron a la red
     }
 
     @Test
@@ -867,13 +868,38 @@ class CheckoutViewModelReferralTest {
         val enCamino = aplicandoLento(viewModel)
 
         viewModel.addCustomAmount("Extra", 10_000)
-        viewModel.clearManualOrderDiscount() // «Quitar» lo que hubiera no es arrepentirse del cupón
-        viewModel.applyOrderDiscount(null)
         enCamino.respuesta.complete(Result.success(cupon()))
 
         assertTrue(enCamino.resultado.await().isSuccess)
         assertEquals("DESC10", viewModel.cartState.value.couponCode)
         assertEquals(18_000, viewModel.cartState.value.totalCents)
         viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `D16 quitar lo que ya estaba puesto no es arrepentirse del cupón que se valida`() = runTest {
+        // Codex r1 #2: «Intentar otro código» de un referido rechazado es clearReferral(), y soltaba también el cupón.
+        coEvery { validateReferralUseCase(any(), "NO-EXISTE", "c-1") } returns
+            Result.success(ReferralValidationResult.Invalid(ReferralValidationResult.Reason.CODE_NOT_FOUND))
+        listOf<Pair<(CheckoutViewModel) -> Unit, (CheckoutViewModel) -> Unit>>(
+            { vm: CheckoutViewModel -> vm.onReferralCodeChange("NO-EXISTE"); vm.validateReferralCode() } to { it.clearReferral() },
+            { vm: CheckoutViewModel -> vm.applyManualOrderDiscount(500, "Detalle") } to { it.clearManualOrderDiscount(); it.applyOrderDiscount(null) },
+        ).forEach { (poner, quitar) ->
+            val viewModel = createViewModel()
+            viewModel.selectCustomer(fakeCustomer("c-1"))
+            viewModel.addProduct(fakeProduct(priceCents = 10_000))
+            poner(viewModel)
+            val respuesta = CompletableDeferred<Result<CouponCode>>()
+            coEvery { discountRepository.validateCoupon(any(), "DESC10", any(), any()) } coAnswers { respuesta.await() }
+            val resultado = async(testDispatcher) { viewModel.validateAndApplyCoupon("DESC10") }
+
+            quitar(viewModel)
+            respuesta.complete(Result.success(cupon()))
+
+            assertTrue(resultado.await().isSuccess)
+            assertEquals(9_000, viewModel.cartState.value.totalCents)
+            assertEquals("", viewModel.referralCode.value)
+            viewModel.viewModelScope.cancel()
+        }
     }
 }

@@ -347,6 +347,7 @@ class CheckoutViewModel @Inject constructor(
     /** «Usar el de <Nombre>»: reemplaza al otro descuento de cuenta (manual, cupón o referido), si el puesto puede. */
     fun usarDescuentoDelCliente() {
         if (candado.rechaza("usar el descuento del cliente") || necesitaInternet()) return
+        soltarDescuentosEnCamino() // aquí y no al contestar el permiso: lo que la cajera pida mientras tanto es más nuevo
         viewModelScope.launch { revisarDescuentoDelCliente(usar = true) }
     }
 
@@ -384,6 +385,7 @@ class CheckoutViewModel @Inject constructor(
             if (ahora?.id != cliente.id || ahora.descuentoDelCliente?.discountId != d.discountId) return@launch
             // Con token se pone; sin él (cancelado, PIN apagado, error) se vuelve a revisar: el aviso queda como deba (sin el botón si
             // el PIN se apagó), o se pone si mientras tanto le dieron el permiso.
+            if (auth is Autorizacion.ConPin) soltarDescuentosEnCamino()
             revisarDescuentoDelCliente(usar = true, autorizacion = (auth as? Autorizacion.ConPin)?.token)
         }
     }
@@ -422,7 +424,6 @@ class CheckoutViewModel @Inject constructor(
         }
         _avisoDescuentoDelCliente.value = null
         if (soloAviso) return
-        if (usar) soltarDescuentosEnCamino()
         _cartState.update {
             it.copy(
                 orderDiscount = d.comoDescuento(),
@@ -463,19 +464,23 @@ class CheckoutViewModel @Inject constructor(
     /**
      * hz:0dc01bdd:D15 y D16 · La respuesta de «Validar» un referido o de «Aplicar cupón» es de la venta y del cliente que la pidieron. En
      * cuanto eso cambia, la venta empieza a mandarse o la cajera pone otro descuento (manda lo último que ella puso), se sueltan las dos:
-     * si llegan tarde ya no ponen ni quitan nada, y no le caen a la venta del siguiente cliente.
+     * si llegan tarde ya no ponen ni quitan nada, y no le caen a la venta del siguiente cliente. «Quitar» lo ya puesto no suelta el cupón.
      */
     private fun soltarDescuentosEnCamino() {
         validacionDelCupon?.cancel()
         validacionDelCupon = null
+        soltarValidacionDelReferido()
+    }
+
+    private fun soltarValidacionDelReferido() {
         validacionDelReferido?.cancel()
         validacionDelReferido = null
         if (_referralValidation.value is ReferralCaptureUiState.Validating) _referralValidation.value = ReferralCaptureUiState.Idle
     }
 
-    /** Se va el referido de esta venta: lo escrito y su resultado, con lo que siga en camino. */
+    /** Se va el referido de esta venta: lo escrito, su resultado y la validación que siga en camino. */
     private fun olvidarReferido() {
-        soltarDescuentosEnCamino()
+        soltarValidacionDelReferido()
         _referralCode.value = ""
         _referralValidation.value = ReferralCaptureUiState.Idle
     }
@@ -884,6 +889,7 @@ class CheckoutViewModel @Inject constructor(
         // surface so anything tied to it (referral code, validation) must
         // go too. We do this in two steps so the cart collector emits its
         // empty state before the referral StateFlow flips.
+        soltarDescuentosEnCamino()
         olvidarReferido()
         // ActiveCartState is updated by the collector in init.
         // Venta nueva = llave nueva (la huella ya lo garantizaría; esto es higiene).
@@ -953,7 +959,10 @@ class CheckoutViewModel @Inject constructor(
         val otroCliente = previous?.id != customer?.id
         // Switching customer invalidates any cached referral validation
         // (the discount was computed for the previous customer's order).
-        if (otroCliente) clearReferral()
+        if (otroCliente) {
+            soltarDescuentosEnCamino()
+            clearReferral()
+        }
         // D1: el descuento y la autorización eran de ESE cliente y de ESE descuento (si el negocio le cambió el suyo, se decide de
         // nuevo: la autorización del PIN no vale para otro descuento); un descuento que puso la cajera se queda.
         if (otroCliente || previous?.descuentoDelCliente?.discountId != customer?.descuentoDelCliente?.discountId) {
@@ -1933,6 +1942,7 @@ class CheckoutViewModel @Inject constructor(
             _cartState.value = CartState()
             _selectedCustomer.value = null
             _avisoDescuentoDelCliente.value = null
+            soltarDescuentosEnCamino()
             olvidarReferido()
             olvidarLlave()
         }
@@ -2027,6 +2037,7 @@ class CheckoutViewModel @Inject constructor(
                 _cartState.value = CartState(selectedStaffId = secureStorage.getStaffId().orEmpty(), selectedStaffName = secureStorage.getStaffName().orEmpty())
                 _selectedCustomer.value = null
                 _avisoDescuentoDelCliente.value = null
+                soltarDescuentosEnCamino()
                 olvidarReferido()
                 olvidarLlave()
             }

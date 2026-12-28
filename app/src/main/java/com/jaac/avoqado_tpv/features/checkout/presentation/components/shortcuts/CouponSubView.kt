@@ -142,6 +142,7 @@ fun CouponSubView(
                     keyboardType = KeyboardType.Text,
                     capitalization = KeyboardCapitalization.Characters,
                 ),
+                enabled = !isValidating, // lo que se lee es lo que se está validando
                 isError = error != null,
                 supportingText = error?.let { { Text(it, color = MaterialTheme.colorScheme.error) } },
                 modifier = Modifier.fillMaxWidth(),
@@ -149,7 +150,7 @@ fun CouponSubView(
 
             Button(
                 onClick = {
-                    if (code.isBlank()) return@Button
+                    if (code.isBlank() || isValidating) return@Button // dos toques seguidos: una sola validación
                     isValidating = true
                     error = null
                     scope.launch {

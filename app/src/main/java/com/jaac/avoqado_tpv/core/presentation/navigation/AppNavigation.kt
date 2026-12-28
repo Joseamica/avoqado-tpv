@@ -158,6 +158,7 @@ interface AppNavigationEntryPoint {
     fun declaracionDesdeElAviso(): com.jaac.avoqado_tpv.features.payment.data.ledger.DeclaracionDesdeElAviso
     fun socketManager(): com.jaac.avoqado_tpv.core.data.realtime.SocketManager
     fun vigiaDeFolios(): com.jaac.avoqado_tpv.features.onlineorders.data.VigiaDeFolios
+    fun timbre(): com.jaac.avoqado_tpv.features.onlineorders.data.Timbre
     fun cobroConSaldo(): com.jaac.avoqado_tpv.features.giftcards.data.CobroConSaldoRepository
     fun recordAngelPayRefundUseCase(): com.jaac.avoqado_tpv.features.payment.domain.usecase.RecordAngelPayRefundUseCase
     fun paymentStateProvider(): com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.PaymentStateProvider

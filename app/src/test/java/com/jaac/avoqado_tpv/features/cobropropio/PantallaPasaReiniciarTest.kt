@@ -26,11 +26,24 @@ class PantallaPasaReiniciarTest {
     @Test fun `la espera pasa soloAntena y el aviso del viewModel y su texto sale de textoDeEspera`() {
         val llamada = trozo("is PaymentState.DetectingCard ->", "is PaymentState.Processing ->").substringAfter("PaymentDetectingCard(")
         // El reembolso del motor lo dice desde el primer cuadro y aunque el lector ya haya soltado `soloAntena` (hz:c833ea6b:D3); un cobro, no.
-        assertTrue(llamada, "soloAntena = soloAntena || (isRefundMode && viewModel.reembolsaElMotor)," in llamada)
+        assertTrue(llamada, "soloAntena = soloAntena || reembolsaElMotor," in llamada)
         assertTrue(llamada, "aviso = aviso," in llamada)
         val espera = trozo("private fun PaymentDetectingCard(", "\n}\n")
         assertTrue(espera, "text = textoDeEspera(soloAntena, isRefund, aviso)," in espera)
         assertFalse("la función no trae su propio texto", "inserta la tarjeta" in espera)
+    }
+
+    /**
+     * hz:c833ea6b:D3: el recordatorio cuelga de lo que publica el lector (`soloAntena`, que se apaga al leerla) y sólo en un reembolso; un cobro no lo
+     * tiene. Con el motor la espera se acaba a los 30 s, y «Verifica tu conexión a internet» culparía a la red de que nadie acercó la tarjeta.
+     */
+    @Test fun `el reembolso del motor recuerda acercarla y no culpa a la red`() {
+        val rama = trozo("is PaymentState.DetectingCard ->", "is PaymentState.Processing ->")
+        assertTrue(rama, "if (isRefundMode) LaunchedEffect(viewModel) {" in rama)
+        assertTrue(rama, "recordarQueSeAcerca(viewModel.soloAntena, timbre::sonar) { nadieLaAcerco = it }" in rama)
+        assertTrue(rama, "nadieLaAcerco = nadieLaAcerco," in rama)
+        assertTrue(rama, "showTimeoutWarning = elapsedSeconds >= 30 && !reembolsaElMotor," in rama)
+        assertTrue(rama, "val reembolsaElMotor = isRefundMode && viewModel.reembolsaElMotor" in rama)
     }
 
     /** Con el cliente tecleando su NIP, «Verifica tu conexión a internet» sería falso: con la tarjeta adentro ese aviso ni se pasa. */
@@ -48,7 +61,7 @@ class PantallaPasaReiniciarTest {
         for (llamada in listOf(adentro, rama.substringAfter(siNo))) {
             assertTrue(llamada, "onCancel = if (elapsedSeconds >= 30) {{ viewModel.cancelPayment() }} else null" in llamada)
         }
-        assertTrue("la de siempre lo conserva", "showTimeoutWarning = elapsedSeconds >= 30," in rama.substringAfter(siNo))
+        assertTrue("la de siempre lo conserva", "showTimeoutWarning = elapsedSeconds >= 30" in rama.substringAfter(siNo))
     }
 
     /** Hito 3, entrega 4: un motor que no se pudo preparar en este proceso sólo se arregla con otro; una declinación o la red, no. */

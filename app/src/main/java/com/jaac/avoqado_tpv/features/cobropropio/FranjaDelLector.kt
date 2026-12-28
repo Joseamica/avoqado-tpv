@@ -105,6 +105,24 @@ internal suspend fun pitarMientrasPidaRetirar(aviso: Flow<AvisoDelLector>, sonar
     }
 }
 
+/** Quien la trae en la mano la acerca antes; más tarde, ya la insertó o no leyó la pantalla. */
+private const val RECORDAR_MS = 6_000L
+
+/**
+ * hz:c833ea6b:D3: el reembolso del motor sólo se lee acercando, y con la tarjeta insertada el lector no se entera. A propósito no se consulta la ranura:
+ * habría que cerrarla en la siguiente venta con chip, que podría no salir. En vez de eso, si a los 6 s de estar [escuchando] nadie la acercó, lo dice y
+ * suena una vez. Se quita en cuanto el lector deja de escuchar (la leyó, se acabó la espera o cancelaron).
+ */
+internal suspend fun recordarQueSeAcerca(escuchando: Flow<Boolean>, sonar: () -> Unit, nadieLaAcerco: (Boolean) -> Unit) =
+    escuchando.collectLatest {
+        nadieLaAcerco(false)
+        if (it) {
+            delay(RECORDAR_MS)
+            nadieLaAcerco(true)
+            sonar()
+        }
+    }
+
 @Composable
 private fun SobreElCobro(aviso: AvisoDelLector, oscuro: Boolean) = AvoqadoTheme(darkTheme = oscuro) {
     Box(Modifier.fillMaxSize()) {

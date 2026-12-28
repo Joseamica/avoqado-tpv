@@ -24,6 +24,8 @@ import timber.log.Timber
 internal object TextosDeLaDevolucion {
     const val PREPARANDO = "Preparando reembolso..."
     const val ACERCA_LA_MISMA = "Acerca la misma tarjeta con la que se pagó. No la insertes."
+    /** A los 6 s sin leer ninguna: no se sabe si la insertaron, y por eso pregunta. */
+    const val LA_INSERTASTE = "¿La insertaste? Sácala y acércala"
     const val AUTORIZANDO = "Autorizando reembolso..."
     const val NO_SE_PUDO_PREPARAR = "No se pudo preparar el reembolso. No se devolvió nada."
     const val YA_TIENE_UNO = "Esta venta ya tiene un reembolso. Con tarjeta sólo se puede reembolsar completa."

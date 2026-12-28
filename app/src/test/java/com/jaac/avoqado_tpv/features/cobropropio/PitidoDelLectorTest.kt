@@ -94,4 +94,39 @@ class PitidoDelLectorTest {
             AvisoDelLector.RetiraLaAnterior(folio), AvisoDelLector.PideNip(folio, 1), AvisoDelLector.NoRetiresLaTarjeta(folio), AvisoDelLector.Nada,
         )) assertFalse("$bajo", saleAlta(bajo))
     }
+
+    // ── hz:c833ea6b:D3: el reembolso del motor sólo se lee acercando, y con la tarjeta insertada el lector no se entera ──
+
+    private val escucha = MutableStateFlow(false)
+    private val recordatorio = mutableListOf<Pair<Long, Boolean>>()
+
+    private fun TestScope.esperarLaTarjeta() =
+        backgroundScope.launch { recordarQueSeAcerca(escucha, { pitidos += currentTime }) { recordatorio += currentTime to it } }
+
+    @Test fun `d3a si nadie la acerca en 6 s lo dice y suena una sola vez`() = runTest {
+        esperarLaTarjeta()
+        advanceTimeBy(500)
+        escucha.value = true
+        advanceTimeBy(29_000)
+        assertEquals(listOf(6_500L), pitidos)
+        assertEquals(6_500L to true, recordatorio.last())
+    }
+
+    /** Leída o vencida, el lector deja de escuchar: el recordatorio se quita, y no aparece mientras el banco contesta. */
+    @Test fun `d3b si la acercan antes no sale, y si ya salio se quita al leerla`() = runTest {
+        esperarLaTarjeta()
+        escucha.value = true
+        advanceTimeBy(5_900)
+        escucha.value = false
+        advanceTimeBy(60_000)
+        assertEquals(emptyList<Long>(), pitidos)
+        assertFalse(recordatorio.any { it.second })
+        escucha.value = true // «Reintentar»: vuelve a contar desde cero
+        advanceTimeBy(6_500)
+        assertTrue(recordatorio.last().second)
+        escucha.value = false
+        advanceTimeBy(60_000)
+        assertFalse(recordatorio.last().second)
+        assertEquals(1, pitidos.size)
+    }
 }

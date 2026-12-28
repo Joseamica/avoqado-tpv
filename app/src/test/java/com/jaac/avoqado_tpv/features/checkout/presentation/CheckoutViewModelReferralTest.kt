@@ -27,6 +27,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
@@ -34,6 +35,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -548,9 +550,9 @@ class CheckoutViewModelReferralTest {
     /** La clienta «c-1» con $100 y su código validándose: la respuesta espera a que la prueba complete lo que regresa. */
     private fun validandoLento(viewModel: CheckoutViewModel): CompletableDeferred<Result<ReferralValidationResult>> {
         val respuesta = CompletableDeferred<Result<ReferralValidationResult>>()
-        // Como el repositorio de verdad: `runCatching` se come la cancelación y contesta un fallo.
+        // El peor caso: la respuesta ya venía en camino y llega completa aunque la validación se haya soltado.
         coEvery { validateReferralUseCase(any(), "ANA-2026", "c-1") } coAnswers {
-            runCatching { respuesta.await().getOrThrow() }
+            withContext(NonCancellable) { respuesta.await() }
         }
         viewModel.selectCustomer(fakeCustomer("c-1"))
         viewModel.addProduct(fakeProduct(priceCents = 10_000))
@@ -629,6 +631,23 @@ class CheckoutViewModelReferralTest {
             assertEquals(1_000, viewModel.cartState.value.manualDiscountCents)
             viewModel.viewModelScope.cancel()
         }
+    }
+
+    @Test
+    fun `D15 dos códigos de la misma clienta - manda el último aunque el primero conteste después`() = runTest {
+        val viewModel = createViewModel()
+        val respuesta = validandoLento(viewModel)
+        coEvery { validateReferralUseCase(any(), "LUIS-1", "c-1") } returns Result.success(
+            ReferralValidationResult.Valid(referrerName = "Luis", discountPercent = 10, referrerCustomerId = "c-5"),
+        )
+
+        viewModel.onReferralCodeChange("LUIS-1")
+        viewModel.validateReferralCode()
+        respuesta.complete(validoDe15)
+
+        assertEquals(ReferralCaptureUiState.Valid("Luis", 10), viewModel.referralValidation.value)
+        assertEquals(1_000, viewModel.cartState.value.manualDiscountCents)
+        viewModel.viewModelScope.cancel()
     }
 
     @Test

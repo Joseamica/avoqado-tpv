@@ -32,6 +32,9 @@ import com.jaac.avoqado_tpv.features.ordering.domain.PaymentStatus
 import com.jaac.avoqado_tpv.features.ordering.domain.Product
 import com.jaac.avoqado_tpv.features.ordering.domain.ProductRepository
 import com.jaac.avoqado_tpv.features.ordering.domain.TpvCreateOrderWithItemsRequest
+import com.jaac.avoqado_tpv.features.referrals.domain.model.ValidationResult
+import com.jaac.avoqado_tpv.features.referrals.domain.usecase.ValidateReferralUseCase
+import com.jaac.avoqado_tpv.features.referrals.presentation.ReferralCaptureUiState
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -83,6 +86,7 @@ class CheckoutVentaSinRedTest {
     private lateinit var permissions: PermissionsRepository
     private lateinit var paymentDao: PendingPaymentDao
     private lateinit var autorizacion: com.jaac.avoqado_tpv.features.permissions.presentation.override.AutorizacionDeGerente
+    private val validarReferido = mockk<ValidateReferralUseCase>()
     private val guardadas = MutableStateFlow(0)
     private val problemas = MutableStateFlow(0)
 
@@ -143,7 +147,7 @@ class CheckoutVentaSinRedTest {
             mosaicRepository = mosaic,
             activeCartState = ActiveCartState(),
             secureStorage = secureStorage,
-            validateReferralUseCase = mockk(relaxed = true),
+            validateReferralUseCase = validarReferido,
             captureReferralUseCase = mockk(relaxed = true),
             productDao = productDao,
             productCategoryDao = productCategoryDao,
@@ -1785,5 +1789,142 @@ class CheckoutVentaSinRedTest {
 
         assertEquals("con cupón, el total del servidor, como antes de D14", "5.00", (payload as PaymentNavigationPayload.Order).amountPesosString)
         vm.viewModelScope.cancel()
+    }
+
+    // ─────────────────────────────────────────────────────────────────────
+    // hz:0dc01bdd:D17 — el referido viaja DENTRO de la venta y el SERVIDOR lo registra al crearla, por todos los caminos
+    // ─────────────────────────────────────────────────────────────────────
+
+    /** La clienta «c-1» da el código de Ana y «Validar» lo acepta. */
+    private fun conReferido(vm: CheckoutViewModel, porcentaje: Int = 10) {
+        coEvery { validarReferido(any(), any(), "c-1") } returns
+            Result.success(ValidationResult.Valid(referrerName = "Ana", discountPercent = porcentaje, referrerCustomerId = "c-2"))
+        vm.selectCustomer(cliente("c-1"))
+        vm.onReferralCodeChange(" ana-2026 ")
+        vm.validateReferralCode()
+        assertEquals(ReferralCaptureUiState.Valid("Ana", porcentaje), vm.referralValidation.value)
+    }
+
+    private fun codigoEn(venta: VentaLocal): String? = pedido(venta).get("referralCode")?.asString
+
+    @Test fun `D17 en linea y en Pagar despues, la venta lleva el codigo del referido`() = runTest {
+        val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
+        coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados)) } returns Result.success(orden())
+        for (pagarDespues in listOf(false, true)) {
+            val vm = viewModel()
+            vm.addProduct(producto())
+            conReferido(vm)
+            if (pagarDespues) vm.createPayLaterOrder().getOrThrow() else vm.prepareForPayment().getOrThrow()
+
+            assertEquals(pagarDespues, enviados.last().payLater)
+            assertEquals("ANA-2026", enviados.last().referralCode)
+            assertEquals("c-1", enviados.last().customerId)
+            assertEquals(BigDecimal("5.00"), enviados.last().discount.setScale(2))
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    @Test fun `D17 se valido con internet y se cobro sin el, la venta guardada lleva el codigo`() = runTest {
+        val vm = viewModel()
+        vm.addProduct(producto())
+        conReferido(vm)
+        connectionStateManager.setInternetConnected(false)
+
+        val venta = ventaDe(vm.prepareForPayment().getOrThrow())
+
+        assertEquals("ANA-2026", codigoEn(venta))
+        assertEquals("c-1", pedido(venta).get("customerId").asString)
+        assertEquals(500, pedido(venta).get("discount").asInt)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `D17 el servidor no contesto, el intento y la venta guardada llevan el mismo codigo y la misma llave`() = runTest {
+        val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
+        coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados)) } returns Result.failure(error503)
+        val vm = viewModel()
+        vm.addProduct(producto())
+        conReferido(vm)
+
+        val venta = ventaDe(vm.prepareForPayment().getOrThrow())
+
+        assertEquals("ANA-2026", enviados.single().referralCode)
+        assertEquals("ANA-2026", codigoEn(venta))
+        assertEquals(enviados.single().externalId, venta.llave)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `D17 la app se cierra a media venta, vuelve con su referido a la vista y lo manda con la misma llave`() = runTest {
+        val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
+        coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados)) } returns Result.failure(error422)
+        val antes = viewModel()
+        antes.addProduct(producto())
+        conReferido(antes)
+        antes.prepareForPayment()
+        antes.viewModelScope.cancel()
+
+        coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados)) } returns Result.success(orden())
+        val despues = viewModel()
+
+        assertEquals(ReferralCaptureUiState.Valid("Ana", 10), despues.referralValidation.value)
+        assertEquals("ANA-2026", despues.referralCode.value)
+        assertEquals(500, despues.cartState.value.manualDiscountCents)
+        despues.prepareForPayment().getOrThrow()
+        assertEquals("ANA-2026", enviados.last().referralCode)
+        assertEquals(1, enviados.map { it.externalId }.distinct().size)
+        despues.viewModelScope.cancel()
+    }
+
+    @Test fun `D17 solo importes con referido lleva orden, porque un cobro rapido nunca contaria`() = runTest {
+        val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
+        coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados)) } returns Result.success(orden())
+        val vm = viewModel()
+        vm.addCustomAmount("Servicio", 10_000)
+        conReferido(vm)
+
+        val payload = vm.prepareForPayment().getOrThrow()
+
+        assertTrue("Se esperaba Order y salió $payload", payload is PaymentNavigationPayload.Order)
+        assertEquals("ANA-2026", enviados.single().referralCode)
+        vm.viewModelScope.cancel()
+
+        connectionStateManager.setServerConnected(false)
+        val sinServidor = viewModel()
+        sinServidor.addCustomAmount("Servicio", 10_000)
+        conReferido(sinServidor)
+        assertEquals("ANA-2026", codigoEn(ventaDe(sinServidor.prepareForPayment().getOrThrow())))
+        sinServidor.viewModelScope.cancel()
+    }
+
+    @Test fun `D17 un programa sin descuento tambien registra quien recomendo`() = runTest {
+        connectionStateManager.setInternetConnected(true)
+        val vm = viewModel()
+        vm.addProduct(producto())
+        conReferido(vm, porcentaje = 0)
+        connectionStateManager.setInternetConnected(false)
+
+        assertEquals("ANA-2026", codigoEn(ventaDe(vm.prepareForPayment().getOrThrow())))
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `D17 quitar el referido, cambiar de clienta, cambiar el codigo o vaciar no deja ni codigo ni descuento`() = runTest {
+        val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
+        coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados)) } returns Result.success(orden())
+        val cambios = listOf<(CheckoutViewModel) -> Unit>(
+            { it.clearReferral() },
+            { it.selectCustomer(cliente("c-9")) },
+            { it.onReferralCodeChange("OTRO") },
+            { it.clearCart(); it.addProduct(producto()) },
+        )
+        for (cambio in cambios) {
+            val vm = viewModel()
+            vm.addProduct(producto())
+            conReferido(vm)
+            cambio(vm)
+            vm.prepareForPayment().getOrThrow()
+
+            assertNull(enviados.last().referralCode)
+            assertEquals(0, enviados.last().discount.signum())
+            vm.viewModelScope.cancel()
+        }
     }
 }

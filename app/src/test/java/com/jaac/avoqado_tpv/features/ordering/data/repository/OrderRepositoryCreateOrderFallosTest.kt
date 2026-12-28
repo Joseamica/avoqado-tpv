@@ -125,6 +125,17 @@ class OrderRepositoryCreateOrderFallosTest {
         assertThat(servidor.takeRequest().body.readUtf8()).doesNotContain("autorizacionDelDescuento")
     }
 
+    @Test fun `D17 el codigo del referido viaja en el cuerpo, y sin referido la clave ni aparece`() {
+        servidor.enqueue(MockResponse().setResponseCode(503))
+        runBlocking { repo.createOrderWithItems("venue-1", pedido.copy(customerId = "c-1", referralCode = "ANA-2026")) }
+        val cuerpo = com.google.gson.JsonParser.parseString(servidor.takeRequest().body.readUtf8()).asJsonObject
+        assertThat(cuerpo["referralCode"].asString).isEqualTo("ANA-2026")
+
+        servidor.enqueue(MockResponse().setResponseCode(503))
+        falla()
+        assertThat(servidor.takeRequest().body.readUtf8()).doesNotContain("referralCode")
+    }
+
     private val conDescuentoDeCatalogo = pedido.copy(discount = BigDecimal("5.00"), orderDiscountId = "d-10", total = BigDecimal("45.00"))
     private val GENERICO_400 = "No se pudo crear la cuenta. Verifica descuentos, cortesías o totales."
 

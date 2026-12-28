@@ -6,6 +6,7 @@ import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItem
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItemType
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
+import com.jaac.avoqado_tpv.features.checkout.domain.model.ReferidoDeLaVenta
 import com.jaac.avoqado_tpv.features.checkout.domain.model.SelectedModifier
 import com.jaac.avoqado_tpv.features.ordering.domain.DescuentoDelCliente
 import com.jaac.avoqado_tpv.features.ordering.domain.Discount
@@ -58,7 +59,7 @@ class CarritoEnCursoTest {
             active = true, requiresAuthorization = false,
         ),
         manualDiscountCents = 0, orderNote = "para llevar", selectedStaffId = "staff-1", selectedStaffName = "María",
-        orderType = OrderType.PICKUP,
+        orderType = OrderType.PICKUP, referido = ReferidoDeLaVenta("ANA-2026", "Ana", 10),
     )
 
     @Test fun `guardar y leer devuelve la misma llave y el mismo carrito`() = runTest {

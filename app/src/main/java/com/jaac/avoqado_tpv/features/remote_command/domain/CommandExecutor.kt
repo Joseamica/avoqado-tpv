@@ -166,8 +166,10 @@ class CommandExecutor @Inject constructor(
     private fun ocupada() = !CommandExecutionWindow.isSafe() || cobroEnCurso()
 
     /** Un cobro, un reembolso o el motor propio con el banco, en cualquier pantalla. También lo espera una terminal retirada (hz:44e1b3e6:D1). */
-    fun cobroEnCurso(): Boolean = paymentStateProvider.isCharging() || paymentStateProvider.isChargeAttemptActive() ||
-        paymentStateProvider.isRefundInFlight() || motorDelProceso.get().estaOcupado()
+    fun cobroEnCurso(): Boolean = dineroEnCurso() || paymentStateProvider.isChargeAttemptActive()
+
+    /** El dinero se está moviendo ahora. [cobroEnCurso] cuenta además una pantalla de cobro abierta, también si quedó debajo de otra. */
+    fun dineroEnCurso(): Boolean = paymentStateProvider.isCharging() || paymentStateProvider.isRefundInFlight() || motorDelProceso.get().estaOcupado()
 
     private fun pendiente(porque: String) =
         CommandResult(com.jaac.avoqado_tpv.features.remote_command.data.model.TpvCommandResultStatus.DEFERRED, porque)

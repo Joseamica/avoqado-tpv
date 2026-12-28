@@ -131,9 +131,11 @@ class CommandExecutorTest {
         assertThat(commandExecutor.cobroEnCurso()).isFalse()
         cobro.setChargeAttemptActive(true) // PAX y Nexgo: desde el importe hasta el resultado
         assertThat(commandExecutor.cobroEnCurso()).isTrue()
+        assertThat(commandExecutor.dineroEnCurso()).isFalse()
         cobro.setChargeAttemptActive(false)
         cobro.setCharging(true) // la tarjeta en el banco, o su registro con la pantalla ya cerrada
         assertThat(commandExecutor.cobroEnCurso()).isTrue()
+        assertThat(commandExecutor.dineroEnCurso()).isTrue()
         cobro.setCharging(false)
         cobro.marcarDevolucionEnCurso()
         assertThat(commandExecutor.cobroEnCurso()).isTrue()

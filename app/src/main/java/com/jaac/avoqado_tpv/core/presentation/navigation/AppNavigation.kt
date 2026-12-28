@@ -796,17 +796,29 @@ fun AppNavigation(
     LaunchedEffect(Unit) {
         val commandExecutor = kioskEntryPoint.commandExecutor()
         var sinCobroDesde: Long? = null
+        var suPantalla: String? = null
         while (true) {
             delay(SalidaPorRetiro.REVISION_MS)
             if (deviceInfoManager.isDeviceActivated()) {
                 sinCobroDesde = null
+                suPantalla = null
                 continue
             }
-            val cobroEnCurso = commandExecutor.cobroEnCurso() || cobroConSaldo.motivoParaNoCobrarRemoto(null) != null
+            val dineroEnCurso = commandExecutor.dineroEnCurso() || cobroConSaldo.motivoParaNoCobrarRemoto(null) != null
+            val cobroEnCurso = dineroEnCurso || commandExecutor.cobroEnCurso()
             val ahora = android.os.SystemClock.elapsedRealtime()
             sinCobroDesde = if (cobroEnCurso) null else sinCobroDesde ?: ahora
-            val ruta = navController.currentBackStackEntry?.destination?.route
-            if (SalidaPorRetiro.toca(ruta, kioskModeManager.isKioskMode.value, cobroEnCurso, ahora - (sinCobroDesde ?: ahora))) {
+            val pantalla = navController.currentBackStackEntry
+            if (suPantalla == null || dineroEnCurso) suPantalla = pantalla?.id
+            if (SalidaPorRetiro.toca(
+                    ruta = pantalla?.destination?.route,
+                    kiosco = kioskModeManager.isKioskMode.value,
+                    suPantalla = pantalla?.id == suPantalla,
+                    cobroEnCurso = cobroEnCurso,
+                    dineroEnCurso = dineroEnCurso,
+                    sinCobroMs = ahora - (sinCobroDesde ?: ahora),
+                )
+            ) {
                 sessionManager.notifyTerminalDeactivated()
             }
         }

@@ -8,8 +8,9 @@ import java.io.File
 
 /** hz:44e1b3e6:D1: cuándo se cierra la app de una terminal que Avoqado retiró con la app abierta. */
 class SalidaPorRetiroTest {
-    private fun toca(ruta: String?, cobroEnCurso: Boolean = false, kiosco: Boolean = false, llevaMs: Long = 0) =
-        SalidaPorRetiro.toca(ruta, kiosco, cobroEnCurso, llevaMs)
+    /** [cobro]: una pantalla de cobro abierta, eligiendo propina o leyendo la tarjeta. [dinero]: con el banco. */
+    private fun toca(ruta: String?, cobro: Boolean = false, dinero: Boolean = false, kiosco: Boolean = false, suPantalla: Boolean = true, llevaMs: Long = 0) =
+        SalidaPorRetiro.toca(ruta, kiosco, suPantalla, cobroEnCurso = cobro || dinero, dineroEnCurso = dinero, sinCobroMs = llevaMs)
 
     @Test fun `sin cobro se cierra desde cualquier pantalla`() {
         for (ruta in listOf(NavRoute.Home.route, NavRoute.Login.route, NavRoute.Tables.route, NavRoute.Payments.route)) {
@@ -23,10 +24,27 @@ class SalidaPorRetiroTest {
         assertFalse(toca(null))
     }
 
-    @Test fun `un cobro o una devolucion en curso nunca se cortan, ni pasado el tope ni fuera de su pantalla`() {
-        for (ruta in NavRoute.RUTAS_DEL_COBRO_CON_TARJETA + NavRoute.Home.route + null) {
-            assertFalse("$ruta", toca(ruta, cobroEnCurso = true, llevaMs = SalidaAlPin.TOPE_MS * 2))
+    @Test fun `el dinero en curso nunca se corta, ni pasado el tope ni fuera de su pantalla`() {
+        for (ruta in NavRoute.RUTAS_DEL_COBRO_CON_TARJETA + NavRoute.Home.route + null) for (suya in listOf(true, false)) {
+            assertFalse("$ruta", toca(ruta, dinero = true, suPantalla = suya, llevaMs = SalidaAlPin.TOPE_MS * 2))
         }
+    }
+
+    @Test fun `el cobro que tenia en pantalla se termina, aunque todavia no llegue al banco`() {
+        for (ruta in SalidaPorRetiro.RUTAS_DEL_COBRO) assertFalse(ruta, toca(ruta, cobro = true, llevaMs = SalidaAlPin.TOPE_MS * 2))
+    }
+
+    // Codex r5 #1 a #3: deshacer una separación, «Nuevo Pago» y volver de un cobro de la tablet caían en otra pantalla DE COBRO y se quedaba abierta.
+    @Test fun `al pasar a otra pantalla se cierra, aunque tambien sea de cobro`() {
+        for (ruta in SalidaPorRetiro.RUTAS_DEL_COBRO) {
+            assertTrue(ruta, toca(ruta, suPantalla = false))
+            assertTrue("$ruta con otro cobro ya abierto", toca(ruta, suPantalla = false, cobro = true))
+        }
+    }
+
+    // Codex r5 #4: «Historial de Pagos» abierto encima de un cobro que esperaba la propina.
+    @Test fun `un cobro a medias debajo de otra pantalla no la deja abierta`() {
+        assertTrue(toca(NavRoute.Payments.route, cobro = true))
     }
 
     // N86, 28-dic: en Mesas le quitaba «Cobro registrado», con su QR e «Imprimir ticket», a los 26 s. Codex r1 #6: y «Pagado con saldo», al instante.
@@ -44,7 +62,7 @@ class SalidaPorRetiroTest {
     @Test fun `el kiosco tambien se cierra, al terminar el cobro`() {
         assertTrue(toca(null, kiosco = true))
         assertTrue(toca(NavRoute.Splash.route, kiosco = true))
-        assertFalse(toca(NavRoute.Home.route, kiosco = true, cobroEnCurso = true))
+        assertFalse(toca(NavRoute.Home.route, kiosco = true, cobro = true))
     }
 
     // De fuente, como SalidaAlPinFuenteTest: el composable de la raíz no se alcanza con una prueba de comportamiento.
@@ -53,7 +71,8 @@ class SalidaPorRetiroTest {
     @Test fun `la raiz revisa sola la activacion y avisa con el evento que ya sabe cerrar`() {
         val revision = navegacion.substringAfter("SalidaPorRetiro.REVISION_MS").substringBefore("LaunchedEffect(")
         assertTrue(revision.contains("deviceInfoManager.isDeviceActivated()"))
-        assertTrue("los dos motores y el propio", revision.contains("commandExecutor.cobroEnCurso()"))
+        assertTrue("los dos motores y el propio", revision.contains("commandExecutor.dineroEnCurso()") && revision.contains("commandExecutor.cobroEnCurso()"))
+        assertTrue("la pantalla que tenía, o la que movió dinero", revision.contains("if (suPantalla == null || dineroEnCurso) suPantalla = pantalla?.id"))
         assertTrue("el cobro con saldo", revision.contains("cobroConSaldo.motivoParaNoCobrarRemoto(null) != null"))
         assertTrue(revision.contains("sessionManager.notifyTerminalDeactivated()"))
         assertFalse("quedó una revisión suelta", navegacion.contains("deviceInfoManager.getVenueId() == null"))

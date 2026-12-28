@@ -15,15 +15,19 @@ internal object SalidaPorRetiro {
         NavRoute.RUTAS_DEL_COBRO_CON_TARJETA + NavRoute.TableCheckout.route + NavRoute.SaldoDeRegalo.route
     }
 
-    /** [sinCobroMs]: cuánto lleva retirada y sin nada en curso. */
-    fun toca(ruta: String?, kiosco: Boolean, cobroEnCurso: Boolean, sinCobroMs: Long): Boolean = when {
-        cobroEnCurso -> false
-        kiosco -> true
+    /**
+     * [suPantalla]: sigue en la que tenía al enterarse, o en la que movió dinero por última vez. [sinCobroMs]: cuánto lleva retirada y sin cobro.
+     *
+     * En ésa ve su «Aprobado» y su recibo, y el reembolso de la NEXGO termina de registrarse: sale ella, con el tope de D20. También puede acabar de
+     * cobrar ESA cuenta (el resto tras un abono, «Intentar de nuevo»): deja lo mismo que haberla cobrado un minuto antes del retiro, y frenarlo al
+     * guardar rechazaba el efectivo ya recibido (Codex r3 #1, r4 #1). En cuanto pasa a otra pantalla se cierra, aunque también sea de cobro: la
+     * cuenta original al deshacer una separación, un «Nuevo Pago», la mesa que quedó debajo de un cobro de la tablet (r5 #1 a #3).
+     */
+    fun toca(ruta: String?, kiosco: Boolean, suPantalla: Boolean, cobroEnCurso: Boolean, dineroEnCurso: Boolean, sinCobroMs: Long): Boolean = when {
+        dineroEnCurso -> false
+        kiosco -> !cobroEnCurso
         ruta == null || ruta == NavRoute.Splash.route || ruta == NavRoute.Activation.route -> false
-        // Aquí ve su «Aprobado» y su recibo, y el reembolso de la NEXGO termina de registrarse: sale ella, con el tope de D20. Puede acabar de
-        // cobrar ESA cuenta (el resto tras un abono, «Intentar de nuevo»): es lo mismo que haberla cobrado un minuto antes del retiro. Frenarlo al
-        // guardar rechazaba el efectivo ya recibido (Codex r3 #1 y r4 #1). Otra venta sale de estas rutas, y ahí se cierra.
-        ruta in RUTAS_DEL_COBRO -> sinCobroMs >= SalidaAlPin.TOPE_MS
+        suPantalla && ruta in RUTAS_DEL_COBRO -> !cobroEnCurso && sinCobroMs >= SalidaAlPin.TOPE_MS
         else -> true
     }
 }

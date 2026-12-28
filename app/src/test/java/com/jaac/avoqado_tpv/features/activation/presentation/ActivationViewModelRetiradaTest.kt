@@ -1,0 +1,79 @@
+package com.jaac.avoqado_tpv.features.activation.presentation
+
+import com.google.common.truth.Truth.assertThat
+import com.jaac.avoqado_tpv.core.data.network.dto.ActivationStatusResponse
+import com.jaac.avoqado_tpv.core.domain.models.ApiException
+import com.jaac.avoqado_tpv.core.domain.models.Result
+import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
+import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
+import com.jaac.avoqado_tpv.core.util.RetiroDeTerminal
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Before
+import org.junit.Test
+
+/** hz:44e1b3e6:D1: qué hace «Activar Terminal» con una terminal que Avoqado retiró y luego vuelve a activar. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class ActivationViewModelRetiradaTest {
+    private val aparato = mockk<DeviceInfoManager> { every { getSerialNumber() } returns "AVQD-1" }
+    private val retiro = mockk<RetiroDeTerminal> { coEvery { aviso() } returns "Esta terminal fue retirada." }
+    private val conexion = ConnectionStateManager()
+
+    @Before fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher())
+
+    @After fun tearDown() = Dispatchers.resetMain()
+
+    private fun pantalla(retirada: Boolean): ActivationViewModel {
+        every { retiro.estaRetirada() } returns retirada
+        coEvery { retiro.avisoAlAbrir() } returns null
+        return ActivationViewModel(mockk(), aparato, mockk(), mockk(), retiro, conexion)
+    }
+
+    private fun contesta(status: String, activada: Boolean) {
+        coEvery { aparato.checkActivationStatusWithBackend() } returns
+            Result.Success(ActivationStatusResponse(activada, status, "negocio-1", "Fonda", "fonda", null, null))
+    }
+
+    /** Codex r1 #4: el lector y las cuentas de cobro siguen siendo los del negocio anterior hasta que el proceso muere. */
+    @Test fun `al reactivar una retirada hay que volver a abrir la app`() = runBlocking {
+        contesta("ACTIVE", activada = true)
+        val yaEstaba = pantalla(retirada = true)
+        assertThat(yaEstaba.checkAlreadyActivatedOnBackend()).isTrue()
+        assertThat(yaEstaba.hayQueReabrir).isTrue()
+
+        val seEntera = pantalla(retirada = false)
+        contesta("RETIRED", activada = false)
+        assertThat(seEntera.checkAlreadyActivatedOnBackend()).isFalse()
+        contesta("ACTIVE", activada = true)
+        assertThat(seEntera.checkAlreadyActivatedOnBackend()).isTrue()
+        assertThat(seEntera.hayQueReabrir).isTrue()
+    }
+
+    @Test fun `una terminal nueva sigue al PIN sin volver a abrirse`() = runBlocking {
+        contesta("ACTIVE", activada = true)
+        val nueva = pantalla(retirada = false)
+        assertThat(nueva.checkAlreadyActivatedOnBackend()).isTrue()
+        assertThat(nueva.hayQueReabrir).isFalse()
+    }
+
+    /** N86, 28-dic: la retiraron sin red; al volver, «Activar Terminal» seguía con la banda «Sin internet» encima. */
+    @Test fun `la banda Sin internet se quita cuando el SERVIDOR contesta, y no antes`() = runBlocking {
+        conexion.updateState(hasInternet = false, hasServer = false)
+        val retirada = pantalla(retirada = true)
+        coEvery { aparato.checkActivationStatusWithBackend() } returns Result.Error(ApiException.NetworkError(java.io.IOException("colgado")))
+        retirada.checkAlreadyActivatedOnBackend()
+        assertThat(conexion.isFullyConnected()).isFalse()
+
+        contesta("RETIRED", activada = false)
+        retirada.checkAlreadyActivatedOnBackend()
+        assertThat(conexion.isFullyConnected()).isTrue()
+    }
+}

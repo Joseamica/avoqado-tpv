@@ -152,8 +152,11 @@ class RemotePaymentCoordinator @Inject constructor(
         }
         // Cancellation can win while SDK initialization is suspended. Claim only once
         // readiness has returned, using the current activation and the durable venue.
+        val venueAlLlegar = currentVenueId()
         val ready = awaitReady()
         synchronized(queuedRequestIds) { queuedRequestIds.remove(requestId) }
+        // hz:44e1b3e6:D1: la retiraron mientras se preparaba el lector y su sucursal ya pudo borrarse: se le contesta al POS, no se calla.
+        if (!venueAlLlegar.isNullOrBlank()) motivoDelCandado()?.let { return rechazarPorCandado(requestId, it) }
         val venueId = currentVenueId()?.takeIf { it.isNotBlank() }
             ?: return RemotePaymentAdmission.NOT_CLAIMABLE
         val reclamo = remotePaymentInbox.reclamarParaVenue(requestId, venueId)

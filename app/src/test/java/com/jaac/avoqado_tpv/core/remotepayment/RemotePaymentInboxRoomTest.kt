@@ -270,6 +270,22 @@ class RemotePaymentInboxRoomTest {
         assertThat(db.remotePaymentRequestDao().getById("req-1")?.status).isEqualTo("RECEIVED")
     }
 
+    /** hz:44e1b3e6:D1 (Codex r1 #3): la terminal ya le había confirmado que la recibió; callarse dejaba a la tablet esperando. */
+    @Test fun `retirada mientras se prepara el lector se le contesta al POS aunque su sucursal ya se haya borrado`() = runTest {
+        receive()
+        var sucursal: String? = "venue-1"
+        val admission = coordinator.prepareSocketPaymentRequest(
+            "req-1",
+            awaitReady = { sucursal = null; true },
+            currentVenueId = { sucursal },
+            motivoDelCandado = { if (sucursal == null) "Avoqado retiró esta terminal; cobra en otra" else null },
+        )
+        assertThat(admission).isEqualTo(RemotePaymentAdmission.NotAdmitted("Avoqado retiró esta terminal; cobra en otra"))
+        val fila = db.remotePaymentRequestDao().getById("req-1")!!
+        assertThat(fila.status).isEqualTo("RESOLVED")
+        assertThat(fila.finalResultJson).contains("Avoqado retiró esta terminal")
+    }
+
     @Test fun `concurrent Room claim and cancellation have exactly one admission winner`() = runTest {
         val libreta = PaymentAttemptLedger(db.paymentAttemptDao(), mockk(relaxed = true))
         repeat(10) { index ->

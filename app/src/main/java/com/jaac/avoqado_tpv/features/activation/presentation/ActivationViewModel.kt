@@ -6,6 +6,7 @@ import com.jaac.avoqado_tpv.core.domain.models.ApiException
 import com.jaac.avoqado_tpv.core.domain.models.Result
 import com.jaac.avoqado_tpv.core.domain.repository.TerminalConfigRepository
 import com.jaac.avoqado_tpv.core.domain.usecase.ActivateTerminalUseCase
+import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.core.util.RetiroDeTerminal
 import com.jaac.avoqado_tpv.features.payment.domain.repository.MerchantRepository
@@ -62,6 +63,7 @@ class ActivationViewModel @Inject constructor(
     private val terminalConfigRepository: TerminalConfigRepository,
     private val merchantRepository: MerchantRepository,
     private val retiroDeTerminal: RetiroDeTerminal,
+    private val connectionStateManager: ConnectionStateManager,
 ) : ViewModel() {
 
     // ========== State ==========
@@ -72,6 +74,13 @@ class ActivationViewModel @Inject constructor(
     /** hz:4c6cc82a:D12: qué pasa con esta terminal si Avoqado la retiró; null si no. */
     private val _avisoDeRetirada = MutableStateFlow<String?>(null)
     val avisoDeRetirada: StateFlow<String?> = _avisoDeRetirada.asStateFlow()
+
+    /**
+     * hz:44e1b3e6:D1: el lector y las cuentas de cobro que este proceso cargó son los del negocio que la retiró. Al reactivarla, la app se
+     * vuelve a abrir y carga los del nuevo, como en la activación a distancia (`CommandExecutor`).
+     */
+    var hayQueReabrir = retiroDeTerminal.estaRetirada()
+        private set
 
     init {
         viewModelScope.launch { _avisoDeRetirada.compareAndSet(null, retiroDeTerminal.avisoAlAbrir()) }
@@ -289,6 +298,9 @@ class ActivationViewModel @Inject constructor(
             when (result) {
                 is Result.Success -> {
                     val status = result.data
+                    // Aquí no hay latido: esta respuesta es la que quita la banda «Sin internet».
+                    connectionStateManager.updateState(hasInternet = true, hasServer = true)
+                    if (status.status == "RETIRED") hayQueReabrir = true
                     _avisoDeRetirada.value = if (status.status == "RETIRED") retiroDeTerminal.aviso() else null
                     if (status.isActivated) {
                         Timber.i("🔄 [Activation] Auto-retry detected terminal is already activated!")

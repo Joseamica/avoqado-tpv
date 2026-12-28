@@ -29,9 +29,12 @@ class SalidaPorRetiroTest {
         }
     }
 
-    // N86, 28-dic: en Mesas le quitaba «Cobro registrado», con su QR e «Imprimir ticket», a los 26 s.
-    @Test fun `ve su resultado y sale ella, en la PAX, en la NEXGO, en la devolucion y en el efectivo de Mesas, con tope`() {
-        assertEquals(NavRoute.RUTAS_DEL_COBRO_CON_TARJETA + NavRoute.TableCheckout.route, SalidaPorRetiro.RUTAS_DEL_COBRO)
+    // N86, 28-dic: en Mesas le quitaba «Cobro registrado», con su QR e «Imprimir ticket», a los 26 s. Codex r1 #6: y «Pagado con saldo», al instante.
+    @Test fun `ve su resultado y sale ella, en la PAX, en la NEXGO, en la devolucion, en el efectivo de Mesas y con saldo, con tope`() {
+        assertEquals(
+            NavRoute.RUTAS_DEL_COBRO_CON_TARJETA + NavRoute.TableCheckout.route + NavRoute.SaldoDeRegalo.route,
+            SalidaPorRetiro.RUTAS_DEL_COBRO,
+        )
         for (ruta in SalidaPorRetiro.RUTAS_DEL_COBRO) {
             assertFalse(ruta, toca(ruta, llevaMs = SalidaAlPin.TOPE_MS - 1))
             assertTrue("$ruta: a los 10 min la clienta ya se fue", toca(ruta, llevaMs = SalidaAlPin.TOPE_MS))
@@ -63,5 +66,11 @@ class SalidaPorRetiroTest {
         assertTrue(despues.contains("motivoDeSalida()") && despues.contains("rejectRemotePaymentBeforeAuthorization("))
         val motivo = navegacion.substringAfter("val motivoDeSalida").substringBefore("LaunchedEffect(")
         assertTrue(motivo.contains("secureStorage.estaRetirada()") && motivo.contains("salidaAlPinPendiente != null"))
+    }
+
+    @Test fun `al reactivarla la app se vuelve a abrir, y al abrir pide PIN`() {
+        val activada = navegacion.substringAfter("is ActivationState.AlreadyActivated ->").substringBefore("else -> {")
+        assertTrue(activada.contains("if (viewModel.hayQueReabrir)") && activada.contains("reiniciarLaApp(context)"))
+        assertEquals("con el SERVIDOR y sin él", 2, Regex("hasValidSession = secureStorage\\.abreEnInicio\\(\\)").findAll(navegacion).count())
     }
 }

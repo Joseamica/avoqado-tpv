@@ -284,8 +284,8 @@ class DeviceInfoManager @Inject constructor(
                         Timber.w("🔄 Restoring activation data from backend (local cache was empty)")
                         Timber.d("   → venueId: ${status.venueId}")
                         Timber.d("   → serialNumber: $serialNumber")
-                        secureStorage.saveVenueId(status.venueId)
                         secureStorage.saveSerialNumber(serialNumber)
+                        secureStorage.saveVenueId(status.venueId) // al final: deja las dos en disco antes de que la app se vuelva a abrir
                     }
                 }
 

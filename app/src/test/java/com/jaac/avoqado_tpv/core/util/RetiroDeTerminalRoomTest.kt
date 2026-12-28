@@ -19,11 +19,13 @@ import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity
 import com.jaac.avoqado_tpv.core.data.network.ApiService
 import com.jaac.avoqado_tpv.core.data.network.dto.ActivationStatusResponse
+import com.jaac.avoqado_tpv.core.presentation.navigation.NavRoute
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerShadowSweepWorker
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerSweepScheduler
 import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity
 import com.jaac.avoqado_tpv.features.payment.domain.processor.ProcessorType
+import com.jaac.avoqado_tpv.features.remote_command.domain.CommandExecutionWindow
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -75,6 +77,7 @@ class RetiroDeTerminalRoomTest {
     }
 
     @After fun tearDown() {
+        CommandExecutionWindow.setRoute(null)
         unmockkObject(PaymentSyncScheduler, LedgerSweepScheduler)
         db.close()
     }
@@ -122,6 +125,38 @@ class RetiroDeTerminalRoomTest {
         db.syncIntentDao().resolve("cobro-1", SyncIntentEntity.STATUS_ACKED, null, null, null)
         aparato.checkActivationStatusWithBackend()
         quedoBorrada()
+    }
+
+    /**
+     * hz:44e1b3e6:D1 (Codex r1 #1 y #2): el efectivo de Mesas mientras relee la cuenta, y la devolución recién aprobada, todavía no están en
+     * ninguna cola. Con las colas vacías, el latido de fondo borraba la sesión que les faltaba usar.
+     */
+    @Test fun `con una pantalla de trabajo abierta solo la marca, y se borra en Activar Terminal`() = runBlocking {
+        for (ruta in listOf("table_checkout", "refund_confirmation", "home", "login")) {
+            CommandExecutionWindow.setRoute(ruta)
+            assertThat(retiro.borrarSiYaSubio()).isFalse()
+            assertThat(storage.getToken()).isEqualTo("token")
+            assertThat(aparato.isDeviceActivated()).isFalse() // `SalidaPorRetiro` la cierra
+        }
+        CommandExecutionWindow.setRoute(NavRoute.Activation.route)
+        assertThat(retiro.borrarSiYaSubio()).isTrue()
+        quedoBorrada()
+    }
+
+    /** Codex r1 #5: Android cerró la app a media subida y la reactivaron; abría directo en el Inicio de quien estaba antes. */
+    @Test fun `al reactivarla nadie entra sin su PIN, aunque conserve la sesion para subir`() = runBlocking {
+        assertThat(storage.abreEnInicio()).isTrue()
+        cobroDeMesa()
+        aparato.checkActivationStatusWithBackend()
+        respuesta = estado("ACTIVE", activada = true)
+        aparato.checkActivationStatusWithBackend()
+        assertThat(storage.getToken()).isEqualTo("token")
+        assertThat(storage.abreEnInicio()).isFalse()
+
+        storage.saveToken("renovado") // renovar la sesión no es entrar
+        assertThat(storage.abreEnInicio()).isFalse()
+        storage.saveSessionTokens("nuevo", "refresh", null) // el PIN
+        assertThat(storage.abreEnInicio()).isTrue()
     }
 
     /** hz:44e1b3e6:D1: con la app abierta el aviso llega en el latido. Cierra la terminal sin tirar la sesión ni el cobro que falta subir. */

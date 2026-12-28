@@ -5,6 +5,7 @@ import androidx.room.withTransaction
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerSweepScheduler
+import com.jaac.avoqado_tpv.features.remote_command.domain.CommandExecutionWindow
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import timber.log.Timber
@@ -25,8 +26,15 @@ class RetiroDeTerminal @Inject constructor(
     /**
      * Borra la memoria y contesta true. Si queda algo que la sesión todavía puede subir, pide la subida, deja la terminal cerrada
      * ([SecureStorage.estaRetirada]) y contesta false: quien pregunta vuelve a llamar (la pantalla de activación, cada 10 s).
+     *
+     * Con una pantalla de trabajo abierta sólo la marca: puede traer dinero que todavía no está en ninguna cola (el efectivo de Mesas mientras
+     * relee la cuenta, la devolución que AngelPay acaba de aprobar). `SalidaPorRetiro` la lleva a «Activar Terminal» y ahí se borra.
      */
     suspend fun borrarSiYaSubio(): Boolean {
+        if (CommandExecutionWindow.enPantallaDeTrabajo()) {
+            secureStorage.marcarRetirada()
+            return false
+        }
         // Si no se pudo leer, no se sabe: se conserva, como en el borrado de fábrica (`CommandExecutor`).
         if (tieneConQueSubir() && leer(true) { quedaPorSubir() }) {
             secureStorage.marcarRetirada()
@@ -41,8 +49,10 @@ class RetiroDeTerminal @Inject constructor(
         return true
     }
 
+    fun estaRetirada(): Boolean = secureStorage.estaRetirada()
+
     /** El aviso al abrir «Activar Terminal», antes de que el SERVIDOR conteste (o sin internet); null si no está retirada. */
-    suspend fun avisoAlAbrir(): String? = if (secureStorage.estaRetirada()) aviso() else null
+    suspend fun avisoAlAbrir(): String? = if (estaRetirada()) aviso() else null
 
     /** Lo que lee quien tiene la terminal en la mano. */
     suspend fun aviso(): String {

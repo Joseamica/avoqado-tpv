@@ -1376,7 +1376,9 @@ fun AppNavigation(
             LaunchedEffect(state) {
                 when (state) {
                     is ActivationState.Success,
-                    is ActivationState.AlreadyActivated -> {
+                    is ActivationState.AlreadyActivated -> if (viewModel.hayQueReabrir) {
+                        com.jaac.avoqado_tpv.features.cobropropio.reiniciarLaApp(context)
+                    } else {
                         navController.navigate(NavRoute.Login.route) {
                             popUpTo(NavRoute.Activation.route) { inclusive = true }
                         }
@@ -3615,7 +3617,7 @@ private fun SplashScreen(
                     }
 
                     // Now check session and navigate
-                    val hasValidSession = secureStorage.isAuthenticated()
+                    val hasValidSession = secureStorage.abreEnInicio()
                     if (hasValidSession) {
                         Timber.d("🔑 Valid session found - navigating to Home")
                         onNavigateToHome()
@@ -3640,7 +3642,7 @@ private fun SplashScreen(
                         modulesRepository.fetchAndCache { venueId -> apiDelArranque.getModules(venueId) }
                     }
 
-                    val hasValidSession = secureStorage.isAuthenticated()
+                    val hasValidSession = secureStorage.abreEnInicio()
                     if (hasValidSession) {
                         Timber.d("🔑 Valid session found - navigating to Home")
                         onNavigateToHome()

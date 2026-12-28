@@ -84,6 +84,7 @@ class SecureStorage @Inject constructor(
         private const val KEY_REFRESH_TOKEN = "refresh_token"
         private const val KEY_VENUE_ID = "venue_id"
         private const val KEY_RETIRADA = "terminal_retirada"
+        private const val KEY_PIDE_PIN = "terminal_pide_pin"
         private const val KEY_VENUE_SLUG = "venue_slug"  // 📸 For Firebase Storage path: venues/{venueSlug}/verifications/
         private const val KEY_STAFF_ID = "staff_id"
         private const val KEY_FIRMA_DE_AUTOR = "firma_de_autor"
@@ -360,7 +361,7 @@ class SecureStorage @Inject constructor(
      */
     fun saveSessionTokens(accessToken: String, refreshToken: String, firmaDeAutor: Pair<String, String>? = null) {
         encryptedPrefs.edit().putString(KEY_SESSION_TOKEN, accessToken).putString(KEY_REFRESH_TOKEN, refreshToken)
-            .putString(KEY_FIRMA_DE_AUTOR, firmaDeAutor?.let { (staffId, firma) -> "$staffId|$firma" }).apply()
+            .putString(KEY_FIRMA_DE_AUTOR, firmaDeAutor?.let { (staffId, firma) -> "$staffId|$firma" }).remove(KEY_PIDE_PIN).apply()
         Timber.d("Session tokens saved securely")
     }
 
@@ -388,6 +389,12 @@ class SecureStorage @Inject constructor(
     fun isAuthenticated(): Boolean {
         return getToken() != null
     }
+
+    /**
+     * hz:44e1b3e6:D1: ¿la app abre en Inicio? Después de retirarla, nadie entra sin su PIN aunque se haya guardado la sesión para subir lo
+     * pendiente ([marcarRetirada]).
+     */
+    fun abreEnInicio(): Boolean = isAuthenticated() && !encryptedPrefs.getBoolean(KEY_PIDE_PIN, false)
 
     /**
      * Clear authentication session
@@ -422,15 +429,15 @@ class SecureStorage @Inject constructor(
     fun saveVenueId(venueId: String) {
         // hz:4c6cc82a:D12: si la reactivan en otro negocio antes de acabar de subir, la sesión del anterior no pasa al nuevo.
         if (estaRetirada() && venueId != getVenueId()) clearAll()
-        encryptedPrefs.edit().putString(KEY_VENUE_ID, venueId).remove(KEY_RETIRADA).apply()
+        encryptedPrefs.edit().putString(KEY_VENUE_ID, venueId).remove(KEY_RETIRADA).commit() // al reactivarla el proceso muere enseguida
     }
 
     /**
      * hz:4c6cc82a:D12: Avoqado la retiró. Mientras sube lo guardado, la sucursal y la sesión siguen aquí, pero nadie trabaja en ella, tampoco
-     * al abrirla sin internet. La quita volver a activarla ([saveVenueId]).
+     * al abrirla sin internet. La quita volver a activarla ([saveVenueId]); el PIN, hasta que alguien entre ([abreEnInicio]).
      */
     fun marcarRetirada() {
-        encryptedPrefs.edit().putBoolean(KEY_RETIRADA, true).commit()
+        encryptedPrefs.edit().putBoolean(KEY_RETIRADA, true).putBoolean(KEY_PIDE_PIN, true).commit()
     }
 
     fun estaRetirada(): Boolean = encryptedPrefs.getBoolean(KEY_RETIRADA, false)

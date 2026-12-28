@@ -1907,24 +1907,26 @@ class CheckoutVentaSinRedTest {
         vm.viewModelScope.cancel()
     }
 
-    @Test fun `D17 Codex r1 2 se perdio la respuesta y cambia quien recomendo, es otra venta con el codigo nuevo`() = runTest {
-        for (porcentaje in listOf(10, 0)) {
+    @Test fun `D17 Codex r2 1 se perdio la respuesta y cambia quien recomendo, es la MISMA venta con el codigo nuevo`() = runTest {
+        for (cobrar in listOf<suspend (CheckoutViewModel) -> Unit>({ it.prepareForPayment() }, { it.createPayLaterOrder() })) {
             val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
             coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados)) } returns Result.failure(error422)
             val vm = viewModel()
             vm.addProduct(producto())
-            conReferido(vm, porcentaje)
-            vm.prepareForPayment()
+            conReferido(vm, 10)
+            cobrar(vm)
 
             vm.clearReferral()
-            conReferido(vm, porcentaje, quien = "Bea", codigo = "BEA-2026")
-            vm.prepareForPayment()
-            vm.clearReferral()
-            vm.prepareForPayment()
+            conReferido(vm, 10, quien = "Bea", codigo = "BEA-2026")
+            cobrar(vm)
 
-            // El SERVIDOR guarda un referido por venta: con la misma llave se quedaba el de Ana.
-            assertEquals(listOf("ANA-2026", "BEA-2026", null), enviados.map { it.referralCode })
-            assertEquals(3, enviados.map { it.externalId }.distinct().size)
+            // Con otra llave quedaban dos cuentas; con la misma, el SERVIDOR devuelve la que ya existía y le cambia quién recomendó.
+            assertEquals(listOf("ANA-2026", "BEA-2026"), enviados.map { it.referralCode })
+            assertEquals(1, enviados.map { it.externalId }.distinct().size)
+
+            vm.addProduct(producto())
+            cobrar(vm)
+            assertEquals("con otros productos sí es otra venta", 2, enviados.map { it.externalId }.distinct().size)
             vm.viewModelScope.cancel()
         }
     }

@@ -1651,16 +1651,17 @@ class CheckoutViewModel @Inject constructor(
             subtotal = grossSubtotalCents.centsToPesos(),
             total = current.totalCents.centsToPesos(),
             note = current.orderNote,
-            // hz:0dc01bdd:D17: el SERVIDOR guarda UN referido por venta: si cambia quién recomendó es otra venta, con otra llave.
             referralCode = current.referido?.codigo,
         )
     }
 
     /**
      * Lo que hace que sea la MISMA venta. El tipo de pedido no cuenta (hz:0dc01bdd:D3): si se perdió la respuesta y la cajera lo cambia, el
-     * SERVIDOR devuelve la venta que ya existía y le corrige el tipo; con otra llave quedaban dos.
+     * SERVIDOR devuelve la venta que ya existía y le corrige el tipo; con otra llave quedaban dos. Igual quién recomendó
+     * (hz:0dc01bdd:D17, Codex r2 #1): manda el último código, y con otra llave «Pagar después» dejaba dos cuentas por cobrar.
      */
-    private fun huellaDe(pedido: TpvCreateOrderWithItemsRequest) = pedido.copy(orderType = OrderType.DINE_IN).toString()
+    private fun huellaDe(pedido: TpvCreateOrderWithItemsRequest) =
+        pedido.copy(orderType = OrderType.DINE_IN, referralCode = null).toString()
 
     /**
      * La llave de la venta (= `externalId` de la orden = llave de la venta local). Idempotencia por venta (retry-safety): si el pedido

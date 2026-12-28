@@ -33,6 +33,7 @@ import io.mockk.mockkObject
 import io.mockk.unmockkObject
 import io.mockk.verify
 import kotlinx.coroutines.runBlocking
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -121,6 +122,25 @@ class RetiroDeTerminalRoomTest {
         db.syncIntentDao().resolve("cobro-1", SyncIntentEntity.STATUS_ACKED, null, null, null)
         aparato.checkActivationStatusWithBackend()
         quedoBorrada()
+    }
+
+    /** hz:44e1b3e6:D1: con la app abierta el aviso llega en el latido. Cierra la terminal sin tirar la sesión ni el cobro que falta subir. */
+    @Test fun `el latido que dice retirada la cierra y conserva la sesion y el cobro sin subir`() = runBlocking {
+        cobroDeMesa()
+        val autenticador = com.jaac.avoqado_tpv.core.data.network.interceptors.TokenAuthenticator(
+            storage, { error("no se renueva la sesión de una retirada") }, com.jaac.avoqado_tpv.core.session.SessionManager(),
+        )
+        val latido = okhttp3.Response.Builder()
+            .request(okhttp3.Request.Builder().url("https://api.avoqado.io/api/v1/tpv/heartbeat").header("Authorization", "Bearer token").build())
+            .protocol(okhttp3.Protocol.HTTP_1_1).code(401).message("Unauthorized")
+            .body("""{"message":"Terminal has been retired and cannot be used"}""".toResponseBody(null)).build()
+
+        assertThat(autenticador.authenticate(null, latido)).isNull()
+
+        assertThat(aparato.isDeviceActivated()).isFalse()
+        assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
+        assertThat(storage.getToken()).isEqualTo("token")
+        assertThat(db.syncIntentDao().hasPendingForVenue(NEGOCIO)).isTrue()
     }
 
     @Test fun `espera tambien una venta guardada y la que agoto sus intentos por la red`() = runBlocking {

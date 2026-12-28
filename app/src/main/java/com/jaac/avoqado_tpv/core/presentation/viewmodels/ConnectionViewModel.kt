@@ -521,6 +521,11 @@ class ConnectionViewModel @Inject constructor(
      *              non-fatal so we can see the actual stack (e.g. Http2Stream timeout).
      */
     private fun markServerProbeFailed(source: String, cause: Throwable? = null) {
+        // hz:44e1b3e6:D1: este latido contestó que Avoqado retiró la terminal: hay conexión, no es «Sin conexión con Avoqado».
+        if (!deviceInfoManager.isDeviceActivated()) {
+            _state.value = ConnectionState.Connected
+            return
+        }
         ultimaCausaFallo = generateSequence(cause) { it.cause }.lastOrNull()?.javaClass?.simpleName ?: source
         consecutiveServerProbeFailures++
         val gap = System.currentTimeMillis() - lastSuccessfulProbeAt

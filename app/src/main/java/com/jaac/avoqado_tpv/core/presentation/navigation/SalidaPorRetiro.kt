@@ -1,0 +1,22 @@
+package com.jaac.avoqado_tpv.core.presentation.navigation
+
+/**
+ * hz:44e1b3e6:D1: Avoqado retiró la terminal con la app abierta (`isDeviceActivated()` ya dice que no). Se va sola a «Activar Terminal»
+ * desde cualquier pantalla, pero nunca corta un cobro ni un reembolso, y deja ver su resultado.
+ */
+internal object SalidaPorRetiro {
+    const val REVISION_MS = 2_000L
+
+    /** Lo que se le contesta al POS que le manda un cobro a esta terminal. */
+    const val MOTIVO = "Avoqado retiró esta terminal; cobra en otra"
+
+    /** [sinCobroMs]: cuánto lleva retirada y sin nada en curso. */
+    fun toca(ruta: String?, kiosco: Boolean, cobroEnCurso: Boolean, sinCobroMs: Long): Boolean = when {
+        cobroEnCurso -> false
+        kiosco -> true
+        ruta == null || ruta == NavRoute.Splash.route || ruta == NavRoute.Activation.route -> false
+        // Aquí ve su «Aprobado» y su recibo, y el reembolso de la NEXGO termina de registrarse: sale ella, con el tope de D20.
+        ruta in NavRoute.RUTAS_DEL_COBRO_CON_TARJETA -> sinCobroMs >= SalidaAlPin.TOPE_MS
+        else -> true
+    }
+}

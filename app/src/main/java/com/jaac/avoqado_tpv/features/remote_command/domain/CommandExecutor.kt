@@ -162,9 +162,12 @@ class CommandExecutor @Inject constructor(
         private const val MOTIVO_MOTOR_DE_COBRO = "MOTOR_DE_COBRO"
     }
 
-    /** ¿Hay algo vivo que un comando no debe tocar? Fuera de Inicio, un cobro, un reembolso o el motor propio con el banco. */
-    private fun ocupada() = !CommandExecutionWindow.isSafe() || paymentStateProvider.isCharging() ||
-        paymentStateProvider.isChargeAttemptActive() || paymentStateProvider.isRefundInFlight() || motorDelProceso.get().estaOcupado()
+    /** ¿Hay algo vivo que un comando no debe tocar? Fuera de Inicio, o [cobroEnCurso]. */
+    private fun ocupada() = !CommandExecutionWindow.isSafe() || cobroEnCurso()
+
+    /** Un cobro, un reembolso o el motor propio con el banco, en cualquier pantalla. También lo espera una terminal retirada (hz:44e1b3e6:D1). */
+    fun cobroEnCurso(): Boolean = paymentStateProvider.isCharging() || paymentStateProvider.isChargeAttemptActive() ||
+        paymentStateProvider.isRefundInFlight() || motorDelProceso.get().estaOcupado()
 
     private fun pendiente(porque: String) =
         CommandResult(com.jaac.avoqado_tpv.features.remote_command.data.model.TpvCommandResultStatus.DEFERRED, porque)

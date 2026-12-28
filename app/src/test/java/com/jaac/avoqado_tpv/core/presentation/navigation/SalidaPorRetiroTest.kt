@@ -1,0 +1,66 @@
+package com.jaac.avoqado_tpv.core.presentation.navigation
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/** hz:44e1b3e6:D1: cuándo se cierra la app de una terminal que Avoqado retiró con la app abierta. */
+class SalidaPorRetiroTest {
+    private fun toca(ruta: String?, cobroEnCurso: Boolean = false, kiosco: Boolean = false, llevaMs: Long = 0) =
+        SalidaPorRetiro.toca(ruta, kiosco, cobroEnCurso, llevaMs)
+
+    @Test fun `sin cobro se cierra desde cualquier pantalla`() {
+        for (ruta in listOf(NavRoute.Home.route, NavRoute.Login.route, NavRoute.Tables.route, NavRoute.Payments.route)) {
+            assertTrue(ruta, toca(ruta))
+        }
+    }
+
+    @Test fun `en el arranque y en Activar Terminal no hace nada, y sin pantalla todavia tampoco`() {
+        assertFalse(toca(NavRoute.Splash.route))
+        assertFalse(toca(NavRoute.Activation.route, llevaMs = SalidaAlPin.TOPE_MS))
+        assertFalse(toca(null))
+    }
+
+    @Test fun `un cobro o una devolucion en curso nunca se cortan, ni pasado el tope ni fuera de su pantalla`() {
+        for (ruta in NavRoute.RUTAS_DEL_COBRO_CON_TARJETA + NavRoute.Home.route + null) {
+            assertFalse("$ruta", toca(ruta, cobroEnCurso = true, llevaMs = SalidaAlPin.TOPE_MS * 2))
+        }
+    }
+
+    @Test fun `ve su resultado y sale ella, en la PAX, en la NEXGO y en la devolucion, con tope`() {
+        assertEquals(3, NavRoute.RUTAS_DEL_COBRO_CON_TARJETA.size)
+        for (ruta in NavRoute.RUTAS_DEL_COBRO_CON_TARJETA) {
+            assertFalse(ruta, toca(ruta, llevaMs = SalidaAlPin.TOPE_MS - 1))
+            assertTrue("$ruta: a los 10 min la clienta ya se fue", toca(ruta, llevaMs = SalidaAlPin.TOPE_MS))
+        }
+    }
+
+    @Test fun `el kiosco tambien se cierra, al terminar el cobro`() {
+        assertTrue(toca(null, kiosco = true))
+        assertTrue(toca(NavRoute.Splash.route, kiosco = true))
+        assertFalse(toca(NavRoute.Home.route, kiosco = true, cobroEnCurso = true))
+    }
+
+    // De fuente, como SalidaAlPinFuenteTest: el composable de la raíz no se alcanza con una prueba de comportamiento.
+    private val navegacion = File("src/main/java/com/jaac/avoqado_tpv/core/presentation/navigation/AppNavigation.kt").readText()
+
+    @Test fun `la raiz revisa sola la activacion y avisa con el evento que ya sabe cerrar`() {
+        val revision = navegacion.substringAfter("SalidaPorRetiro.REVISION_MS").substringBefore("LaunchedEffect(")
+        assertTrue(revision.contains("deviceInfoManager.isDeviceActivated()"))
+        assertTrue("los dos motores y el propio", revision.contains("commandExecutor.cobroEnCurso()"))
+        assertTrue("el cobro con saldo", revision.contains("cobroConSaldo.motivoParaNoCobrarRemoto(null) != null"))
+        assertTrue(revision.contains("sessionManager.notifyTerminalDeactivated()"))
+        assertFalse("quedó una revisión suelta", navegacion.contains("deviceInfoManager.getVenueId() == null"))
+    }
+
+    @Test fun `un cobro que manda la tablet no se abre en una terminal retirada, ni antes ni despues de esperar al lector`() {
+        val antes = navegacion.substringAfter("motivoDelCandado = {").substringBefore("CobroRemotoDelPos.motivoDelCandado(")
+        val despues = navegacion.substringAfter("RemotePaymentAdmission.READY -> Unit").substringBefore("val onBlumonPayment")
+        assertTrue(antes.contains("motivoDeSalida()"))
+        assertTrue(despues.contains("motivoDeSalida()") && despues.contains("rejectRemotePaymentBeforeAuthorization("))
+        val motivo = navegacion.substringAfter("val motivoDeSalida").substringBefore("LaunchedEffect(")
+        assertTrue(motivo.contains("secureStorage.estaRetirada()") && motivo.contains("salidaAlPinPendiente != null"))
+    }
+}

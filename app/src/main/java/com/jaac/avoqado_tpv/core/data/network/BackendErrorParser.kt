@@ -21,6 +21,12 @@ fun parseBackendErrorCode(rawBody: String?): String? {
     }.getOrNull()?.takeIf { it.isNotBlank() }
 }
 
+/**
+ * hz:44e1b3e6:D1: ¿el SERVIDOR contestó que Avoqado retiró esta terminal? Su 401 no trae `code`, así que se busca la frase completa:
+ * «retired» a secas también sale en `LEGACY_TOKEN_RETIRED`, que es una sesión vieja y no una terminal retirada.
+ */
+fun avisaQueFueRetirada(cuerpo: String?): Boolean = cuerpo?.contains("Terminal has been retired and cannot be used") == true
+
 fun parseBackendErrorMessage(rawBody: String?, fallback: String): String {
     val trimmedBody = rawBody?.trim().orEmpty()
     if (trimmedBody.isBlank()) {

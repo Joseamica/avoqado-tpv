@@ -25,8 +25,8 @@ class PantallaPasaReiniciarTest {
 
     @Test fun `la espera pasa soloAntena y el aviso del viewModel y su texto sale de textoDeEspera`() {
         val llamada = trozo("is PaymentState.DetectingCard ->", "is PaymentState.Processing ->").substringAfter("PaymentDetectingCard(")
-        // El reembolso conserva su texto cuando el lector ya soltó `soloAntena` (hz:c833ea6b:D3); un cobro, no.
-        assertTrue(llamada, "soloAntena = soloAntena || (isRefundMode && fueSoloAntena)," in llamada)
+        // El reembolso del motor lo dice desde el primer cuadro y aunque el lector ya haya soltado `soloAntena` (hz:c833ea6b:D3); un cobro, no.
+        assertTrue(llamada, "soloAntena = soloAntena || (isRefundMode && viewModel.reembolsaElMotor)," in llamada)
         assertTrue(llamada, "aviso = aviso," in llamada)
         val espera = trozo("private fun PaymentDetectingCard(", "\n}\n")
         assertTrue(espera, "text = textoDeEspera(soloAntena, isRefund, aviso)," in espera)
@@ -84,6 +84,7 @@ class PantallaPasaReiniciarTest {
                 "showRestartButton = reiniciar,",
                 "paymentStateHolder.setChargeAttemptActive((s as? PaymentState.Error)?.showRestartButton == true)",
                 "val soloAntena: StateFlow<Boolean> = motorDelProceso?.soloAntena ?: MutableStateFlow(false)",
+                "val reembolsaElMotor: Boolean get() = initializationManager.lectorDelMotor()",
                 "val avisoDelLector: StateFlow<AvisoDelLector> = motorDelProceso?.avisoDelLector ?: MutableStateFlow(AvisoDelLector.Nada)",
             )) assertEquals("$sabor: $linea", 2, vm.split(linea).size)
         }

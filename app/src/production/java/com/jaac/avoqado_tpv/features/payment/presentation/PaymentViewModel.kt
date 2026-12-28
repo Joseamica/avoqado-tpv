@@ -416,6 +416,8 @@ class PaymentViewModel @Inject constructor(
     }
     /** Bloque 2: la venta del motor quedó sólo por antena y la espera lo dice. El camino del SDK nunca lo pone. */
     val soloAntena: StateFlow<Boolean> = motorDelProceso?.soloAntena ?: MutableStateFlow(false)
+    /** El reembolso del motor nunca lee el chip. Es fijo en el proceso: `soloAntena` se apaga en cuanto lee la tarjeta, y la pantalla puede llegar tarde. */
+    val reembolsaElMotor: Boolean get() = initializationManager.lectorDelMotor()
     /** Bloque 2: lo que pide el lector del motor; mientras lee el chip, la espera cambia. Sin motor vale `Nada`. */
     internal val avisoDelLector: StateFlow<AvisoDelLector> = motorDelProceso?.avisoDelLector ?: MutableStateFlow(AvisoDelLector.Nada)
 

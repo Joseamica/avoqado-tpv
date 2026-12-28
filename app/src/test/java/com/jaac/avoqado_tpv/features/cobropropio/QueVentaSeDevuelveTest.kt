@@ -21,6 +21,9 @@ import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentContext
 import com.jaac.avoqado_tpv.features.payment.domain.model.RefundReason
+import io.mockk.coEvery
+import io.mockk.mockk
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -145,6 +148,16 @@ class QueVentaSeDevuelveTest {
         for (final in listOf(no(TextosDeLaDevolucion.VERIFICANDO), no(TextosDeLaDevolucion.NO_LO_ACEPTO), FinalDeLaDevolucion.Hecha)) {
             assertEquals("$final", final, finalSiLaCortaron(true, final))
         }
+    }
+
+    /** La espera se acabó y tocaron «Cancelar» antes de que [DevolucionConElMotor.devolver] diera su final: se va sin error. */
+    @Test fun `cancelar justo al vencer se va sin el error`() {
+        lateinit var devolucion: DevolucionConElMotor
+        val proceso = mockk<MotorDelProceso> {
+            coEvery { ventaParaDevolver(any()) } coAnswers { devolucion.cortar(); VentaParaDevolver.No(TextosDeLaDevolucion.NO_LA_ACERCARON) }
+        }
+        devolucion = DevolucionConElMotor(proceso, mockk { coEvery { unresolvedForPayment(any()) } returns emptyList() }, mockk()) { error("no se cobra") }
+        assertEquals(FinalDeLaDevolucion.Cortada, runBlocking { devolucion.devolver(pedido("x"), null) {} })
     }
 
     /** D14: antes decía «No se hizo el reembolso.», igual que cualquier otra falla. Ningún otro motivo lo dice. */

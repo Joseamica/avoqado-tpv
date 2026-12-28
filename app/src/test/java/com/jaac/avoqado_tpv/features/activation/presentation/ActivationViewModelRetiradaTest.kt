@@ -1,6 +1,9 @@
 package com.jaac.avoqado_tpv.features.activation.presentation
 
 import com.google.common.truth.Truth.assertThat
+import com.jaac.avoqado_tpv.core.domain.repository.TerminalConfigRepository
+import com.jaac.avoqado_tpv.core.domain.models.ActivationResult
+import com.jaac.avoqado_tpv.core.domain.usecase.ActivateTerminalUseCase
 import com.jaac.avoqado_tpv.core.data.network.dto.ActivationStatusResponse
 import com.jaac.avoqado_tpv.core.domain.models.ApiException
 import com.jaac.avoqado_tpv.core.domain.models.Result
@@ -62,6 +65,28 @@ class ActivationViewModelRetiradaTest {
         val nueva = pantalla(retirada = false)
         assertThat(nueva.checkAlreadyActivatedOnBackend()).isTrue()
         assertThat(nueva.hayQueReabrir).isFalse()
+    }
+
+    /** Codex r2 #6: el diálogo «Configuración Pendiente» no se puede cerrar y tapaba para siempre el aviso de retirada. */
+    @Test fun `con la configuracion pendiente sigue ahi, salvo que la retiren`() = runBlocking {
+        every { retiro.estaRetirada() } returns false
+        coEvery { retiro.avisoAlAbrir() } returns null
+        val activar = mockk<ActivateTerminalUseCase> {
+            coEvery { this@mockk.invoke(any(), any()) } returns Result.Success(ActivationResult("negocio-1", "terminal-1", "Fonda", "fonda", "2026-12-28"))
+        }
+        val configuracion = mockk<TerminalConfigRepository> { coEvery { fetchConfig(any()) } returns kotlin.Result.failure(java.io.IOException("sin red")) }
+        val pantalla = ActivationViewModel(activar, aparato, configuracion, mockk(), retiro, conexion)
+        pantalla.activate("QA7391")
+        assertThat(pantalla.state.value).isInstanceOf(ActivationState.ConfigError::class.java)
+
+        contesta("ACTIVE", activada = true)
+        assertThat(pantalla.checkAlreadyActivatedOnBackend()).isFalse()
+        assertThat(pantalla.state.value).isInstanceOf(ActivationState.ConfigError::class.java)
+
+        contesta("RETIRED", activada = false)
+        assertThat(pantalla.checkAlreadyActivatedOnBackend()).isFalse()
+        assertThat(pantalla.state.value).isEqualTo(ActivationState.Idle)
+        assertThat(pantalla.avisoDeRetirada.value).isEqualTo("Esta terminal fue retirada.")
     }
 
     /** N86, 28-dic: la retiraron sin red; al volver, «Activar Terminal» seguía con la banda «Sin internet» encima. */

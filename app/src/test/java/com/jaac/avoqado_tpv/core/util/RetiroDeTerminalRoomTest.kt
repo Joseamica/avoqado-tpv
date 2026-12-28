@@ -2,6 +2,7 @@ package com.jaac.avoqado_tpv.core.util
 
 import android.app.Application
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.WorkerFactory
@@ -18,14 +19,14 @@ import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity
 import com.jaac.avoqado_tpv.core.data.network.ApiService
+import com.jaac.avoqado_tpv.core.data.network.dto.ActivationResponse
 import com.jaac.avoqado_tpv.core.data.network.dto.ActivationStatusResponse
-import com.jaac.avoqado_tpv.core.presentation.navigation.NavRoute
+import com.jaac.avoqado_tpv.core.data.repository.ActivationRepositoryImpl
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerShadowSweepWorker
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerSweepScheduler
 import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity
 import com.jaac.avoqado_tpv.features.payment.domain.processor.ProcessorType
-import com.jaac.avoqado_tpv.features.remote_command.domain.CommandExecutionWindow
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -77,7 +78,6 @@ class RetiroDeTerminalRoomTest {
     }
 
     @After fun tearDown() {
-        CommandExecutionWindow.setRoute(null)
         unmockkObject(PaymentSyncScheduler, LedgerSweepScheduler)
         db.close()
     }
@@ -127,18 +127,11 @@ class RetiroDeTerminalRoomTest {
         quedoBorrada()
     }
 
-    /**
-     * hz:44e1b3e6:D1 (Codex r1 #1 y #2): el efectivo de Mesas mientras relee la cuenta, y la devolución recién aprobada, todavía no están en
-     * ninguna cola. Con las colas vacías, el latido de fondo borraba la sesión que les faltaba usar.
-     */
-    @Test fun `con una pantalla de trabajo abierta solo la marca, y se borra en Activar Terminal`() = runBlocking {
-        for (ruta in listOf("table_checkout", "refund_confirmation", "home", "login")) {
-            CommandExecutionWindow.setRoute(ruta)
-            assertThat(retiro.borrarSiYaSubio()).isFalse()
-            assertThat(storage.getToken()).isEqualTo("token")
-            assertThat(aparato.isDeviceActivated()).isFalse() // `SalidaPorRetiro` la cierra
-        }
-        CommandExecutionWindow.setRoute(NavRoute.Activation.route)
+    /** hz:44e1b3e6:D1: el latido de fondo sólo la cierra; con las colas vacías puede haber un cobro que todavía no llega a ninguna. */
+    @Test fun `cerrarla no borra nada, eso lo hace Activar Terminal`() = runBlocking {
+        assertThat(retiro.cerrar()).isTrue()
+        assertThat(storage.getToken()).isEqualTo("token")
+        assertThat(aparato.isDeviceActivated()).isFalse() // `SalidaPorRetiro` la saca de donde esté
         assertThat(retiro.borrarSiYaSubio()).isTrue()
         quedoBorrada()
     }
@@ -287,6 +280,27 @@ class RetiroDeTerminalRoomTest {
         aparato.checkActivationStatusWithBackend()
         assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
         assertThat(storage.getSerialNumber()).isEqualTo(aparato.getSerialNumber())
+    }
+
+    /** Codex r2 #4: al reactivarla la app se vuelve a abrir enseguida. Sólo lo que bajó con `commit` sigue ahí; con `apply` puede perderse. */
+    @Test fun `activarla con codigo deja la serie en disco antes de volver a abrir la app`() = runBlocking<Unit> {
+        val (memoria, disco) = mutableMapOf<String, String?>() to mutableMapOf<String, String?>()
+        val editor = mockk<SharedPreferences.Editor> { every { apply() } returns Unit }
+        every { editor.putString(any(), any()) } answers { memoria[firstArg()] = secondArg(); editor }
+        every { editor.remove(any()) } returns editor
+        every { editor.commit() } answers { disco.putAll(memoria); true }
+        val prefs = mockk<SharedPreferences> {
+            every { edit() } returns editor
+            every { getBoolean(any(), any()) } returns false
+        }
+        val nuevo = SecureStorage(context).also {
+            SecureStorage::class.java.getDeclaredField("encryptedPrefs\$delegate").apply { isAccessible = true }.set(it, lazyOf(prefs))
+        }
+        val api = mockk<ApiService> {
+            coEvery { activateTerminal(any()) } returns Response.success(ActivationResponse(NEGOCIO, "terminal-1", "Fonda", "fonda", "2026-12-28"))
+        }
+        ActivationRepositoryImpl(api, nuevo).activateTerminal("AVQD-1", "QA7391")
+        assertThat(disco.values).containsAtLeast(NEGOCIO, "fonda", "AVQD-1", "terminal-1")
     }
 
     /** La vuelta del motor propio toma la sucursal del `/config`, que una retirada ya no pide: sin esto, esperaría para siempre. */

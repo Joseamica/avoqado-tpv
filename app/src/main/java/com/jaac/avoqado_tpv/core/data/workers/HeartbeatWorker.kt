@@ -179,10 +179,8 @@ class HeartbeatWorker @AssistedInject constructor(
                     if (httpError != null && com.jaac.avoqado_tpv.core.data.network.avisaQueFueRetirada(errorMessage)) {
                         Timber.e("🚨 Terminal has been RETIRED by administrator")
 
-                        // Clear ALL data including activation (forces user back to activation screen)
-                        // This revokes device activation, not just user session
-                        // hz:44e1b3e6:D1: con la app abierta, nunca a medio cobro o reembolso.
-                        if (commandExecutor.cobroEnCurso() || !retiroDeTerminal.borrarSiYaSubio()) return androidx.work.ListenableWorker.Result.retry()
+                        // hz:44e1b3e6:D1: aquí sólo se cierra; la memoria se borra al abrir la app o en «Activar Terminal».
+                        if (!retiroDeTerminal.cerrar()) return androidx.work.ListenableWorker.Result.retry()
 
                         // Stop heartbeat worker (no more heartbeats from this device)
                         HeartbeatScheduler.stop(applicationContext)
@@ -213,8 +211,7 @@ class HeartbeatWorker @AssistedInject constructor(
                         if (currentCount >= MAX_NOT_FOUND_BEFORE_CLEAR) {
                             Timber.e("🚨 Terminal NOT FOUND after $MAX_NOT_FOUND_BEFORE_CLEAR consecutive HTTP 404s")
 
-                            // Clear ALL data including activation (forces user back to activation screen)
-                            if (commandExecutor.cobroEnCurso() || !retiroDeTerminal.borrarSiYaSubio()) return androidx.work.ListenableWorker.Result.retry()
+                            if (!retiroDeTerminal.cerrar()) return androidx.work.ListenableWorker.Result.retry()
 
                             // Reset counter
                             setNotFoundCount(0)

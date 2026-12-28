@@ -285,13 +285,11 @@ class ActivationViewModel @Inject constructor(
      * @return true if terminal is activated on backend, false otherwise
      */
     suspend fun checkAlreadyActivatedOnBackend(): Boolean {
-        // Don't check if we're already in Loading, Success, or ConfigError state
+        // Don't check if we're already in Loading or Success state
         val currentState = _state.value
-        if (currentState is ActivationState.Loading ||
-            currentState is ActivationState.Success ||
-            currentState is ActivationState.ConfigError) {
-            return false
-        }
+        if (currentState is ActivationState.Loading || currentState is ActivationState.Success) return false
+        // Falta su configuración: sólo sale de aquí con «Reintentar», o si la retiraron (hz:44e1b3e6:D1).
+        val sinConfiguracion = currentState is ActivationState.ConfigError
 
         return try {
             val result = deviceInfoManager.checkActivationStatusWithBackend()
@@ -300,9 +298,12 @@ class ActivationViewModel @Inject constructor(
                     val status = result.data
                     // Aquí no hay latido: esta respuesta es la que quita la banda «Sin internet».
                     connectionStateManager.updateState(hasInternet = true, hasServer = true)
-                    if (status.status == "RETIRED") hayQueReabrir = true
+                    if (status.status == "RETIRED") {
+                        hayQueReabrir = true
+                        if (sinConfiguracion) _state.compareAndSet(currentState, ActivationState.Idle) // quita el diálogo que tapa el aviso
+                    }
                     _avisoDeRetirada.value = if (status.status == "RETIRED") retiroDeTerminal.aviso() else null
-                    if (status.isActivated) {
+                    if (status.isActivated && !sinConfiguracion) {
                         Timber.i("🔄 [Activation] Auto-retry detected terminal is already activated!")
                         Timber.d("   → venueId: ${status.venueId}")
                         Timber.d("   → venueName: ${status.venueName}")

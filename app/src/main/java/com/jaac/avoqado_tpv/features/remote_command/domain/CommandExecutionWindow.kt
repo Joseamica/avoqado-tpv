@@ -17,8 +17,6 @@ object CommandExecutionWindow {
     @Synchronized fun setRoute(value: String?) {
         if (route != value) { route = value; revision.value++ }
     }
-    /** hz:44e1b3e6:D1: hay una pantalla donde alguien trabaja; no es el arranque ni «Activar Terminal». */
-    @Synchronized fun enPantallaDeTrabajo() = route != null && route !in setOf("splash", "activation")
     @Synchronized fun isSafe() = foreground && activeActions == 0 && route in setOf("home", "activation")
     /** [requireSafe] = false sólo para el candado (D665, ver CommandExecutor.execute): nunca dos comandos a la vez. */
     @Synchronized fun tryBeginCommand(requireSafe: Boolean = true): Boolean {

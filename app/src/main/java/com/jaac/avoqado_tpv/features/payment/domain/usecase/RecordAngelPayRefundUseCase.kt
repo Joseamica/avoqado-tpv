@@ -679,7 +679,8 @@ class RecordAngelPayRefundUseCase @Inject constructor(
             originalOperationNumber = 0, // AngelPay does not use Blumon's CancelIcc opNumber.
         )
 
-        val context = shiftRepository.restaurarContextoDelIntento(baseContext) as PaymentContext.RefundPayment
+        // hz:44e1b3e6:D1: también esta consulta. Si la pantalla muere aquí, la devolución ya aprobada se quedaba fuera de la cola.
+        val context = withContext(NonCancellable) { shiftRepository.restaurarContextoDelIntento(baseContext) } as PaymentContext.RefundPayment
 
         // Stub card details — the refund row's audit fields populate from the
         // ORIGINAL payment server-side; what we send here is just informational.

@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
+import com.jaac.avoqado_tpv.core.presentation.navigation.SalidaPorRetiro
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.core.data.realtime.events.SocketEvent
 import kotlinx.coroutines.test.runTest
@@ -284,6 +285,19 @@ class RemotePaymentInboxRoomTest {
         val fila = db.remotePaymentRequestDao().getById("req-1")!!
         assertThat(fila.status).isEqualTo("RESOLVED")
         assertThat(fila.finalResultJson).contains("Avoqado retiró esta terminal")
+    }
+
+    /** Codex r2 #3: la solicitud esperó a que acabara un comando, y mientras la retiraron y se borró su sucursal. */
+    @Test fun `retirada antes de llegar aqui tambien se le contesta al POS`() = runTest {
+        receive()
+        val admission = coordinator.prepareSocketPaymentRequest(
+            "req-1",
+            awaitReady = { error("no prepara el lector") },
+            currentVenueId = { null },
+            motivoDelCandado = { SalidaPorRetiro.MOTIVO },
+        )
+        assertThat(admission).isEqualTo(RemotePaymentAdmission.NotAdmitted(SalidaPorRetiro.MOTIVO))
+        assertThat(db.remotePaymentRequestDao().getById("req-1")!!.status).isEqualTo("RESOLVED")
     }
 
     @Test fun `concurrent Room claim and cancellation have exactly one admission winner`() = runTest {

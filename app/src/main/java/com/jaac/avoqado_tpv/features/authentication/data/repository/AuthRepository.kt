@@ -260,7 +260,8 @@ class AuthRepository @Inject constructor(
         synchronized(sesionLock) { secureStorage.saveSessionTokens(authResponse.accessToken, authResponse.refreshToken, authResponse.firmaDeAutor?.let { authResponse.staffId to it }) }
 
         // Save auth context
-        secureStorage.saveVenueId(authResponse.venueId)
+        // hz:44e1b3e6:D1: si la retiraron mientras el SERVIDOR contestaba este PIN, sigue retirada; la sesión sólo sirve para subir lo guardado.
+        if (!secureStorage.estaRetirada()) secureStorage.saveVenueId(authResponse.venueId)
         secureStorage.saveStaffId(authResponse.staffId)
         secureStorage.saveStaffName(authResponse.staff.displayName)
         secureStorage.saveRole(authResponse.role) // 🔐 Save role for refund authorization

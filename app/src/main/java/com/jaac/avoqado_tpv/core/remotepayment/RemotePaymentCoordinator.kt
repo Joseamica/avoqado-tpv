@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.core.remotepayment
 
+import com.jaac.avoqado_tpv.core.presentation.navigation.SalidaPorRetiro
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -144,19 +145,22 @@ class RemotePaymentCoordinator @Inject constructor(
     ): RemotePaymentAdmission {
         // D669: bloqueada o en mantenimiento desde Avoqado ⇒ se contesta YA, sin esperar ni preparar el lector (Codex r1 #3). Un
         // LOCK nuevo no cae a media admisión (espera a Inicio sin acciones, `beginAction` del colector); UNLOCK sí, y sólo afloja.
-        motivoDelCandado()?.let { motivo ->
-            synchronized(queuedRequestIds) { queuedRequestIds.remove(requestId) }
-            // Sin sede activa (el latido borró la activación) no se cierra nada, como antes (Codex r2 #4).
-            if (currentVenueId().isNullOrBlank()) return RemotePaymentAdmission.NOT_CLAIMABLE
+        suspend fun rechazo(): RemotePaymentAdmission? {
+            val motivo = motivoDelCandado() ?: return null
+            // Sin sede activa no se cierra nada, como antes (Codex r2 #4). Retirada sí se contesta: la terminal ya le confirmó al POS que
+            // recibió el cobro, y su sucursal pudo borrarse mientras tanto (hz:44e1b3e6:D1).
+            if (currentVenueId().isNullOrBlank() && motivo != SalidaPorRetiro.MOTIVO) return RemotePaymentAdmission.NOT_CLAIMABLE
             return rechazarPorCandado(requestId, motivo)
+        }
+        rechazo()?.let {
+            synchronized(queuedRequestIds) { queuedRequestIds.remove(requestId) }
+            return it
         }
         // Cancellation can win while SDK initialization is suspended. Claim only once
         // readiness has returned, using the current activation and the durable venue.
-        val venueAlLlegar = currentVenueId()
         val ready = awaitReady()
         synchronized(queuedRequestIds) { queuedRequestIds.remove(requestId) }
-        // hz:44e1b3e6:D1: la retiraron mientras se preparaba el lector y su sucursal ya pudo borrarse: se le contesta al POS, no se calla.
-        if (!venueAlLlegar.isNullOrBlank()) motivoDelCandado()?.let { return rechazarPorCandado(requestId, it) }
+        rechazo()?.let { return it } // la retiraron o la bloquearon mientras se preparaba el lector
         val venueId = currentVenueId()?.takeIf { it.isNotBlank() }
             ?: return RemotePaymentAdmission.NOT_CLAIMABLE
         val reclamo = remotePaymentInbox.reclamarParaVenue(requestId, venueId)

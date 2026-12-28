@@ -270,6 +270,19 @@ class AuthRepositoryTest {
         verify(exactly = 0) { secureStorage.saveSessionTokens(any(), any()) }
     }
 
+    /** hz:44e1b3e6:D1 (Codex r2 #5): guardar la sucursal quita la marca de retirada; la sesión sí se guarda, que con ella sube lo pendiente. */
+    @Test
+    fun `si la retiraron mientras se contestaba el PIN, sigue retirada`() = runTest {
+        every { secureStorage.estaRetirada() } returns true
+        coEvery { apiService.loginWithPin(testVenueId, any()) } returns Response.success(createAuthResponseDto())
+        coEvery { apiService.getVenueDetails(any()) } returns Response.success(mockk(relaxed = true))
+
+        authRepository.loginWithPin(testPin, testVenueId)
+
+        verify { secureStorage.saveSessionTokens(testAccessToken, testRefreshToken) }
+        verify(exactly = 0) { secureStorage.saveVenueId(any()) }
+    }
+
     // ═════════════════════════════════════════════════════════════════════════
     // hz:d4e88578:D1: al aceptar el PIN, lo que necesita Inicio se pide a la vez y no en fila
     // ═════════════════════════════════════════════════════════════════════════

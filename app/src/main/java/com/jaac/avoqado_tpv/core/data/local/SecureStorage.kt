@@ -1079,7 +1079,7 @@ class SecureStorage @Inject constructor(
      * @param terminalId Server-assigned terminal ID
      */
     fun saveTerminalId(terminalId: String) {
-        encryptedPrefs.edit().putString(KEY_TERMINAL_ID, terminalId).apply()
+        encryptedPrefs.edit().putString(KEY_TERMINAL_ID, terminalId).commit() // lo último de activarla: con él baja a disco lo anterior (la serie)
         Timber.d("Terminal ID saved securely")
     }
 

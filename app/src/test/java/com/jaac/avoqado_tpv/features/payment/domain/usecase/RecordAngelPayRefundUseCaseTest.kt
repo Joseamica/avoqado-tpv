@@ -14,6 +14,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -42,14 +43,17 @@ class RecordAngelPayRefundUseCaseTest {
     private val mismoDia = java.time.Clock.fixed(Instant.parse("2026-07-01T18:00:00Z"), java.time.ZoneOffset.UTC)
     private val estado = com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.PaymentStateHolder()
 
-    private fun casoDeUso(clock: java.time.Clock = mismoDia) = RecordAngelPayRefundUseCase(
+    private fun casoDeUso(
+        clock: java.time.Clock = mismoDia,
+        turnos: com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository = com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture(),
+    ) = RecordAngelPayRefundUseCase(
         refundRecorder = refundRecorder,
         authRepository = authRepository,
         postOperationsAdapterFactory = adapterFactory,
         refundQueueRepository = refundQueue,
         paymentAttemptLedger = ledger,
         clock = clock,
-        paymentStateHolder = estado, shiftRepository = com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture())
+        paymentStateHolder = estado, shiftRepository = turnos)
 
     private val useCase = casoDeUso()
 
@@ -144,7 +148,7 @@ class RecordAngelPayRefundUseCaseTest {
     // 💸 Task 7 + auditoría de Codex (4-sep): write-ahead, candado y desenlaces
     // ═══════════════════════════════════════════════════════════════════════
 
-    private suspend fun recordBackend(key: String = "k-fixed") = useCase.recordInBackend(
+    private suspend fun recordBackend(key: String = "k-fixed", caso: RecordAngelPayRefundUseCase = useCase) = caso.recordInBackend(
         paymentId = "pay-001",
         orderId = null,
         paymentVenueId = "venue-1",
@@ -210,6 +214,23 @@ class RecordAngelPayRefundUseCaseTest {
         coVerify(exactly = 1) { refundQueue.markPermanentlyFailed("k-fixed", any(), match { it.contains("monto excede") }) }
         coVerify(exactly = 0) { refundQueue.release(any(), any(), any(), any()) }
         assertTrue((r.exceptionOrNull() as RefundQueuedException).permanent)
+    }
+
+    /** hz:44e1b3e6:D1 (Codex r2 #2): AngelPay ya devolvió el dinero y Android destruye la pantalla mientras se consulta la base. */
+    @Test
+    fun `P1 si la pantalla muere justo despues de aprobar, la devolucion queda en la cola`() = runTest {
+        conSesion(); writeAheadOk(); sinRed()
+        val (consultando, sigue) = kotlinx.coroutines.CompletableDeferred<Unit>() to kotlinx.coroutines.CompletableDeferred<Unit>()
+        val turnos = com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture()
+        coEvery { turnos.restaurarContextoDelIntento(any()) } coAnswers { consultando.complete(Unit); sigue.await(); firstArg() }
+        val pantalla = backgroundScope.launch { recordBackend(caso = casoDeUso(turnos = turnos)) }
+        consultando.await()
+
+        pantalla.cancel()
+        sigue.complete(Unit)
+        pantalla.join()
+
+        coVerify(exactly = 1) { refundQueue.enqueueClaimed(any(), any()) }
     }
 
     @Test

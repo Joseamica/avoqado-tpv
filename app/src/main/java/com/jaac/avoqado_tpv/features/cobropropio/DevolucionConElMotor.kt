@@ -46,6 +46,9 @@ internal object TextosDeLaDevolucion {
 
     /** Se acabó la espera: nadie la acercó, o la insertaron, y así no se lee. */
     const val NO_LA_ACERCARON = "No se hizo el reembolso: toca «Reintentar» y acerca la tarjeta, no la insertes"
+
+    /** El lector se colgó antes de mandar nada al banco: hasta reiniciar la app, cualquier otro intento termina igual. */
+    const val NECESITA_REINICIARSE = "No se hizo el reembolso: la terminal necesita reiniciarse"
 }
 
 /** ¿Esta terminal puede devolver esa venta con el motor? */
@@ -114,6 +117,7 @@ internal fun finalDeLaDevolucion(evento: EventoDeCobro?, fila: IntentoEntity?): 
             MotivoNoSalio.SIN_VENTA_APROBADA, MotivoNoSalio.OTRO_AMBITO -> no(TextosDeLaDevolucion.NO_DESDE_AQUI, false)
             MotivoNoSalio.SIN_RED -> no(TextosDeLaDevolucion.SIN_CONEXION, true)
             MotivoNoSalio.LECTURA_VENCIDA -> no(TextosDeLaDevolucion.NO_LA_ACERCARON, true)
+            MotivoNoSalio.LECTOR_COLGADO -> no(TextosDeLaDevolucion.NECESITA_REINICIARSE, false)
             else -> no(TextosDeLaDevolucion.NO_SE_HIZO, true)
         }
         EventoDeCobro.TerminalOcupada, EventoDeCobro.Cortado -> no(TextosDeLaDevolucion.NO_SE_HIZO, true)
@@ -121,10 +125,10 @@ internal fun finalDeLaDevolucion(evento: EventoDeCobro?, fila: IntentoEntity?): 
     }
 }
 
-/** Tocaron «Cancelar» y nada salió al banco: la pantalla se va sin error, también si la espera se acabó en ese mismo instante. */
+/** Tocaron «Cancelar» y nada salió al banco: la pantalla se va sin error, también si la espera se acabó o el lector se colgó en ese mismo instante. */
 internal fun finalSiLaCortaron(cortada: Boolean, final: FinalDeLaDevolucion): FinalDeLaDevolucion {
     val nadaSalio = final is FinalDeLaDevolucion.No &&
-        (final.texto == TextosDeLaDevolucion.NO_SE_HIZO || final.texto == TextosDeLaDevolucion.NO_LA_ACERCARON)
+        final.texto in setOf(TextosDeLaDevolucion.NO_SE_HIZO, TextosDeLaDevolucion.NO_LA_ACERCARON, TextosDeLaDevolucion.NECESITA_REINICIARSE)
     return if (cortada && nadaSalio) FinalDeLaDevolucion.Cortada else final
 }
 

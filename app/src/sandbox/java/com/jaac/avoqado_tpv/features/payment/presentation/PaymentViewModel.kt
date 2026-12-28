@@ -9705,7 +9705,12 @@ class PaymentViewModel @Inject constructor(
             when {
                 final == FinalDeLaDevolucion.Hecha -> registrarElReembolsoDelMotor(devolucion.folio.valor)
                 despedido -> Unit
-                final is FinalDeLaDevolucion.No -> _state.value = PaymentState.Error(final.texto, canRetry = final.reintentar)
+                final is FinalDeLaDevolucion.No -> _state.value = PaymentState.Error(
+                    message = final.texto,
+                    canRetry = final.reintentar,
+                    // Como en el cobro: el lector colgado sólo lo suelta un proceso nuevo, y mientras se vea la terminal queda apartada.
+                    showRestartButton = final.texto == TextosDeLaDevolucion.NECESITA_REINICIARSE,
+                )
                 else -> _state.value = PaymentState.Cancelled
             }
         }

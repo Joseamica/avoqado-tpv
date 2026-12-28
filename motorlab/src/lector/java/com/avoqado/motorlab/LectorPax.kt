@@ -424,6 +424,7 @@ internal class LectorPax(
     private val ultimo = MutableStateFlow<Informe?>(null)
     private val avisoVigente = MutableStateFlow<AvisoDelLector>(AvisoDelLector.Nada)
     private val folioSinChip = MutableStateFlow<AttemptId?>(null)
+    private val esperandoReembolso = MutableStateFlow(false)
 
     /** La vuelta periódica de [vigilarLaRanura]; null = apagada. Sólo en el hilo del lector. */
     private var vigilante: ScheduledFuture<*>? = null
@@ -441,6 +442,9 @@ internal class LectorPax(
      * Aparte de [aviso], que se limpia a media venta al sacar la tarjeta anterior: esa venta sigue sin chip.
      */
     val soloAntena: StateFlow<AttemptId?> = folioSinChip.asStateFlow()
+
+    /** La antena espera AHORA la tarjeta de una devolución: `false` en cuanto la siente, vence o la paran, antes del kernel y del cierre. */
+    val esperaReembolso: StateFlow<Boolean> = esperandoReembolso.asStateFlow()
 
     /**
      * Apunta el folio de la siguiente `leer` y lo hace DUEÑO del lector. Si otro folio sigue siendo dueño (esperando su `leer`
@@ -763,6 +767,7 @@ internal class LectorPax(
                 val visto = avisoVigente.value
                 if (visto.esDeLaSesionDe(it.folio)) avisoVigente.compareAndSet(visto, AvisoDelLector.Nada)
                 folioSinChip.compareAndSet(it.folio, null)
+                esperandoReembolso.value = false // ese sondeo pudo ser el que no regresó
             }.also { libre.value++ }
         }
         sellados.forEach {
@@ -1021,7 +1026,13 @@ internal class LectorPax(
             val gano = if (conChip) {
                 nativa(t, plazo) { if (t.soloChip) pax.sondearRanura(queda) else pax.sondearAmbos(queda) }
             } else {
-                when (nativa(t, plazo) { pax.sondear(queda) }) {
+                esperandoReembolso.value = operacion == Operacion.CANCELACION
+                val sondeo = try {
+                    nativa(t, plazo) { pax.sondear(queda) }
+                } finally {
+                    esperandoReembolso.value = false
+                }
+                when (sondeo) {
                     Sondeo.TARJETA -> Gano.ANTENA
                     Sondeo.VENCIO -> Gano.VENCIO
                     Sondeo.PARADO -> Gano.PARADO

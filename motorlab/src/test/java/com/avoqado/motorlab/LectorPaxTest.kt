@@ -288,6 +288,29 @@ class LectorPaxTest {
         }
     }
 
+    /** hz:c833ea6b:D3: de aquí cuelga «¿La insertaste? Sácala y acércala»: con la tarjeta ya sentida, o en un cobro, no puede salir. */
+    @Test fun `esperaReembolso solo mientras la antena espera la tarjeta de una devolucion`() {
+        for ((operacion, espera) in listOf(Operacion.CANCELACION to true, Operacion.VENTA to false)) {
+            for (fin in listOf(Sondeo.TARJETA, Sondeo.VENCIO, Sondeo.PARADO, Sondeo.OTRO)) {
+                val visto = mutableListOf<Pair<String, Boolean>>()
+                val pax = PaxDeMentira()
+                val lector = LectorPax(pax, conRed, ahoraMs = { 0 })
+                fun ver(paso: String) { visto += paso to lector.esperaReembolso.value }
+                pax.alPreparar = { ver("preparar") }
+                pax.sondeo = { ver("sondear"); fin }
+                pax.alLeer = { ver("kernel") }
+                pax.alCerrar = { ver("cerrar") }
+                assertTrue(lector.siguienteFolio(folio))
+
+                lector.leerYa(operacion)
+
+                assertEquals("$operacion $fin", visto.map { (paso, _) -> paso to (espera && paso == "sondear") }, visto)
+                assertTrue(visto.any { it.first == "sondear" } && visto.last().first == "cerrar")
+                assertFalse(lector.esperaReembolso.value)
+            }
+        }
+    }
+
     /** Ninguna de estas salidas entrega una tarjeta, y cada una dice por qué (con el código de la PAX cuando lo hay). */
     @Test fun `las salidas sin lectura no entregan tarjeta y dicen por que`() {
         val sondeoYCierre = listOf("preparar 2550", "sondear 30000", "pararSondeo", "cerrarPicc")

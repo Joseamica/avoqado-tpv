@@ -33,17 +33,13 @@ class PantallaPasaReiniciarTest {
         assertFalse("la función no trae su propio texto", "inserta la tarjeta" in espera)
     }
 
-    /**
-     * hz:c833ea6b:D3: el recordatorio cuelga de lo que publica el lector (`soloAntena`, que se apaga al leerla) y sólo en un reembolso; un cobro no lo
-     * tiene. Con el motor la espera se acaba a los 30 s, y «Verifica tu conexión a internet» culparía a la red de que nadie acercó la tarjeta.
-     */
+    /** hz:c833ea6b:D3: con el motor la espera se acaba a los 30 s, y «Verifica tu conexión a internet» culparía a la red de que nadie la acercó. */
     @Test fun `el reembolso del motor recuerda acercarla y no culpa a la red`() {
         val rama = trozo("is PaymentState.DetectingCard ->", "is PaymentState.Processing ->")
-        assertTrue(rama, "if (isRefundMode) LaunchedEffect(viewModel) {" in rama)
-        assertTrue(rama, "recordarQueSeAcerca(viewModel.soloAntena, timbre::sonar) { nadieLaAcerco = it }" in rama)
+        assertTrue(rama, "val nadieLaAcerco by viewModel.nadieLaAcerco.collectAsStateWithLifecycle()" in rama)
         assertTrue(rama, "nadieLaAcerco = nadieLaAcerco," in rama)
-        assertTrue(rama, "showTimeoutWarning = elapsedSeconds >= 30 && !reembolsaElMotor," in rama)
         assertTrue(rama, "val reembolsaElMotor = isRefundMode && viewModel.reembolsaElMotor" in rama)
+        assertTrue(rama, "showTimeoutWarning = elapsedSeconds >= 30 && !reembolsaElMotor," in rama)
     }
 
     /** Con el cliente tecleando su NIP, «Verifica tu conexión a internet» sería falso: con la tarjeta adentro ese aviso ni se pasa. */
@@ -98,6 +94,7 @@ class PantallaPasaReiniciarTest {
                 "paymentStateHolder.setChargeAttemptActive((s as? PaymentState.Error)?.showRestartButton == true)",
                 "val soloAntena: StateFlow<Boolean> = motorDelProceso?.soloAntena ?: MutableStateFlow(false)",
                 "val reembolsaElMotor: Boolean get() = initializationManager.lectorDelMotor()",
+                "val nadieLaAcerco: StateFlow<Boolean> = motorDelProceso?.nadieLaAcerco ?: MutableStateFlow(false)",
                 "val avisoDelLector: StateFlow<AvisoDelLector> = motorDelProceso?.avisoDelLector ?: MutableStateFlow(AvisoDelLector.Nada)",
             )) assertEquals("$sabor: $linea", 2, vm.split(linea).size)
         }
@@ -111,6 +108,7 @@ class PantallaPasaReiniciarTest {
             "val avisoDelLector by motorDelProceso.avisoDelLector.collectAsStateWithLifecycle()",
             "FranjaDelLector(avisoDelLector)",
             "LaunchedEffect(Unit) { pitarMientrasPidaRetirar(motorDelProceso.avisoDelLector, timbre::sonar) }",
+            "LaunchedEffect(Unit) { pitarSiNadieLaAcerca(motorDelProceso.nadieLaAcerco, timbre::sonar) }",
             "MaintenanceOverlay(",
             "LockScreenOverlay(",
         )

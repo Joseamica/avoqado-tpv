@@ -97,36 +97,55 @@ class PitidoDelLectorTest {
 
     // ── hz:c833ea6b:D3: el reembolso del motor sólo se lee acercando, y con la tarjeta insertada el lector no se entera ──
 
-    private val escucha = MutableStateFlow(false)
-    private val recordatorio = mutableListOf<Pair<Long, Boolean>>()
+    private val espera = MutableStateFlow(false)
+    private val recordatorio = MutableStateFlow(false)
 
-    private fun TestScope.esperarLaTarjeta() =
-        backgroundScope.launch { recordarQueSeAcerca(escucha, { pitidos += currentTime }) { recordatorio += currentTime to it } }
-
-    @Test fun `d3a si nadie la acerca en 6 s lo dice y suena una sola vez`() = runTest {
-        esperarLaTarjeta()
-        advanceTimeBy(500)
-        escucha.value = true
-        advanceTimeBy(29_000)
-        assertEquals(listOf(6_500L), pitidos)
-        assertEquals(6_500L to true, recordatorio.last())
+    private fun TestScope.recordar() {
+        backgroundScope.launch { recordarQueSeAcerca(espera) { recordatorio.value = it } }
+        mirar()
     }
 
-    /** Leída o vencida, el lector deja de escuchar: el recordatorio se quita, y no aparece mientras el banco contesta. */
-    @Test fun `d3b si la acercan antes no sale, y si ya salio se quita al leerla`() = runTest {
-        esperarLaTarjeta()
-        escucha.value = true
+    private fun TestScope.mirar() = backgroundScope.launch { pitarSiNadieLaAcerca(recordatorio) { pitidos += currentTime } }
+
+    @Test fun `d3a si nadie la acerca en 6 s lo dice y avisa una sola vez`() = runTest {
+        recordar()
+        advanceTimeBy(500)
+        espera.value = true
         advanceTimeBy(5_900)
-        escucha.value = false
+        assertFalse(recordatorio.value)
+        advanceTimeBy(24_000)
+        assertTrue(recordatorio.value)
+        assertEquals(listOf(6_500L), pitidos)
+    }
+
+    @Test fun `d3b si la acercan antes no sale, si ya salio se quita al sentirla, y Reintentar cuenta desde cero`() = runTest {
+        recordar()
+        espera.value = true
+        advanceTimeBy(5_900)
+        espera.value = false
         advanceTimeBy(60_000)
         assertEquals(emptyList<Long>(), pitidos)
-        assertFalse(recordatorio.any { it.second })
-        escucha.value = true // «Reintentar»: vuelve a contar desde cero
-        advanceTimeBy(6_500)
-        assertTrue(recordatorio.last().second)
-        escucha.value = false
+        espera.value = true
+        advanceTimeBy(5_900)
+        assertFalse(recordatorio.value)
+        advanceTimeBy(200)
+        assertTrue(recordatorio.value)
+        espera.value = false
         advanceTimeBy(60_000)
-        assertFalse(recordatorio.last().second)
+        assertFalse(recordatorio.value)
+        assertEquals(1, pitidos.size)
+    }
+
+    /** Android recreó la actividad con el recordatorio puesto: se sigue leyendo y no vuelve a sonar. */
+    @Test fun `d3c quien empieza a mirar con el recordatorio puesto no lo repite, y el siguiente si suena`() = runTest {
+        recordatorio.value = true
+        mirar()
+        advanceTimeBy(10_000)
+        assertEquals(emptyList<Long>(), pitidos)
+        recordatorio.value = false
+        advanceTimeBy(100)
+        recordatorio.value = true
+        advanceTimeBy(100)
         assertEquals(1, pitidos.size)
     }
 }

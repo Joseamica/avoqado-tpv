@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -42,9 +43,11 @@ class MotorDelProcesoAvisoTest {
 
     private val delLector = MutableStateFlow<AvisoDelLector>(AvisoDelLector.Nada)
     private val sinChip = MutableStateFlow<AttemptId?>(null)
+    private val espera = MutableStateFlow(false)
     private val lector = mockk<LectorPax> {
         every { aviso } returns delLector
         every { soloAntena } returns sinChip
+        every { esperaReembolso } returns espera
     }
     private var creados = 0
     private val motorDoble = mockk<MotorDeCobro>(relaxed = true) { every { resolucionesTardias } returns MutableSharedFlow() }
@@ -114,5 +117,22 @@ class MotorDelProcesoAvisoTest {
         sinChip.value = null
         runCurrent()
         assertEquals(false, m.soloAntena.value)
+    }
+
+    /** hz:c833ea6b:D3: la cuenta es del proceso: ninguna pantalla la empieza ni la reinicia. */
+    @Test fun `el recordatorio de acercarla sale a los 6 s de esperar la tarjeta de un reembolso y se quita al sentirla`() = runTest {
+        val m = motorDelProceso()
+        assertEquals(false, m.nadieLaAcerco.value)
+        assertEquals(0, creados)
+
+        m.lector
+        espera.value = true
+        advanceTimeBy(5_900)
+        assertEquals(false, m.nadieLaAcerco.value)
+        advanceTimeBy(200)
+        assertEquals(true, m.nadieLaAcerco.value)
+        espera.value = false
+        runCurrent()
+        assertEquals(false, m.nadieLaAcerco.value)
     }
 }

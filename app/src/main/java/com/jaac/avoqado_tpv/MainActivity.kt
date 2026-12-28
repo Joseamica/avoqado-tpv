@@ -46,6 +46,7 @@ import com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler
 import com.jaac.avoqado_tpv.features.cobropropio.FranjaDelLector
 import com.jaac.avoqado_tpv.features.cobropropio.MotorDelProceso
 import com.jaac.avoqado_tpv.features.cobropropio.pitarMientrasPidaRetirar
+import com.jaac.avoqado_tpv.features.cobropropio.pitarSiNadieLaAcerca
 import com.jaac.avoqado_tpv.features.onlineorders.data.Timbre
 import com.jaac.avoqado_tpv.features.payment.data.repository.TpvSettingsRepository
 import com.jaac.avoqado_tpv.features.payment.domain.repository.MerchantRepository
@@ -279,6 +280,7 @@ class MainActivity : ComponentActivity() {
                     val avisoDelLector by motorDelProceso.avisoDelLector.collectAsStateWithLifecycle()
                     FranjaDelLector(avisoDelLector)
                     LaunchedEffect(Unit) { pitarMientrasPidaRetirar(motorDelProceso.avisoDelLector, timbre::sonar) }
+                    LaunchedEffect(Unit) { pitarSiNadieLaAcerca(motorDelProceso.nadieLaAcerco, timbre::sonar) }
 
                     // 🛠️ Maintenance Overlay - ROOT LEVEL (covers ALL screens)
                     // Shows when admin sends MAINTENANCE_MODE command

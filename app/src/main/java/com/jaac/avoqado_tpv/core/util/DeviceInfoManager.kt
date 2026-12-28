@@ -36,7 +36,8 @@ import javax.inject.Singleton
 class DeviceInfoManager @Inject constructor(
     @ApplicationContext private val context: Context,
     private val secureStorage: SecureStorage,
-    private val apiService: ApiService
+    private val apiService: ApiService,
+    private val retiroDeTerminal: RetiroDeTerminal,
 ) {
 
     /**
@@ -223,7 +224,7 @@ class DeviceInfoManager @Inject constructor(
      */
     fun isDeviceActivated(): Boolean {
         val venueId = secureStorage.getVenueId()
-        return venueId != null
+        return venueId != null && !secureStorage.estaRetirada()
     }
 
     /**
@@ -268,13 +269,18 @@ class DeviceInfoManager @Inject constructor(
                 // This prevents losing venueId when server is down and comes back up
                 if (status.status == "RETIRED") {
                     Timber.w("🚨 Terminal RETIRED by administrator - clearing all local data")
-                    secureStorage.clearAll()
+                    retiroDeTerminal.borrarSiYaSubio()
                 } else if (!status.isActivated) {
                     // Terminal not activated but NOT retired - preserve venueId for recovery
                     // User will be sent to Activation screen but can recover when server confirms
                     Timber.w("⚠️ Backend says terminal not activated - preserving venueId for recovery")
                     // NOTE: Do NOT clear secureStorage here - allows recovery when server confirms
                 } else {
+                    // hz:4c6cc82a:D12: la reactivaron antes de acabar de subir. Si fue en otro negocio, la memoria del anterior no sirve.
+                    if (secureStorage.estaRetirada()) {
+                        if (status.venueId != null && status.venueId == secureStorage.getVenueId()) secureStorage.saveVenueId(status.venueId)
+                        else secureStorage.clearAll()
+                    }
                     // ✅ Square/Toast pattern: Restore local cache from backend if missing
                     // This handles: app reinstall, cache clear, data migration, variant switch
                     val localVenueId = secureStorage.getVenueId()

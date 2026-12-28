@@ -83,6 +83,7 @@ class SecureStorage @Inject constructor(
         private const val KEY_SESSION_TOKEN = "session_token"
         private const val KEY_REFRESH_TOKEN = "refresh_token"
         private const val KEY_VENUE_ID = "venue_id"
+        private const val KEY_RETIRADA = "terminal_retirada"
         private const val KEY_VENUE_SLUG = "venue_slug"  // 📸 For Firebase Storage path: venues/{venueSlug}/verifications/
         private const val KEY_STAFF_ID = "staff_id"
         private const val KEY_FIRMA_DE_AUTOR = "firma_de_autor"
@@ -419,8 +420,18 @@ class SecureStorage @Inject constructor(
      * @param venueId Venue identifier
      */
     fun saveVenueId(venueId: String) {
-        encryptedPrefs.edit().putString(KEY_VENUE_ID, venueId).apply()
+        encryptedPrefs.edit().putString(KEY_VENUE_ID, venueId).remove(KEY_RETIRADA).apply()
     }
+
+    /**
+     * hz:4c6cc82a:D12: Avoqado la retiró y todavía sube lo guardado, así que la sucursal y la sesión siguen aquí. Mientras, nadie trabaja en
+     * ella, tampoco al abrirla sin internet. La quitan [clearAll] y volver a activarla ([saveVenueId]).
+     */
+    fun marcarRetirada() {
+        encryptedPrefs.edit().putBoolean(KEY_RETIRADA, true).commit()
+    }
+
+    fun estaRetirada(): Boolean = encryptedPrefs.getBoolean(KEY_RETIRADA, false)
 
     /**
      * Get current venue ID

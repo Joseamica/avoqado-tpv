@@ -1337,6 +1337,7 @@ fun AppNavigation(
         composable(NavRoute.Activation.route) {
             val viewModel: ActivationViewModel = hiltViewModel()
             val state by viewModel.state.collectAsStateWithLifecycle()
+            val avisoDeRetirada by viewModel.avisoDeRetirada.collectAsStateWithLifecycle()
 
             // 📱 QR Scanner state
             var showQrScanner by remember { mutableStateOf(false) }
@@ -1359,12 +1360,12 @@ fun AppNavigation(
             // but the terminal IS activated. When server comes back, auto-navigate to Login.
             LaunchedEffect(Unit) {
                 while (true) {
-                    delay(10_000) // 10 seconds
                     val isActivated = viewModel.checkAlreadyActivatedOnBackend()
                     if (isActivated) {
                         Timber.i("🔄 [Activation] Auto-retry detected activation - stopping loop")
                         break // Terminal activated, navigation will happen via state change
                     }
+                    delay(10_000) // 10 seconds
                 }
             }
 
@@ -1390,7 +1391,8 @@ fun AppNavigation(
                     errorMessage = (state as? ActivationState.Error)?.message,
                     configErrorMessage = (state as? ActivationState.ConfigError)?.message,
                     onRetryConfig = if (state is ActivationState.ConfigError) viewModel::retryConfigFetch else null,
-                    onOpenQrScanner = { showQrScanner = true }
+                    onOpenQrScanner = { showQrScanner = true },
+                    avisoDeRetirada = avisoDeRetirada
                 )
             }
         }

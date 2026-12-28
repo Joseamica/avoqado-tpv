@@ -7,6 +7,7 @@ import com.jaac.avoqado_tpv.core.domain.models.Result
 import com.jaac.avoqado_tpv.core.domain.repository.TerminalConfigRepository
 import com.jaac.avoqado_tpv.core.domain.usecase.ActivateTerminalUseCase
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
+import com.jaac.avoqado_tpv.core.util.RetiroDeTerminal
 import com.jaac.avoqado_tpv.features.payment.domain.repository.MerchantRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -59,13 +60,18 @@ class ActivationViewModel @Inject constructor(
     private val activateTerminalUseCase: ActivateTerminalUseCase,
     private val deviceInfoManager: DeviceInfoManager,
     private val terminalConfigRepository: TerminalConfigRepository,
-    private val merchantRepository: MerchantRepository
+    private val merchantRepository: MerchantRepository,
+    private val retiroDeTerminal: RetiroDeTerminal,
 ) : ViewModel() {
 
     // ========== State ==========
 
     private val _state = MutableStateFlow<ActivationState>(ActivationState.Idle)
     val state: StateFlow<ActivationState> = _state.asStateFlow()
+
+    /** hz:4c6cc82a:D12: qué pasa con esta terminal si Avoqado la retiró; null si no. */
+    private val _avisoDeRetirada = MutableStateFlow<String?>(null)
+    val avisoDeRetirada: StateFlow<String?> = _avisoDeRetirada.asStateFlow()
 
     /**
      * Device serial number (format: AVQD-{androidId})
@@ -279,6 +285,7 @@ class ActivationViewModel @Inject constructor(
             when (result) {
                 is Result.Success -> {
                     val status = result.data
+                    _avisoDeRetirada.value = if (status.status == "RETIRED") retiroDeTerminal.aviso() else null
                     if (status.isActivated) {
                         Timber.i("🔄 [Activation] Auto-retry detected terminal is already activated!")
                         Timber.d("   → venueId: ${status.venueId}")

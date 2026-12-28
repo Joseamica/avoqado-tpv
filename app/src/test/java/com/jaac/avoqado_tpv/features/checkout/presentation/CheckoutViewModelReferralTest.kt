@@ -26,6 +26,8 @@ import com.jaac.avoqado_tpv.features.checkout.domain.model.PaymentNavigationPayl
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
@@ -33,6 +35,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -533,6 +536,182 @@ class CheckoutViewModelReferralTest {
         // Discount was wiped because capture rejected.
         assertEquals(0, viewModel.cartState.value.manualDiscountCents)
 
+        viewModel.viewModelScope.cancel()
+    }
+
+    // ─────────────────────────────────────────────────────────────────────
+    // hz:0dc01bdd:D15 — la respuesta de «Validar» llega tarde
+    // ─────────────────────────────────────────────────────────────────────
+
+    private val validoDe15 = Result.success<ReferralValidationResult>(
+        ReferralValidationResult.Valid(referrerName = "Ana", discountPercent = 15, referrerCustomerId = "c-2"),
+    )
+
+    /** La clienta «c-1» con $100 y su código validándose: la respuesta espera a que la prueba complete lo que regresa. */
+    private fun validandoLento(viewModel: CheckoutViewModel): CompletableDeferred<Result<ReferralValidationResult>> {
+        val respuesta = CompletableDeferred<Result<ReferralValidationResult>>()
+        // El peor caso: la respuesta ya venía en camino y llega completa aunque la validación se haya soltado.
+        coEvery { validateReferralUseCase(any(), "ANA-2026", "c-1") } coAnswers {
+            withContext(NonCancellable) { respuesta.await() }
+        }
+        viewModel.selectCustomer(fakeCustomer("c-1"))
+        viewModel.addProduct(fakeProduct(priceCents = 10_000))
+        viewModel.onReferralCodeChange("ANA-2026")
+        viewModel.validateReferralCode()
+        assertEquals(ReferralCaptureUiState.Validating, viewModel.referralValidation.value)
+        return respuesta
+    }
+
+    private fun assertSinReferido(viewModel: CheckoutViewModel) {
+        assertEquals(ReferralCaptureUiState.Idle, viewModel.referralValidation.value)
+        assertEquals("", viewModel.referralCode.value)
+        assertEquals(0, viewModel.cartState.value.manualDiscountCents)
+        assertEquals(null, viewModel.cartState.value.manualDiscountSource)
+    }
+
+    @Test
+    fun `D15 limpiar y atender a otro cliente - la respuesta tardía no le pone el descuento`() = runTest {
+        val viewModel = createViewModel()
+        val respuesta = validandoLento(viewModel)
+
+        viewModel.clearCart()
+        viewModel.selectCustomer(fakeCustomer("c-9"))
+        viewModel.addProduct(fakeProduct(priceCents = 20_000))
+        respuesta.complete(validoDe15)
+
+        assertSinReferido(viewModel)
+        assertEquals(20_000, viewModel.cartState.value.totalCents)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `D15 quitar el último producto y seguir con la misma clienta - la respuesta tardía no cuenta`() = runTest {
+        val viewModel = createViewModel()
+        val respuesta = validandoLento(viewModel)
+
+        viewModel.removeItem(viewModel.cartState.value.items.single().id)
+        viewModel.addProduct(fakeProduct(priceCents = 20_000))
+        respuesta.complete(validoDe15)
+
+        assertSinReferido(viewModel)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `D15 cambiar de cliente con el mismo carrito - la respuesta del anterior no cuenta`() = runTest {
+        val viewModel = createViewModel()
+        val respuesta = validandoLento(viewModel)
+
+        viewModel.selectCustomer(fakeCustomer("c-9"))
+        respuesta.complete(validoDe15)
+
+        assertSinReferido(viewModel)
+        assertEquals(10_000, viewModel.cartState.value.totalCents)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `D15 un rechazo o una falla tardía no le quita el referido válido al siguiente`() = runTest {
+        listOf(
+            Result.success<ReferralValidationResult>(ReferralValidationResult.Invalid(ReferralValidationResult.Reason.CODE_NOT_FOUND)),
+            Result.failure(RuntimeException("boom")),
+        ).forEach { tardia ->
+            val viewModel = createViewModel()
+            val respuesta = validandoLento(viewModel)
+            coEvery { validateReferralUseCase(any(), "LUIS-1", "c-9") } returns Result.success(
+                ReferralValidationResult.Valid(referrerName = "Luis", discountPercent = 10, referrerCustomerId = "c-5"),
+            )
+
+            viewModel.selectCustomer(fakeCustomer("c-9"))
+            viewModel.onReferralCodeChange("LUIS-1")
+            viewModel.validateReferralCode()
+            respuesta.complete(tardia)
+
+            assertEquals(ReferralCaptureUiState.Valid("Luis", 10), viewModel.referralValidation.value)
+            assertEquals(1_000, viewModel.cartState.value.manualDiscountCents)
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `D15 dos códigos de la misma clienta - manda el último aunque el primero conteste después`() = runTest {
+        val viewModel = createViewModel()
+        val respuesta = validandoLento(viewModel)
+        coEvery { validateReferralUseCase(any(), "LUIS-1", "c-1") } returns Result.success(
+            ReferralValidationResult.Valid(referrerName = "Luis", discountPercent = 10, referrerCustomerId = "c-5"),
+        )
+
+        viewModel.onReferralCodeChange("LUIS-1")
+        viewModel.validateReferralCode()
+        respuesta.complete(validoDe15)
+
+        assertEquals(ReferralCaptureUiState.Valid("Luis", 10), viewModel.referralValidation.value)
+        assertEquals(1_000, viewModel.cartState.value.manualDiscountCents)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `D15 cambiar de sucursal - la respuesta de la otra no cuenta`() = runTest {
+        val viewModel = createViewModel()
+        val respuesta = validandoLento(viewModel)
+
+        coEvery { secureStorage.getVenueId() } returns "venue-2"
+        viewModel.actualizarEstadoDeCobrar()
+        viewModel.addProduct(fakeProduct(priceCents = 20_000))
+        respuesta.complete(validoDe15)
+
+        assertSinReferido(viewModel)
+        assertEquals(20_000, viewModel.cartState.value.totalCents)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `D15 cobrar mientras valida - la respuesta que llega después no cambia el carrito que ya viajó`() = runTest {
+        val viewModel = createViewModel()
+        val respuesta = CompletableDeferred<Result<ReferralValidationResult>>()
+        coEvery { validateReferralUseCase(any(), any(), any()) } coAnswers { runCatching { respuesta.await().getOrThrow() } }
+        viewModel.selectCustomer(fakeCustomer("c-1"))
+        viewModel.addCustomAmount("Servicio", 10_000)
+        viewModel.onReferralCodeChange("ANA-2026")
+        viewModel.validateReferralCode()
+
+        val payload = viewModel.prepareForPayment().getOrThrow()
+        assertTrue("Se esperaba Fast y salió $payload", payload is PaymentNavigationPayload.Fast)
+        // El código escrito se queda: si la cajera regresa, lo valida otra vez con un toque.
+        assertEquals("ANA-2026", viewModel.referralCode.value)
+        assertEquals(ReferralCaptureUiState.Idle, viewModel.referralValidation.value)
+        respuesta.complete(validoDe15)
+
+        assertEquals(ReferralCaptureUiState.Idle, viewModel.referralValidation.value)
+        assertEquals(10_000, viewModel.cartState.value.totalCents)
+        coVerify(exactly = 0) { captureReferralUseCase(any(), any(), any(), any(), any()) }
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `D15 Pagar después mientras valida - la respuesta que llega después no cambia el carrito`() = runTest {
+        val viewModel = createViewModel()
+        coEvery { orderRepository.createOrderWithItems(any(), any(), any()) } returns Result.failure(IllegalStateException("422"))
+        val respuesta = validandoLento(viewModel)
+
+        assertTrue(viewModel.createPayLaterOrder().isFailure)
+        respuesta.complete(validoDe15)
+
+        assertEquals(ReferralCaptureUiState.Idle, viewModel.referralValidation.value)
+        assertEquals(10_000, viewModel.cartState.value.totalCents)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `D15 agregar otro producto a la MISMA venta mientras valida - el descuento sí entra, sobre todo el carrito`() = runTest {
+        val viewModel = createViewModel()
+        val respuesta = validandoLento(viewModel)
+
+        viewModel.addCustomAmount("Extra", 10_000)
+        respuesta.complete(validoDe15)
+
+        assertEquals(ReferralCaptureUiState.Valid("Ana", 15), viewModel.referralValidation.value)
+        assertEquals(3_000, viewModel.cartState.value.manualDiscountCents)
         viewModel.viewModelScope.cancel()
     }
 }

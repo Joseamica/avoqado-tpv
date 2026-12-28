@@ -454,6 +454,25 @@ class CheckoutViewModel @Inject constructor(
     private val _referralValidation = MutableStateFlow<ReferralCaptureUiState>(ReferralCaptureUiState.Idle)
     val referralValidation: StateFlow<ReferralCaptureUiState> = _referralValidation.asStateFlow()
 
+    private var validacionDelReferido: Job? = null
+
+    /**
+     * hz:0dc01bdd:D15 · La respuesta de «Validar» es de la venta y del cliente que la pidieron. En cuanto eso cambia (o la venta empieza
+     * a mandarse) se suelta: si llega tarde ya no pone ni quita nada, y no le cae a la venta del siguiente cliente.
+     */
+    private fun soltarValidacionDelReferido() {
+        validacionDelReferido?.cancel()
+        validacionDelReferido = null
+        if (_referralValidation.value is ReferralCaptureUiState.Validating) _referralValidation.value = ReferralCaptureUiState.Idle
+    }
+
+    /** Se va el referido de esta venta: lo escrito, su resultado y la validación que siga en camino. */
+    private fun olvidarReferido() {
+        soltarValidacionDelReferido()
+        _referralCode.value = ""
+        _referralValidation.value = ReferralCaptureUiState.Idle
+    }
+
     /** El catálogo COMPLETO: con él se arma la venta, así que lo que ya estaba en ella se cobra aunque apaguen su categoría. */
     private val _products = MutableStateFlow<List<Product>>(emptyList())
 
@@ -840,8 +859,7 @@ class CheckoutViewModel @Inject constructor(
         // surface so anything tied to it (referral code, validation) must
         // go too. We do this in two steps so the cart collector emits its
         // empty state before the referral StateFlow flips.
-        _referralCode.value = ""
-        _referralValidation.value = ReferralCaptureUiState.Idle
+        olvidarReferido()
         // ActiveCartState is updated by the collector in init.
         // Venta nueva = llave nueva (la huella ya lo garantizaría; esto es higiene).
         olvidarLlave()
@@ -966,13 +984,16 @@ class CheckoutViewModel @Inject constructor(
         if (code.isEmpty()) return
         if (candado.rechaza("validar el referido")) return
 
-        viewModelScope.launch {
+        soltarValidacionDelReferido()
+        validacionDelReferido = viewModelScope.launch {
             _referralValidation.value = ReferralCaptureUiState.Validating
             val validacion = validateReferralUseCase(
                 venueId = venueId,
                 referralCode = code,
                 newCustomerId = customer.id,
             )
+            // Si la soltaron (otra venta, otro cliente), aquí termina, aunque el repositorio haya vuelto la cancelación un fallo.
+            ensureActive()
             if (candado.rechaza("aplicar el referido") || necesitaInternet()) {
                 // La respuesta llegó con la venta ya preparándose: su descuento no viajó. Se descarta y el cajero vuelve a validar.
                 _referralValidation.value = ReferralCaptureUiState.Idle
@@ -1008,8 +1029,7 @@ class CheckoutViewModel @Inject constructor(
     /** Resets referral state and any discount it applied. */
     fun clearReferral() {
         if (candado.rechaza("quitar el referido") || necesitaInternet()) return
-        _referralCode.value = ""
-        _referralValidation.value = ReferralCaptureUiState.Idle
+        olvidarReferido()
         clearReferralDiscountOnly()
     }
 
@@ -1385,7 +1405,10 @@ class CheckoutViewModel @Inject constructor(
      *
      * Mientras corre, el carrito no cambia ([ventaEnPreparacion]).
      */
-    suspend fun prepareForPayment(): Result<PaymentNavigationPayload> = candado.mientras { prepararCobro() }
+    suspend fun prepareForPayment(): Result<PaymentNavigationPayload> = candado.mientras {
+        soltarValidacionDelReferido() // esta venta viaja sin él; el código escrito se queda por si la cajera regresa
+        prepararCobro()
+    }
 
     private suspend fun prepararCobro(): Result<PaymentNavigationPayload> {
         val current = _cartState.value
@@ -1577,6 +1600,7 @@ class CheckoutViewModel @Inject constructor(
      * with regular Cobrar orders.
      */
     suspend fun createPayLaterOrder(): Result<Order> = candado.mientras {
+        soltarValidacionDelReferido()
         val current = _cartState.value
         val error = if (!connectionStateManager.hasInternet()) {
             if (current.couponCode != null) TEXTO_CUPON_SIN_RED else "Necesita internet"
@@ -1884,8 +1908,7 @@ class CheckoutViewModel @Inject constructor(
             _cartState.value = CartState()
             _selectedCustomer.value = null
             _avisoDescuentoDelCliente.value = null
-            _referralCode.value = ""
-            _referralValidation.value = ReferralCaptureUiState.Idle
+            olvidarReferido()
             olvidarLlave()
         }
         val aMedias = ventaSinRed.carritoParaRestaurar(venueId) ?: return
@@ -1979,6 +2002,7 @@ class CheckoutViewModel @Inject constructor(
                 _cartState.value = CartState(selectedStaffId = secureStorage.getStaffId().orEmpty(), selectedStaffName = secureStorage.getStaffName().orEmpty())
                 _selectedCustomer.value = null
                 _avisoDescuentoDelCliente.value = null
+                olvidarReferido()
                 olvidarLlave()
             }
             contadoresJob?.cancel()

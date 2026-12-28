@@ -771,6 +771,8 @@ public class MotorDeCobro internal constructor(
         try {
             escribirEvidenciasSinTomar() // punto seguro (b): con el dueño y antes de que ESTE folio tenga fila
             val anotada = anotarLaFila(r) ?: return
+            // Antes que la red y la sesión (hz:9fdee65f:D1): si no, sin internet ofrecería «Reintentar», que con el lector colgado nunca sirve.
+            if (lector.colgado()) return noSalio(r, MotivoNoSalio.LECTOR_COLGADO).let {}
             if (!red.hayRed()) return noSalio(r, MotivoNoSalio.SIN_RED).let {}
             // §4: el folio ya tiene el dueño; un corte que llegó antes de anotar se ve aquí (ver [cortar]). Lo que sigue al final
             // durable fuera de la fila (el reporte a Avoqado, el aviso de +30) corre en `fondo`.

@@ -381,6 +381,14 @@ class MotorChipTest {
         assertEquals(0, lector.lecturas)
     }
 
+    /** hz:9fdee65f:D1: volver a entrar sin internet con el lector ya colgado pide reiniciar, no «sin conexión» con un «Reintentar» que no sirve. */
+    @Test fun `a13b el lector colgado se dice antes que la falta de red`() = prueba {
+        lector.estaColgado = true
+        hayRed = false
+        noSale("colgado y sin red", MotivoNoSalio.LECTOR_COLGADO)
+        assertEquals(0, lector.lecturas)
+    }
+
     @Test fun `a14 chip no admitido es NO_SALIO CHIP_NO_ADMITIDO y no sale al banco`() = prueba {
         porChip(LecturasDePrueba::visaChipVenta, ::conNipEnLinea)
         noSale("Visa con NIP en línea", MotivoNoSalio.CHIP_NO_ADMITIDO, MotivoNoAdmitida.NIP_NO_PERMITIDO)

@@ -102,6 +102,7 @@ class MotorDelProceso @Inject constructor(
         crearLector().also { nuevo ->
             alcance.launch { nuevo.aviso.collect { aviso.value = it } }
             alcance.launch { nuevo.soloAntena.collect { sinChip.value = it != null } }
+            alcance.launch { recordarQueSeAcerca(nuevo.esperaReembolso) { sinAcercar.value = it } }
         }
     }
 
@@ -111,6 +112,9 @@ class MotorDelProceso @Inject constructor(
     internal val avisoDelLector: StateFlow<AvisoDelLector> = aviso.asStateFlow()
     /** La venta viva quedó sin chip: sólo se puede acercar la tarjeta. */
     internal val soloAntena: StateFlow<Boolean> = sinChip.asStateFlow()
+    private val sinAcercar = MutableStateFlow(false)
+    /** hz:c833ea6b:D3: ver [recordarQueSeAcerca]. En el proceso y no en la pantalla: salir y volver no reinicia la cuenta ni repite el pitido. */
+    internal val nadieLaAcerco: StateFlow<Boolean> = sinAcercar.asStateFlow()
 
     internal var alcance: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     internal var fabrica: (Identidad, Libreta, String) -> MotorDeCobro = { identidad, libreta, url ->

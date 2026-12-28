@@ -36,7 +36,9 @@ import com.jaac.avoqado_tpv.core.presentation.theme.Size
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 
 /**
  * Lo más que un mismo aviso se queda alto y sonando: con el sensor trabado, la pantalla de abajo vuelve a verse. Se cuenta en la
@@ -104,6 +106,26 @@ internal suspend fun pitarMientrasPidaRetirar(aviso: Flow<AvisoDelLector>, sonar
         delay(CADA_PITIDO_MS)
     }
 }
+
+/** Quien la trae en la mano la acerca antes; más tarde, ya la insertó o no leyó la pantalla. */
+private const val RECORDAR_MS = 6_000L
+
+/**
+ * hz:c833ea6b:D3: el reembolso del motor sólo se lee acercando, y con la tarjeta insertada el lector no se entera. A propósito no se consulta la ranura:
+ * habría que cerrarla en la siguiente venta con chip, que podría no salir. En vez de eso, si la antena lleva 6 s [esperando] y nadie la acercó, se dice.
+ * Se quita en cuanto la antena deja de esperar (la sintió, se acabó la espera o cancelaron).
+ */
+internal suspend fun recordarQueSeAcerca(esperando: StateFlow<Boolean>, nadieLaAcerco: (Boolean) -> Unit) = esperando.collectLatest {
+    nadieLaAcerco(false)
+    if (it) {
+        delay(RECORDAR_MS)
+        nadieLaAcerco(esperando.value) // la acercaron justo a los 6 s: el apagado puede venir en camino
+    }
+}
+
+/** Suena cuando el recordatorio APARECE. El que ya estaba puesto al empezar a mirar (Android recreó la actividad) ya sonó. */
+internal suspend fun pitarSiNadieLaAcerca(nadieLaAcerco: StateFlow<Boolean>, sonar: () -> Unit) =
+    nadieLaAcerco.drop(1).collect { if (it) sonar() }
 
 @Composable
 private fun SobreElCobro(aviso: AvisoDelLector, oscuro: Boolean) = AvoqadoTheme(darkTheme = oscuro) {

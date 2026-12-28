@@ -347,11 +347,12 @@ class CheckoutViewModel @Inject constructor(
     /** «Usar el de <Nombre>»: reemplaza al otro descuento de cuenta (manual, cupón o referido), si el puesto puede. */
     fun usarDescuentoDelCliente() {
         if (candado.rechaza("usar el descuento del cliente") || necesitaInternet()) return
-        soltarDescuentosEnCamino() // aquí y no al contestar el permiso: lo que la cajera pida mientras tanto es más nuevo
-        viewModelScope.launch { revisarDescuentoDelCliente(usar = true) }
+        elDelClienteEnCamino?.cancel()
+        elDelClienteEnCamino = viewModelScope.launch { revisarDescuentoDelCliente(usar = true) }
     }
 
-    private var pinDelDescuento: Job? = null
+    /** «Usar el de <Nombre>» o su «Pedir autorización», mientras contestan el permiso o el gerente (ver [soltarDescuentosEnCamino]). */
+    private var elDelClienteEnCamino: Job? = null
 
     /**
      * «Pedir autorización»: el PIN de un gerente para `discounts:apply`, atado a ESTE cliente y a ESTE descuento (el servidor guarda la
@@ -363,11 +364,11 @@ class CheckoutViewModel @Inject constructor(
             _avisoDescuentoDelCliente.value = AvisoDescuentoDelCliente.SinRedParaPin
             return
         }
-        if (pinDelDescuento?.isActive == true) return
+        if (elDelClienteEnCamino?.isActive == true) return
         val cliente = _selectedCustomer.value ?: return
         val d = cliente.descuentoDelCliente ?: return
         val venueId = secureStorage.getVenueId() ?: return
-        pinDelDescuento = viewModelScope.launch {
+        elDelClienteEnCamino = viewModelScope.launch {
             val auth = try {
                 autorizacionDeGerente.paraPermiso(
                     venueId, PERMISO_DESCUENTO, PERMISO_DESCUENTO, "Descuento de ${nombreParaElDescuento(cliente)}",
@@ -385,7 +386,6 @@ class CheckoutViewModel @Inject constructor(
             if (ahora?.id != cliente.id || ahora.descuentoDelCliente?.discountId != d.discountId) return@launch
             // Con token se pone; sin él (cancelado, PIN apagado, error) se vuelve a revisar: el aviso queda como deba (sin el botón si
             // el PIN se apagó), o se pone si mientras tanto le dieron el permiso.
-            if (auth is Autorizacion.ConPin) soltarDescuentosEnCamino()
             revisarDescuentoDelCliente(usar = true, autorizacion = (auth as? Autorizacion.ConPin)?.token)
         }
     }
@@ -406,6 +406,7 @@ class CheckoutViewModel @Inject constructor(
         val valor = textoDelValor(d)
         val puede = autorizacion != null || _cartState.value.autorizacionDelDescuento != null ||
             permissionsRepository.hasPermission(PERMISO_DESCUENTO)
+        currentCoroutineContext().ensureActive()
         // Llegó tarde: otro cliente, le dieron «Quitar» mientras se revisaba el permiso (Codex r7 #2), o la venta ya se está
         // preparando (lo que viaja no cambia).
         if (_selectedCustomer.value?.id != cliente.id || quitadoMientras(cliente.id, usar) ||
@@ -418,12 +419,14 @@ class CheckoutViewModel @Inject constructor(
         }
         if (!puede) {
             val pin = secureStorage.getVenueId()?.let { autorizacionDeGerente.pinPrendido(it) }
+            currentCoroutineContext().ensureActive()
             if (_selectedCustomer.value?.id != cliente.id || quitadoMientras(cliente.id, usar)) return
             _avisoDescuentoDelCliente.value = AvisoDescuentoDelCliente.SinPermiso(nombre, valor, puedePedirPin = pin != false)
             return
         }
         _avisoDescuentoDelCliente.value = null
         if (soloAviso) return
+        if (usar) soltarValidaciones() // lo que siga en camino es de antes: algo posterior habría soltado este «Usar»
         _cartState.update {
             it.copy(
                 orderDiscount = d.comoDescuento(),
@@ -462,11 +465,17 @@ class CheckoutViewModel @Inject constructor(
     private var validacionDelCupon: Job? = null
 
     /**
-     * hz:0dc01bdd:D15 y D16 · La respuesta de «Validar» un referido o de «Aplicar cupón» es de la venta y del cliente que la pidieron. En
-     * cuanto eso cambia, la venta empieza a mandarse o la cajera pone otro descuento (manda lo último que ella puso), se sueltan las dos:
-     * si llegan tarde ya no ponen ni quitan nada, y no le caen a la venta del siguiente cliente. «Quitar» lo ya puesto no suelta el cupón.
+     * hz:0dc01bdd:D15 y D16 · La respuesta de «Validar» un referido, «Aplicar cupón» o «Usar el de <Nombre>» es de la venta y del cliente
+     * que la pidieron. En cuanto eso cambia, la venta empieza a mandarse o la cajera pide otro descuento (manda lo último que ella tocó),
+     * se sueltan: si llegan tarde ya no ponen ni quitan nada, y no le caen a la venta del siguiente cliente. «Quitar» no suelta el cupón.
      */
     private fun soltarDescuentosEnCamino() {
+        elDelClienteEnCamino?.cancel()
+        elDelClienteEnCamino = null
+        soltarValidaciones()
+    }
+
+    private fun soltarValidaciones() {
         validacionDelCupon?.cancel()
         validacionDelCupon = null
         soltarValidacionDelReferido()

@@ -304,6 +304,7 @@ class OrderRepositoryImpl @Inject constructor(
                 externalId = request.externalId,
                 autorizacionDelDescuento = request.autorizacionDelDescuento,
                 payLater = request.payLater,
+                referralCode = request.referralCode,
             )
 
             val response = apiService.createOrderWithItems(venueId, dto, overrideToken)

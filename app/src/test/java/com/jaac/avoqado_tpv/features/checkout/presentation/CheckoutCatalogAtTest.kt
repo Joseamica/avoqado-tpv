@@ -84,7 +84,6 @@ class CheckoutCatalogAtTest {
             activeCartState = ActiveCartState(),
             secureStorage = secureStorage,
             validateReferralUseCase = mockk(relaxed = true),
-            captureReferralUseCase = mockk(relaxed = true),
             productDao = mockk(relaxed = true) { coEvery { getAllProducts(any()) } returns emptyList() },
             productCategoryDao = mockk(relaxed = true) { coEvery { getAllCategories(any()) } returns emptyList() },
             catalogoGuardado = mockk { coEvery { refrescar(any()) } coAnswers { productRepository.getProducts(firstArg()) } },

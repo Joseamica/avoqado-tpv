@@ -559,6 +559,9 @@ data class TpvCreateOrderWithItemsRequest(
      *  que «Cobrar» y «Pagar después» del mismo carrito comparten llave y nunca hacen dos ventas (Codex D36 r1 #3). `null` = no se
      *  manda (Gson omite el nulo) y el SERVIDOR la deja como hoy. */
     val payLater: Boolean? = null,
+    /** hz:0dc01bdd:D17: el código del referido de la venta; el SERVIDOR lo registra al crearla. Se pone al MANDAR, como [payLater]: no
+     *  entra en la huella, así que cambiarlo tras una respuesta perdida no hace otra venta. */
+    val referralCode: String? = null,
 )
 
 data class TpvCreateOrderWithItemsItem(

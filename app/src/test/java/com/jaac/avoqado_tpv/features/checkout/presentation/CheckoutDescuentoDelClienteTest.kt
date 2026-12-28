@@ -143,7 +143,6 @@ class CheckoutDescuentoDelClienteTest {
             activeCartState = ActiveCartState(),
             secureStorage = secureStorage,
             validateReferralUseCase = validateReferralUseCase,
-            captureReferralUseCase = mockk(relaxed = true),
             productDao = productDao,
             productCategoryDao = productCategoryDao,
             catalogoGuardado = catalogoGuardado,

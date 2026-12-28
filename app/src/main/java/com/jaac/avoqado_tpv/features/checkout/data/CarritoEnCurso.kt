@@ -5,6 +5,7 @@ import com.google.gson.Gson
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItem
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItemType
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
+import com.jaac.avoqado_tpv.features.checkout.domain.model.ReferidoDeLaVenta
 import com.jaac.avoqado_tpv.features.checkout.domain.model.SelectedModifier
 import com.jaac.avoqado_tpv.features.ordering.domain.Customer
 import com.jaac.avoqado_tpv.features.ordering.domain.DescuentoDelCliente
@@ -121,6 +122,8 @@ internal data class CarritoDto(
     val autorizacionDelDescuento: String? = null,
     /** hz:0dc01bdd:D3. Nulo en lo guardado antes de este campo = «En el local». */
     val orderType: String? = null,
+    /** hz:0dc01bdd:D17. Nulo en lo guardado antes de este campo. */
+    val referido: ReferidoDeLaVenta? = null,
 ) {
     fun aCarrito() = CartState(
         items = items.map { it.aRenglon() },
@@ -136,6 +139,7 @@ internal data class CarritoDto(
         descuentosDelClienteQuitados = descuentosDelClienteQuitados.orEmpty().toSet(),
         autorizacionDelDescuento = autorizacionDelDescuento,
         orderType = OrderType.entries.firstOrNull { it.name == orderType } ?: OrderType.DINE_IN,
+        referido = referido,
     )
 
     companion object {
@@ -154,6 +158,7 @@ internal data class CarritoDto(
             descuentosDelClienteQuitados = cart.descuentosDelClienteQuitados.toList(),
             autorizacionDelDescuento = cart.autorizacionDelDescuento,
             orderType = cart.orderType.name,
+            referido = cart.referido,
         )
     }
 }

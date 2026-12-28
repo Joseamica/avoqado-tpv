@@ -7,6 +7,7 @@ import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItem
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItemType
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
 import com.jaac.avoqado_tpv.features.checkout.domain.model.ExtraDeTicket
+import com.jaac.avoqado_tpv.features.checkout.domain.model.ReferidoDeLaVenta
 import com.jaac.avoqado_tpv.features.checkout.domain.model.RenglonDeTicket
 import com.jaac.avoqado_tpv.features.checkout.domain.model.SelectedModifier
 import com.jaac.avoqado_tpv.features.checkout.domain.model.VentaLocal
@@ -83,6 +84,16 @@ class PedidoParaMobileTest {
             }
         """.trimIndent()
         assertThat(json(pedido)).isEqualTo(json(esperado))
+    }
+
+    // hz:0dc01bdd:D17 · Sin este código, la venta que sube después nunca dice quién recomendó. Sin referido, el cuerpo es el de siempre (arriba).
+    @Test fun `el codigo del referido viaja en la venta guardada`() {
+        val cart = CartState(items = listOf(importe()), referido = ReferidoDeLaVenta("ANA-2026", "Ana", 10))
+
+        val pedido = json(armarPedidoParaMobile(cart, llave, "staff-1", null, creadaEn, emptyMap(), customerId = "c-1")).asJsonObject
+
+        assertThat(pedido.get("referralCode").asString).isEqualTo("ANA-2026")
+        assertThat(pedido.get("customerId").asString).isEqualTo("c-1")
     }
 
     // hz:0dc01bdd:D3 · Sin internet se guarda lo mismo que con él.

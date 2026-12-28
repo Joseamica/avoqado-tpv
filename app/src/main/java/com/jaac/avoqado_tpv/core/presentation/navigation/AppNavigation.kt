@@ -1409,7 +1409,7 @@ fun AppNavigation(
             LaunchedEffect(Unit) {
                 while (true) {
                     delay(2000) // Check every 2 seconds
-                    if (deviceInfoManager.getVenueId() == null) {
+                    if (!deviceInfoManager.isDeviceActivated()) {
                         Timber.e("🚨 Terminal activation cleared - redirecting to activation")
                         navController.navigate(NavRoute.Activation.route) {
                             popUpTo(0) { inclusive = true } // Clear entire back stack
@@ -1492,7 +1492,7 @@ fun AppNavigation(
             LaunchedEffect(Unit) {
                 while (true) {
                     delay(2000) // Check every 2 seconds
-                    if (deviceInfoManager.getVenueId() == null) {
+                    if (!deviceInfoManager.isDeviceActivated()) {
                         Timber.e("🚨 Terminal activation cleared - forcing logout and redirecting to activation")
                         navController.navigate(NavRoute.Activation.route) {
                             popUpTo(0) { inclusive = true } // Clear entire back stack

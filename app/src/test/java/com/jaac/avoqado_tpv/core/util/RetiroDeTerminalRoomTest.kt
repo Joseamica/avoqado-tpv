@@ -224,6 +224,16 @@ class RetiroDeTerminalRoomTest {
         assertThat(retiro.avisoAlAbrir()).isNull()
     }
 
+    /** Sin la serie guardada, el PIN contesta «El dispositivo debe activarse primero» y el latido de fondo no arranca. */
+    @Test fun `recien reinstalada y reactivada desde Avoqado guarda tambien su serie`() = runBlocking {
+        context.getSharedPreferences("retiro", Context.MODE_PRIVATE).edit().clear().commit()
+        aparato.checkActivationStatusWithBackend()
+        respuesta = estado("ACTIVE", activada = true)
+        aparato.checkActivationStatusWithBackend()
+        assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
+        assertThat(storage.getSerialNumber()).isEqualTo(aparato.getSerialNumber())
+    }
+
     /** La vuelta del motor propio toma la sucursal del `/config`, que una retirada ya no pide: sin esto, esperaría para siempre. */
     @Test fun `la pasada que pide la retirada registra tambien los aprobados del motor propio`() = runBlocking {
         every { LedgerSweepScheduler.runServerRecoveryNow(any()) } returns Unit

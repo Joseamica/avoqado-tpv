@@ -276,12 +276,11 @@ class DeviceInfoManager @Inject constructor(
                     Timber.w("⚠️ Backend says terminal not activated - preserving venueId for recovery")
                     // NOTE: Do NOT clear secureStorage here - allows recovery when server confirms
                 } else {
-                    // hz:4c6cc82a:D12: la reactivaron antes de acabar de subir.
-                    if (secureStorage.estaRetirada() && status.venueId != null) secureStorage.saveVenueId(status.venueId)
                     // ✅ Square/Toast pattern: Restore local cache from backend if missing
                     // This handles: app reinstall, cache clear, data migration, variant switch
                     val localVenueId = secureStorage.getVenueId()
-                    if (localVenueId == null && status.venueId != null) {
+                    // hz:4c6cc82a:D12: también si la reactivan después de retirarla, haya acabado de subir o no.
+                    if ((localVenueId == null || secureStorage.estaRetirada()) && status.venueId != null) {
                         Timber.w("🔄 Restoring activation data from backend (local cache was empty)")
                         Timber.d("   → venueId: ${status.venueId}")
                         Timber.d("   → serialNumber: $serialNumber")

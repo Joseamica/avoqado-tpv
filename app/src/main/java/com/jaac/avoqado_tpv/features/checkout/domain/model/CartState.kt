@@ -3,6 +3,7 @@ package com.jaac.avoqado_tpv.features.checkout.domain.model
 import androidx.compose.runtime.Immutable
 import com.jaac.avoqado_tpv.features.ordering.domain.Discount
 import com.jaac.avoqado_tpv.features.ordering.domain.DiscountType
+import com.jaac.avoqado_tpv.features.ordering.domain.OrderType
 import java.math.BigDecimal
 import java.math.RoundingMode
 
@@ -48,7 +49,13 @@ data class CartState(
     val descuentosDelClienteQuitados: Set<String> = emptySet(),
     /** Token del PIN que autorizó el descuento, si hizo falta. */
     val autorizacionDelDescuento: String? = null,
+    /** hz:0dc01bdd:D3 · Lo que eligió la cajera en la hoja. Lo que se guarda y se enseña es [tipoDelPedido]. */
+    val orderType: OrderType = OrderType.DINE_IN,
 ) {
+    /** Cómo se entrega la venta. Sin productos no se ofrece elegirlo, así que tampoco viaja uno que la pantalla no enseña. */
+    val tipoDelPedido: OrderType
+        get() = if (hasProductItems) orderType else OrderType.DINE_IN
+
     val itemCount: Int
         get() = items.sumOf { it.quantity }
 

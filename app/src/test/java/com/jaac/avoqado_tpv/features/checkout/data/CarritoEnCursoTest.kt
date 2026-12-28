@@ -13,6 +13,7 @@ import com.jaac.avoqado_tpv.features.ordering.domain.comoDescuento
 import com.jaac.avoqado_tpv.features.ordering.domain.DiscountConditions
 import com.jaac.avoqado_tpv.features.ordering.domain.DiscountScope
 import com.jaac.avoqado_tpv.features.ordering.domain.DiscountType
+import com.jaac.avoqado_tpv.features.ordering.domain.OrderType
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
@@ -57,6 +58,7 @@ class CarritoEnCursoTest {
             active = true, requiresAuthorization = false,
         ),
         manualDiscountCents = 0, orderNote = "para llevar", selectedStaffId = "staff-1", selectedStaffName = "María",
+        orderType = OrderType.PICKUP,
     )
 
     @Test fun `guardar y leer devuelve la misma llave y el mismo carrito`() = runTest {
@@ -121,6 +123,17 @@ class CarritoEnCursoTest {
         assertThat(guardado.cliente?.id).isEqualTo("c-1")
         assertThat(guardado.cliente?.displayName).isEqualTo("Ana López")
         assertThat(guardado.cliente?.email).isEqualTo("ana@x.mx")
+    }
+
+    // hz:0dc01bdd:D3 · La actualización puede llegar con una venta a medias de la versión anterior, y un regreso de versión al revés.
+    @Test fun `un carrito guardado sin tipo, o con uno que esta version no conoce, vuelve En el local`() = runTest {
+        for (tipo in listOf("", ""","orderType":null""", ""","orderType":"DRIVE_THRU"""")) {
+            contexto.getSharedPreferences("avoqado_carrito_en_curso", android.content.Context.MODE_PRIVATE).edit()
+                .putString("carrito_venue-1", """{"version":1,"llave":"$llave","items":[],"manualDiscountCents":0,"selectedStaffId":"s","selectedStaffName":"S"$tipo}""")
+                .commit()
+
+            assertThat(CarritoEnCurso(contexto).leer("venue-1")!!.second.orderType).isEqualTo(OrderType.DINE_IN)
+        }
     }
 
     @Test fun `un carrito guardado sin hora se lee con la hora vacía`() = runTest {

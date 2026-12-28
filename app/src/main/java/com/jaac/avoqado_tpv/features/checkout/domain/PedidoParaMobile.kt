@@ -40,7 +40,7 @@ fun armarPedidoParaMobile(
 ): String {
     val raiz = JsonObject()
     raiz.addProperty("staffId", staffId)
-    raiz.addProperty("orderType", "DINE_IN") // «En el local», igual que la venta con internet (`CheckoutViewModel.pedidoEnLinea`)
+    raiz.addProperty("orderType", cart.tipoDelPedido.name) // igual que la venta con internet (`CheckoutViewModel.pedidoEnLinea`)
     raiz.addProperty("source", "TPV")
     raiz.addProperty("externalId", llave)
     customerId?.let { raiz.addProperty("customerId", it) }

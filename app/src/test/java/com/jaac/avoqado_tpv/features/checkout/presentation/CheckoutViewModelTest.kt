@@ -780,6 +780,58 @@ class CheckoutViewModelTest {
         vm.viewModelScope.cancel()
     }
 
+    // hz:0dc01bdd:D3 · Lo que la cajera elige en la hoja es lo que se guarda, y la venta que sigue empieza de cero.
+    @Test
+    fun `cada tipo elegido viaja en la venta, y tras cobrar vuelve a En el local`() = runTest {
+        for (tipo in OrderType.entries) {
+            coEvery { orderRepository.createOrderWithItems(any(), any()) } returns
+                Result.success(fakeOrder(id = "ord-1", orderNumber = "T-001", version = 1))
+            val vm = createViewModel()
+            vm.addProduct(fakeProduct(id = "p-1", priceCents = 5000), quantity = 1)
+            vm.setOrderType(tipo)
+
+            assertTrue(vm.prepareForPayment().isSuccess)
+
+            coVerify(exactly = 1) { orderRepository.createOrderWithItems("venue-1", match { it.orderType == tipo && it.payLater == false }) }
+            vm.clearCart() // lo que hace la pantalla al terminar el cobro
+            assertEquals(OrderType.DINE_IN, vm.cartState.value.orderType)
+            io.mockk.clearMocks(orderRepository, answers = false)
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `cambiar el tipo tras un intento que fallo es otra venta - otra llave`() = runTest {
+        val pedidos = mutableListOf<com.jaac.avoqado_tpv.features.ordering.domain.TpvCreateOrderWithItemsRequest>()
+        coEvery { orderRepository.createOrderWithItems(any(), capture(pedidos)) } returns Result.failure(IllegalStateException("400"))
+        val vm = createViewModel()
+        vm.addProduct(fakeProduct(id = "p-1", priceCents = 5000), quantity = 1)
+
+        vm.prepareForPayment()
+        vm.prepareForPayment() // sin cambios: la misma venta
+        vm.setOrderType(OrderType.TAKEOUT)
+        vm.prepareForPayment()
+
+        assertEquals(3, pedidos.size)
+        assertEquals(pedidos[0].externalId, pedidos[1].externalId)
+        assertNotEquals(pedidos[1].externalId, pedidos[2].externalId) // con la misma, el SERVIDOR devolvería la de «En el local»
+        assertEquals(OrderType.TAKEOUT, pedidos[2].orderType)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `el tipo se ofrece donde se vende comida o hay duda, no en una estetica ni en una tienda de ropa`() = runTest {
+        val vm = createViewModel()
+        for ((giro, ofrece) in listOf(
+            "RESTAURANT" to true, "CAFE" to true, "CONVENIENCE_STORE" to true, "OTHER" to true, null to true, "GIRO_NUEVO" to true,
+            "SALON" to false, "CLOTHING" to false, "CLINIC" to false, " fitness " to false,
+        )) {
+            every { secureStorage.getVenueType() } returns giro
+            assertEquals("giro $giro", ofrece, vm.ofreceTipoDePedido)
+        }
+        vm.viewModelScope.cancel()
+    }
+
     @Test
     fun `D36 Pagar despues declara la cuenta abierta a proposito (payLater true)`() = runTest {
         coEvery { orderRepository.createOrderWithItems(any(), any()) } returns

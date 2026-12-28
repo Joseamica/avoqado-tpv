@@ -15,6 +15,7 @@ import com.jaac.avoqado_tpv.features.ordering.domain.DiscountScope
 import com.jaac.avoqado_tpv.features.ordering.domain.DiscountType
 import com.jaac.avoqado_tpv.features.ordering.domain.ModifierGroup
 import com.jaac.avoqado_tpv.features.ordering.domain.ModifierType
+import com.jaac.avoqado_tpv.features.ordering.domain.OrderType
 import com.jaac.avoqado_tpv.features.ordering.domain.Product
 import com.jaac.avoqado_tpv.features.ordering.domain.ProductModifier
 import org.junit.Test
@@ -82,6 +83,23 @@ class PedidoParaMobileTest {
             }
         """.trimIndent()
         assertThat(json(pedido)).isEqualTo(json(esperado))
+    }
+
+    // hz:0dc01bdd:D3 · Sin internet se guarda lo mismo que con él.
+    @Test fun `el tipo elegido viaja en la venta guardada`() {
+        for (tipo in OrderType.entries) {
+            val raiz = json(armarPedidoParaMobile(CartState(items = listOf(cafe()), orderType = tipo), llave, "staff-1", null, creadaEn, productos()))
+            assertThat(raiz.asJsonObject["orderType"].asString).isEqualTo(tipo.name)
+        }
+    }
+
+    /** Sin productos la hoja dice «En el local» y no deja elegir: si se quedó «Recoger» de un producto que se quitó, no viaja. */
+    @Test fun `sin productos la venta es En el local, aunque se haya elegido otro tipo antes de quitarlos`() {
+        val cart = CartState(items = listOf(importe()), orderType = OrderType.PICKUP)
+        assertThat(cart.tipoDelPedido).isEqualTo(OrderType.DINE_IN)
+        assertThat(json(armarPedidoParaMobile(cart, llave, "staff-1", null, creadaEn, productos())).asJsonObject["orderType"].asString)
+            .isEqualTo("DINE_IN")
+        assertThat(cart.copy(items = listOf(importe(), cafe())).tipoDelPedido).isEqualTo(OrderType.PICKUP)
     }
 
     @Test fun `el descuento de cuenta y el de linea viajan como ids`() {

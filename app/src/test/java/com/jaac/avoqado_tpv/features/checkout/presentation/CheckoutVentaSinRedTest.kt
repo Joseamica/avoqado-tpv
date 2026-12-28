@@ -270,6 +270,60 @@ class CheckoutVentaSinRedTest {
         vm.viewModelScope.cancel()
     }
 
+    // hz:0dc01bdd:D3 · Se perdió la respuesta: lo guardado para subir después dice lo mismo que lo que quizá ya se creó.
+    @Test
+    fun `con el socket cortado, la venta local lleva la misma llave y el mismo tipo elegido`() = runTest {
+        val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
+        coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados)) } returns
+            Result.failure(ApiException.NetworkError(java.net.SocketTimeoutException("timeout")))
+        val vm = viewModel()
+        vm.addProduct(producto())
+        vm.setOrderType(OrderType.TAKEOUT)
+
+        val venta = ventaDe(vm.prepareForPayment().getOrThrow())
+
+        assertEquals(OrderType.TAKEOUT, enviados.single().orderType)
+        assertEquals("TAKEOUT", pedido(venta).get("orderType").asString)
+        assertEquals(enviados.single().externalId, venta.llave)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `si la app muere a medias, la venta vuelve con su tipo y con la misma llave`() = runTest {
+        coEvery { orderRepository.createOrderWithItems(any(), any()) } returns Result.failure(error422)
+        val antes = viewModel()
+        antes.addProduct(producto())
+        antes.setOrderType(OrderType.PICKUP)
+        antes.prepareForPayment()
+        val llave = aparato.carritos["venue-1"]?.llave
+        antes.viewModelScope.cancel()
+
+        val vm = viewModel() // el proceso que se reabrió
+        assertEquals(OrderType.PICKUP, vm.cartState.value.orderType)
+        vm.prepareForPayment()
+
+        assertNotNull(llave)
+        assertEquals(llave, aparato.carritos["venue-1"]?.llave)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `mientras la venta se prepara, el tipo no cambia`() = runTest {
+        val respuesta = CompletableDeferred<Result<Order>>()
+        coEvery { orderRepository.createOrderWithItems(any(), any()) } coAnswers { respuesta.await() }
+        val vm = viewModel()
+        vm.addProduct(producto())
+        vm.setOrderType(OrderType.TAKEOUT)
+        val cobro = arrancar { vm.prepareForPayment() }
+
+        vm.setOrderType(OrderType.DINE_IN)
+
+        assertEquals(OrderType.TAKEOUT, vm.cartState.value.orderType)
+        respuesta.complete(Result.success(ordenDelServidor(BigDecimal("50.00"))))
+        cobro.await()
+        vm.viewModelScope.cancel()
+    }
+
     @Test
     fun `createOrder con el socket cortado ⇒ VentaLocal con la misma llave`() = runTest {
         val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()

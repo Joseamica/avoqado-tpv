@@ -28,6 +28,7 @@ import com.jaac.avoqado_tpv.features.checkout.data.ImpresoraDeVentaGuardada
 import com.jaac.avoqado_tpv.features.checkout.data.VentaLocalYaGuardadaException
 import com.jaac.avoqado_tpv.features.checkout.domain.CaminoDelCobro
 import com.jaac.avoqado_tpv.features.checkout.domain.armarPedidoParaMobile
+import com.jaac.avoqado_tpv.features.checkout.domain.giroSinComida
 import com.jaac.avoqado_tpv.features.checkout.domain.caminoDelCobro
 import com.jaac.avoqado_tpv.features.checkout.domain.pasaALaVentaLocal
 import com.jaac.avoqado_tpv.features.checkout.domain.renglonesDeTicket
@@ -610,6 +611,14 @@ class CheckoutViewModel @Inject constructor(
     fun setOrderNote(note: String?) {
         if (candado.rechaza("cambiar la nota de la cuenta")) return
         _cartState.update { it.copy(orderNote = note?.takeIf { n -> n.isNotBlank() }) }
+    }
+
+    /** hz:0dc01bdd:D3 · ¿Este negocio elige cómo se entrega la venta? En los giros sin comida sobra (la misma regla que el POS). */
+    val ofreceTipoDePedido: Boolean get() = !giroSinComida(secureStorage.getVenueType())
+
+    fun setOrderType(tipo: OrderType) {
+        if (candado.rechaza("cambiar el tipo de pedido")) return
+        _cartState.update { it.copy(orderType = tipo) }
     }
 
     fun applyOrderDiscount(discount: Discount?) {
@@ -1649,8 +1658,8 @@ class CheckoutViewModel @Inject constructor(
         return TpvCreateOrderWithItemsRequest(
             items = requestItems,
             staffId = staffId,
-            // Lo que dice el carrito («En el local», `CartDetailsSheet`): así sale en los reportes del dueño (hz:0dc01bdd:D2).
-            orderType = OrderType.DINE_IN,
+            // Lo que dice la hoja (`CartDetailsSheet`): así sale en la cocina y en los reportes del dueño (hz:0dc01bdd:D2 y D3).
+            orderType = current.tipoDelPedido,
             source = "TPV",
             customerId = customerId,
             discount = discountForWire.centsToPesos(),

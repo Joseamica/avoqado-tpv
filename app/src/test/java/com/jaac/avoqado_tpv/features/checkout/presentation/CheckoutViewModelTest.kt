@@ -780,6 +780,89 @@ class CheckoutViewModelTest {
         vm.viewModelScope.cancel()
     }
 
+    // hz:0dc01bdd:D3 · Lo que la cajera elige en la hoja es lo que se guarda, y la venta que sigue empieza de cero.
+    @Test
+    fun `cada tipo elegido viaja en la venta, y tras cobrar vuelve a En el local`() = runTest {
+        for (tipo in OrderType.entries) {
+            coEvery { orderRepository.createOrderWithItems(any(), any()) } returns
+                Result.success(fakeOrder(id = "ord-1", orderNumber = "T-001", version = 1))
+            val vm = createViewModel()
+            vm.addProduct(fakeProduct(id = "p-1", priceCents = 5000), quantity = 1)
+            vm.setOrderType(tipo)
+
+            assertTrue(vm.prepareForPayment().isSuccess)
+
+            coVerify(exactly = 1) { orderRepository.createOrderWithItems("venue-1", match { it.orderType == tipo && it.payLater == false }) }
+            vm.clearCart() // lo que hace la pantalla al terminar el cobro
+            assertEquals(OrderType.DINE_IN, vm.cartState.value.orderType)
+            io.mockk.clearMocks(orderRepository, answers = false)
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `cambiar el tipo no hace otra venta - la misma llave, con lo ultimo elegido`() = runTest {
+        val pedidos = mutableListOf<com.jaac.avoqado_tpv.features.ordering.domain.TpvCreateOrderWithItemsRequest>()
+        coEvery { orderRepository.createOrderWithItems(any(), capture(pedidos)) } returns
+            Result.failure(com.jaac.avoqado_tpv.core.domain.models.ApiException.HttpError(500, "no", "no"))
+        val vm = createViewModel()
+        vm.addProduct(fakeProduct(id = "p-1", priceCents = 5000), quantity = 1)
+
+        vm.prepareForPayment()
+        vm.setOrderType(OrderType.TAKEOUT)
+        vm.prepareForPayment()
+
+        assertEquals(listOf(OrderType.DINE_IN, OrderType.TAKEOUT), pedidos.map { it.orderType })
+        assertEquals(pedidos[0].externalId, pedidos[1].externalId) // si la primera sí se creó, el SERVIDOR le corrige el tipo
+        vm.addProduct(fakeProduct(id = "p-2", priceCents = 3000), quantity = 1)
+        vm.prepareForPayment()
+        assertNotEquals("otros productos sí son otra venta", pedidos[1].externalId, pedidos[2].externalId)
+        vm.viewModelScope.cancel()
+    }
+
+    // Codex terminal r1 #2: el cliente se arrepintió, la cajera quitó lo último y «Recoger» se le pegaba al que sigue.
+    @Test
+    fun `quitar el ultimo renglon regresa a En el local, con el menos y con el bote`() = runTest {
+        for (quitar in listOf<CheckoutViewModel.(String) -> Unit>({ decrementQuantity(it) }, { removeItem(it) })) {
+            val vm = createViewModel()
+            vm.addProduct(fakeProduct(id = "p-1", priceCents = 5000), quantity = 1)
+            vm.setOrderType(OrderType.PICKUP)
+
+            vm.quitar(vm.cartState.value.items.single().id)
+            vm.addProduct(fakeProduct(id = "p-2", priceCents = 3000), quantity = 1)
+
+            assertEquals(OrderType.DINE_IN, vm.cartState.value.tipoDelPedido)
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `quitar un renglon y que quede otro no mueve lo elegido`() = runTest {
+        val vm = createViewModel()
+        vm.addProduct(fakeProduct(id = "p-1", priceCents = 5000), quantity = 1)
+        vm.addProduct(fakeProduct(id = "p-2", priceCents = 3000), quantity = 2)
+        vm.setOrderType(OrderType.PICKUP)
+
+        vm.removeItem(vm.cartState.value.items.first().id)
+        vm.decrementQuantity(vm.cartState.value.items.single().id)
+
+        assertEquals(OrderType.PICKUP, vm.cartState.value.tipoDelPedido)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `el tipo se ofrece donde se vende comida o hay duda, no en una estetica ni en una tienda de ropa`() = runTest {
+        val vm = createViewModel()
+        for ((giro, ofrece) in listOf(
+            "RESTAURANT" to true, "CAFE" to true, "CONVENIENCE_STORE" to true, "OTHER" to true, null to true, "GIRO_NUEVO" to true,
+            "SALON" to false, "CLOTHING" to false, "CLINIC" to false, " fitness " to false,
+        )) {
+            every { secureStorage.getVenueType() } returns giro
+            assertEquals("giro $giro", ofrece, vm.ofreceTipoDePedido)
+        }
+        vm.viewModelScope.cancel()
+    }
+
     @Test
     fun `D36 Pagar despues declara la cuenta abierta a proposito (payLater true)`() = runTest {
         coEvery { orderRepository.createOrderWithItems(any(), any()) } returns

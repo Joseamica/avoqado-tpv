@@ -28,6 +28,7 @@ import com.jaac.avoqado_tpv.features.checkout.data.ImpresoraDeVentaGuardada
 import com.jaac.avoqado_tpv.features.checkout.data.VentaLocalYaGuardadaException
 import com.jaac.avoqado_tpv.features.checkout.domain.CaminoDelCobro
 import com.jaac.avoqado_tpv.features.checkout.domain.armarPedidoParaMobile
+import com.jaac.avoqado_tpv.features.checkout.domain.giroSinComida
 import com.jaac.avoqado_tpv.features.checkout.domain.caminoDelCobro
 import com.jaac.avoqado_tpv.features.checkout.domain.pasaALaVentaLocal
 import com.jaac.avoqado_tpv.features.checkout.domain.renglonesDeTicket
@@ -565,9 +566,13 @@ class CheckoutViewModel @Inject constructor(
 
     fun removeItem(itemId: String) {
         if (candado.rechaza("quitar un renglón")) return
-        _cartState.update { current ->
-            current.copy(items = current.items.filterNot { it.id == itemId })
-        }
+        quitarRenglones { items -> items.filterNot { it.id == itemId } }
+    }
+
+    /** Quitar el último renglón es «Limpiar carrito»: ni el tipo, ni el descuento, ni la llave pasan a la venta del cliente que sigue. */
+    private fun quitarRenglones(cambio: (List<CartItem>) -> List<CartItem>) {
+        if (cambio(_cartState.value.items).isEmpty()) return reiniciarCarrito()
+        _cartState.update { it.copy(items = cambio(it.items)) }
     }
 
     fun incrementQuantity(itemId: String) {
@@ -583,16 +588,14 @@ class CheckoutViewModel @Inject constructor(
 
     fun decrementQuantity(itemId: String) {
         if (candado.rechaza("cambiar la cantidad")) return
-        _cartState.update { current ->
-            current.copy(
-                items = current.items.mapNotNull {
-                    when {
-                        it.id != itemId -> it
-                        it.quantity > 1 -> it.copy(quantity = it.quantity - 1)
-                        else -> null // remove when reaching zero
-                    }
-                },
-            )
+        quitarRenglones { items ->
+            items.mapNotNull {
+                when {
+                    it.id != itemId -> it
+                    it.quantity > 1 -> it.copy(quantity = it.quantity - 1)
+                    else -> null // remove when reaching zero
+                }
+            }
         }
     }
 
@@ -610,6 +613,14 @@ class CheckoutViewModel @Inject constructor(
     fun setOrderNote(note: String?) {
         if (candado.rechaza("cambiar la nota de la cuenta")) return
         _cartState.update { it.copy(orderNote = note?.takeIf { n -> n.isNotBlank() }) }
+    }
+
+    /** hz:0dc01bdd:D3 · ¿Este negocio elige cómo se entrega la venta? En los giros sin comida sobra (la misma regla que el POS). */
+    val ofreceTipoDePedido: Boolean get() = !giroSinComida(secureStorage.getVenueType())
+
+    fun setOrderType(tipo: OrderType) {
+        if (candado.rechaza("cambiar el tipo de pedido")) return
+        _cartState.update { it.copy(orderType = tipo) }
     }
 
     fun applyOrderDiscount(discount: Discount?) {
@@ -1649,8 +1660,8 @@ class CheckoutViewModel @Inject constructor(
         return TpvCreateOrderWithItemsRequest(
             items = requestItems,
             staffId = staffId,
-            // Lo que dice el carrito («En el local», `CartDetailsSheet`): así sale en los reportes del dueño (hz:0dc01bdd:D2).
-            orderType = OrderType.DINE_IN,
+            // Lo que dice la hoja (`CartDetailsSheet`): así sale en la cocina y en los reportes del dueño (hz:0dc01bdd:D2 y D3).
+            orderType = current.tipoDelPedido,
             source = "TPV",
             customerId = customerId,
             discount = discountForWire.centsToPesos(),
@@ -1666,6 +1677,12 @@ class CheckoutViewModel @Inject constructor(
     }
 
     /**
+     * Lo que hace que sea la MISMA venta. El tipo de pedido no cuenta (hz:0dc01bdd:D3): si se perdió la respuesta y la cajera lo cambia, el
+     * SERVIDOR devuelve la venta que ya existía y le corrige el tipo; con otra llave quedaban dos.
+     */
+    private fun huellaDe(pedido: TpvCreateOrderWithItemsRequest) = pedido.copy(orderType = OrderType.DINE_IN).toString()
+
+    /**
      * La llave de la venta (= `externalId` de la orden = llave de la venta local). Idempotencia por venta (retry-safety): si el pedido
      * es IDÉNTICO al del intento anterior (la respuesta se perdió y el cajero volvió a picar, o el carrito volvió tras morir el proceso),
      * se reusa la misma llave y el backend devuelve la orden original en vez de crear otra — que en free-cart ($0) significaba segunda
@@ -1673,7 +1690,7 @@ class CheckoutViewModel @Inject constructor(
      * items viejos. Al CREARSE la orden (o guardarse la venta) la llave se olvida — reusarla entre dos ventas devolvería la anterior.
      */
     private fun llaveDelIntento(pedido: TpvCreateOrderWithItemsRequest): String {
-        val huella = pedido.toString()
+        val huella = huellaDe(pedido)
         return orderAttemptExternalId.takeIf { orderAttemptFingerprint == huella }
             ?: UUID.randomUUID().toString().also {
                 orderAttemptExternalId = it
@@ -1862,7 +1879,7 @@ class CheckoutViewModel @Inject constructor(
         val llave = orderAttemptExternalId
         val actual = _cartState.value
         val staff = staffDe(actual)
-        if (llave != null && staff != null && orderAttemptFingerprint == pedidoEnLinea(actual, staff, _selectedCustomer.value?.id).toString() &&
+        if (llave != null && staff != null && orderAttemptFingerprint == huellaDe(pedidoEnLinea(actual, staff, _selectedCustomer.value?.id)) &&
             pendingPaymentDao.existeFilaConLlave(llave) && secureStorage.getVenueId() == venueId) {
             _cartState.value = CartState()
             _selectedCustomer.value = null
@@ -1888,7 +1905,7 @@ class CheckoutViewModel @Inject constructor(
         // Su llave para su carrito: el siguiente «Cobrar» sin cambios reusa la misma (ver [llaveDelIntento]).
         orderAttemptExternalId = aMedias.llave
         llaveRecuperada = aMedias.llave // pudo salir antes de morir el proceso: no sabemos
-        orderAttemptFingerprint = pedidoEnLinea(cart, staffId, aMedias.cliente?.id).toString()
+        orderAttemptFingerprint = huellaDe(pedidoEnLinea(cart, staffId, aMedias.cliente?.id))
         // D1: quien la retoma puede no tener el permiso; sólo el aviso (el carrito y su llave no cambian), y «Cobrar» lo vuelve a revisar.
         revisarDescuentoDelCliente(soloAviso = true)
         _aviso.value = AVISO_VENTA_RECUPERADA

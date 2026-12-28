@@ -249,7 +249,7 @@ class MedicionDeChipTest {
             "Sondeo (tope 60 s): CHIP",
             "Lectura y primera generación: código 0 · RESULT_REQ_ONLINE · CVM CVM_SIG",
             "inserción → lectura: ",
-            "Códigos: 9F34 410302 · 95 0000008000 · 9B — · 9F33 — · 9F27 80 · 9F17 — · veredicto del NIP: VERIFICADO",
+            "Códigos: 9F34 410302 · 95 0000008000 · 9B — · 9F33 — · 9F27 80 · 9F17 — · 82 — · 8E — · veredicto del NIP: VERIFICADO",
             "Oyente de NIP: fuera de línea (intentos 3) a los ",
             "  aviso de NIP → regresó la primera generación: ",
             "Segunda generación (paso completo): retorno nativo 0 · código 1 · RESULT_ONLINE_CARD_DENIED · AC AAC · 91: no hay (banco no contestó)",
@@ -264,7 +264,7 @@ class MedicionDeChipTest {
         assertEquals(
             listOf(
                 "detect", "prepararContacto", "sondear ICC 60000", "leerChip",
-                "tag 9F34", "tag 95", "tag 9B", "tag 9F33", "tag 9F27", "tag 9F17", "completar",
+                "tag 9F34", "tag 95", "tag 9B", "tag 9F33", "tag 9F27", "tag 9F17", "tag 82", "tag 8E", "completar",
                 "detect", "detect", "detect", "pararSondeo", "cerrarIcc", "sondear ICC 500", "pararSondeo", "cerrarIcc",
             ),
             chip.llamadas.toList(),
@@ -866,7 +866,7 @@ class MedicionDeChipTest {
         assertTrue(conNip, "Lectura y primera generación: código ${RetCode.EMV_TIME_OUT} · " in conNip)
         assertTrue(
             conNip,
-            "Códigos: 9F34 1E0300 · 95 0000000000 · 9B — · 9F33 — · 9F27 — · 9F17 — · veredicto del NIP: DESCONOCIDO" in conNip,
+            "Códigos: 9F34 1E0300 · 95 0000000000 · 9B — · 9F33 — · 9F27 — · 9F17 — · 82 — · 8E — · veredicto del NIP: DESCONOCIDO" in conNip,
         )
         assertFalse("con error no hay segunda generación: ${chip.llamadas}", "completar" in chip.llamadas)
         val (sinNip, _) = medir(pideNip = false)

@@ -64,11 +64,11 @@ class PrivacidadTest {
 
     /**
      * La medición de chip (26-nov) corre el kernel de contacto: sólo le pide la lista blanca [TAGS_QUE_SE_ENSENAN] (CVM, TVR, TSI,
-     * capacidades de la terminal, tipo de criptograma e intentos de NIP), nunca la banda (57), el PAN (5A), el nombre (5F20), el
+     * capacidades de la terminal, tipo de criptograma, intentos de NIP, qué comprueba la tarjeta y su lista de comprobaciones), nunca la banda (57), el PAN (5A), el nombre (5F20), el
      * criptograma (9F26) ni el ARPC (91); y la guardia de arriba la cubre (vive en `src/main/java`).
      */
     @Test fun `la medicion de chip solo pide al kernel los tags de la lista blanca`() {
-        assertEquals(listOf(0x9F34, 0x95, 0x9B, 0x9F33, 0x9F27, 0x9F17), TAGS_QUE_SE_ENSENAN)
+        assertEquals(listOf(0x9F34, 0x95, 0x9B, 0x9F33, 0x9F27, 0x9F17, 0x82, 0x8E), TAGS_QUE_SE_ENSENAN)
         val fuentes = File("src/main/java").walk().filter { it.extension == "kt" }.toList()
         val medicion = fuentes.singleOrNull { it.name == "MedicionDeChip.kt" }
         assertTrue("la guardia no ve MedicionDeChip.kt", medicion != null)

@@ -156,7 +156,7 @@ public class MotorDeCobro internal constructor(
     internal val relojDePared: () -> Instant,
     /** Sólo las pruebas lo cambian, para que el tiempo virtual espere a la libreta. */
     private val io: CoroutineDispatcher = Dispatchers.IO,
-    /** Bloque 2: la venta por chip con NIP ([Perfiles.CHIP]). La abren el laboratorio y la app, ésta en un solo lugar (`QuienAbreElChipTest`). */
+    /** Bloque 2: la venta por chip, con NIP o de una tarjeta que no lo pide ([Perfiles.CHIP]). La abren el laboratorio y la app, ésta en un solo lugar (`QuienAbreElChipTest`). */
     private val chip: Boolean = false,
     /** Sólo el laboratorio: la forma (nunca un valor) de lo que contestó el banco a una venta por chip. */
     private val formaDelSobre: ((AttemptId, String) -> Unit)? = null,

@@ -78,6 +78,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -420,6 +422,7 @@ class CheckoutViewModel @Inject constructor(
         }
         _avisoDescuentoDelCliente.value = null
         if (soloAviso) return
+        if (usar) soltarDescuentosEnCamino()
         _cartState.update {
             it.copy(
                 orderDiscount = d.comoDescuento(),
@@ -455,20 +458,24 @@ class CheckoutViewModel @Inject constructor(
     val referralValidation: StateFlow<ReferralCaptureUiState> = _referralValidation.asStateFlow()
 
     private var validacionDelReferido: Job? = null
+    private var validacionDelCupon: Job? = null
 
     /**
-     * hz:0dc01bdd:D15 · La respuesta de «Validar» es de la venta y del cliente que la pidieron. En cuanto eso cambia (o la venta empieza
-     * a mandarse) se suelta: si llega tarde ya no pone ni quita nada, y no le cae a la venta del siguiente cliente.
+     * hz:0dc01bdd:D15 y D16 · La respuesta de «Validar» un referido o de «Aplicar cupón» es de la venta y del cliente que la pidieron. En
+     * cuanto eso cambia, la venta empieza a mandarse o la cajera pone otro descuento (manda lo último que ella puso), se sueltan las dos:
+     * si llegan tarde ya no ponen ni quitan nada, y no le caen a la venta del siguiente cliente.
      */
-    private fun soltarValidacionDelReferido() {
+    private fun soltarDescuentosEnCamino() {
+        validacionDelCupon?.cancel()
+        validacionDelCupon = null
         validacionDelReferido?.cancel()
         validacionDelReferido = null
         if (_referralValidation.value is ReferralCaptureUiState.Validating) _referralValidation.value = ReferralCaptureUiState.Idle
     }
 
-    /** Se va el referido de esta venta: lo escrito, su resultado y la validación que siga en camino. */
+    /** Se va el referido de esta venta: lo escrito y su resultado, con lo que siga en camino. */
     private fun olvidarReferido() {
-        soltarValidacionDelReferido()
+        soltarDescuentosEnCamino()
         _referralCode.value = ""
         _referralValidation.value = ReferralCaptureUiState.Idle
     }
@@ -644,6 +651,7 @@ class CheckoutViewModel @Inject constructor(
 
     fun applyOrderDiscount(discount: Discount?) {
         if (candado.rechaza("cambiar el descuento")) return
+        if (discount != null) soltarDescuentosEnCamino()
         val quitaElDelCliente = discount == null && _cartState.value.descuentoEsDelCliente
         _cartState.update {
             it.copy(
@@ -723,6 +731,7 @@ class CheckoutViewModel @Inject constructor(
      */
     fun applyManualOrderDiscount(amountCents: Int, reason: String?) {
         if (candado.rechaza("aplicar un descuento")) return
+        soltarDescuentosEnCamino()
         applyManualOrderDiscountInternal(amountCents, reason, source = null)
     }
 
@@ -770,7 +779,7 @@ class CheckoutViewModel @Inject constructor(
      * converted into a synthetic `Discount` and applied at order level so
      * the rest of the cart math + the `createOrderWithItems` request works
      * the same as for predefined discounts. Returns the validation outcome
-     * so UI can show an inline error.
+     * so UI can show an inline error; si la soltaron antes de que contestara, [TEXTO_CUPON_DE_OTRA_VENTA] (ver [soltarDescuentosEnCamino]).
      */
     suspend fun validateAndApplyCoupon(code: String): Result<Unit> {
         if (candado.rechaza("validar un cupón")) return Result.failure(VentaEnPreparacionException())
@@ -784,7 +793,23 @@ class CheckoutViewModel @Inject constructor(
         // 4d: sin «Canjear cupones» el cupón se pone igual y un gerente lo autoriza con su PIN al cobrar (`crearOrdenEnLinea`).
         // Contra lo que vale la venta sin el descuento de cuenta: la misma base que el monto. Y con su cliente: sin él no se mira su límite.
         val cartTotal = _cartState.value.subtotalCents / 100.0
-        return discountRepository.validateCoupon(venueId, trimmed, cartTotal, _selectedCustomer.value?.id).fold(
+        soltarDescuentosEnCamino()
+        return coroutineScope {
+            val validacion = async { validarYPonerCupon(venueId, trimmed, cartTotal) }
+            validacionDelCupon = validacion
+            try {
+                validacion.await()
+            } catch (e: CancellationException) {
+                ensureActive() // la pantalla del cupón se cerró: no hay a quién contestarle
+                Result.failure(IllegalStateException(TEXTO_CUPON_DE_OTRA_VENTA))
+            }
+        }
+    }
+
+    private suspend fun validarYPonerCupon(venueId: String, trimmed: String, cartTotal: Double): Result<Unit> {
+        val validacion = discountRepository.validateCoupon(venueId, trimmed, cartTotal, _selectedCustomer.value?.id)
+        currentCoroutineContext().ensureActive() // si la soltaron, aquí termina aunque la respuesta haya llegado completa
+        return validacion.fold(
             onSuccess = { coupon ->
                 if (necesitaInternet()) {
                     Result.failure(IllegalStateException(TEXTO_CUPON_SIN_RED_AL_VALIDAR))
@@ -984,7 +1009,7 @@ class CheckoutViewModel @Inject constructor(
         if (code.isEmpty()) return
         if (candado.rechaza("validar el referido")) return
 
-        soltarValidacionDelReferido()
+        soltarDescuentosEnCamino()
         validacionDelReferido = viewModelScope.launch {
             _referralValidation.value = ReferralCaptureUiState.Validating
             val validacion = validateReferralUseCase(
@@ -1406,7 +1431,7 @@ class CheckoutViewModel @Inject constructor(
      * Mientras corre, el carrito no cambia ([ventaEnPreparacion]).
      */
     suspend fun prepareForPayment(): Result<PaymentNavigationPayload> = candado.mientras {
-        soltarValidacionDelReferido() // esta venta viaja sin él; el código escrito se queda por si la cajera regresa
+        soltarDescuentosEnCamino() // esta venta viaja sin él; el código escrito se queda por si la cajera regresa
         prepararCobro()
     }
 
@@ -1600,7 +1625,7 @@ class CheckoutViewModel @Inject constructor(
      * with regular Cobrar orders.
      */
     suspend fun createPayLaterOrder(): Result<Order> = candado.mientras {
-        soltarValidacionDelReferido()
+        soltarDescuentosEnCamino()
         val current = _cartState.value
         val error = if (!connectionStateManager.hasInternet()) {
             if (current.couponCode != null) TEXTO_CUPON_SIN_RED else "Necesita internet"
@@ -2120,6 +2145,9 @@ const val TEXTO_DESCUENTO_SIN_RED = "Necesitas conexión para pedir autorizació
 
 /** 🔴 El cupón es online a propósito: necesita validarse. Sin red se dice, y se reintenta o se quita. El mismo texto que **ANDROID**. */
 const val TEXTO_CUPON_SIN_RED = "Sin conexión: el cupón necesita internet. Reintenta cuando vuelva la conexión, o quita el cupón para cobrar sin él."
+
+/** hz:0dc01bdd:D16 · La venta, el cliente o el descuento cambiaron antes de que contestara el cupón: la cajera decide si lo vuelve a poner. */
+const val TEXTO_CUPON_DE_OTRA_VENTA = "El cupón no se aplicó: la venta cambió mientras se validaba."
 
 /**
  * hz:5fad4f26:D14 · Lo que se cobra de una orden recién creada SIN cupón: lo que el SERVIDOR dice que la orden debe, si está a un centavo o

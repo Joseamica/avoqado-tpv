@@ -55,9 +55,11 @@ fun CouponSubView(
     /** 4d: la sesión no tiene «Canjear cupones»: se pone igual y, al cobrar, un gerente lo autoriza con su PIN. */
     loAutorizaUnGerente: Boolean = false,
 ) {
-    var code by remember { mutableStateOf("") }
-    var isValidating by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    // hz:0dc01bdd:D16 · Al vaciarse el carrito empieza otra venta: ni el código escrito ni su resultado pasan al siguiente cliente.
+    val carritoVacio = cartState.items.isEmpty()
+    var code by remember(carritoVacio) { mutableStateOf("") }
+    var isValidating by remember(carritoVacio) { mutableStateOf(false) }
+    var error by remember(carritoVacio) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -71,7 +73,7 @@ fun CouponSubView(
             )
         }
 
-        if (cartState.items.isEmpty()) {
+        if (carritoVacio) {
             EmptyState(
                 title = "El carrito está vacío",
                 subtitle = "Agrega productos antes de aplicar un cupón.",

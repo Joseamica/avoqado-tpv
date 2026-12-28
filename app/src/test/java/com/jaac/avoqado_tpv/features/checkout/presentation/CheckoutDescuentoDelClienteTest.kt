@@ -43,6 +43,7 @@ import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -290,6 +291,32 @@ class CheckoutDescuentoDelClienteTest {
         assertNull(vm.cartState.value.couponCode)
         assertTrue(vm.cartState.value.descuentoEsDelCliente)
         assertNull(vm.avisoDescuentoDelCliente.value)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `D16 usar el del cliente mientras se valida un cupon - el cupon que llega tarde no lo reemplaza`() = runTest {
+        val respuesta = kotlinx.coroutines.CompletableDeferred<Result<com.jaac.avoqado_tpv.features.ordering.domain.CouponCode>>()
+        coEvery { discountRepository.validateCoupon(any(), any(), any(), any()) } coAnswers { respuesta.await() }
+        val vm = createViewModel()
+        vm.addProduct(producto())
+        vm.applyManualOrderDiscount(500, "5 %")
+        vm.selectCustomer(cecilia)
+        val resultado = async(testDispatcher) { vm.validateAndApplyCoupon("PROMO5") }
+
+        vm.usarDescuentoDelCliente()
+        respuesta.complete(
+            Result.success(
+                com.jaac.avoqado_tpv.features.ordering.domain.CouponCode(
+                    id = "cup-1", code = "PROMO5", name = "Promo", type = DiscountType.PERCENTAGE, value = BigDecimal(5),
+                    usesRemaining = null, validFrom = null, validUntil = null, isValid = true, invalidReason = null, scope = "ORDER",
+                ),
+            ),
+        )
+
+        assertEquals(TEXTO_CUPON_DE_OTRA_VENTA, resultado.await().exceptionOrNull()?.message)
+        assertEquals(diez.comoDescuento(), vm.cartState.value.orderDiscount)
+        assertTrue(vm.cartState.value.descuentoEsDelCliente)
         vm.viewModelScope.cancel()
     }
 

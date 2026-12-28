@@ -1795,13 +1795,13 @@ class CheckoutVentaSinRedTest {
     // ─────────────────────────────────────────────────────────────────────
 
     /** La clienta «c-1» da el código de Ana y «Validar» lo acepta. */
-    private fun conReferido(vm: CheckoutViewModel, porcentaje: Int = 10) {
+    private fun conReferido(vm: CheckoutViewModel, porcentaje: Int = 10, quien: String = "Ana", codigo: String = " ana-2026 ") {
         coEvery { validarReferido(any(), any(), "c-1") } returns
-            Result.success(ValidationResult.Valid(referrerName = "Ana", discountPercent = porcentaje, referrerCustomerId = "c-2"))
+            Result.success(ValidationResult.Valid(referrerName = quien, discountPercent = porcentaje, referrerCustomerId = "c-2"))
         vm.selectCustomer(cliente("c-1"))
-        vm.onReferralCodeChange(" ana-2026 ")
+        vm.onReferralCodeChange(codigo)
         vm.validateReferralCode()
-        assertEquals(ReferralCaptureUiState.Valid("Ana", porcentaje), vm.referralValidation.value)
+        assertEquals(ReferralCaptureUiState.Valid(quien, porcentaje), vm.referralValidation.value)
     }
 
     private fun codigoEn(venta: VentaLocal): String? = pedido(venta).get("referralCode")?.asString
@@ -1892,6 +1892,41 @@ class CheckoutVentaSinRedTest {
         conReferido(sinServidor)
         assertEquals("ANA-2026", codigoEn(ventaDe(sinServidor.prepareForPayment().getOrThrow())))
         sinServidor.viewModelScope.cancel()
+    }
+
+    @Test fun `D17 Codex r1 1 sin permiso de crear ventas, solo importes con referido se cobra como cobro rapido`() = runTest {
+        coEvery { permissions.hasPermission("orders:create") } returns false
+        val vm = viewModel()
+        vm.addCustomAmount("Servicio", 10_000)
+        conReferido(vm)
+
+        val payload = vm.prepareForPayment().getOrThrow()
+
+        assertEquals("90.0", (payload as PaymentNavigationPayload.Fast).amountPesosString)
+        coVerify(exactly = 0) { orderRepository.createOrderWithItems(any(), any()) }
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `D17 Codex r1 2 se perdio la respuesta y cambia quien recomendo, es otra venta con el codigo nuevo`() = runTest {
+        for (porcentaje in listOf(10, 0)) {
+            val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
+            coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados)) } returns Result.failure(error422)
+            val vm = viewModel()
+            vm.addProduct(producto())
+            conReferido(vm, porcentaje)
+            vm.prepareForPayment()
+
+            vm.clearReferral()
+            conReferido(vm, porcentaje, quien = "Bea", codigo = "BEA-2026")
+            vm.prepareForPayment()
+            vm.clearReferral()
+            vm.prepareForPayment()
+
+            // El SERVIDOR guarda un referido por venta: con la misma llave se quedaba el de Ana.
+            assertEquals(listOf("ANA-2026", "BEA-2026", null), enviados.map { it.referralCode })
+            assertEquals(3, enviados.map { it.externalId }.distinct().size)
+            vm.viewModelScope.cancel()
+        }
     }
 
     @Test fun `D17 un programa sin descuento tambien registra quien recomendo`() = runTest {

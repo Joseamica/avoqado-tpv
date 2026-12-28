@@ -1395,12 +1395,13 @@ class CheckoutViewModel @Inject constructor(
         val hayServidor = connectionStateManager.isFullyConnected()
         // 🔴 D5: el cupón necesita al SERVIDOR: sin red no se guarda como venta local (se subiría como un descuento libre), se dice. Y un
         // cobro rápido no tiene orden donde ligarlo: con cupón siempre hay orden, aunque sean puros importes. Igual con el descuento del
-        // cliente (D1): se registra como lo que es, en su orden. Y con un referido (hz:0dc01bdd:D17), que sólo cuenta si su venta se paga.
+        // cliente (D1): se registra como lo que es, en su orden. Y con un referido (hz:0dc01bdd:D17), que sólo cuenta si su venta se paga;
+        // un puesto que cobra pero no crea ventas lo sigue cobrando como cobro rápido, sin registrarlo (Codex r1 #1).
         if (current.couponCode != null && !hayServidor) return Result.failure(IllegalStateException(TEXTO_CUPON_SIN_RED))
         // 4d (ajuste 3): con el PIN del gerente, también «Sólo importes» crea primero la venta autorizada y luego cobra.
         val pinDelDescuento = descuentoAManoSinPermiso(current)
         val llevaOrden = current.hasProductItems || current.couponCode != null || current.descuentoEsDelCliente ||
-            pinDelDescuento || current.referido != null
+            pinDelDescuento || (current.referido != null && permissionsRepository.hasPermission("orders:create"))
         val hayRed = if (llevaOrden) hayServidor else connectionStateManager.hasInternet()
         return when (caminoDelCobro(llevaOrden, current.totalCents, hayRed)) {
             CaminoDelCobro.RAPIDO -> {
@@ -1650,6 +1651,8 @@ class CheckoutViewModel @Inject constructor(
             subtotal = grossSubtotalCents.centsToPesos(),
             total = current.totalCents.centsToPesos(),
             note = current.orderNote,
+            // hz:0dc01bdd:D17: el SERVIDOR guarda UN referido por venta: si cambia quién recomendó es otra venta, con otra llave.
+            referralCode = current.referido?.codigo,
         )
     }
 
@@ -1699,7 +1702,6 @@ class CheckoutViewModel @Inject constructor(
             externalId = llave,
             autorizacionDelDescuento = _cartState.value.let { c -> c.autorizacionDelDescuento.takeIf { c.descuentoEsDelCliente } },
             payLater = pagarDespues,
-            referralCode = _cartState.value.referido?.codigo,
         )
         var token: String? = null
         // 4d: el PIN del descuento a mano o del cupón viaja en el CUERPO, atado a ESTA llave y a ESTE importe; el servidor lo gasta al

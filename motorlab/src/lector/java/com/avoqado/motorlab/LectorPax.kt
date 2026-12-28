@@ -810,7 +810,7 @@ internal class LectorPax(
                 return
             }
             t.detenido = true
-            esperandoReembolso.value = false // ya, sin esperar a que el sondeo regrese: su parada se pudo perder
+            if (turno === t) esperandoReembolso.value = false // ya, sin esperar a que el sondeo regrese: su parada se pudo perder
             t.parada?.let { para -> FutureTask { para() }.also { t.encargadas += it } }
         }
         parada?.let(paradas::execute)

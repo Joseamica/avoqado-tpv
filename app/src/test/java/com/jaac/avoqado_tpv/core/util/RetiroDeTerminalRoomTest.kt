@@ -67,7 +67,7 @@ class RetiroDeTerminalRoomTest {
         val api = mockk<ApiService> { coEvery { checkActivationStatus(any(), any()) } answers { Response.success(respuesta) } }
         retiro = RetiroDeTerminal(context, storage) { db }
         aparato = DeviceInfoManager(context, storage, api, retiro)
-        storage.saveSerialNumber("AVQD-1")
+        storage.saveSerialNumber(aparato.getSerialNumber())
         storage.saveVenueId(NEGOCIO)
         storage.saveSessionTokens("token", "refresh", null)
         storage.saveStaffId("mesera")
@@ -220,7 +220,7 @@ class RetiroDeTerminalRoomTest {
         aparato.checkActivationStatusWithBackend()
         assertThat(aparato.isDeviceActivated()).isTrue()
         assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
-        assertThat(storage.getSerialNumber()).isEqualTo("AVQD-1")
+        assertThat(storage.getSerialNumber()).isEqualTo(aparato.getSerialNumber())
         assertThat(retiro.avisoAlAbrir()).isNull()
     }
 

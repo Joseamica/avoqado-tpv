@@ -362,19 +362,22 @@ class CheckoutDescuentoDelClienteTest {
         }
     }
 
-    // Codex r2 #2 y r3 #1: un solo descuento en camino. «Pedir autorización» suelta el cupón de antes al tocarla, y lo que pase después
-    // con el gerente (no hizo falta su PIN, canceló, o canceló y el dueño ya había dado el permiso) sólo decide el del cliente.
+    // Codex r2 #2, r3 #1 y r5 #1: un solo descuento en camino. «Pedir autorización» suelta el cupón de antes al tocarla. Si no hizo falta
+    // el PIN, pone el del cliente; si el gerente cancela, la venta no se toca aunque el dueño acabe de dar el permiso.
     @Test
     fun `D16 Pedir autorizacion suelta el cupon de antes, y si el gerente cancela no cambia lo que ya estaba puesto`() = runTest {
         for ((respuestaDelGerente, permisoAlFinal) in listOf(
-            Autorizacion.NoHaceFalta to true, Autorizacion.Cancelada to false, Autorizacion.Cancelada to true,
+            Autorizacion.NoHaceFalta to listOf(true),
+            Autorizacion.Cancelada to listOf(false),
+            Autorizacion.Cancelada to listOf(true),
+            Autorizacion.Cancelada to listOf(false, true), // la primera consulta falla y la segunda ya trae el permiso
         )) {
             sinPermisoDeDescuento()
             val vm = createViewModel()
             vm.addProduct(producto())
             vm.applyManualOrderDiscount(500, "5 %")
             vm.selectCustomer(cecilia)
-            coEvery { permisos.hasPermission("discounts:apply") } returns permisoAlFinal
+            coEvery { permisos.hasPermission("discounts:apply") } returnsMany permisoAlFinal
             coEvery { autorizacion.paraPermiso(any(), any(), any(), any(), any(), any()) } returns respuestaDelGerente
             val respuesta = kotlinx.coroutines.CompletableDeferred<Result<com.jaac.avoqado_tpv.features.ordering.domain.CouponCode>>()
             coEvery { discountRepository.validateCoupon(any(), any(), any(), any()) } coAnswers { respuesta.await() }
@@ -387,12 +390,8 @@ class CheckoutDescuentoDelClienteTest {
             assertEquals(caso, TEXTO_CUPON_DE_OTRA_VENTA, resultado.await().exceptionOrNull()?.message)
             assertEquals(caso, respuestaDelGerente == Autorizacion.NoHaceFalta, vm.cartState.value.descuentoEsDelCliente)
             assertEquals(caso, if (respuestaDelGerente == Autorizacion.NoHaceFalta) 9000 else 9500, vm.cartState.value.totalCents)
-            // Codex r4 #3: si sigue sin permiso, «Pedir autorización» no se va porque el gerente canceló.
-            val aviso = when {
-                respuestaDelGerente == Autorizacion.NoHaceFalta -> null
-                permisoAlFinal -> AvisoDescuentoDelCliente.YaHayOtro("Cecilia", "10 %")
-                else -> AvisoDescuentoDelCliente.SinPermiso("Cecilia", "10 %", true)
-            }
+            // Codex r4 #3: «Pedir autorización» no se va porque el gerente canceló.
+            val aviso = AvisoDescuentoDelCliente.SinPermiso("Cecilia", "10 %", true).takeIf { respuestaDelGerente == Autorizacion.Cancelada }
             assertEquals(caso, aviso, vm.avisoDescuentoDelCliente.value)
             vm.viewModelScope.cancel()
         }
@@ -443,6 +442,31 @@ class CheckoutDescuentoDelClienteTest {
             assertEquals("conUsar=$conUsar", if (conUsar) 9500 else 10000, vm.cartState.value.totalCents)
             vm.viewModelScope.cancel()
         }
+    }
+
+    // Codex r5 #3: nadie teclea su PIN para un descuento que el cliente ya no tiene.
+    @Test
+    fun `D16 volver a elegir al cliente ya sin descuento cierra el PIN que se pedia`() = runTest {
+        sinPermisoDeDescuento()
+        var cerrado = false
+        coEvery { autorizacion.paraPermiso(any(), any(), any(), any(), any(), any()) } coAnswers {
+            try {
+                kotlinx.coroutines.awaitCancellation()
+            } finally {
+                cerrado = true
+            }
+        }
+        val vm = createViewModel()
+        vm.addProduct(producto())
+        vm.selectCustomer(cecilia)
+        vm.pedirAutorizacionDescuentoDelCliente()
+        assertFalse(cerrado)
+
+        vm.selectCustomer(cecilia.copy(descuentoDelCliente = null))
+
+        assertTrue(cerrado)
+        assertNull(vm.avisoDescuentoDelCliente.value)
+        vm.viewModelScope.cancel()
     }
 
     @Test

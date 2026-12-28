@@ -385,11 +385,12 @@ class CheckoutViewModel @Inject constructor(
             }
             // Llegó tarde: la autorización es de ese cliente y ese descuento, no del que esté elegido ahora.
             if (yaNoEs(cliente)) return@launch
-            // Autorizado, se pone. Sin autorizar (cancelado, PIN apagado, error) se vuelve a revisar: el aviso queda como deba (sin el botón
-            // si el PIN se apagó) y, si mientras tanto le dieron el permiso, no reemplaza otro descuento ya puesto.
-            val autorizado = auth is Autorizacion.ConPin || auth is Autorizacion.NoHaceFalta
-            val usar = autorizado || !permissionsRepository.hasPermission(PERMISO_DESCUENTO)
-            revisarDescuentoDelCliente(usar = usar, autorizacion = (auth as? Autorizacion.ConPin)?.token)
+            // Autorizado, se pone. Si no (cancelado, PIN apagado, error), la venta no se toca: sólo su aviso, sin el botón si el PIN se apagó.
+            if (auth is Autorizacion.ConPin || auth is Autorizacion.NoHaceFalta) {
+                revisarDescuentoDelCliente(usar = true, autorizacion = (auth as? Autorizacion.ConPin)?.token)
+            } else {
+                avisarSinPermiso(cliente, d, usar = true)
+            }
         }
     }
 
@@ -420,13 +421,7 @@ class CheckoutViewModel @Inject constructor(
             _avisoDescuentoDelCliente.value = AvisoDescuentoDelCliente.YaHayOtro(nombre, valor)
             return
         }
-        if (!puede) {
-            val pin = secureStorage.getVenueId()?.let { autorizacionDeGerente.pinPrendido(it) }
-            currentCoroutineContext().ensureActive()
-            if (yaNoEs(cliente) || quitadoMientras(cliente.id, usar)) return
-            _avisoDescuentoDelCliente.value = AvisoDescuentoDelCliente.SinPermiso(nombre, valor, puedePedirPin = pin != false)
-            return
-        }
+        if (!puede) return avisarSinPermiso(cliente, d, usar)
         _avisoDescuentoDelCliente.value = null
         if (soloAviso) return
         _cartState.update {
@@ -440,6 +435,14 @@ class CheckoutViewModel @Inject constructor(
                 manualDiscountSource = null,
             )
         }
+    }
+
+    private suspend fun avisarSinPermiso(cliente: Customer, d: DescuentoDelCliente, usar: Boolean) {
+        val pin = secureStorage.getVenueId()?.let { autorizacionDeGerente.pinPrendido(it) }
+        currentCoroutineContext().ensureActive()
+        if (yaNoEs(cliente) || quitadoMientras(cliente.id, usar)) return
+        _avisoDescuentoDelCliente.value =
+            AvisoDescuentoDelCliente.SinPermiso(nombreParaElDescuento(cliente), textoDelValor(d), puedePedirPin = pin != false)
     }
 
     private fun yaNoEs(cliente: Customer) = _selectedCustomer.value.let {
@@ -979,6 +982,7 @@ class CheckoutViewModel @Inject constructor(
         // D1: el descuento y la autorización eran de ESE cliente y de ESE descuento (si el negocio le cambió el suyo, se decide de
         // nuevo: la autorización del PIN no vale para otro descuento); un descuento que puso la cajera se queda.
         if (otroCliente || previous?.descuentoDelCliente?.discountId != customer?.descuentoDelCliente?.discountId) {
+            elDelClienteEnCamino?.cancel()
             _cartState.update { c ->
                 c.copy(
                     orderDiscount = c.orderDiscount.takeUnless { c.descuentoEsDelCliente },

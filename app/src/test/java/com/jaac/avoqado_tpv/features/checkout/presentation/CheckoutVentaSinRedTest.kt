@@ -330,6 +330,29 @@ class CheckoutVentaSinRedTest {
         }
     }
 
+    // Codex terminal r3 #1 y r2 #2: con la misma llave, la cortesía del cliente que sigue se confundía con la del que se fue (el SERVIDOR
+    // devolvía la primera), y al reabrir «Cobrar» regresaba la venta que la cajera ya había quitado.
+    @Test
+    fun `quitar el ultimo renglon termina esa venta - la que sigue es otra, y lo guardado se borra`() = runTest {
+        for (quitar in listOf<CheckoutViewModel.(String) -> Unit>({ decrementQuantity(it) }, { removeItem(it) })) {
+            val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
+            coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados)) } returns Result.failure(ApiException.HttpError(500, "x", "x"))
+            val vm = viewModel()
+            vm.addProduct(producto())
+            vm.prepareForPayment()
+            assertNotNull(aparato.carritos["venue-1"])
+
+            vm.quitar(vm.cartState.value.items.single().id)
+            assertNull("no regresa al reabrir", aparato.carritos["venue-1"])
+            vm.addProduct(producto())
+            vm.prepareForPayment()
+
+            assertEquals(2, enviados.map { it.externalId }.distinct().size)
+            vm.clearCart()
+            vm.viewModelScope.cancel()
+        }
+    }
+
     @Test
     fun `sin internet, cambiar el tipo conserva la llave y se guarda el ultimo`() = runTest {
         connectionStateManager.setInternetConnected(false)

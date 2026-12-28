@@ -3,8 +3,11 @@ package com.jaac.avoqado_tpv.core.util
 import android.content.Context
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
+import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerSweepScheduler
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Provider
@@ -28,6 +31,7 @@ class RetiroDeTerminal @Inject constructor(
         if (quedaPorSubir()) {
             secureStorage.marcarRetirada()
             PaymentSyncScheduler.runNow(context)
+            LedgerSweepScheduler.runOnceNow(context) // las tarjetas aprobadas que faltan por registrar van por su propio camino
             Timber.w("🚨 [Retiro] Terminal retirada con dinero sin subir: se sube antes de borrar")
             return false
         }
@@ -35,9 +39,12 @@ class RetiroDeTerminal @Inject constructor(
         return true
     }
 
+    /** El aviso al abrir «Activar Terminal», antes de que el SERVIDOR conteste (o sin internet); null si no está retirada. */
+    suspend fun avisoAlAbrir(): String? = if (secureStorage.estaRetirada()) aviso() else null
+
     /** Lo que lee quien tiene la terminal en la mano. */
     suspend fun aviso(): String {
-        val cobros = leer(0) { syncIntentDao().contarCobrosPorSubir() + pendingPaymentDao().getPendingCount() }
+        val cobros = leer(0) { syncIntentDao().contarCobrosPorSubir() + pendingPaymentDao().getPendingCount() + tarjetasSinResolver() }
         val cuantos = if (cobros == 1) "1 cobro" else "$cobros cobros"
         val subiendo = quedaPorSubir()
         return "Esta terminal fue retirada. " + when {
@@ -55,9 +62,14 @@ class RetiroDeTerminal @Inject constructor(
         return leer(false) {
             pendingPaymentDao().resetAllFailed() // las que agotaron sus intentos por la red también suben; las rechazadas, no
             syncIntentDao().hasPendingForVenue(venueId) || pendingPaymentDao().getPendingCount() > 0 ||
-                pendingRefundDao().getPendingCount() > 0 || localShiftSessionDao().porReproducir(venueId).isNotEmpty()
+                pendingRefundDao().getPendingCount() > 0 || localShiftSessionDao().porReproducir(venueId).isNotEmpty() ||
+                tarjetasSinResolver() > 0
         }
     }
+
+    /** Cobros con tarjeta aprobados sin registrar o en duda, de los dos motores: los mismos que espera el borrado de fábrica (`CommandExecutor`). */
+    private suspend fun AvoqadoDatabase.tarjetasSinResolver(): Int =
+        paymentAttemptDao().countUnresolvedCharges() + withContext(Dispatchers.IO) { libretaDao().contarSinRegistrador() }
 
     /** Una base que no abre tampoco puede subir nada: se borra la memoria como siempre (la base no se toca). */
     private suspend fun <T> leer(siFalla: T, consulta: suspend AvoqadoDatabase.() -> T): T = try {

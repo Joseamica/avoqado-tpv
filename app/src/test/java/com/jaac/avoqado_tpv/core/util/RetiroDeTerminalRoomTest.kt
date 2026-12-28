@@ -10,6 +10,8 @@ import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity
 import com.jaac.avoqado_tpv.core.data.network.ApiService
 import com.jaac.avoqado_tpv.core.data.network.dto.ActivationStatusResponse
+import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerSweepScheduler
+import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity
 import com.jaac.avoqado_tpv.features.payment.domain.processor.ProcessorType
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import io.mockk.coEvery
@@ -48,6 +50,8 @@ class RetiroDeTerminalRoomTest {
         db = Room.inMemoryDatabaseBuilder(context, AvoqadoDatabase::class.java).allowMainThreadQueries().build()
         mockkObject(PaymentSyncScheduler)
         every { PaymentSyncScheduler.runNow(any()) } returns Unit
+        mockkObject(LedgerSweepScheduler)
+        every { LedgerSweepScheduler.runOnceNow(any()) } returns Unit
         val api = mockk<ApiService> { coEvery { checkActivationStatus(any(), any()) } answers { Response.success(respuesta) } }
         retiro = RetiroDeTerminal(context, storage) { db }
         aparato = DeviceInfoManager(context, storage, api, retiro)
@@ -58,7 +62,7 @@ class RetiroDeTerminalRoomTest {
     }
 
     @After fun tearDown() {
-        unmockkObject(PaymentSyncScheduler)
+        unmockkObject(PaymentSyncScheduler, LedgerSweepScheduler)
         db.close()
     }
 
@@ -111,6 +115,32 @@ class RetiroDeTerminalRoomTest {
         aparato.checkActivationStatusWithBackend()
         assertThat(storage.getToken()).isEqualTo("token")
         assertThat(db.pendingPaymentDao().getPendingCount()).isEqualTo(1) // vuelve a la fila
+    }
+
+    @Test fun `espera la tarjeta aprobada que falta registrar y la que esta en duda, y pide su registro`() = runBlocking {
+        for (estado in listOf("AUTORIZADO", "REGISTRO_FALLIDO", "INDETERMINADO")) {
+            db.paymentAttemptDao().insert(
+                PaymentAttemptEntity(
+                    attemptId = estado, venueId = NEGOCIO, processor = "ANGELPAY", state = estado, amountCents = 1_000, tipCents = 0,
+                    recordingRoute = "FAST", paymentContextJson = "{}", createdAt = 1, updatedAt = 1,
+                ),
+            )
+        }
+        aparato.checkActivationStatusWithBackend()
+        assertThat(storage.getToken()).isEqualTo("token")
+        verify(exactly = 1) { LedgerSweepScheduler.runOnceNow(any()) }
+        assertThat(retiro.aviso()).isEqualTo("Esta terminal fue retirada. Está subiendo 3 cobros: déjala prendida y con internet.")
+
+        db.openHelper.writableDatabase.execSQL("UPDATE payment_attempts SET state = 'REGISTRADO'")
+        aparato.checkActivationStatusWithBackend()
+        quedoBorrada()
+    }
+
+    @Test fun `al abrirla otra vez sin internet dice que fue retirada`() = runBlocking {
+        assertThat(retiro.avisoAlAbrir()).isNull()
+        cobroDeMesa()
+        aparato.checkActivationStatusWithBackend()
+        assertThat(retiro.avisoAlAbrir()).isEqualTo("Esta terminal fue retirada. Está subiendo 1 cobro: déjala prendida y con internet.")
     }
 
     @Test fun `lo que el SERVIDOR ya rechazo no la detiene`() = runBlocking {

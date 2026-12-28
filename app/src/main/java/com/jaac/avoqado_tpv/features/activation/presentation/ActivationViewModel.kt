@@ -73,6 +73,10 @@ class ActivationViewModel @Inject constructor(
     private val _avisoDeRetirada = MutableStateFlow<String?>(null)
     val avisoDeRetirada: StateFlow<String?> = _avisoDeRetirada.asStateFlow()
 
+    init {
+        viewModelScope.launch { _avisoDeRetirada.compareAndSet(null, retiroDeTerminal.avisoAlAbrir()) }
+    }
+
     /**
      * Device serial number (format: AVQD-{androidId})
      * Read-only property for UI

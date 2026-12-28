@@ -569,13 +569,10 @@ class CheckoutViewModel @Inject constructor(
         quitarRenglones { items -> items.filterNot { it.id == itemId } }
     }
 
-    /** Quitar el último renglón termina esa venta, como «Limpiar carrito»: ni su tipo ni su llave pasan a la del cliente que sigue. */
+    /** Quitar el último renglón es «Limpiar carrito»: ni el tipo, ni el descuento, ni la llave pasan a la venta del cliente que sigue. */
     private fun quitarRenglones(cambio: (List<CartItem>) -> List<CartItem>) {
-        _cartState.update { current ->
-            val items = cambio(current.items)
-            current.copy(items = items, orderType = if (items.isEmpty()) OrderType.DINE_IN else current.orderType)
-        }
-        if (_cartState.value.isEmpty) olvidarElIntento()
+        if (cambio(_cartState.value.items).isEmpty()) return reiniciarCarrito()
+        _cartState.update { it.copy(items = cambio(it.items)) }
     }
 
     fun incrementQuantity(itemId: String) {
@@ -846,6 +843,8 @@ class CheckoutViewModel @Inject constructor(
         _referralCode.value = ""
         _referralValidation.value = ReferralCaptureUiState.Idle
         // ActiveCartState is updated by the collector in init.
+        // Venta nueva = llave nueva (la huella ya lo garantizaría; esto es higiene).
+        olvidarLlave()
         // D1: el cliente sigue elegido; la venta que sigue trae su descuento (o su aviso), como al elegirlo. Sólo con red, como al
         // elegirlo. La venta en $0 reinicia con el candado puesto: se espera a que se suelte.
         if (_selectedCustomer.value?.descuentoDelCliente != null && connectionStateManager.hasInternet()) {
@@ -854,12 +853,7 @@ class CheckoutViewModel @Inject constructor(
                 revisarDescuentoDelCliente()
             }
         }
-        olvidarElIntento()
-    }
-
-    /** La venta terminó o se vació: la que sigue es otra (llave nueva) y el carrito a medias del aparato ya no está pendiente. */
-    private fun olvidarElIntento() {
-        olvidarLlave()
+        // El cajero vació (o la venta terminó): el carrito a medias del aparato ya no es una venta pendiente.
         secureStorage.getVenueId()?.let { venueId ->
             borradoDelCarrito = viewModelScope.launch { ventaSinRed.borrarCarrito(venueId) }
         }

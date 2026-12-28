@@ -331,7 +331,8 @@ class CheckoutVentaSinRedTest {
     }
 
     // Codex terminal r3 #1 y r2 #2: con la misma llave, la cortesía del cliente que sigue se confundía con la del que se fue (el SERVIDOR
-    // devolvía la primera), y al reabrir «Cobrar» regresaba la venta que la cajera ya había quitado.
+    // devolvía la primera), y al reabrir «Cobrar» regresaba la venta que la cajera ya había quitado. r4 #1 y #3: y su descuento pasaba
+    // a la que sigue, así que volver a agregar el producto repetía la misma cortesía con otra llave.
     @Test
     fun `quitar el ultimo renglon termina esa venta - la que sigue es otra, y lo guardado se borra`() = runTest {
         for (quitar in listOf<CheckoutViewModel.(String) -> Unit>({ decrementQuantity(it) }, { removeItem(it) })) {
@@ -339,11 +340,14 @@ class CheckoutVentaSinRedTest {
             coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados)) } returns Result.failure(ApiException.HttpError(500, "x", "x"))
             val vm = viewModel()
             vm.addProduct(producto())
+            vm.applyManualOrderDiscount(1000, "Cliente frecuente")
+            vm.setOrderNote("sin cebolla")
             vm.prepareForPayment()
             assertNotNull(aparato.carritos["venue-1"])
 
             vm.quitar(vm.cartState.value.items.single().id)
             assertNull("no regresa al reabrir", aparato.carritos["venue-1"])
+            assertEquals("como «Limpiar carrito»", CartState(), vm.cartState.value)
             vm.addProduct(producto())
             vm.prepareForPayment()
 

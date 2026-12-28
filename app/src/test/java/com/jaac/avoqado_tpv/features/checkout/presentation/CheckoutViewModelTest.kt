@@ -801,9 +801,10 @@ class CheckoutViewModelTest {
     }
 
     @Test
-    fun `cambiar el tipo tras un intento que fallo es otra venta - otra llave`() = runTest {
+    fun `cambiar el tipo tras un rechazo del SERVIDOR es otra venta - otra llave`() = runTest {
         val pedidos = mutableListOf<com.jaac.avoqado_tpv.features.ordering.domain.TpvCreateOrderWithItemsRequest>()
-        coEvery { orderRepository.createOrderWithItems(any(), capture(pedidos)) } returns Result.failure(IllegalStateException("400"))
+        coEvery { orderRepository.createOrderWithItems(any(), capture(pedidos)) } returns
+            Result.failure(com.jaac.avoqado_tpv.core.domain.models.ApiException.HttpError(400, "no", "no"))
         val vm = createViewModel()
         vm.addProduct(fakeProduct(id = "p-1", priceCents = 5000), quantity = 1)
 
@@ -816,6 +817,36 @@ class CheckoutViewModelTest {
         assertEquals(pedidos[0].externalId, pedidos[1].externalId)
         assertNotEquals(pedidos[1].externalId, pedidos[2].externalId) // con la misma, el SERVIDOR devolvería la de «En el local»
         assertEquals(OrderType.TAKEOUT, pedidos[2].orderType)
+        vm.viewModelScope.cancel()
+    }
+
+    // Codex terminal r1 #2: el cliente se arrepintió, la cajera quitó lo último y «Recoger» se le pegaba al que sigue.
+    @Test
+    fun `quitar el ultimo renglon regresa a En el local, con el menos y con el bote`() = runTest {
+        for (quitar in listOf<CheckoutViewModel.(String) -> Unit>({ decrementQuantity(it) }, { removeItem(it) })) {
+            val vm = createViewModel()
+            vm.addProduct(fakeProduct(id = "p-1", priceCents = 5000), quantity = 1)
+            vm.setOrderType(OrderType.PICKUP)
+
+            vm.quitar(vm.cartState.value.items.single().id)
+            vm.addProduct(fakeProduct(id = "p-2", priceCents = 3000), quantity = 1)
+
+            assertEquals(OrderType.DINE_IN, vm.cartState.value.tipoDelPedido)
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `quitar un renglon y que quede otro no mueve lo elegido`() = runTest {
+        val vm = createViewModel()
+        vm.addProduct(fakeProduct(id = "p-1", priceCents = 5000), quantity = 1)
+        vm.addProduct(fakeProduct(id = "p-2", priceCents = 3000), quantity = 2)
+        vm.setOrderType(OrderType.PICKUP)
+
+        vm.removeItem(vm.cartState.value.items.first().id)
+        vm.decrementQuantity(vm.cartState.value.items.single().id)
+
+        assertEquals(OrderType.PICKUP, vm.cartState.value.tipoDelPedido)
         vm.viewModelScope.cancel()
     }
 

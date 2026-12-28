@@ -52,6 +52,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -121,8 +123,13 @@ fun CartDetailsSheet(
     avisosDeAnticipo: List<AvisoDeAnticipo> = emptyList(),
     /** hz:0dc01bdd:D3 · Elegir cómo se entrega la venta; null = este negocio no lo elige. */
     onElegirTipo: ((OrderType) -> Unit)? = null,
+    /** La venta quedó a medias: el tipo se lee, con su porqué, y no se cambia. */
+    tipoFijo: Boolean = false,
 ) {
     var showMenu by remember { mutableStateOf(false) }
+    var menuDeTipo by remember { mutableStateOf(false) }
+    val tipoSeElige = onElegirTipo != null && cartState.hasProductItems && !isChargeInFlight && !tipoFijo
+    val hayMenuAbierto = showMenu || (menuDeTipo && tipoSeElige)
 
     BackHandler(enabled = showMenu) {
         showMenu = false
@@ -132,6 +139,12 @@ fun CartDetailsSheet(
         modifier = modifier
             .fillMaxWidth()
             .fillMaxHeight()
+            // Un menú sin foco deja pasar el toque que lo cierra: con uno abierto, tocar «Cobrar» cobraba (visto en la PAX).
+            .pointerInput(hayMenuAbierto) {
+                if (hayMenuAbierto) awaitPointerEventScope {
+                    while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+                }
+            }
             .padding(horizontal = 16.dp),
     ) {
         // 1. Top row — close + kebab
@@ -263,7 +276,10 @@ fun CartDetailsSheet(
                     onApplyTax = onApplyTax,
                     // Una venta de puros importes se cobra sin cuenta: no hay dónde guardar el tipo, así que no se ofrece.
                     onElegirTipo = onElegirTipo?.takeIf { cartState.hasProductItems },
-                    tipoHabilitado = !isChargeInFlight,
+                    tipoHabilitado = tipoSeElige,
+                    tipoFijo = tipoFijo,
+                    menuDeTipo = menuDeTipo,
+                    onMenuDeTipo = { menuDeTipo = it },
                 )
 
                 if (referralSection != null) {
@@ -314,9 +330,8 @@ fun CartDetailsSheet(
 
 /** hz:0dc01bdd:D3 · Cómo se entrega la venta, a un toque. Como en el POS de Android, lo que no se queda ahí resalta. */
 @Composable
-private fun RenglonDeTipoDePedido(tipo: OrderType, habilitado: Boolean, onElegir: (OrderType) -> Unit) {
-    var abierto by remember { mutableStateOf(false) }
-    BackHandler(enabled = abierto) { abierto = false }
+private fun RenglonDeTipoDePedido(tipo: OrderType, habilitado: Boolean, abierto: Boolean, onAbrir: (Boolean) -> Unit, onElegir: (OrderType) -> Unit) {
+    BackHandler(enabled = abierto) { onAbrir(false) }
     val resalta = tipo != OrderType.DINE_IN
     val fondo = if (resalta) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.surfaceVariant
     val letra = if (resalta) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface
@@ -339,7 +354,7 @@ private fun RenglonDeTipoDePedido(tipo: OrderType, habilitado: Boolean, onElegir
                 modifier = Modifier
                     .clip(RoundedCornerShape(24.dp))
                     .background(fondo)
-                    .clickable(enabled = habilitado, onClickLabel = "Cambiar tipo de pedido") { abierto = true }
+                    .clickable(enabled = habilitado, onClickLabel = "Cambiar tipo de pedido") { onAbrir(true) }
                     .heightIn(min = 48.dp)
                     .padding(start = 16.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -348,13 +363,13 @@ private fun RenglonDeTipoDePedido(tipo: OrderType, habilitado: Boolean, onElegir
                 Icon(imageVector = Icons.Filled.ArrowDropDown, contentDescription = null, tint = letra)
             }
             // Sin foco, como el ⋮: con foco, la barra del sistema aparece encima de la terminal.
-            DropdownMenu(expanded = abierto && habilitado, onDismissRequest = { abierto = false }, properties = PopupProperties(focusable = false)) {
+            DropdownMenu(expanded = abierto && habilitado, onDismissRequest = { onAbrir(false) }, properties = PopupProperties(focusable = false)) {
                 OrderType.entries.forEach { opcion ->
                     DropdownMenuItem(
                         text = { Text(opcion.etiqueta) },
                         trailingIcon = if (opcion == tipo) { { Icon(Icons.Filled.Check, contentDescription = "Elegido") } } else null,
                         onClick = {
-                            abierto = false
+                            onAbrir(false)
                             onElegir(opcion)
                         },
                     )
@@ -373,6 +388,9 @@ private fun ItemsCard(
     onApplyTax: (() -> Unit)?,
     onElegirTipo: ((OrderType) -> Unit)?,
     tipoHabilitado: Boolean,
+    tipoFijo: Boolean,
+    menuDeTipo: Boolean,
+    onMenuDeTipo: (Boolean) -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -386,7 +404,15 @@ private fun ItemsCard(
     ) {
         // Section header
         if (onElegirTipo != null) {
-            RenglonDeTipoDePedido(cartState.tipoDelPedido, tipoHabilitado, onElegirTipo)
+            RenglonDeTipoDePedido(cartState.tipoDelPedido, tipoHabilitado, menuDeTipo, onMenuDeTipo, onElegirTipo)
+            if (tipoFijo) {
+                Text(
+                    text = "Esta venta quedó a medias: se cobra con este tipo.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                )
+            }
         } else {
             Text(
                 text = cartState.tipoDelPedido.etiqueta,

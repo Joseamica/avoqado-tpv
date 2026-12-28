@@ -134,6 +134,7 @@ fun CheckoutScreen(
     val ventaSinMostrar by viewModel.ventaSinMostrar.collectAsState()
     val errorRecuperacion by viewModel.errorRecuperacion.collectAsState()
     val sinRed by viewModel.sinRed.collectAsState()
+    val tipoFijo by viewModel.tipoFijo.collectAsState()
     val canCompItems by viewModel.canCompItems.collectAsState()
     val canApplyDiscount by viewModel.canApplyDiscount.collectAsState()
     val canRedeemCoupons by viewModel.canRedeemCoupons.collectAsState()
@@ -456,6 +457,7 @@ fun CheckoutScreen(
                 onUsarDescuentoDelCliente = { viewModel.usarDescuentoDelCliente() },
                 avisosDeAnticipo = avisosDeAnticipo,
                 onElegirTipo = if (viewModel.ofreceTipoDePedido) viewModel::setOrderType else null,
+                tipoFijo = tipoFijo,
                 onClose = { showCartDetailsSheet = false },
                 onClearCart = {
                     if (!ventaEnPreparacion) {

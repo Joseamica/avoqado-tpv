@@ -15,10 +15,13 @@ import com.jaac.avoqado_tpv.features.tables.presentation.apagado
 import com.jaac.avoqado_tpv.features.tables.presentation.cerrarPantallas
 import com.jaac.avoqado_tpv.features.tables.presentation.conLetraGrande
 import com.jaac.avoqado_tpv.features.tables.presentation.dice
+import com.jaac.avoqado_tpv.features.tables.presentation.esperar
 import com.jaac.avoqado_tpv.features.tables.presentation.nodos
 import com.jaac.avoqado_tpv.features.tables.presentation.queSeTocan
+import com.jaac.avoqado_tpv.features.tables.presentation.seLlama
 import com.jaac.avoqado_tpv.features.tables.presentation.textos
 import com.jaac.avoqado_tpv.features.tables.presentation.textosCortados
+import com.jaac.avoqado_tpv.features.tables.presentation.tocarConElDedo
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -38,11 +41,13 @@ class TipoDePedidoEnLaHojaTest {
     private val latte = CartItem(type = CartItemType.ProductItem("p-1"), name = "Latte", unitPriceCents = 6500)
     private val importe = CartItem(type = CartItemType.CustomAmount, name = "Importe", unitPriceCents = 6500)
 
-    private fun hoja(venta: CartState, seOfrece: Boolean = true, preparando: Boolean = false): List<SemanticsNode> = nodos {
+    private var cobros = 0
+
+    private fun hoja(venta: CartState, seOfrece: Boolean = true, preparando: Boolean = false, tipoFijo: Boolean = false): List<SemanticsNode> = nodos {
         CartDetailsSheet(
             cartState = venta, customerName = null, onCustomerTap = {}, onClose = {}, onClearCart = {}, onRemoveItem = {},
-            onIncrementQuantity = {}, onDecrementQuantity = {}, onAddNote = {}, onApplyTax = null, onCharge = {},
-            isChargeInFlight = preparando, onElegirTipo = if (seOfrece) { {} } else null,
+            onIncrementQuantity = {}, onDecrementQuantity = {}, onAddNote = {}, onApplyTax = null, onCharge = { cobros++ },
+            isChargeInFlight = preparando, onElegirTipo = if (seOfrece) { {} } else null, tipoFijo = tipoFijo,
         )
     }
 
@@ -85,10 +90,43 @@ class TipoDePedidoEnLaHojaTest {
         assertThat(pastilla.apagado()).isTrue()
     }
 
+    @Test
+    fun `una venta a medias dice por que el tipo no se cambia, entero tambien con letra grande`() {
+        val porque = "Esta venta quedó a medias: se cobra con este tipo."
+        for (letraGrande in listOf(false, true)) {
+            if (letraGrande) conLetraGrande()
+            val pantalla = hoja(CartState(items = listOf(latte), orderType = OrderType.PICKUP), tipoFijo = true)
+            assertThat(pantalla.textos()).contains(porque)
+            assertThat(pantalla.single { it.dice("Recoger") }.apagado()).isTrue()
+            assertThat(textosCortados()).doesNotContain(porque)
+        }
+        assertThat(hoja(CartState(items = listOf(latte))).textos()).doesNotContain(porque)
+    }
+
+    /** Codex terminal r1 #4, visto en la PAX: el toque que cierra el menú también cobraba. Igual con el ⋮, que ya estaba. */
+    @Test
+    fun `con un menu abierto, tocar Cobrar no cobra - al siguiente toque si`() {
+        for (menu in listOf("En el local", "Más opciones")) {
+            cobros = 0
+            val pantalla = hoja(CartState(items = listOf(latte)))
+            val cobrar = pantalla.queSeTocan().single { it.dice("Cobrar $65.00") }.boundsInRoot.center
+            tocarConElDedo(pantalla.queSeTocan().single { it.dice(menu) || it.seLlama(menu) }.boundsInRoot.center)
+            esperar()
+
+            tocarConElDedo(cobrar)
+            assertWithMessage("con «$menu» abierto").that(cobros).isEqualTo(0)
+        }
+        cobros = 0
+        val pantalla = hoja(CartState(items = listOf(latte)))
+        tocarConElDedo(pantalla.queSeTocan().single { it.dice("Cobrar $65.00") }.boundsInRoot.center)
+        assertThat(cobros).isEqualTo(1)
+    }
+
     /** Lo que la hoja recibe de verdad: sólo donde se vende comida, y lo elegido llega al carrito. */
     @Test
     fun `la pantalla de Cobrar conecta el tipo con el carrito`() {
         val pantalla = java.io.File("src/main/java/com/jaac/avoqado_tpv/features/checkout/presentation/CheckoutScreen.kt").readText()
         assertThat(pantalla).contains("onElegirTipo = if (viewModel.ofreceTipoDePedido) viewModel::setOrderType else null")
+        assertThat(pantalla).contains("tipoFijo = tipoFijo,")
     }
 }

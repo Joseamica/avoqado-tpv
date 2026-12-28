@@ -54,6 +54,9 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,6 +79,7 @@ import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTextField
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTopBar
 import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
 import com.jaac.avoqado_tpv.features.cobropropio.BotonReiniciar
+import com.jaac.avoqado_tpv.features.cobropropio.TextosDeLaDevolucion
 import com.jaac.avoqado_tpv.features.cobropropio.ofreceReiniciar
 import com.jaac.avoqado_tpv.features.cobropropio.reiniciarLaApp
 import com.jaac.avoqado_tpv.features.cobropropio.sigueConElChip
@@ -803,6 +807,8 @@ fun PaymentScreen(
                     }
                     val aviso by viewModel.avisoDelLector.collectAsStateWithLifecycle()
                     val soloAntena by viewModel.soloAntena.collectAsStateWithLifecycle()
+                    val reembolsaElMotor = isRefundMode && viewModel.reembolsaElMotor
+                    val nadieLaAcerco by viewModel.nadieLaAcerco.collectAsStateWithLifecycle()
                     // Dura lo que esta espera. No es el «WithLifecycle»: ése olvidaría lo leído si el teclado del NIP detiene la pantalla.
                     val conElChip by remember(viewModel) { viewModel.avisoDelLector.runningFold(false, ::sigueConElChip) }.collectAsState(false)
                     // Con el motor propio leyendo el chip, lo mismo que con el SDK. Sin el aviso rojo: el cliente puede estar tecleando su NIP.
@@ -814,9 +820,10 @@ fun PaymentScreen(
                         amount = currentState.amount,
                         desglose = resumenDelCobro?.takeIf { puerta.esDeMesa }?.let { desgloseDelCobro(it.subtotal, it.tipAmount) },
                         isRefund = isRefundMode,
-                        soloAntena = soloAntena,
+                        soloAntena = soloAntena || reembolsaElMotor,
+                        nadieLaAcerco = nadieLaAcerco,
                         aviso = aviso,
-                        showTimeoutWarning = elapsedSeconds >= 30,
+                        showTimeoutWarning = elapsedSeconds >= 30 && !reembolsaElMotor, // ahí se acaba su espera: la red no tuvo que ver
                         onCancel = if (elapsedSeconds >= 30) {{ viewModel.cancelPayment() }} else null
                     )
                 }
@@ -1481,6 +1488,7 @@ private fun PaymentDetectingCard(
     desglose: String? = null,
     isRefund: Boolean = false,
     soloAntena: Boolean = false,
+    nadieLaAcerco: Boolean = false,
     aviso: AvisoDelLector = AvisoDelLector.Nada,
     showTimeoutWarning: Boolean = false,
     onCancel: (() -> Unit)? = null
@@ -1498,8 +1506,8 @@ private fun PaymentDetectingCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(24.dp)
         ) {
-            // Contactless payment icon with optional refund badge
-            Box(contentAlignment = Alignment.Center) {
+            // Contactless payment icon with optional refund badge. Con `weight` se mide al último: si no cabe todo, se encoge él y no se corta el texto.
+            Box(modifier = Modifier.weight(1f, fill = false), contentAlignment = Alignment.Center) {
                 Image(
                     painter = painterResource(id = R.drawable.ic_contact_payment),
                     contentDescription = if (isRefund) "Refund card" else "Contactless payment",
@@ -1543,11 +1551,23 @@ private fun PaymentDetectingCard(
                 )
             }
 
-            // Instructions (smaller, below amount)
+            if (nadieLaAcerco) {
+                Text(
+                    text = TextosDeLaDevolucion.LA_INSERTASTE,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    textAlign = TextAlign.Center
+                )
+            }
+
+            // Instructions (smaller, below amount). El reembolso del motor va más grande, salvo debajo del recordatorio: sólo se lee acercándola.
+            val soloSeAcerca = isRefund && soloAntena && !nadieLaAcerco
             Text(
                 text = textoDeEspera(soloAntena, isRefund, aviso),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
+                style = if (soloSeAcerca) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = if (soloSeAcerca) 1f else 0.7f),
                 textAlign = TextAlign.Center
             )
 

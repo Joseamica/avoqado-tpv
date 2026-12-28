@@ -288,6 +288,29 @@ class LectorPaxTest {
         }
     }
 
+    /** hz:c833ea6b:D3: de aquí cuelga «¿La insertaste? Sácala y acércala»: con la tarjeta ya sentida, o en un cobro, no puede salir. */
+    @Test fun `esperaReembolso solo mientras la antena espera la tarjeta de una devolucion`() {
+        for ((operacion, espera) in listOf(Operacion.CANCELACION to true, Operacion.VENTA to false)) {
+            for (fin in listOf(Sondeo.TARJETA, Sondeo.VENCIO, Sondeo.PARADO, Sondeo.OTRO)) {
+                val visto = mutableListOf<Pair<String, Boolean>>()
+                val pax = PaxDeMentira()
+                val lector = LectorPax(pax, conRed, ahoraMs = { 0 })
+                fun ver(paso: String) { visto += paso to lector.esperaReembolso.value }
+                pax.alPreparar = { ver("preparar") }
+                pax.sondeo = { ver("sondear"); fin }
+                pax.alLeer = { ver("kernel") }
+                pax.alCerrar = { ver("cerrar") }
+                assertTrue(lector.siguienteFolio(folio))
+
+                lector.leerYa(operacion)
+
+                assertEquals("$operacion $fin", visto.map { (paso, _) -> paso to (espera && paso == "sondear") }, visto)
+                assertTrue(visto.any { it.first == "sondear" } && visto.last().first == "cerrar")
+                assertFalse(lector.esperaReembolso.value)
+            }
+        }
+    }
+
     /** Ninguna de estas salidas entrega una tarjeta, y cada una dice por qué (con el código de la PAX cuando lo hay). */
     @Test fun `las salidas sin lectura no entregan tarjeta y dicen por que`() {
         val sondeoYCierre = listOf("preparar 2550", "sondear 30000", "pararSondeo", "cerrarPicc")
@@ -458,8 +481,8 @@ class LectorPaxTest {
     private fun esperar(l: CountDownLatch) = assertTrue("la PAX de mentira no llegó", l.await(5, TimeUnit.SECONDS))
 
     /** `leer` en otro hilo; [mientras] corre con la PAX de mentira parada donde la prueba quiera. */
-    private fun LectorPax.leerMientras(mientras: suspend () -> Unit): ResultadoDeLectura = runBlocking {
-        val leyendo = async(Dispatchers.Default) { leer(Operacion.VENTA, IMPORTE, ESPERA) }
+    private fun LectorPax.leerMientras(operacion: Operacion = Operacion.VENTA, mientras: suspend () -> Unit): ResultadoDeLectura = runBlocking {
+        val leyendo = async(Dispatchers.Default) { leer(operacion, IMPORTE, ESPERA) }
         mientras()
         leyendo.await()
     }
@@ -546,6 +569,20 @@ class LectorPaxTest {
         assertEquals(ResultadoDeLectura.Cancelada(Cierre.ACREDITADO), r)
         assertFalse("kernel" in pax.llamadas)
         assertEquals(listOf("preparar 2550", "sondear 30000", "pararSondeo", "pararSondeo", "cerrarPicc"), pax.pasos())
+    }
+
+    /** hz:c833ea6b:D3: la cajera ya salió del reembolso: aunque el sondeo tarde en regresar, la terminal no le pide después la tarjeta. */
+    @Test fun `detener una devolucion apaga esperaReembolso sin esperar al sondeo`() {
+        val enSondeo = CountDownLatch(1)
+        val seguir = CountDownLatch(1)
+        val lector = lector(PaxDeMentira().apply { sondeo = { enSondeo.countDown(); seguir.await(5, TimeUnit.SECONDS); Sondeo.PARADO } })
+        lector.leerMientras(Operacion.CANCELACION) {
+            esperar(enSondeo)
+            assertTrue(lector.esperaReembolso.value)
+            lector.detener(folio)
+            assertFalse("con el sondeo todavía adentro", lector.esperaReembolso.value)
+            seguir.countDown()
+        }
     }
 
     /** Detener mientras el kernel lee (o justo después del sondeo): el kernel corre, pero la lectura ya no se entrega. */

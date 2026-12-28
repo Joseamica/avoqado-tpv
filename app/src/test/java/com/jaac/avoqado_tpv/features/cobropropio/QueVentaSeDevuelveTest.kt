@@ -21,6 +21,9 @@ import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentContext
 import com.jaac.avoqado_tpv.features.payment.domain.model.RefundReason
+import io.mockk.coEvery
+import io.mockk.mockk
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -121,9 +124,40 @@ class QueVentaSeDevuelveTest {
         for (c in listOf("TX_013", "TX_014")) assertEquals(no(TextosDeLaDevolucion.EL_BANCO_YA_LA_CANCELO, false), final(MotivoNoSalio.CANCELACION_NO_PERMITIDA, c))
         assertEquals(no("${TextosDeLaDevolucion.NO_SE_PUDO} (TX_099)", true), final(MotivoNoSalio.CANCELACION_NO_PERMITIDA, "TX_099"))
         assertEquals(no("${TextosDeLaDevolucion.NO_LO_ACEPTO} (05)", true), finalDeLaDevolucion(EventoDeCobro.Rechazado("05", "NEGADA"), fila(RECHAZADO)))
-        for (m in listOf(MotivoNoSalio.LECTURA_VENCIDA, MotivoNoSalio.NIP_INCORRECTO, MotivoNoSalio.TARJETA_RETIRADA, MotivoNoSalio.TERMINAL_OCUPADA)) {
+        for (m in listOf(MotivoNoSalio.NIP_INCORRECTO, MotivoNoSalio.TARJETA_RETIRADA, MotivoNoSalio.TERMINAL_OCUPADA)) {
             assertEquals("$m", no(TextosDeLaDevolucion.NO_SE_HIZO, true), final(m))
         }
+    }
+
+    /** hz:c833ea6b:D3: se acabó la espera (la insertaron, o nadie la acercó). Dice qué hacer; ningún otro motivo lo dice. */
+    @Test fun `la espera que se acaba pide acercarla y no insertarla`() {
+        val esperado = FinalDeLaDevolucion.No("No se hizo el reembolso: toca «Reintentar» y acerca la tarjeta, no la insertes", reintentar = true)
+        assertEquals(
+            listOf(MotivoNoSalio.LECTURA_VENCIDA),
+            MotivoNoSalio.entries.filter { finalDeLaDevolucion(EventoDeCobro.NoSalioAlBanco(it, null), fila(NO_SALIO)) == esperado },
+        )
+    }
+
+    /** «Cancelar» en el mismo instante en que se acaba la espera no enseña un error; una duda o un «no» del banco sí se dicen. */
+    @Test fun `cortada con la espera vencida se va sin error`() {
+        fun no(texto: String) = FinalDeLaDevolucion.No(texto, reintentar = true)
+        for (texto in listOf(TextosDeLaDevolucion.NO_SE_HIZO, TextosDeLaDevolucion.NO_LA_ACERCARON)) {
+            assertEquals(texto, FinalDeLaDevolucion.Cortada, finalSiLaCortaron(true, no(texto)))
+            assertEquals(texto, no(texto), finalSiLaCortaron(false, no(texto)))
+        }
+        for (final in listOf(no(TextosDeLaDevolucion.VERIFICANDO), no(TextosDeLaDevolucion.NO_LO_ACEPTO), FinalDeLaDevolucion.Hecha)) {
+            assertEquals("$final", final, finalSiLaCortaron(true, final))
+        }
+    }
+
+    /** La espera se acabó y tocaron «Cancelar» antes de que [DevolucionConElMotor.devolver] diera su final: se va sin error. */
+    @Test fun `cancelar justo al vencer se va sin el error`() {
+        lateinit var devolucion: DevolucionConElMotor
+        val proceso = mockk<MotorDelProceso> {
+            coEvery { ventaParaDevolver(any()) } coAnswers { devolucion.cortar(); VentaParaDevolver.No(TextosDeLaDevolucion.NO_LA_ACERCARON) }
+        }
+        devolucion = DevolucionConElMotor(proceso, mockk { coEvery { unresolvedForPayment(any()) } returns emptyList() }, mockk()) { error("no se cobra") }
+        assertEquals(FinalDeLaDevolucion.Cortada, runBlocking { devolucion.devolver(pedido("x"), null) {} })
     }
 
     /** D14: antes decía «No se hizo el reembolso.», igual que cualquier otra falla. Ningún otro motivo lo dice. */

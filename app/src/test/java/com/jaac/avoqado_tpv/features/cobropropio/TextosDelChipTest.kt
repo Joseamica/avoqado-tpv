@@ -69,7 +69,7 @@ class TextosDelChipTest {
         for (soloAntena in listOf(true, false)) {
             assertEquals("Saca la tarjeta y métela otra vez", textoDeEspera(soloAntena, isRefund = false, aviso = otraVez))
             // El del motor sólo se lee acercándola; el del SDK, como hoy.
-            val reembolso = if (soloAntena) "Acerca la misma tarjeta con la que se pagó" else "Acerca o inserta la tarjeta para reembolso"
+            val reembolso = if (soloAntena) "Acerca la misma tarjeta con la que se pagó. No la insertes." else "Acerca o inserta la tarjeta para reembolso"
             for (aviso in losDemas + otraVez) {
                 assertEquals("$aviso", reembolso, textoDeEspera(soloAntena, isRefund = true, aviso = aviso))
             }

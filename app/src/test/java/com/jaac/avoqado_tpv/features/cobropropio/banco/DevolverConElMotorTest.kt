@@ -225,6 +225,28 @@ class DevolverConElMotorTest {
         b.pantalla(DuenoDelLector.SDK) {
             vm.startRefund(pedido(venta).copy(originalReferenceNumber = "000000188231", originalPaymentId = "pago-del-sdk"))
             coVerify(timeout = 5_000) { armado.multiMerchant.isMerchantEffectivelyActive(any()) }
+            assertFalse("su espera sigue diciendo «Acerca o inserta la tarjeta para reembolso»", vm.reembolsaElMotor)
+        }
+    }
+
+    /** hz:c833ea6b:D3: si la insertan no se lee, así que se acaba la espera. La pantalla dice «No la insertes» sin depender de `soloAntena`. */
+    @Test(timeout = T) fun `si nadie la acerca dice que no se inserta, nada sale al banco y se puede reintentar`() = banco { b ->
+        val venta = aprobada(b)
+        lector.vence = true
+        b.pantalla {
+            val folio = reembolsar(venta)
+            assertTrue(vm.reembolsaElMotor)
+            hasta("lo dice") { error() != null }
+            assertEquals(TextosDeLaDevolucion.NO_LA_ACERCARON, error()!!.message)
+            assertTrue(error()!!.canRetry)
+            assertEquals(EstadoDelIntento.NO_SALIO, b.fila(AttemptId(folio))!!.estado)
+            assertEquals(0, alBanco(b))
+        }
+        lector.vence = false
+        b.pantalla {
+            reembolsar(venta)
+            hasta("reembolsado") { exito()?.receipt != null }
+            assertEquals(1, alBanco(b))
         }
     }
 
@@ -374,9 +396,11 @@ class DevolverConElMotorTest {
         private val toques = AtomicInteger()
         @Volatile var otraTarjeta = false
         @Volatile var alDevolver: suspend () -> Unit = {}
+        @Volatile var vence = false
 
         override suspend fun leer(operacion: Operacion, importeCentavos: Long, espera: Long): ResultadoDeLectura {
             if (operacion != Operacion.VENTA) alDevolver()
+            if (operacion != Operacion.VENTA && vence) return ResultadoDeLectura.Vencida(CierreDelLector.ACREDITADO)
             val lectura = when {
                 operacion == Operacion.VENTA -> LecturasDePrueba.visaPlasticoVenta(importeCentavos)
                 otraTarjeta -> LecturasDePrueba.mastercardPlasticoCancelacion(importeCentavos)

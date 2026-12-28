@@ -25,11 +25,23 @@ class PantallaPasaReiniciarTest {
 
     @Test fun `la espera pasa soloAntena y el aviso del viewModel y su texto sale de textoDeEspera`() {
         val llamada = trozo("is PaymentState.DetectingCard ->", "is PaymentState.Processing ->").substringAfter("PaymentDetectingCard(")
-        assertTrue(llamada, "soloAntena = soloAntena," in llamada)
+        // El reembolso del motor lo dice desde el primer cuadro y aunque el lector ya haya soltado `soloAntena` (hz:c833ea6b:D3); un cobro, no.
+        assertTrue(llamada, "soloAntena = soloAntena || reembolsaElMotor," in llamada)
         assertTrue(llamada, "aviso = aviso," in llamada)
         val espera = trozo("private fun PaymentDetectingCard(", "\n}\n")
         assertTrue(espera, "text = textoDeEspera(soloAntena, isRefund, aviso)," in espera)
         assertFalse("la función no trae su propio texto", "inserta la tarjeta" in espera)
+        // Con letra grande y dos avisos arriba no cabe todo: se encoge el símbolo, nunca se corta «No la insertes».
+        assertTrue(espera, "Box(modifier = Modifier.weight(1f, fill = false), contentAlignment = Alignment.Center) {" in espera)
+    }
+
+    /** hz:c833ea6b:D3: con el motor la espera se acaba a los 30 s, y «Verifica tu conexión a internet» culparía a la red de que nadie la acercó. */
+    @Test fun `el reembolso del motor recuerda acercarla y no culpa a la red`() {
+        val rama = trozo("is PaymentState.DetectingCard ->", "is PaymentState.Processing ->")
+        assertTrue(rama, "val nadieLaAcerco by viewModel.nadieLaAcerco.collectAsStateWithLifecycle()" in rama)
+        assertTrue(rama, "nadieLaAcerco = nadieLaAcerco," in rama)
+        assertTrue(rama, "val reembolsaElMotor = isRefundMode && viewModel.reembolsaElMotor" in rama)
+        assertTrue(rama, "showTimeoutWarning = elapsedSeconds >= 30 && !reembolsaElMotor," in rama)
     }
 
     /** Con el cliente tecleando su NIP, «Verifica tu conexión a internet» sería falso: con la tarjeta adentro ese aviso ni se pasa. */
@@ -47,7 +59,7 @@ class PantallaPasaReiniciarTest {
         for (llamada in listOf(adentro, rama.substringAfter(siNo))) {
             assertTrue(llamada, "onCancel = if (elapsedSeconds >= 30) {{ viewModel.cancelPayment() }} else null" in llamada)
         }
-        assertTrue("la de siempre lo conserva", "showTimeoutWarning = elapsedSeconds >= 30," in rama.substringAfter(siNo))
+        assertTrue("la de siempre lo conserva", "showTimeoutWarning = elapsedSeconds >= 30" in rama.substringAfter(siNo))
     }
 
     /** Hito 3, entrega 4: un motor que no se pudo preparar en este proceso sólo se arregla con otro; una declinación o la red, no. */
@@ -83,6 +95,8 @@ class PantallaPasaReiniciarTest {
                 "showRestartButton = reiniciar,",
                 "paymentStateHolder.setChargeAttemptActive((s as? PaymentState.Error)?.showRestartButton == true)",
                 "val soloAntena: StateFlow<Boolean> = motorDelProceso?.soloAntena ?: MutableStateFlow(false)",
+                "val reembolsaElMotor: Boolean get() = initializationManager.lectorDelMotor()",
+                "val nadieLaAcerco: StateFlow<Boolean> = motorDelProceso?.nadieLaAcerco ?: MutableStateFlow(false)",
                 "val avisoDelLector: StateFlow<AvisoDelLector> = motorDelProceso?.avisoDelLector ?: MutableStateFlow(AvisoDelLector.Nada)",
             )) assertEquals("$sabor: $linea", 2, vm.split(linea).size)
         }
@@ -96,6 +110,7 @@ class PantallaPasaReiniciarTest {
             "val avisoDelLector by motorDelProceso.avisoDelLector.collectAsStateWithLifecycle()",
             "FranjaDelLector(avisoDelLector)",
             "LaunchedEffect(Unit) { pitarMientrasPidaRetirar(motorDelProceso.avisoDelLector, timbre::sonar) }",
+            "LaunchedEffect(Unit) { pitarSiNadieLaAcerca(motorDelProceso.nadieLaAcerco, timbre::sonar) }",
             "MaintenanceOverlay(",
             "LockScreenOverlay(",
         )

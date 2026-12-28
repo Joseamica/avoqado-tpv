@@ -988,6 +988,9 @@ class ShiftRepository(
             val captured = inbox?.takeIf { it.status == "PROCESSING" }?.let {
                 ShiftBelonging.fromStored(it.shiftMembership, it.localShiftSessionId, null, it.cashDrawerSessionId)
             }?.takeIf { it.kind != "UNKNOWN" }
+            // hz:44e1b3e6:D1: una retirada no empieza otro cobro (ni «Intentar de nuevo», ni el resto de la cuenta tras el recibo). Terminan el que
+            // la tablet ya apartó aquí y la devolución: la PAX la hace aunque esto diga que no, y se quedaría sin su registro.
+            check(captured != null || isRefund || !secureStorage.estaRetirada()) { com.jaac.avoqado_tpv.core.presentation.navigation.SalidaPorRetiro.MOTIVO }
             if (captured == null) check(authority.shiftsEnabled != null) { "No se pudo leer la configuración de Caja." }
             val open = database.localShiftSessionDao().abierta(venueId)
             val belonging = captured ?: when {

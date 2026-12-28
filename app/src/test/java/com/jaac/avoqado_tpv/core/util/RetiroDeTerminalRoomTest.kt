@@ -61,6 +61,7 @@ class RetiroDeTerminalRoomTest {
     private lateinit var retiro: RetiroDeTerminal
     private lateinit var aparato: DeviceInfoManager
     private var respuesta = estado("RETIRED", activada = false)
+    private var laBorraron = false
 
     @Before fun setUp() {
         db = Room.inMemoryDatabaseBuilder(context, AvoqadoDatabase::class.java).allowMainThreadQueries().build()
@@ -68,7 +69,9 @@ class RetiroDeTerminalRoomTest {
         every { PaymentSyncScheduler.runNow(any()) } returns Unit
         mockkObject(LedgerSweepScheduler)
         every { LedgerSweepScheduler.runOnceNow(any()) } returns Unit
-        val api = mockk<ApiService> { coEvery { checkActivationStatus(any(), any()) } answers { Response.success(respuesta) } }
+        val api = mockk<ApiService> { coEvery { checkActivationStatus(any(), any()) } answers {
+            if (laBorraron) Response.error(404, "{}".toResponseBody()) else Response.success(respuesta)
+        } }
         retiro = RetiroDeTerminal(context, storage) { db }
         aparato = DeviceInfoManager(context, storage, api, retiro)
         storage.saveSerialNumber(aparato.getSerialNumber())
@@ -150,6 +153,32 @@ class RetiroDeTerminalRoomTest {
         assertThat(storage.abreEnInicio()).isFalse()
         storage.saveSessionTokens("nuevo", "refresh", null) // el PIN
         assertThat(storage.abreEnInicio()).isTrue()
+    }
+
+    /** Codex r3 #2: el PIN que el SERVIDOR aceptó justo antes de retirarla y que contestó después. */
+    @Test fun `un PIN que contesta despues del retiro no cuenta como entrada al reactivarla`() = runBlocking<Unit> {
+        storage.marcarRetirada()
+        storage.saveSessionTokens("tardio", "refresh", null)
+        respuesta = estado("ACTIVE", activada = true)
+        aparato.checkActivationStatusWithBackend()
+        assertThat(aparato.isDeviceActivated()).isTrue()
+        assertThat(storage.abreEnInicio()).isFalse()
+    }
+
+    /** Codex r3 #3: borrada de Avoqado contesta 404 para siempre, nunca «RETIRED». */
+    @Test fun `borrada de Avoqado tambien borra su memoria, cuando ya subio lo guardado`() = runBlocking<Unit> {
+        laBorraron = true
+        aparato.checkActivationStatusWithBackend()
+        assertThat(aparato.isDeviceActivated()).isTrue() // un 404 suelto no la cierra: eso lo decide el latido, al décimo
+
+        cobroDeMesa()
+        retiro.cerrar()
+        aparato.checkActivationStatusWithBackend()
+        assertThat(storage.getToken()).isEqualTo("token")
+
+        db.syncIntentDao().resolve("cobro-1", SyncIntentEntity.STATUS_ACKED, null, null, null)
+        aparato.checkActivationStatusWithBackend()
+        quedoBorrada()
     }
 
     /** hz:44e1b3e6:D1: con la app abierta el aviso llega en el latido. Cierra la terminal sin tirar la sesión ni el cobro que falta subir. */

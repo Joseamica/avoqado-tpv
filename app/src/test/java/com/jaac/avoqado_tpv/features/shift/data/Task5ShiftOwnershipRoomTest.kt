@@ -141,6 +141,29 @@ class Task5ShiftOwnershipRoomTest {
         assertThat(db.localShiftSessionDao().contar("v1")).isEqualTo(0)
     }
 
+    /** hz:44e1b3e6:D1 (Codex r3 #1): tras el recibo de un abono o un «No se cobró», la pantalla de cobro sigue abierta. */
+    @Test fun `una terminal retirada no empieza otro cobro, y termina el que la tablet ya aparto y la devolucion`() = runTest {
+        open()
+        val inbox = com.jaac.avoqado_tpv.core.remotepayment.RemotePaymentInbox(db.remotePaymentRequestDao(), shifts)
+        val apartado = com.jaac.avoqado_tpv.core.remotepayment.RemotePaymentRequestEntity(
+            "apartado", "v1", 1000, 0, null, false, null, null, null, "2026-10-28", "RECEIVED", createdAt = 1, updatedAt = 1)
+        db.remotePaymentRequestDao().insert(apartado)
+        db.remotePaymentRequestDao().insert(apartado.copy(requestId = "nuevo"))
+        assertThat(inbox.markProcessingForVenue("apartado", "v1")).isTrue()
+        every { storage.estaRetirada() } returns true
+
+        val efectivo = runCatching { shifts.guardarNuevaObligacionDeCaja("v1") { "guardado" } }
+        assertThat(efectivo.exceptionOrNull()).hasMessageThat().isEqualTo("Avoqado retiró esta terminal; cobra en otra")
+        assertThat(ledger.openAttemptForShift(shifts, "otra-tarjeta", "v1", "ANGELPAY", 1000, 0, "FAST", "{}")).isFalse()
+        assertThat(ledger.openAttemptForShift(shifts, "devolucion", "v1", "BLUMON", 1000, 0, "REFUND", "{}", "REFUND")).isTrue()
+        assertThat(db.paymentAttemptDao().getById("otra-tarjeta")).isNull()
+        assertThat(inbox.reclamarParaVenue("nuevo", "v1")).isEqualTo(
+            com.jaac.avoqado_tpv.core.remotepayment.RemotePaymentAdmission.NotAdmitted("Avoqado retiró esta terminal; cobra en otra"))
+
+        assertThat(ledger.openAttemptForShift(shifts, "de-la-tablet", "v1", "ANGELPAY", 1000, 0, "FAST",
+            "{\"terminalPaymentRequestId\":\"apartado\"}")).isTrue()
+    }
+
     @Test fun `ON OFF efectivo NO_SHIFT ON cierre A espera directo y worker sin esperar OPEN B`() = runTest {
         val a = open()
         enabled = false

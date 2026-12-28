@@ -361,7 +361,8 @@ class SecureStorage @Inject constructor(
      */
     fun saveSessionTokens(accessToken: String, refreshToken: String, firmaDeAutor: Pair<String, String>? = null) {
         encryptedPrefs.edit().putString(KEY_SESSION_TOKEN, accessToken).putString(KEY_REFRESH_TOKEN, refreshToken)
-            .putString(KEY_FIRMA_DE_AUTOR, firmaDeAutor?.let { (staffId, firma) -> "$staffId|$firma" }).remove(KEY_PIDE_PIN).apply()
+            .putString(KEY_FIRMA_DE_AUTOR, firmaDeAutor?.let { (staffId, firma) -> "$staffId|$firma" })
+            .apply { if (!estaRetirada()) remove(KEY_PIDE_PIN) }.apply() // hz:44e1b3e6:D1: un PIN que contestó después del retiro no vale como entrada
         Timber.d("Session tokens saved securely")
     }
 

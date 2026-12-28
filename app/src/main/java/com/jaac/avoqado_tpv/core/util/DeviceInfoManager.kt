@@ -291,6 +291,8 @@ class DeviceInfoManager @Inject constructor(
 
                 Result.Success(status)
             } else {
+                // hz:44e1b3e6:D1: la borraron de Avoqado (el latido la cerró tras diez 404). Aquí también contesta 404, nunca «RETIRED».
+                if (response.code() == 404 && retiroDeTerminal.estaRetirada()) retiroDeTerminal.borrarSiYaSubio()
                 val errorMessage = "Error checking activation: ${response.code()} ${response.message()}"
                 Timber.e("❌ Backend activation check failed: $errorMessage")
                 Result.Error(ApiException.HttpError(response.code(), errorMessage))

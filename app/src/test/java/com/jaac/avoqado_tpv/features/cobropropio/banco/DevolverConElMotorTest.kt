@@ -5,6 +5,7 @@ import com.avoqado.cobropropio.dominio.AttemptId
 import com.avoqado.cobropropio.dominio.CierreDelLector
 import com.avoqado.cobropropio.dominio.EventoDeCobro
 import com.avoqado.cobropropio.dominio.LectorDeTarjeta
+import com.avoqado.cobropropio.dominio.MotivoNoSalio
 import com.avoqado.cobropropio.dominio.Operacion
 import com.avoqado.cobropropio.dominio.ResultadoDeLectura
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
@@ -20,6 +21,7 @@ import com.jaac.avoqado_tpv.features.cobropropio.DuenoDelLector
 import com.jaac.avoqado_tpv.features.cobropropio.RegistradorDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.TextosDeLaDevolucion
 import com.jaac.avoqado_tpv.features.cobropropio.assumeElMotorSeOfrece
+import com.jaac.avoqado_tpv.features.cobropropio.ofreceReiniciar
 import com.jaac.avoqado_tpv.features.payment.data.api.PaymentApiService
 import com.jaac.avoqado_tpv.features.payment.data.dto.RefundData
 import com.jaac.avoqado_tpv.features.payment.data.dto.RefundRequest
@@ -250,6 +252,38 @@ class DevolverConElMotorTest {
         }
     }
 
+    /**
+     * hz:9fdee65f:D1: una llamada de la PAX que no regresa cuelga el lector hasta reiniciar la app. Lo dice, ofrece «Reiniciar» en vez de
+     * «Reintentar» y aparta la terminal mientras se ve. Quien sale con la flecha y vuelve a entrar lee lo mismo, ya desde la reserva.
+     */
+    @Test(timeout = T) fun `con el lector colgado ofrece Reiniciar y no Reintentar, y nada sale al banco`() = banco { b ->
+        val venta = aprobada(b)
+        b.pantalla {
+            for (vez in listOf("al leer", "al volver a entrar")) {
+                lector.cuelga = true
+                val folio = reembolsar(venta)
+                hasta("lo dice") { error() != null }
+                assertEquals(vez, TextosDeLaDevolucion.NECESITA_REINICIARSE, sinReintento())
+                assertTrue("$vez: «Reiniciar»", ofreceReiniciar(error()!!))
+                armado.esperar("$vez: un cobro de la tablet no le quita la pantalla") { armado.estadoDelCobro.isChargeAttemptActive() }
+                b.fila(AttemptId(folio))!!.let { assertEquals(vez, EstadoDelIntento.NO_SALIO to MotivoNoSalio.LECTOR_COLGADO, it.estado to it.motivoNoSalio) }
+                assertNull(renglon(b, folio))
+
+                vm.resetPayment() // la flecha o «Cancelar»
+                armado.esperar("$vez: al salir, la terminal ya no está apartada") { !armado.estadoDelCobro.isChargeAttemptActive() }
+            }
+            assertEquals(0, alBanco(b))
+        }
+        // La app reiniciada trae otro lector: el intento que no salió no estorba.
+        lector.cuelga = false
+        lector.colgado = false
+        b.pantalla {
+            reembolsar(venta)
+            hasta("reembolsado") { exito()?.receipt != null }
+            assertEquals(1, alBanco(b))
+        }
+    }
+
     // ── La cajera se arrepiente o se va ─────────────────────────────────────────────────────────────────────────────────
 
     @Test(timeout = T) fun `cancelar con el lector abierto no reembolsa, y se puede volver a empezar`() = banco { b ->
@@ -397,9 +431,18 @@ class DevolverConElMotorTest {
         @Volatile var otraTarjeta = false
         @Volatile var alDevolver: suspend () -> Unit = {}
         @Volatile var vence = false
+        @Volatile var cuelga = false
+        @Volatile var colgado = false
+
+        override fun colgado() = colgado
+        override suspend fun reservar(folio: AttemptId) = !colgado
 
         override suspend fun leer(operacion: Operacion, importeCentavos: Long, espera: Long): ResultadoDeLectura {
             if (operacion != Operacion.VENTA) alDevolver()
+            if (operacion != Operacion.VENTA && cuelga) {
+                colgado = true
+                return ResultadoDeLectura.Colgada(CierreDelLector.SIN_ACREDITAR)
+            }
             if (operacion != Operacion.VENTA && vence) return ResultadoDeLectura.Vencida(CierreDelLector.ACREDITADO)
             val lectura = when {
                 operacion == Operacion.VENTA -> LecturasDePrueba.visaPlasticoVenta(importeCentavos)

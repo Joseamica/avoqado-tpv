@@ -138,10 +138,19 @@ class QueVentaSeDevuelveTest {
         )
     }
 
+    /** hz:9fdee65f:D1: con el lector colgado, «Reintentar» vuelve a fallar hasta reiniciar la app. Sólo ese motivo lo dice. */
+    @Test fun `con el lector colgado pide reiniciar y no reintentar`() {
+        val esperado = FinalDeLaDevolucion.No("No se hizo el reembolso: la terminal necesita reiniciarse", reintentar = false)
+        assertEquals(
+            listOf(MotivoNoSalio.LECTOR_COLGADO),
+            MotivoNoSalio.entries.filter { finalDeLaDevolucion(EventoDeCobro.NoSalioAlBanco(it, null), fila(NO_SALIO)) == esperado },
+        )
+    }
+
     /** «Cancelar» en el mismo instante en que se acaba la espera no enseña un error; una duda o un «no» del banco sí se dicen. */
     @Test fun `cortada con la espera vencida se va sin error`() {
         fun no(texto: String) = FinalDeLaDevolucion.No(texto, reintentar = true)
-        for (texto in listOf(TextosDeLaDevolucion.NO_SE_HIZO, TextosDeLaDevolucion.NO_LA_ACERCARON)) {
+        for (texto in listOf(TextosDeLaDevolucion.NO_SE_HIZO, TextosDeLaDevolucion.NO_LA_ACERCARON, TextosDeLaDevolucion.NECESITA_REINICIARSE)) {
             assertEquals(texto, FinalDeLaDevolucion.Cortada, finalSiLaCortaron(true, no(texto)))
             assertEquals(texto, no(texto), finalSiLaCortaron(false, no(texto)))
         }

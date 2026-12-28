@@ -93,6 +93,7 @@ class PantallaPasaReiniciarTest {
                 "val reiniciar = (final as? FinalDelMotor.NoSeCobroPor)?.causa == CausaDelNoSeCobro.REINICIAR",
                 "canRetry = !reiniciar && !enDuda,",
                 "showRestartButton = reiniciar,",
+                "showRestartButton = final.texto == TextosDeLaDevolucion.NECESITA_REINICIARSE,",
                 "paymentStateHolder.setChargeAttemptActive((s as? PaymentState.Error)?.showRestartButton == true)",
                 "val soloAntena: StateFlow<Boolean> = motorDelProceso?.soloAntena ?: MutableStateFlow(false)",
                 "val reembolsaElMotor: Boolean get() = initializationManager.lectorDelMotor()",

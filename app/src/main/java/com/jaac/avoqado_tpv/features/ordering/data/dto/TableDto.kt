@@ -186,6 +186,8 @@ data class TpvCreateOrderWithItemsRequest(
     @SerializedName("autorizacionDelDescuento") val autorizacionDelDescuento: String? = null,
     // D36: false = Cobrar (para cobrarse en el momento), true = «Pagar después». Gson omite el nulo: sin él, el cuerpo es el de siempre.
     @SerializedName("payLater") val payLater: Boolean? = null,
+    // hz:0dc01bdd:D17: el código del referido. Gson omite el nulo.
+    @SerializedName("referralCode") val referralCode: String? = null,
 )
 
 data class TpvCreateOrderWithItemsItemDto(

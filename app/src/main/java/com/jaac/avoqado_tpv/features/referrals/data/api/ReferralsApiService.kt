@@ -1,6 +1,5 @@
 package com.jaac.avoqado_tpv.features.referrals.data.api
 
-import com.jaac.avoqado_tpv.features.referrals.data.dto.ReferralCaptureRequest
 import com.jaac.avoqado_tpv.features.referrals.data.dto.ReferralCaptureResponse
 import com.jaac.avoqado_tpv.features.referrals.data.dto.ReferralForceOverrideRequest
 import com.jaac.avoqado_tpv.features.referrals.data.dto.ReferralValidateRequest
@@ -19,8 +18,9 @@ import retrofit2.http.Path
  *
  * **Endpoints (moved to /tpv, superficie /tpv Plan B, 2026-07-27):**
  * 1. POST /tpv/venues/{venueId}/referrals/validate — no side effects
- * 2. POST /tpv/venues/{venueId}/referrals/capture — creates PENDING Referral
- * 3. POST /tpv/venues/{venueId}/referrals/force-override — manager override
+ * 2. POST /tpv/venues/{venueId}/referrals/force-override — manager override
+ *
+ * The referral itself is registered by the SERVER when it creates the order (`referralCode` in the order body, hz:0dc01bdd:D17).
  *
  * These were the TPV's last 3 calls into the dashboard namespace; the TPV no longer calls
  * any dashboard endpoint at all.
@@ -56,23 +56,6 @@ interface ReferralsApiService {
         @Path("venueId") venueId: String,
         @Body request: ReferralValidateRequest,
     ): Response<ReferralValidateResponse>
-
-    /**
-     * Creates a PENDING Referral row. Backend re-runs validation; if it
-     * fails, returns 400 with `{ valid:false, reason:<ValidationReason> }`.
-     *
-     * **Success codes:**
-     * - 201: Referral persisted; response body is the new row.
-     *
-     * **Error codes:**
-     * - 400: validation failed (parsable via [ReferralValidateResponse]).
-     * - 401/403: auth/permission.
-     */
-    @POST("tpv/venues/{venueId}/referrals/capture")
-    suspend fun capture(
-        @Path("venueId") venueId: String,
-        @Body request: ReferralCaptureRequest,
-    ): Response<ReferralCaptureResponse>
 
     /**
      * Manager override path for the EXISTING_CUSTOMER reject case. Requires

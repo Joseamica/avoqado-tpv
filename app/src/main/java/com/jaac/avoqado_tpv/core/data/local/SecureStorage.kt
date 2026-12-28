@@ -420,6 +420,8 @@ class SecureStorage @Inject constructor(
      * @param venueId Venue identifier
      */
     fun saveVenueId(venueId: String) {
+        // hz:4c6cc82a:D12: si la reactivan en otro negocio antes de acabar de subir, la sesión del anterior no pasa al nuevo.
+        if (estaRetirada() && venueId != getVenueId()) clearAll()
         encryptedPrefs.edit().putString(KEY_VENUE_ID, venueId).remove(KEY_RETIRADA).apply()
     }
 

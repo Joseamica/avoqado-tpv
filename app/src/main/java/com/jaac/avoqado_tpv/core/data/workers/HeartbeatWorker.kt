@@ -177,7 +177,7 @@ class HeartbeatWorker @AssistedInject constructor(
                     // Force clear activation and stop heartbeat immediately
                     // ⚠️ ONLY check for HTTP errors, not connection errors
                     if (httpError != null && errorMessage.contains("retired", ignoreCase = true)) {
-                        Timber.e("🚨 Terminal has been RETIRED by administrator - clearing all data")
+                        Timber.e("🚨 Terminal has been RETIRED by administrator")
 
                         // Clear ALL data including activation (forces user back to activation screen)
                         // This revokes device activation, not just user session
@@ -210,7 +210,7 @@ class HeartbeatWorker @AssistedInject constructor(
                         Timber.w("⚠️ Terminal NOT FOUND - HTTP 404 (attempt $currentCount/$MAX_NOT_FOUND_BEFORE_CLEAR)")
 
                         if (currentCount >= MAX_NOT_FOUND_BEFORE_CLEAR) {
-                            Timber.e("🚨 Terminal NOT FOUND after $MAX_NOT_FOUND_BEFORE_CLEAR consecutive HTTP 404s - clearing activation data")
+                            Timber.e("🚨 Terminal NOT FOUND after $MAX_NOT_FOUND_BEFORE_CLEAR consecutive HTTP 404s")
 
                             // Clear ALL data including activation (forces user back to activation screen)
                             if (!retiroDeTerminal.borrarSiYaSubio()) return androidx.work.ListenableWorker.Result.retry()

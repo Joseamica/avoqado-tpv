@@ -4,6 +4,12 @@ import android.app.Application
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.avoqado.cobropropio.dominio.Ambiente
+import com.avoqado.cobropropio.dominio.Operacion
+import com.avoqado.cobropropio.dominio.Origen
+import com.avoqado.cobropropio.libreta.EstadoDelIntento
+import com.avoqado.cobropropio.libreta.EstadoDelRegistro
+import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
@@ -72,12 +78,13 @@ class RetiroDeTerminalRoomTest {
     private suspend fun cobroDeMesa(id: String = "cobro-1", estado: String = SyncIntentEntity.STATUS_PENDING, seq: Long = 1) =
         db.syncIntentDao().insert(SyncIntentEntity(id = id, venueId = NEGOCIO, seq = seq, type = "PAY_CASH", payloadJson = "{}", status = estado))
 
-    private suspend fun venta(estado: String, permanente: Boolean = false) = db.pendingPaymentDao().insertRow(
+    /** Una venta en efectivo de «Cobrar» en la fila; `intentos` = cuántas veces falló por la red (al décimo queda FAILED). */
+    private suspend fun venta(estado: String, permanente: Boolean = false, intentos: Int = 0) = db.pendingPaymentDao().insertRow(
         PendingPaymentEntity(
-            referenceNumber = "ref-1", venueId = NEGOCIO, staffId = "mesera", amount = "10.00", tip = "0.00", rating = null,
+            referenceNumber = "CASH-1", venueId = NEGOCIO, staffId = "mesera", amount = "10.00", tip = "0.00", rating = null,
             merchantAccountId = "m-1", blumonSerialNumber = "N1", maskedPan = "", cardBrand = "", entryMode = "CASH", isInternational = false,
-            authorizationNumber = "", idempotencyKey = "llave-1", paymentProcessor = ProcessorType.BLUMON.name,
-            createdAt = System.currentTimeMillis(), syncStatus = estado, permanent = permanente,
+            authorizationNumber = "EFECTIVO-1", idempotencyKey = "llave-1", paymentProcessor = ProcessorType.BLUMON.name,
+            createdAt = System.currentTimeMillis(), syncStatus = estado, permanent = permanente, retryCount = intentos,
         ),
     )
 
@@ -101,7 +108,7 @@ class RetiroDeTerminalRoomTest {
         assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
         assertThat(storage.getToken()).isEqualTo("token")
         verify(exactly = 1) { PaymentSyncScheduler.runNow(any()) }
-        assertThat(retiro.aviso()).isEqualTo("Esta terminal fue retirada. Está subiendo 1 cobro: déjala prendida y con internet.")
+        assertThat(retiro.aviso()).isEqualTo("Esta terminal fue retirada. Está subiendo 1 cobro: déjala prendida y con internet. Si en una hora dice lo mismo, avisa a Avoqado.")
         // Nadie trabaja en ella mientras sube, tampoco si la abren sin internet.
         assertThat(aparato.isDeviceActivated()).isFalse()
 
@@ -111,10 +118,50 @@ class RetiroDeTerminalRoomTest {
     }
 
     @Test fun `espera tambien una venta guardada y la que agoto sus intentos por la red`() = runBlocking {
-        venta("FAILED")
+        venta("FAILED", intentos = 10)
         aparato.checkActivationStatusWithBackend()
         assertThat(storage.getToken()).isEqualTo("token")
         assertThat(db.pendingPaymentDao().getPendingCount()).isEqualTo(1) // vuelve a la fila
+    }
+
+    /** Entre dos vueltas el trabajador puede gastar su décimo intento: la venta sigue contando aunque nadie la haya regresado a la fila. */
+    @Test fun `la venta que agota sus intentos mientras se pregunta sigue contando en el aviso`() = runBlocking {
+        cobroDeMesa()
+        aparato.checkActivationStatusWithBackend()
+        db.syncIntentDao().resolve("cobro-1", SyncIntentEntity.STATUS_ACKED, null, null, null)
+        venta("FAILED", intentos = 10)
+        assertThat(retiro.aviso()).startsWith("Esta terminal fue retirada. Está subiendo 1 cobro:")
+    }
+
+    @Test fun `si no puede leer lo guardado no borra nada`() = runBlocking {
+        venta("PENDING")
+        val conFalla = RetiroDeTerminal(context, storage) { throw android.database.sqlite.SQLiteDiskIOException("disco") }
+        assertThat(conFalla.borrarSiYaSubio()).isFalse()
+        assertThat(storage.getToken()).isEqualTo("token")
+        assertThat(aparato.isDeviceActivated()).isFalse()
+        assertThat(conFalla.aviso()).startsWith("Esta terminal fue retirada. Está subiendo lo que tenía guardado:")
+        assertThat(db.pendingPaymentDao().getPendingCount()).isEqualTo(1)
+    }
+
+    /** El motor propio de la PAX: el aprobado sin registrar, y el que el SERVIDOR registró por su cuenta y todavía no trae su recibo. */
+    @Test fun `espera el registro que le falta al motor propio`() = runBlocking {
+        val aprobado = IntentoEntity(
+            attemptId = "1".padStart(32, '0'), operacion = Operacion.VENTA, venueId = NEGOCIO, importeCentavos = 10_000, vinculado = false,
+            posId = "4321", serieBlumon = "SERIE00099", ambiente = Ambiente.SANDBOX, versionSdk = "tpv-prueba",
+            origen = Origen.LOCAL_SIN_SOLICITUD, estado = EstadoDelIntento.APROBADO, registro = EstadoDelRegistro.PENDIENTE,
+        )
+        db.libretaDao().insertar(aprobado)
+        aparato.checkActivationStatusWithBackend()
+        assertThat(retiro.aviso()).startsWith("Esta terminal fue retirada. Está subiendo 1 cobro:")
+
+        db.openHelper.writableDatabase.execSQL("UPDATE intentos SET registro = 'REGISTRADO', servidorEvidencia = 'APROBADO'")
+        aparato.checkActivationStatusWithBackend()
+        assertThat(storage.getToken()).isEqualTo("token")
+        assertThat(retiro.aviso()).startsWith("Esta terminal fue retirada. Está subiendo lo que tenía guardado:")
+
+        db.openHelper.writableDatabase.execSQL("UPDATE intentos SET registroRecibo = 'recibo-1'")
+        aparato.checkActivationStatusWithBackend()
+        quedoBorrada()
     }
 
     @Test fun `espera la tarjeta aprobada que falta registrar y la que esta en duda, y pide su registro`() = runBlocking {
@@ -129,7 +176,7 @@ class RetiroDeTerminalRoomTest {
         aparato.checkActivationStatusWithBackend()
         assertThat(storage.getToken()).isEqualTo("token")
         verify(exactly = 1) { LedgerSweepScheduler.runOnceNow(any()) }
-        assertThat(retiro.aviso()).isEqualTo("Esta terminal fue retirada. Está subiendo 3 cobros: déjala prendida y con internet.")
+        assertThat(retiro.aviso()).isEqualTo("Esta terminal fue retirada. Está subiendo 3 cobros: déjala prendida y con internet. Si en una hora dice lo mismo, avisa a Avoqado.")
 
         db.openHelper.writableDatabase.execSQL("UPDATE payment_attempts SET state = 'REGISTRADO'")
         aparato.checkActivationStatusWithBackend()
@@ -140,7 +187,7 @@ class RetiroDeTerminalRoomTest {
         assertThat(retiro.avisoAlAbrir()).isNull()
         cobroDeMesa()
         aparato.checkActivationStatusWithBackend()
-        assertThat(retiro.avisoAlAbrir()).isEqualTo("Esta terminal fue retirada. Está subiendo 1 cobro: déjala prendida y con internet.")
+        assertThat(retiro.avisoAlAbrir()).isEqualTo("Esta terminal fue retirada. Está subiendo 1 cobro: déjala prendida y con internet. Si en una hora dice lo mismo, avisa a Avoqado.")
     }
 
     @Test fun `lo que el SERVIDOR ya rechazo no la detiene`() = runBlocking {
@@ -153,10 +200,11 @@ class RetiroDeTerminalRoomTest {
     @Test fun `sin sesion no hay con que subir, se borra y avisa cuantos cobros tiene`() = runBlocking {
         cobroDeMesa("cobro-1", seq = 1)
         cobroDeMesa("cobro-2", seq = 2)
+        venta("FAILED", intentos = 10)
         storage.clearSession()
         aparato.checkActivationStatusWithBackend()
         quedoBorrada()
-        assertThat(retiro.aviso()).isEqualTo("Esta terminal fue retirada. Tiene 2 cobros por subir: no la borres y avisa a Avoqado.")
+        assertThat(retiro.aviso()).isEqualTo("Esta terminal fue retirada. Tiene 3 cobros por subir: no la borres y avisa a Avoqado.")
     }
 
     @Test fun `si la reactivan en el mismo negocio sigue con su memoria`() = runBlocking {
@@ -177,6 +225,16 @@ class RetiroDeTerminalRoomTest {
         assertThat(storage.getToken()).isNull()
         assertThat(aparato.isDeviceActivated()).isTrue()
         assertThat(db.syncIntentDao().hasPendingForVenue(NEGOCIO)).isTrue() // el cobro sigue guardado, a nombre de su negocio
+    }
+
+    /** El código, el QR y la activación a distancia guardan la sucursal directo, sin pasar por la pregunta al SERVIDOR. */
+    @Test fun `activarla con codigo en otro negocio tampoco se queda con la sesion del anterior`() = runBlocking {
+        cobroDeMesa()
+        aparato.checkActivationStatusWithBackend()
+        storage.saveVenueId("otro-negocio")
+        assertThat(storage.getVenueId()).isEqualTo("otro-negocio")
+        assertThat(storage.getToken()).isNull()
+        assertThat(aparato.isDeviceActivated()).isTrue()
     }
 
     private companion object { const val NEGOCIO = "negocio-1" }

@@ -1,13 +1,12 @@
 package com.jaac.avoqado_tpv.core.util
 
 import android.content.Context
+import androidx.room.withTransaction
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerSweepScheduler
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Provider
@@ -30,6 +29,7 @@ class RetiroDeTerminal @Inject constructor(
     suspend fun borrarSiYaSubio(): Boolean {
         if (quedaPorSubir()) {
             secureStorage.marcarRetirada()
+            leer(0) { pendingPaymentDao().resetAllFailed() } // las que agotaron sus intentos por la red también suben; las rechazadas, no
             PaymentSyncScheduler.runNow(context)
             LedgerSweepScheduler.runOnceNow(context) // las tarjetas aprobadas que faltan por registrar van por su propio camino
             Timber.w("🚨 [Retiro] Terminal retirada con dinero sin subir: se sube antes de borrar")
@@ -44,12 +44,13 @@ class RetiroDeTerminal @Inject constructor(
 
     /** Lo que lee quien tiene la terminal en la mano. */
     suspend fun aviso(): String {
-        val cobros = leer(0) { syncIntentDao().contarCobrosPorSubir() + pendingPaymentDao().getPendingCount() + tarjetasSinResolver() }
+        val cobros = leer(0) { syncIntentDao().contarCobrosPorSubir() + pendingPaymentDao().contarPorSubir() + tarjetasSinResolver() }
         val cuantos = if (cobros == 1) "1 cobro" else "$cobros cobros"
         val subiendo = quedaPorSubir()
         return "Esta terminal fue retirada. " + when {
-            subiendo && cobros > 0 -> "Está subiendo $cuantos: déjala prendida y con internet."
-            subiendo -> "Está subiendo lo que tenía guardado: déjala prendida y con internet."
+            // Lo que ya no puede subir solo (un cierre detrás de un cobro rechazado, la caja de otro negocio) se queda aquí: lo destraba Avoqado.
+            subiendo && cobros > 0 -> "Está subiendo $cuantos: déjala prendida y con internet. $SI_NO_AVANZA"
+            subiendo -> "Está subiendo lo que tenía guardado: déjala prendida y con internet. $SI_NO_AVANZA"
             cobros > 0 -> "Tiene $cuantos por subir: no la borres y avisa a Avoqado."
             else -> "Para volver a usarla, pide a Avoqado que la active."
         }
@@ -59,25 +60,30 @@ class RetiroDeTerminal @Inject constructor(
     private suspend fun quedaPorSubir(): Boolean {
         val venueId = secureStorage.getVenueId()
         if (venueId.isNullOrBlank() || secureStorage.getStaffId().isNullOrBlank() || secureStorage.getToken().isNullOrBlank()) return false
-        return leer(false) {
-            pendingPaymentDao().resetAllFailed() // las que agotaron sus intentos por la red también suben; las rechazadas, no
-            syncIntentDao().hasPendingForVenue(venueId) || pendingPaymentDao().getPendingCount() > 0 ||
+        // Si no se pudo leer, no se sabe: se conserva, como en el borrado de fábrica (`CommandExecutor`).
+        return leer(true) {
+            syncIntentDao().hasPendingForVenue(venueId) || pendingPaymentDao().contarPorSubir() > 0 ||
                 pendingRefundDao().getPendingCount() > 0 || localShiftSessionDao().porReproducir(venueId).isNotEmpty() ||
-                tarjetasSinResolver() > 0
+                tarjetasSinResolver() > 0 || libretaDao().candidatosAlRegistro(venueId, Long.MAX_VALUE).isNotEmpty()
         }
     }
 
     /** Cobros con tarjeta aprobados sin registrar o en duda, de los dos motores: los mismos que espera el borrado de fábrica (`CommandExecutor`). */
     private suspend fun AvoqadoDatabase.tarjetasSinResolver(): Int =
-        paymentAttemptDao().countUnresolvedCharges() + withContext(Dispatchers.IO) { libretaDao().contarSinRegistrador() }
+        paymentAttemptDao().countUnresolvedCharges() + libretaDao().contarSinRegistrador()
 
-    /** Una base que no abre tampoco puede subir nada: se borra la memoria como siempre (la base no se toca). */
+    /** En una sola foto: entre dos lecturas, un cobro que pasa de una cola a otra no estaría en ninguna. */
     private suspend fun <T> leer(siFalla: T, consulta: suspend AvoqadoDatabase.() -> T): T = try {
-        databaseProvider.get().consulta()
+        val db = databaseProvider.get()
+        db.withTransaction { db.consulta() }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         Timber.e(e, "❌ [Retiro] No se pudo leer lo guardado")
         siFalla
+    }
+
+    private companion object {
+        const val SI_NO_AVANZA = "Si en una hora dice lo mismo, avisa a Avoqado."
     }
 }

@@ -268,7 +268,7 @@ class DeviceInfoManager @Inject constructor(
                 // DO NOT clear on !isActivated - could be temporary server issue
                 // This prevents losing venueId when server is down and comes back up
                 if (status.status == "RETIRED") {
-                    Timber.w("🚨 Terminal RETIRED by administrator - clearing all local data")
+                    Timber.w("🚨 Terminal RETIRED by administrator")
                     retiroDeTerminal.borrarSiYaSubio()
                 } else if (!status.isActivated) {
                     // Terminal not activated but NOT retired - preserve venueId for recovery
@@ -276,11 +276,8 @@ class DeviceInfoManager @Inject constructor(
                     Timber.w("⚠️ Backend says terminal not activated - preserving venueId for recovery")
                     // NOTE: Do NOT clear secureStorage here - allows recovery when server confirms
                 } else {
-                    // hz:4c6cc82a:D12: la reactivaron antes de acabar de subir. Si fue en otro negocio, la memoria del anterior no sirve.
-                    if (secureStorage.estaRetirada()) {
-                        if (status.venueId != null && status.venueId == secureStorage.getVenueId()) secureStorage.saveVenueId(status.venueId)
-                        else secureStorage.clearAll()
-                    }
+                    // hz:4c6cc82a:D12: la reactivaron antes de acabar de subir.
+                    if (secureStorage.estaRetirada() && status.venueId != null) secureStorage.saveVenueId(status.venueId)
                     // ✅ Square/Toast pattern: Restore local cache from backend if missing
                     // This handles: app reinstall, cache clear, data migration, variant switch
                     val localVenueId = secureStorage.getVenueId()

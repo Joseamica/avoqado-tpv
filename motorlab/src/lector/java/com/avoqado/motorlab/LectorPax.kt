@@ -443,7 +443,7 @@ internal class LectorPax(
      */
     val soloAntena: StateFlow<AttemptId?> = folioSinChip.asStateFlow()
 
-    /** La antena espera AHORA la tarjeta de una devolución: `false` en cuanto la siente, vence o la paran, antes del kernel y del cierre. */
+    /** La antena espera AHORA la tarjeta de una devolución: `false` en cuanto la siente, vence o se ordena parar, antes del kernel y del cierre. */
     val esperaReembolso: StateFlow<Boolean> = esperandoReembolso.asStateFlow()
 
     /**
@@ -810,6 +810,7 @@ internal class LectorPax(
                 return
             }
             t.detenido = true
+            esperandoReembolso.value = false // ya, sin esperar a que el sondeo regrese: su parada se pudo perder
             t.parada?.let { para -> FutureTask { para() }.also { t.encargadas += it } }
         }
         parada?.let(paradas::execute)
@@ -1026,7 +1027,7 @@ internal class LectorPax(
             val gano = if (conChip) {
                 nativa(t, plazo) { if (t.soloChip) pax.sondearRanura(queda) else pax.sondearAmbos(queda) }
             } else {
-                esperandoReembolso.value = operacion == Operacion.CANCELACION
+                synchronized(candado) { esperandoReembolso.value = operacion == Operacion.CANCELACION && !t.detenido }
                 val sondeo = try {
                     nativa(t, plazo) { pax.sondear(queda) }
                 } finally {

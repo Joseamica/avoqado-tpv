@@ -31,6 +31,8 @@ class PantallaPasaReiniciarTest {
         val espera = trozo("private fun PaymentDetectingCard(", "\n}\n")
         assertTrue(espera, "text = textoDeEspera(soloAntena, isRefund, aviso)," in espera)
         assertFalse("la función no trae su propio texto", "inserta la tarjeta" in espera)
+        // Con letra grande y dos avisos arriba no cabe todo: se encoge el símbolo, nunca se corta «No la insertes».
+        assertTrue(espera, "Box(modifier = Modifier.weight(1f, fill = false), contentAlignment = Alignment.Center) {" in espera)
     }
 
     /** hz:c833ea6b:D3: con el motor la espera se acaba a los 30 s, y «Verifica tu conexión a internet» culparía a la red de que nadie la acercó. */

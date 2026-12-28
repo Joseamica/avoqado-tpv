@@ -1506,12 +1506,12 @@ private fun PaymentDetectingCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(24.dp)
         ) {
-            // Contactless payment icon with optional refund badge
-            Box(contentAlignment = Alignment.Center) {
+            // Contactless payment icon with optional refund badge. Con `weight` se mide al último: si no cabe todo, se encoge él y no se corta el texto.
+            Box(modifier = Modifier.weight(1f, fill = false), contentAlignment = Alignment.Center) {
                 Image(
                     painter = painterResource(id = R.drawable.ic_contact_payment),
                     contentDescription = if (isRefund) "Refund card" else "Contactless payment",
-                    modifier = Modifier.size(if (nadieLaAcerco) 64.dp else 120.dp), // el recordatorio cabe también con letra grande
+                    modifier = Modifier.size(120.dp),
                     colorFilter = ColorFilter.tint(
                         if (isRefund) refundColor else MaterialTheme.colorScheme.onBackground
                     )

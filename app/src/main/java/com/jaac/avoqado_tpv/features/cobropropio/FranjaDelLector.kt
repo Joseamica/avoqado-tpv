@@ -115,11 +115,11 @@ private const val RECORDAR_MS = 6_000L
  * habría que cerrarla en la siguiente venta con chip, que podría no salir. En vez de eso, si la antena lleva 6 s [esperando] y nadie la acercó, se dice.
  * Se quita en cuanto la antena deja de esperar (la sintió, se acabó la espera o cancelaron).
  */
-internal suspend fun recordarQueSeAcerca(esperando: Flow<Boolean>, nadieLaAcerco: (Boolean) -> Unit) = esperando.collectLatest {
+internal suspend fun recordarQueSeAcerca(esperando: StateFlow<Boolean>, nadieLaAcerco: (Boolean) -> Unit) = esperando.collectLatest {
     nadieLaAcerco(false)
     if (it) {
         delay(RECORDAR_MS)
-        nadieLaAcerco(true)
+        nadieLaAcerco(esperando.value) // la acercaron justo a los 6 s: el apagado puede venir en camino
     }
 }
 

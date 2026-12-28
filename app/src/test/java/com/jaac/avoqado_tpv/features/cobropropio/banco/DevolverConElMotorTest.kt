@@ -236,7 +236,7 @@ class DevolverConElMotorTest {
         b.pantalla {
             val folio = reembolsar(venta)
             assertTrue(vm.reembolsaElMotor)
-            armado.esperar("lo dice") { error() != null }
+            hasta("lo dice") { error() != null }
             assertEquals(TextosDeLaDevolucion.NO_LA_ACERCARON, error()!!.message)
             assertTrue(error()!!.canRetry)
             assertEquals(EstadoDelIntento.NO_SALIO, b.fila(AttemptId(folio))!!.estado)

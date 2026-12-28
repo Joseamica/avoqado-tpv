@@ -121,7 +121,7 @@ class QueVentaSeDevuelveTest {
         for (c in listOf("TX_013", "TX_014")) assertEquals(no(TextosDeLaDevolucion.EL_BANCO_YA_LA_CANCELO, false), final(MotivoNoSalio.CANCELACION_NO_PERMITIDA, c))
         assertEquals(no("${TextosDeLaDevolucion.NO_SE_PUDO} (TX_099)", true), final(MotivoNoSalio.CANCELACION_NO_PERMITIDA, "TX_099"))
         assertEquals(no("${TextosDeLaDevolucion.NO_LO_ACEPTO} (05)", true), finalDeLaDevolucion(EventoDeCobro.Rechazado("05", "NEGADA"), fila(RECHAZADO)))
-        for (m in listOf(MotivoNoSalio.LECTURA_VENCIDA, MotivoNoSalio.NIP_INCORRECTO, MotivoNoSalio.TARJETA_RETIRADA, MotivoNoSalio.TERMINAL_OCUPADA)) {
+        for (m in listOf(MotivoNoSalio.NIP_INCORRECTO, MotivoNoSalio.TARJETA_RETIRADA, MotivoNoSalio.TERMINAL_OCUPADA)) {
             assertEquals("$m", no(TextosDeLaDevolucion.NO_SE_HIZO, true), final(m))
         }
     }

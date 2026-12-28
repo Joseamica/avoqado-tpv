@@ -25,7 +25,8 @@ class PantallaPasaReiniciarTest {
 
     @Test fun `la espera pasa soloAntena y el aviso del viewModel y su texto sale de textoDeEspera`() {
         val llamada = trozo("is PaymentState.DetectingCard ->", "is PaymentState.Processing ->").substringAfter("PaymentDetectingCard(")
-        assertTrue(llamada, "soloAntena = soloAntena," in llamada)
+        // El reembolso conserva su texto cuando el lector ya soltó `soloAntena` (hz:c833ea6b:D3); un cobro, no.
+        assertTrue(llamada, "soloAntena = soloAntena || (isRefundMode && fueSoloAntena)," in llamada)
         assertTrue(llamada, "aviso = aviso," in llamada)
         val espera = trozo("private fun PaymentDetectingCard(", "\n}\n")
         assertTrue(espera, "text = textoDeEspera(soloAntena, isRefund, aviso)," in espera)

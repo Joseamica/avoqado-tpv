@@ -34,6 +34,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
 /**
@@ -153,7 +154,8 @@ fun CouponSubView(
                     if (code.isBlank() || isValidating) return@Button // dos toques seguidos: una sola validación
                     isValidating = true
                     error = null
-                    scope.launch {
+                    // UNDISPATCHED: queda pedido en este mismo toque; si otro botón lo suelta enseguida, ya hay qué soltar.
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
                         onValidate(code).fold(
                             onSuccess = {
                                 isValidating = false

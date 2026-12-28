@@ -49,6 +49,8 @@ class CuponMientrasSeValidaTest {
         codigo().config[SemanticsActions.SetText].action!!(AnnotatedString("PROMO5"))
         val toque = laPantallaAhora().first { it.dice("Aplicar cupón") }.config[SemanticsActions.OnClick].action!!
         toque()
+        // Codex r4 #1: el cupón ya está pedido en cuanto se toca; si no, otro botón tocado enseguida no tendría qué soltar.
+        assertThat(pedidos).containsExactly("PROMO5")
         toque()
     }
 
@@ -60,8 +62,9 @@ class CuponMientrasSeValidaTest {
         assertThat(pedidos).containsExactly("PROMO5")
         assertThat(codigo().config.getOrNull(SemanticsProperties.Disabled)).isNotNull()
 
-        respuesta.complete(Result.failure(Exception("Cupón no válido")))
+        respuesta.complete(Result.failure(Exception(TEXTO_CUPON_DE_OTRA_VENTA)))
         assertThat(laPantallaAhora().any { it.dice("Aplicar cupón") }).isTrue()
+        assertThat(laPantallaAhora().any { it.dice(TEXTO_CUPON_DE_OTRA_VENTA) }).isTrue()
         assertThat(codigo().config.getOrNull(SemanticsProperties.Disabled)).isNull()
         assertThat(escrito()).isEqualTo("PROMO5")
     }

@@ -525,12 +525,14 @@ private fun TotalsBreakdown(cartState: CartState, onQuitarDescuentoDelCliente: (
 private fun TotalsRow(label: String, amount: String, emphasize: Boolean = false) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        // El nombre toma lo que sobra: uno largo («Descuento (Referido por …)») se llevaba todo el renglón y el importe no se veía.
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium,
             color = if (emphasize) Color(0xFFE61F6B) else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
         )
         Text(
             text = amount,

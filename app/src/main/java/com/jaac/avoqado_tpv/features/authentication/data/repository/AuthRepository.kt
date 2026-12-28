@@ -7,6 +7,7 @@ import com.jaac.avoqado_tpv.core.domain.models.ApiException
 import com.jaac.avoqado_tpv.core.printer.LogoDelTicket
 import com.jaac.avoqado_tpv.core.printer.TextosDelPie
 import com.jaac.avoqado_tpv.core.domain.models.Result
+import com.jaac.avoqado_tpv.core.domain.repository.TerminalConfigRepository
 import com.jaac.avoqado_tpv.features.authentication.data.dto.MasterLoginRequestDto
 import com.jaac.avoqado_tpv.features.authentication.data.dto.toDomain
 import com.jaac.avoqado_tpv.features.authentication.data.dto.toDto
@@ -66,6 +67,7 @@ class AuthRepository @Inject constructor(
     private val tpvSettingsRepository: TpvSettingsRepository,
     private val permissionsRepository: com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository,
     private val modulesRepository: ModulesRepository,
+    private val terminalConfigRepository: TerminalConfigRepository,
     private val merchantRepository: MerchantRepository,
     private val logoDelTicket: LogoDelTicket,
     // hz:41d22374:D2 · Codex r17: el ticket pedido en segundo plano va por su propio carril (CarrilDeFondo).
@@ -156,7 +158,7 @@ class AuthRepository @Inject constructor(
                 // Save session to SecureStorage
                 saveSession(authResponse)
 
-                cargarAntesDeInicio(authResponse.venueId)
+                cargarAntesDeInicio(authResponse.venueId, serialNumber)
 
                 // 🛡️ Tag every Crashlytics report (fatal + non-fatal) with the active
                 // session context so Operations can filter "all errors at venue X" or
@@ -223,7 +225,7 @@ class AuthRepository @Inject constructor(
      * hz:d4e88578:D1: lo que necesita Inicio, pedido a la vez y ya con la sesión nueva guardada; regresa cuando terminó la última. En
      * fila eran cinco esperas (~20 s con 3 s por respuesta). Cada una atrapa su falla: ni tumba la entrada ni corta a las otras cuatro.
      */
-    private suspend fun cargarAntesDeInicio(venueId: String): Unit = coroutineScope {
+    private suspend fun cargarAntesDeInicio(venueId: String, serialNumber: String): Unit = coroutineScope {
         fun cargar(que: String, pedir: suspend () -> Unit) = launch {
             try {
                 pedir()
@@ -239,7 +241,10 @@ class AuthRepository @Inject constructor(
         cargar("las funciones") { modulesRepository.fetchAndCache() }
         // Trae la cuenta de AngelPay y guarda las cuentas de cobro (hz:4c6cc82a:D13), que sólo viven en memoria: sin la primera, el
         // primer cobro falla con «AngelPay requiere autenticación»; sin las otras, «Tarjeta» sale apagada hasta abrir otra vez la app.
-        cargar("la configuración") { merchantRepository.refreshMerchants() }
+        // Con la serie que el SERVIDOR acaba de aceptar, no con una lectura nueva del aparato.
+        cargar("la configuración") {
+            terminalConfigRepository.fetchConfig(serialNumber).onSuccess { (_, cuentas) -> merchantRepository.updateMerchants(cuentas) }
+        }
     }
 
     /**

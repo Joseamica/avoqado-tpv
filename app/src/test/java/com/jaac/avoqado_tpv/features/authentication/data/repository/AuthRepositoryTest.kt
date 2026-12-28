@@ -93,7 +93,8 @@ class AuthRepositoryTest {
         terminalConfigRepository = mockk(relaxed = true)
         merchantRepository = MerchantRepositoryImpl(
             terminalConfigRepository,
-            mockk<DeviceInfoManager> { every { getSerialNumber() } returns testSerialNumber },
+            // Otra serie a propósito: al entrar se usa la guardada, la que el SERVIDOR aceptó, no una lectura nueva del aparato.
+            mockk<DeviceInfoManager> { every { getSerialNumber() } returns "AVQD-OTRA-LECTURA" },
         )
 
         // Default: Device is activated (has serial number)
@@ -106,6 +107,7 @@ class AuthRepositoryTest {
             tpvSettingsRepository = tpvSettingsRepository,
             permissionsRepository = permissionsRepository,
             modulesRepository = modulesRepository,
+            terminalConfigRepository = terminalConfigRepository,
             merchantRepository = merchantRepository,
             logoDelTicket = logoDelTicket,
         )
@@ -423,6 +425,7 @@ class AuthRepositoryTest {
         assertEquals(listOf(cuenta("A")), merchantRepository.getMerchants().first())
         assertFalse(merchantRepository.isUsingFallback())
         coVerify(exactly = 1) { terminalConfigRepository.fetchConfig(any()) } // la misma petición de siempre, no otra
+        coVerify { terminalConfigRepository.fetchConfig(testSerialNumber) }
 
         entraCon(kotlin.Result.success(mockk<TerminalInfo>() to listOf(cuenta("B"))))
         assertEquals("lo que cambió en el panel llega con el siguiente PIN", listOf(cuenta("B")), merchantRepository.getMerchants().first())
@@ -962,6 +965,7 @@ class AuthRepositoryTest {
             tpvSettingsRepository = tpvSettingsRepository,
             permissionsRepository = permissionsRepository,
             modulesRepository = modulesRepository,
+            terminalConfigRepository = terminalConfigRepository,
             merchantRepository = merchantRepository,
             logoDelTicket = logoDelTicket,
             apiDeFondo = apiDeFondo,

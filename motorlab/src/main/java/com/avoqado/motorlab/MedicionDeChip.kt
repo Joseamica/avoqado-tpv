@@ -77,9 +77,10 @@ internal const val AUTORIZACION_DE_MENTIRA = "LAB001"
 
 /**
  * Lo único que la medición le pide a la tarjeta al terminar la primera generación, y lo enseña en hex (lo vigila `PrivacidadTest`):
- * 9F34 resultado del CVM · 95 TVR · 9B TSI · 9F33 capacidades de la terminal · 9F27 tipo de criptograma · 9F17 intentos de NIP.
+ * 9F34 resultado del CVM · 95 TVR · 9B TSI · 9F33 capacidades de la terminal · 9F27 tipo de criptograma · 9F17 intentos de NIP ·
+ * 82 qué sabe hacer la tarjeta (si comprueba a su dueño) · 8E su lista de comprobaciones. Ninguno identifica a la tarjeta.
  */
-internal val TAGS_QUE_SE_ENSENAN = listOf(0x9F34, 0x95, 0x9B, 0x9F33, 0x9F27, 0x9F17)
+internal val TAGS_QUE_SE_ENSENAN = listOf(0x9F34, 0x95, 0x9B, 0x9F33, 0x9F27, 0x9F17, 0x82, 0x8E)
 
 /** Lo que la pantalla enseña en grande mientras el kernel captura el NIP fuera de línea. */
 internal const val TECLEA_TU_NIP = "TECLEA TU NIP EN EL TECLADO DE LA TERMINAL"

@@ -672,6 +672,42 @@ class LectorChipTest {
         assertEquals("la falla sí se inyectó", RetCode.EMV_USER_CANCEL, respuesta)
     }
 
+    /** D2: su banco la deja pasar con firma o sin comprobación; el kernel nunca llama al oyente. */
+    @Test fun `l4d una tarjeta que no pide NIP se entrega con su comprobacion y sin abrir el teclado`() {
+        for ((tag9F34, cvm) in listOf("1E0300" to Cvm.FIRMA, "1F0302" to Cvm.SIN_CVM, "3F0000" to Cvm.SIN_CVM)) otraVuelta {
+            pax.tagsDelChip = MASTERCARD_CON_NIP + mapOf(0x9F34 to hex(tag9F34), 0x95 to hex("0000000000")) +
+                mapOf(0x82 to hex(if (tag9F34 == "3F0000") "2000" else "3000")) // sólo la de 3F0000 dice que no comprueba a nadie
+            pax.lecturaDelChip = { PIDE_BANCO }
+            val lector = lector(buzonCorto)
+            val vistos = lector.avisosDurante {
+                assertEquals(tag9F34, cvm, (lector.cobrarConChip() as ResultadoDeLectura.Leida).lectura.cvm)
+            }
+            assertFalse("$vistos", vistos.any { it is AvisoDelLector.PideNip })
+        }
+    }
+
+    /**
+     * D2: si el NIP se pidió, la venta sólo sale con él verificado. El kernel puede pasar a firma y pedir el banco: el lector lo entrega como
+     * OTRO, que ningún perfil admite, y el chip se cierra con el banco que no contesta, como toda lectura no admitida.
+     */
+    @Test fun `l4e con el NIP pedido, acabar en firma o sin CVM se entrega como OTRO`() {
+        for (tag9F34 in listOf("1E0300", "1F0302", "3F0000")) for (tvr in listOf("0000000000", "0000100000", "0000080000")) otraVuelta {
+            pax.tagsDelChip = MASTERCARD_CON_NIP + mapOf(0x9F34 to hex(tag9F34), 0x95 to hex(tvr), 0x82 to hex("3000"))
+            pax.lecturaDelChip = { o -> o.pideNip(); PIDE_BANCO }
+            tarjetaAdentro()
+            val lector = lector()
+            assertEquals("$tag9F34 $tvr", Cvm.OTRO, (lector.cobrarConChip() as ResultadoDeLectura.Leida).lectura.cvm)
+            lector.enElBuzon()
+            // Lo que hace el motor con toda lectura no admitida: el chip se cierra y su evidencia lo dice.
+            lector.dejar(a, RespuestaDelBanco.SinRespuesta)
+            lector.alDia()
+            assertEquals(
+                "$tag9F34 $tvr", Triple(Causa.LEIDA, Cierre.ACREDITADO, "SIN_RESPUESTA|OK:TC"),
+                lector.informes.value!!.run { Triple(causa, cierre, evidencia) },
+            )
+        }
+    }
+
     @Test fun `l5 teclado vencido -8 sale Cortada NIP_NO_TECLEADO`() = corta(RetCode.EMV_TIME_OUT, CausaDelChip.NIP_NO_TECLEADO)
 
     @Test fun `l6 tecla roja -7 sale Cancelada`() {

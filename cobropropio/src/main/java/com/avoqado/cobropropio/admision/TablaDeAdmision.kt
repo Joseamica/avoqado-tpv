@@ -116,7 +116,8 @@ internal object TablaDeAdmision {
 
     /**
      * Bloque 2: sólo la venta de una marca con perfil por chip en [perfiles] (la marca, por el 84), y sólo con el NIP verificado
-     * fuera de línea. Va antes que los largos: un 9F34 o un 95 que falta también es NIP_NO_PERMITIDO.
+     * fuera de línea o con una tarjeta que no lo pide ([cvmSinNip]). Va antes que los largos: un 9F34 o un 95 que falta también es
+     * NIP_NO_PERMITIDO.
      */
     private fun reglaDelChip(lectura: Lectura, operacion: Operacion, perfiles: List<PerfilMedido>): MotivoNoAdmitida? {
         val marca = lectura.marcaPorAid()
@@ -126,12 +127,27 @@ internal object TablaDeAdmision {
             VeredictoDelNip.NO_TECLEADO -> MotivoNoAdmitida.NIP_NO_TECLEADO
             VeredictoDelNip.FALLIDO -> MotivoNoAdmitida.NIP_FALLIDO
             VeredictoDelNip.VERIFICADO -> if (nipSinFirma(lectura)) null else MotivoNoAdmitida.NIP_NO_PERMITIDO
-            VeredictoDelNip.EN_LINEA, VeredictoDelNip.SIN_NIP, VeredictoDelNip.DESCONOCIDO -> MotivoNoAdmitida.NIP_NO_PERMITIDO
+            VeredictoDelNip.SIN_NIP -> if (cvmSinNip(lectura) != null) null else MotivoNoAdmitida.NIP_NO_PERMITIDO
+            VeredictoDelNip.EN_LINEA, VeredictoDelNip.DESCONOCIDO -> MotivoNoAdmitida.NIP_NO_PERMITIDO
         }
     }
 
     /** El 9F34 dice NIP fuera de línea sin firma (01 en claro, 04 cifrado; 03 y 05 piden además la firma) y verificado (02). */
     private fun nipSinFirma(lectura: Lectura) = lectura.metodoDelNip() in NIP_SIN_FIRMA && lectura.resultadoDelNip() == 0x02
+
+    /**
+     * Con qué dejó pasar el chip a una tarjeta que no pide NIP (hz:c833ea6b:D2), o null si su 9F34 no lo dice: firma (1E, resultado 00),
+     * «sin CVM» cumplido (1F, 02) o «no se hizo» (3F0000) si su 82 dice que no comprueba a nadie (EMV Libro 3, §10.5).
+     */
+    private fun cvmSinNip(lectura: Lectura): Cvm? {
+        val resultado = lectura.resultadoDelNip()
+        return when {
+            lectura.metodoDelNip() == 0x1E && resultado == 0x00 -> Cvm.FIRMA
+            lectura.metodoDelNip() == 0x1F && resultado == 0x02 -> Cvm.SIN_CVM
+            lectura.tags[0x9F34] == "3F0000" && lectura.comprueba() == false -> Cvm.SIN_CVM
+            else -> null
+        }
+    }
 
     private fun encaja(perfil: PerfilMedido, lectura: Lectura, operacion: Operacion): Boolean {
         val c = perfil.combinacion
@@ -145,8 +161,11 @@ internal object TablaDeAdmision {
             (c.entrada != Entrada.CHIP || c.marca == lectura.marcaPorAid()) &&
             lectura.resultado in perfil.resultadoKernel && lectura.codigoKernel in perfil.codigoKernel &&
             lectura.cvm in perfil.cvm &&
-            (if (perfil.nipFueraDeLinea) nipSinFirma(lectura) else perfil.tag9F34?.contains(tag9F34) ?:
-                if (lectura.cvm == Cvm.FIRMA) firma(tag9F34) else sinCvm(tag9F34)) &&
+            when {
+                perfil.nipFueraDeLinea -> nipSinFirma(lectura)
+                c.entrada == Entrada.CHIP -> lectura.cvm == cvmSinNip(lectura)
+                else -> perfil.tag9F34?.contains(tag9F34) ?: if (lectura.cvm == Cvm.FIRMA) firma(tag9F34) else sinCvm(tag9F34)
+            } &&
             presentes(perfil.exigeTags).all { it in tags } && presentes(perfil.prohibeTags).none { it in tags } &&
             (!perfil.emisorExtranjero || (pais != null && pais != MEXICO))
     }

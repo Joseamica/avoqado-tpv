@@ -8,6 +8,7 @@ import com.avoqado.cobropropio.dominio.CampoDelBanco.Presente
 import com.avoqado.cobropropio.dominio.CausaDelChip
 import com.avoqado.cobropropio.dominio.CierreDelLector.ACREDITADO
 import com.avoqado.cobropropio.dominio.CierreDelLector.SIN_ACREDITAR
+import com.avoqado.cobropropio.dominio.Cvm
 import com.avoqado.cobropropio.dominio.EntregaAlChip
 import com.avoqado.cobropropio.dominio.Entrada
 import com.avoqado.cobropropio.dominio.EventoDeCobro
@@ -392,6 +393,32 @@ class MotorChipTest {
         noSale("NIP fallido", MotivoNoSalio.NIP_INCORRECTO)
         porChip { it.con(tags = mapOf(0x95 to "0000080000")) }
         noSale("NIP no tecleado", MotivoNoSalio.NIP_NO_TECLEADO)
+    }
+
+    /** D2: la tarjeta que su banco deja pasar sin NIP, por más del límite sin contacto. */
+    @Test fun `a14c un chip que no pide NIP sale una vez al banco y se cobra`() {
+        for ((tag9F34, cvm) in listOf("1E0300" to Cvm.FIRMA, "1F0302" to Cvm.SIN_CVM)) prueba {
+            porChip(LecturasDePrueba::visaChipVenta) { it.con(cvm = cvm, tags = mapOf(0x9F34 to tag9F34, 0x95 to "0000000000", 0x82 to "3000")) }
+            val s = solicitud().copy(importeCentavos = 250_000)
+            val final = cobrar(s).last()
+            assertTrue("$tag9F34: $final", final is Aprobado)
+            prueba.advanceUntilIdle()
+            assertEquals(tag9F34, 1, blumon.ventas)
+            assertEquals(Entrada.CHIP, fila(s).entrada)
+            val cuerpo = JsonParser.parseString(blumon.cuerpos.single()).asJsonObject
+            assertEquals(listOf("2500.00", "chip", "signature"), listOf("amount", "entryMode", "authentication").map { cuerpo.get(it).asString })
+            val tags = cuerpo.getAsJsonObject("presentCardData").get("emvTags").asString
+            assertTrue(tags, "9F0212000000250000" in tags && "9F3406$tag9F34" in tags)
+        }
+    }
+
+    @Test fun `a14d un chip sin NIP con la comprobacion fallida no sale al banco`() = prueba {
+        porChip { it.con(cvm = Cvm.FIRMA, tags = mapOf(0x9F34 to "1E0300", 0x95 to "0000800000")) }
+        noSale("comprobación fallida", MotivoNoSalio.CHIP_NO_ADMITIDO, MotivoNoAdmitida.NIP_NO_PERMITIDO)
+        porChip { it.con(cvm = Cvm.FIRMA, tags = mapOf(0x9F34 to "1E0300", 0x95 to "0080208000")) }
+        noSale("NIP bloqueado", MotivoNoSalio.NIP_INCORRECTO)
+        porChip { it.con(cvm = Cvm.OTRO, tags = mapOf(0x9F34 to "1E0300", 0x95 to "0000000000", 0x82 to "3000")) }
+        noSale("pidió el NIP y acabó en firma", MotivoNoSalio.CHIP_NO_ADMITIDO, MotivoNoAdmitida.PERFIL_NO_MEDIDO)
     }
 
     /** `fondo` se cancela con el chip ya leído: el gancho corre dentro de la primera escritura del `finally`, antes de su commit. */

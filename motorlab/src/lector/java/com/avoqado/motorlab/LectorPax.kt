@@ -1141,7 +1141,8 @@ internal class LectorPax(
         h.marca = marcaPorAid(crudos[0x84])
         h.entrada = Entrada.CHIP
         h.resultado = resultadoDe(k.resultado)
-        h.cvm = cvmDelChip(crudos[0x9F34])
+        // Si el NIP se pidió, sólo vale él: acabar en firma o sin CVM se entrega como OTRO, que ningún perfil admite (hz:c833ea6b:D2).
+        h.cvm = cvmDelChip(crudos[0x9F34]).takeIf { it == Cvm.PIN || t.avisos == 0 } ?: Cvm.OTRO
         h.tagsPresentes = tags.keys.toSet() // una copia, como en la antena
         h.importeDelKernel = tags[0x9F02]?.toLongOrNull()
         val lectura = Lectura(h.marca, h.entrada!!, h.resultado!!, k.codigo, h.cvm!!, tags)
@@ -1380,6 +1381,6 @@ internal fun cvmDe(c: CvmResultEnum?, marca: Marca?): Cvm = when (c) {
 private fun cvmDelChip(cvm: ByteArray?): Cvm = when (metodoDelNip(cvm)) {
     in 0x01..0x05 -> Cvm.PIN
     0x1E -> Cvm.FIRMA
-    0x1F -> Cvm.SIN_CVM
+    0x1F, 0x3F -> Cvm.SIN_CVM // 3F = no se hizo; si la tarjeta de verdad no comprueba, lo mira la admisión
     else -> Cvm.OTRO
 }

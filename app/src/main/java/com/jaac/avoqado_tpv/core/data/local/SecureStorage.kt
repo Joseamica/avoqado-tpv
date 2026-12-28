@@ -359,6 +359,7 @@ class SecureStorage @Inject constructor(
      * D19) ve la sesión vieja o la nueva, nunca el refresh de una con el token de la otra (Codex r2 #1, «Cambiar Empleado»).
      * hz:14c40593:D7: con ellos va [firmaDeAutor] (de quién es y la firma); sin ella (SERVIDOR anterior) se borra la de la sesión pasada.
      */
+    @Synchronized // con [marcarRetirada]: o la ve aquí, o la marca se escribe después
     fun saveSessionTokens(accessToken: String, refreshToken: String, firmaDeAutor: Pair<String, String>? = null) {
         encryptedPrefs.edit().putString(KEY_SESSION_TOKEN, accessToken).putString(KEY_REFRESH_TOKEN, refreshToken)
             .putString(KEY_FIRMA_DE_AUTOR, firmaDeAutor?.let { (staffId, firma) -> "$staffId|$firma" })
@@ -437,6 +438,7 @@ class SecureStorage @Inject constructor(
      * hz:4c6cc82a:D12: Avoqado la retiró. Mientras sube lo guardado, la sucursal y la sesión siguen aquí, pero nadie trabaja en ella, tampoco
      * al abrirla sin internet. La quita volver a activarla ([saveVenueId]); el PIN, hasta que alguien entre ([abreEnInicio]).
      */
+    @Synchronized
     fun marcarRetirada() {
         encryptedPrefs.edit().putBoolean(KEY_RETIRADA, true).putBoolean(KEY_PIDE_PIN, true).commit()
     }

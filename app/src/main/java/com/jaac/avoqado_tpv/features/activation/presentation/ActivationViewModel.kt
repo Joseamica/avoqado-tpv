@@ -322,6 +322,8 @@ class ActivationViewModel @Inject constructor(
                 is Result.Error -> {
                     // Server still unreachable - silently ignore (we're already on this screen)
                     Timber.d("🔄 [Activation] Auto-retry: server unreachable (${result.exception?.message})")
+                    // La que borraron de Avoqado contesta 404: ya subió sus cobros y seguiría diciendo «Está subiendo 1 cobro».
+                    _avisoDeRetirada.value = retiroDeTerminal.avisoAlAbrir()
                     false
                 }
             }

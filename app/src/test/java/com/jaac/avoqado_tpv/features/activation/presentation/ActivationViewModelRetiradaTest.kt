@@ -89,6 +89,17 @@ class ActivationViewModelRetiradaTest {
         assertThat(pantalla.avisoDeRetirada.value).isEqualTo("Esta terminal fue retirada.")
     }
 
+    /** Codex r4 #5: la que borraron de Avoqado contesta 404, nunca «RETIRED», y el aviso se quedaba en el del principio. */
+    @Test fun `el aviso se pone al dia aunque el SERVIDOR conteste un error`() = runBlocking<Unit> {
+        val borrada = pantalla(retirada = true)
+        coEvery { retiro.avisoAlAbrir() } returnsMany listOf("Está subiendo 1 cobro", "Esta terminal fue retirada.")
+        coEvery { aparato.checkActivationStatusWithBackend() } returns Result.Error(ApiException.HttpError(404, "no existe"))
+        borrada.checkAlreadyActivatedOnBackend()
+        assertThat(borrada.avisoDeRetirada.value).isEqualTo("Está subiendo 1 cobro")
+        borrada.checkAlreadyActivatedOnBackend()
+        assertThat(borrada.avisoDeRetirada.value).isEqualTo("Esta terminal fue retirada.")
+    }
+
     /** N86, 28-dic: la retiraron sin red; al volver, «Activar Terminal» seguía con la banda «Sin internet» encima. */
     @Test fun `la banda Sin internet se quita cuando el SERVIDOR contesta, y no antes`() = runBlocking {
         conexion.updateState(hasInternet = false, hasServer = false)

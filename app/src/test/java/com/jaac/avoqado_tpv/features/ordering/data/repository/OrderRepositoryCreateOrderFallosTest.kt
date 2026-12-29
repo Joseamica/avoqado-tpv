@@ -1,14 +1,20 @@
 package com.jaac.avoqado_tpv.features.ordering.data.repository
 
 import com.google.common.truth.Truth.assertThat
+import com.jaac.avoqado_tpv.core.data.network.PermisoRequeridoException
+import com.jaac.avoqado_tpv.core.data.network.interceptors.PruebaDeOrigenInterceptor
+import com.jaac.avoqado_tpv.core.di.NetworkModule
 import com.jaac.avoqado_tpv.core.domain.models.ApiException
 import com.jaac.avoqado_tpv.features.ordering.data.api.OrderApiService
 import com.jaac.avoqado_tpv.features.ordering.domain.TpvCreateOrderWithItemsItem
 import com.jaac.avoqado_tpv.features.ordering.domain.TpvCreateOrderWithItemsRequest
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Before
@@ -66,6 +72,49 @@ class OrderRepositoryCreateOrderFallosTest {
         servidor.shutdown()
 
         assertThat(falla()).isInstanceOf(ApiException.NetworkError::class.java)
+    }
+
+    /** hz:ec8ddb18:D3 (Codex código r1 #2): el borde de Render da un 404 sin SERVIDOR detrás; de la venta no se sabe nada. */
+    @Test fun `P1 un rechazo que no dio Avoqado cuenta como servidor que no contesto, y el suyo sigue siendo un no`() {
+        val api = Retrofit.Builder().baseUrl(servidor.url("/")).addConverterFactory(GsonConverterFactory.create())
+            .client(OkHttpClient.Builder().addInterceptor(PruebaDeOrigenInterceptor).build()).build().create(OrderApiService::class.java)
+        repo = OrderRepositoryImpl(api, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
+        servidor.dispatcher = object : Dispatcher() {
+            var deAvoqado = false
+            override fun dispatch(request: RecordedRequest): MockResponse = MockResponse().setResponseCode(404).apply {
+                if (deAvoqado) setHeader("X-Correlation-ID", request.getHeader("X-Correlation-ID")!!).setBody("""{"message":"Products not found"}""")
+                else setBody("Not Found")
+                deAvoqado = true
+            }
+        }
+
+        assertThat((falla() as ApiException).servidorNoContesto).isTrue()
+        assertThat((falla() as ApiException.HttpError).code).isEqualTo(404)
+    }
+
+    /**
+     * hz:ec8ddb18:D3 (Codex código r2 #1 y #4): con la conexión dormida, OkHttp repite solo el envío cuya respuesta se perdió. Si el segundo
+     * trae un «no», la cuenta que el primero sí creó volvería al carrito. «Pagar después» sale una vez; «Cobrar» sigue igual.
+     */
+    @Test fun `P1 Pagar despues sale una sola vez, un no nunca es de un segundo envio que nadie pidio`() {
+        val base = OkHttpClient.Builder().addInterceptor(PruebaDeOrigenInterceptor).build()
+        fun api(cliente: OkHttpClient) = Retrofit.Builder().baseUrl(servidor.url("/")).client(cliente)
+            .addConverterFactory(GsonConverterFactory.create()).build().create(OrderApiService::class.java)
+        repo = OrderRepositoryImpl(
+            api(base), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), api(NetworkModule.clienteDeCobroConSaldo(base)),
+        )
+        for ((fiado, esperado) in listOf(true to ApiException.NetworkError::class.java, false to PermisoRequeridoException::class.java)) {
+            val antes = servidor.requestCount
+            servidor.enqueue(MockResponse().setResponseCode(500)) // deja la conexión abierta para la que sigue
+            servidor.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+            if (!fiado) servidor.enqueue(MockResponse().setResponseCode(403))
+            runBlocking { repo.createOrderWithItems("venue-1", pedido.copy(payLater = fiado)) }
+
+            val e = runBlocking { repo.createOrderWithItems("venue-1", pedido.copy(payLater = fiado)) }.exceptionOrNull()
+
+            assertThat(e).isInstanceOf(esperado)
+            assertThat(servidor.requestCount - antes).isEqualTo(if (fiado) 2 else 3)
+        }
     }
 
     @Test fun `los 4xx conservan el texto de hoy y no cuentan como servidor que no contesto`() {
@@ -134,6 +183,45 @@ class OrderRepositoryCreateOrderFallosTest {
         servidor.enqueue(MockResponse().setResponseCode(503))
         falla()
         assertThat(servidor.takeRequest().body.readUtf8()).doesNotContain("referralCode")
+    }
+
+    @Test fun `el precio que vio el cliente viaja en el renglon, y sin la hora del menu el renglon es el de siempre`() {
+        val visto = TpvCreateOrderWithItemsItem(
+            productId = "p-1", quantity = 1, modifierIds = listOf("m-1"), displayedUnitPrice = 6900,
+            displayedModifierPrices = mapOf("m-1" to 1000), catalogAt = "2026-12-29T10:00:00.000Z",
+        )
+        servidor.enqueue(MockResponse().setResponseCode(503))
+        runBlocking { repo.createOrderWithItems("venue-1", pedido.copy(items = listOf(visto) + pedido.items)) }
+        val renglones = com.google.gson.JsonParser.parseString(servidor.takeRequest().body.readUtf8()).asJsonObject["items"].asJsonArray
+        val conPrecio = renglones[0].asJsonObject
+        assertThat(conPrecio["displayedUnitPrice"].asInt).isEqualTo(6900)
+        assertThat(conPrecio["displayedModifierPrices"].asJsonObject["m-1"].asInt).isEqualTo(1000)
+        assertThat(conPrecio["catalogAt"].asString).isEqualTo("2026-12-29T10:00:00.000Z")
+        assertThat(renglones[1].asJsonObject.keySet()).containsNoneOf("displayedUnitPrice", "displayedModifierPrices", "catalogAt")
+    }
+
+    @Test fun `un 409 de precio cambiado sale con los precios de hoy, y otro 409 como siempre`() {
+        fun rechaza(cuerpo: String) = servidor.enqueue(MockResponse().setResponseCode(409).setBody(cuerpo))
+
+        rechaza(
+            """{"message":"x","code":"ORDER_PRICE_CHANGED","details":{"priceChanges":[{"externalId":null,"productId":"p-1",
+                "productName":"Café","catalogAt":"2026-12-29T10:00:00.000Z","displayedUnitPriceCents":6900,"unitPriceCents":5000}]}}""",
+        )
+        val cambio = (falla() as com.jaac.avoqado_tpv.features.tables.domain.PreciosCambiaronException).cambios.single()
+        assertThat(listOf(cambio.productId, cambio.displayedUnitPriceCents, cambio.unitPriceCents)).isEqualTo(listOf("p-1", 6900L, 5000L))
+
+        val otros = listOf(
+            """{"message":"x","code":"OTRO"}""", "",
+            // Sin saber qué cambió no se dice que cambió algo.
+            """{"code":"ORDER_PRICE_CHANGED"}""", """{"code":"ORDER_PRICE_CHANGED","details":{"priceChanges":[]}}""",
+            """{"code":"ORDER_PRICE_CHANGED","details":{"priceChanges":"nada"}}""", """{"code":"ORDER_PRICE_CHANGED","details":{"priceChanges":[null]}}""",
+        )
+        for (cuerpo in otros) {
+            rechaza(cuerpo)
+            val e = falla() as ApiException.HttpError
+            assertThat(e.userMessage).isEqualTo("Error al crear la cuenta: 409")
+            assertThat(e.servidorNoContesto).isFalse()
+        }
     }
 
     private val conDescuentoDeCatalogo = pedido.copy(discount = BigDecimal("5.00"), orderDiscountId = "d-10", total = BigDecimal("45.00"))

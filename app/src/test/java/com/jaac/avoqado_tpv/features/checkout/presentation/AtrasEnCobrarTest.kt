@@ -241,7 +241,7 @@ class AtrasEnCobrarTest {
         compose.onNodeWithText("Guardando…").assertExists()
         conexion.setInternetConnected(true)
 
-        respuesta.complete(Result.failure(IllegalStateException("El cliente ya no existe")))
+        respuesta.complete(Result.failure(com.jaac.avoqado_tpv.core.domain.models.ApiException.HttpError(404, "El cliente ya no existe", "El cliente ya no existe")))
         compose.waitForIdle()
         compose.onNodeWithText("Confirmar Pagar después").assertExists()
 

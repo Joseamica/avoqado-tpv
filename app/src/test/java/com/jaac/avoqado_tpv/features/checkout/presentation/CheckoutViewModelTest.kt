@@ -40,15 +40,18 @@ import com.jaac.avoqado_tpv.features.ordering.domain.ProductRepository
 import com.jaac.avoqado_tpv.features.ordering.domain.TpvCreateOrderWithItemsRequest
 import com.jaac.avoqado_tpv.core.data.network.PermisoRequeridoException
 import com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizacion
+import com.jaac.avoqado_tpv.features.tables.domain.PreciosCambiaronException
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -138,7 +141,9 @@ class CheckoutViewModelTest {
         CheckoutViewModel.despachadorDelCatalogo = Dispatchers.Default
     }
 
-    private fun createViewModel() = CheckoutViewModel(
+    private fun createViewModel(
+        ventaSinRed: com.jaac.avoqado_tpv.features.checkout.VentaSinRedEnMemoria = com.jaac.avoqado_tpv.features.checkout.VentaSinRedEnMemoria(),
+    ) = CheckoutViewModel(
         productRepository = productRepository,
         customerRepository = customerRepository,
         orderRepository = orderRepository,
@@ -152,7 +157,7 @@ class CheckoutViewModelTest {
         productCategoryDao = productCategoryDao,
         catalogoGuardado = catalogoGuardado,
         connectionStateManager = connectionStateManager,
-        ventaSinRed = com.jaac.avoqado_tpv.features.checkout.VentaSinRedEnMemoria(),
+        ventaSinRed = ventaSinRed,
         impresoraDeVentaGuardada = mockk(relaxed = true),
         pendingPaymentDao = mockk(relaxed = true) {
             io.mockk.every { contarVentasGuardadas(any()) } returns kotlinx.coroutines.flow.MutableStateFlow(0)
@@ -748,6 +753,135 @@ class CheckoutViewModelTest {
         viewModel.viewModelScope.cancel()
     }
 
+    // ── hz:2790c379:D3: el dueño cambia un precio con el producto ya en la cuenta ──────────────────────────────────────────────
+
+    private val LECHE = com.jaac.avoqado_tpv.features.checkout.domain.model.SelectedModifier("g-leches", "Leches", "m-avena", "Avena", 1000)
+    private fun cafeDelMenu(priceCents: Int) = fakeProduct(id = "p-1", priceCents = priceCents).copy(catalogAt = "2026-12-29T10:00:00.000Z")
+    private fun cambio(extra: String?, visto: Long, hoy: Long, catalogAt: String = "2026-12-29T10:00:00.000Z") =
+        com.jaac.avoqado_tpv.features.tables.domain.model.CambioDePrecio("p-1", "Café", extra, visto, hoy, catalogAt)
+
+    @Test
+    fun `cada producto viaja con el precio que vio el cliente y la hora de su menu, y un importe tecleado no`() = runTest {
+        val pedido = slot<com.jaac.avoqado_tpv.features.ordering.domain.TpvCreateOrderWithItemsRequest>()
+        coEvery { orderRepository.createOrderWithItems(any(), capture(pedido)) } returns
+            Result.success(fakeOrder(id = "ord-1", orderNumber = "T-001", version = 1))
+        val vm = createViewModel()
+        vm.addProduct(cafeDelMenu(6900), modifiers = listOf(LECHE))
+        vm.addProduct(fakeProduct(id = "p-viejo", priceCents = 5000)) // un SERVIDOR que no manda la hora del menú: como antes
+        vm.addCustomAmount("Otro importe", amountCents = 2500)
+
+        assertTrue(vm.prepareForPayment().isSuccess)
+
+        val (cafe, sinHora, importe) = pedido.captured.items
+        assertEquals(6900, cafe.displayedUnitPrice)
+        assertEquals("2026-12-29T10:00:00.000Z", cafe.catalogAt)
+        assertEquals(mapOf("m-avena" to 1000), cafe.displayedModifierPrices)
+        for (renglon in listOf(sinHora, importe)) {
+            assertNull(renglon.displayedUnitPrice)
+            assertNull(renglon.catalogAt)
+            assertNull(renglon.displayedModifierPrices)
+        }
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `si el precio bajo, la cuenta queda con el nuevo, se dice cual fue y el siguiente Cobrar es la misma venta`() = runTest {
+        val pedidos = mutableListOf<com.jaac.avoqado_tpv.features.ordering.domain.TpvCreateOrderWithItemsRequest>()
+        coEvery { orderRepository.createOrderWithItems(any(), capture(pedidos)) } returnsMany listOf(
+            Result.failure(PreciosCambiaronException(listOf(cambio(null, 6900, 5000), cambio("m-avena", 1000, 800)))),
+            Result.success(fakeOrder(id = "ord-1", orderNumber = "T-001", version = 1)),
+        )
+        val vm = createViewModel()
+        vm.addProduct(cafeDelMenu(6900), quantity = 2, modifiers = listOf(LECHE))
+        vm.addCustomAmount("Otro importe", amountCents = 6900) // vale lo mismo, pero lo tecleó la cajera
+
+        val fallo = vm.prepareForPayment().exceptionOrNull()!!
+
+        assertEquals(
+            "Café bajó de precio: ahora cuesta ${'$'}50.00.\nUn extra de Café bajó de precio: ahora cuesta ${'$'}8.00.\n" +
+                "Revisa el total y toca «Cobrar» otra vez.",
+            com.jaac.avoqado_tpv.features.checkout.domain.textoDelErrorParaElCajero(fallo, "otro"),
+        )
+        assertEquals(5800 * 2 + 6900, vm.cartState.value.totalCents)
+
+        assertTrue(vm.prepareForPayment().isSuccess)
+        assertEquals(5000, pedidos[1].items[0].displayedUnitPrice)
+        assertEquals(mapOf("m-avena" to 800), pedidos[1].items[0].displayedModifierPrices)
+        assertEquals(0, pedidos[1].total.compareTo(BigDecimal("185.00")))
+        // Codex r1 #2: con la misma llave, si el primer envío todavía andaba por ahí, el SERVIDOR devuelve ésa y no nace otra cuenta.
+        assertEquals(pedidos[0].externalId, pedidos[1].externalId)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `solo cambia el renglon del menu que dijo el SERVIDOR, aunque otro muestre el mismo precio`() = runTest {
+        val DE_HACE_4_DIAS = "2026-12-25T10:00:00.000Z"
+        coEvery { orderRepository.createOrderWithItems(any(), any()) } returns Result.failure(
+            PreciosCambiaronException(listOf(cambio(null, 5000, 6000, DE_HACE_4_DIAS), cambio("m-avena", 1000, 1200, DE_HACE_4_DIAS))),
+        )
+        val vm = createViewModel()
+        vm.addProduct(cafeDelMenu(5000).copy(catalogAt = DE_HACE_4_DIAS), modifiers = listOf(LECHE))
+        vm.addProduct(cafeDelMenu(5000), modifiers = listOf(LECHE))
+
+        assertTrue(vm.prepareForPayment().isFailure)
+
+        val precios = vm.cartState.value.items.map { it.unitPriceCents to it.selectedModifiers.single().priceInCents }
+        assertEquals(listOf(6000 to 1200, 5000 to 1000), precios)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `la cuenta corregida queda en el aparato - si se apaga antes del segundo toque, vuelve con el precio de hoy y su llave`() = runTest {
+        val pedidos = mutableListOf<com.jaac.avoqado_tpv.features.ordering.domain.TpvCreateOrderWithItemsRequest>()
+        coEvery { orderRepository.createOrderWithItems(any(), capture(pedidos)) } returnsMany listOf(
+            Result.failure(PreciosCambiaronException(listOf(cambio(null, 8000, 5000)))),
+            Result.success(fakeOrder(id = "ord-1", orderNumber = "T-001", version = 1)),
+        )
+        val aparato = com.jaac.avoqado_tpv.features.checkout.VentaSinRedEnMemoria()
+        val antes = createViewModel(aparato)
+        antes.addProduct(cafeDelMenu(8000))
+        assertTrue(antes.prepareForPayment().isFailure)
+        antes.viewModelScope.cancel()
+
+        activeCartState = ActiveCartState()
+        val reabierta = createViewModel(aparato)
+
+        assertEquals(5000, reabierta.cartState.first { !it.isEmpty }.totalCents)
+        assertTrue(reabierta.prepareForPayment().isSuccess)
+        assertEquals(pedidos[0].externalId, pedidos[1].externalId)
+        reabierta.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `al cambiar un precio se pone al dia el menu, y Pagar despues lo dice con su nombre`() = runTest {
+        val aparato = com.jaac.avoqado_tpv.features.checkout.VentaSinRedEnMemoria()
+        val vm = createViewModel(aparato)
+        vm.selectCustomer(fakeCustomer(id = "c-1"))
+        vm.addProduct(cafeDelMenu(6900))
+        coEvery { productRepository.getProducts(any(), any()) } returns Result.success(listOf(cafeDelMenu(5000)))
+        coEvery { orderRepository.createOrderWithItems(any(), any()) } answers {
+            aparato.guardarCarritoFalla = true // vuelve corregida al regresar al carrito, sin una segunda escritura (Codex código r2 #3)
+            Result.failure(PreciosCambiaronException(listOf(cambio(null, 6900, 5000))))
+        }
+
+        val fallo = vm.createPayLaterOrder().exceptionOrNull()!!
+
+        assertTrue(fallo.message!!.endsWith("Revisa el total y toca «Confirmar Pagar después» otra vez."))
+        assertEquals(0, vm.products.first { it.isNotEmpty() }.single().price.compareTo(BigDecimal("50.00")))
+        // hz:ec8ddb18:D3: el SERVIDOR no creó nada, así que la venta corregida vive en el carrito y no se queda otra por subir.
+        assertEquals(5000, vm.cartState.value.totalCents)
+        assertEquals(5000, aparato.carritos["venue-1"]!!.cart.totalCents)
+        assertTrue(aparato.cuentasPorSubir.value.isEmpty())
+        val llave = aparato.carritos["venue-1"]!!.llave
+
+        aparato.guardarCarritoFalla = false
+        coEvery { orderRepository.createOrderWithItems(any(), any()) } returns Result.success(fakeOrder(id = "ord-1", orderNumber = "T-001", version = 1))
+        assertTrue(vm.createPayLaterOrder().isSuccess)
+        coVerify(exactly = 2) { orderRepository.createOrderWithItems(any(), match { it.externalId == llave }) }
+        assertTrue(aparato.carritos.isEmpty() && aparato.cuentasPorSubir.value.isEmpty())
+        vm.viewModelScope.cancel()
+    }
+
     // ── D36 (hz:e82938e1:D36): la venta declara su intención y «Cobrar»/«Pagar después» comparten la llave ──────────────────────
 
     @Test
@@ -1161,7 +1295,7 @@ class CheckoutViewModelTest {
         val result = viewModel.createPayLaterOrder()
 
         assertTrue(result.isSuccess)
-        assertEquals("ord-pl", result.getOrThrow().id)
+        assertEquals("Cuenta T-PL guardada como Pagar después", viewModel.aviso.value)
         coVerify(exactly = 1) { orderRepository.createOrderWithItems(any(), any()) }
 
         viewModel.viewModelScope.cancel()
@@ -1183,7 +1317,7 @@ class CheckoutViewModelTest {
         val result = viewModel.createPayLaterOrder()
 
         assertTrue(result.isSuccess)
-        assertEquals("ord-99", result.getOrThrow().id)
+        assertEquals("Cuenta 099 guardada como Pagar después", viewModel.aviso.value)
         coVerify(exactly = 1) {
             orderRepository.createOrderWithItems(
                 any(),

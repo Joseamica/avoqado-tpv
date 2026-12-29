@@ -25,4 +25,11 @@ class CuentasPorCobrarCableadoTest {
             assertThat(cuerpoDe(ruta)).contains("if (cameFromCuentas) \"Cuentas por cobrar\"")
         }
     }
+
+    /** hz:ec8ddb18:D3, visto en la N86: «Por subir» se iba y su cuenta entraba arriba de lo que se veía. La pantalla no se puede ejecutar aquí. */
+    @Test fun `quien ve el principio de la lista ve la cuenta que acaba de subir`() {
+        val pantalla = File("src/main/java/com/jaac/avoqado_tpv/features/cuentas/presentation/CuentasPorCobrarScreen.kt").readText()
+        assertThat(pantalla).contains("lista.requestScrollToItem(0)")
+        assertThat(pantalla).contains("LazyColumn(Modifier.fillMaxSize(), lista,")
+    }
 }

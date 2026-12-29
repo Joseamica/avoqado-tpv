@@ -24,6 +24,8 @@ import com.jaac.avoqado_tpv.features.ordering.domain.OrderRepository
 import com.jaac.avoqado_tpv.features.ordering.domain.OrderStatus
 import com.jaac.avoqado_tpv.features.ordering.domain.OrderType
 import com.jaac.avoqado_tpv.features.ordering.domain.TpvCreateOrderWithItemsRequest
+import com.jaac.avoqado_tpv.features.tables.domain.PreciosCambiaronException
+import com.jaac.avoqado_tpv.features.tables.domain.model.CambioDePrecio
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import timber.log.Timber
@@ -41,7 +43,9 @@ class OrderRepositoryImpl @Inject constructor(
     private val apiService: OrderApiService,
     private val customerApiService: CustomerApiService,
     private val draftOrderDao: com.jaac.avoqado_tpv.core.data.local.dao.DraftOrderDao,
-    private val draftOrderItemDao: com.jaac.avoqado_tpv.core.data.local.dao.DraftOrderItemDao
+    private val draftOrderItemDao: com.jaac.avoqado_tpv.core.data.local.dao.DraftOrderItemDao,
+    /** hz:ec8ddb18:D3: la misma API, sin que OkHttp repita el envío por su cuenta (`NetworkModule.clienteDeCobroConSaldo`). */
+    private val apiDeUnSoloEnvio: OrderApiService = apiService,
 ) : OrderRepository {
 
     /**
@@ -281,6 +285,9 @@ class OrderRepositoryImpl @Inject constructor(
                         isCortesia = item.isCortesia,
                         cortesiaReason = item.cortesiaReason,
                         itemDiscountId = item.itemDiscountId,
+                        displayedUnitPrice = item.displayedUnitPrice,
+                        displayedModifierPrices = item.displayedModifierPrices,
+                        catalogAt = item.catalogAt,
                     )
                 },
                 staffId = request.staffId,
@@ -307,7 +314,9 @@ class OrderRepositoryImpl @Inject constructor(
                 referralCode = request.referralCode,
             )
 
-            val response = apiService.createOrderWithItems(venueId, dto, overrideToken)
+            // «Pagar después» sale UNA vez: un segundo envío que OkHttp hace solo puede traer un «no» de una cuenta que el primero sí creó.
+            val api = if (request.payLater == true) apiDeUnSoloEnvio else apiService
+            val response = api.createOrderWithItems(venueId, dto, overrideToken)
             if (response.isSuccessful) {
                 val body = response.body()
                 if (body != null && body.success) {
@@ -355,6 +364,10 @@ class OrderRepositoryImpl @Inject constructor(
                 com.jaac.avoqado_tpv.core.data.network.permisoRequeridoDe(
                     response.code(), cuerpo, "No tienes permiso para crear órdenes.",
                 )?.let { return Result.failure(it) }
+                // hz:2790c379:D3: el dueño cambió un precio. No creó nada: la caja pone los de hoy en la cuenta y la cajera ve el total nuevo.
+                if (response.code() == 409 && codigoDelRechazo(cuerpo) == "ORDER_PRICE_CHANGED") {
+                    preciosQueCambiaron(cuerpo).takeIf { it.isNotEmpty() }?.let { return Result.failure(PreciosCambiaronException(it)) }
+                }
                 val errorMessage = when (response.code()) {
                     // D5: con cupón, la razón del SERVIDOR ya viene para la cajera (venció, se agotó, este cliente ya lo usó, cambió de valor).
                     // D1: con un descuento del catálogo sólo pasa el aviso de que cambió (el resto viene en inglés o no es para ella).
@@ -1049,6 +1062,12 @@ internal fun mensajeDelCuponRechazado(cuerpo: String?): String? = runCatching {
 
 /** El `code` de un error del SERVIDOR (`{ message, code, details }`), o `null`. */
 private fun codigoDelRechazo(cuerpo: String?): String? = runCatching { textoDelCampo(cuerpo, "code") }.getOrNull()
+
+/** `details.priceChanges` de un 409 `ORDER_PRICE_CHANGED`. Lo que no se entienda no cuenta. */
+private fun preciosQueCambiaron(cuerpo: String?): List<CambioDePrecio> = runCatching {
+    val detalles = com.google.gson.JsonParser.parseString(cuerpo).asJsonObject.getAsJsonObject("details")
+    com.google.gson.Gson().fromJson(detalles["priceChanges"], Array<CambioDePrecio?>::class.java).filterNotNull()
+}.getOrDefault(emptyList())
 
 /**
  * Sólo un texto de un JSON válido: un `false`, un número, una lista (Codex D8 r1 #1) o un JSON que Gson aceptaría por tolerante

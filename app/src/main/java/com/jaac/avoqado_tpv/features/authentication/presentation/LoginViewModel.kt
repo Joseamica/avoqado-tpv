@@ -94,7 +94,8 @@ class LoginViewModel @Inject constructor(
                     when {
                         // Terminal activation errors
                         // «… para esta sucursal»: el SERVIDOR la tiene en otra; «Activar Terminal» la pasa a ella (hz:4c6cc82a:D18).
-                        containsAny("TERMINAL_NOT_ACTIVATED", "Serial number not found", "must be activated", "Terminal no encontrado para esta sucursal") -> {
+                        // «… debe activarse primero»: no tiene guardada su serie; «Activar Terminal» la recupera sola.
+                        containsAny("TERMINAL_NOT_ACTIVATED", "Serial number not found", "must be activated", "Terminal no encontrado para esta sucursal", "debe activarse primero") -> {
                             Timber.w("⚠️ Terminal not activated - requires activation")
                             LoginState.TerminalNotActivated
                         }

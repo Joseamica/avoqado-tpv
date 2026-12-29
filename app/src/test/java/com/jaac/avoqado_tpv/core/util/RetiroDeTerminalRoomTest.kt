@@ -428,6 +428,21 @@ class RetiroDeTerminalRoomTest {
         assertThat(storage.getVenueId()).isEqualTo("negocio-2")
     }
 
+    /** Codex r7 #2 de D18: si no se pudo borrar, sigue vendiendo en la de antes; pasarse después sin volver a preguntar dejaría sin aviso lo que cobró. */
+    @Test fun `si no pudo borrar lo de la anterior, la siguiente vez que abre no se pasa sin volver a revisar`() = runBlocking {
+        val disco = context.getSharedPreferences("retiro", Context.MODE_PRIVATE)
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isNull()
+        disco.edit().putInt("tpv_command_inbox", 1).commit() // no se deja leer como texto
+        reabre()
+        assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
+
+        cobroDeMesa()
+        disco.edit().remove("tpv_command_inbox").commit()
+        reabre()
+        assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).contains("Tiene 1 cobro de la sucursal anterior")
+    }
+
     /** Codex r6 #3 de D18: se apagó al activarla, con la sucursal guardada y la serie no; sin ella ningún PIN entra, ni aquí ni en la nueva. */
     @Test fun `la que se quedo sin su serie la recupera al preguntar`() = runBlocking {
         context.getSharedPreferences("retiro", Context.MODE_PRIVATE).edit().remove("serial_number").commit()

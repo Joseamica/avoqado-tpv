@@ -1,10 +1,12 @@
 package com.jaac.avoqado_tpv.features.authentication.presentation
 
 import com.google.common.truth.Truth.assertThat
+import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.domain.models.ApiException
 import com.jaac.avoqado_tpv.core.domain.models.Result
 import com.jaac.avoqado_tpv.features.authentication.data.repository.AuthRepository
 import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -31,6 +33,15 @@ class LoginEnOtraSucursalTest {
 
     @Test fun `la terminal que ya es de otra sucursal va a Activar Terminal, que la pasa a ella`() {
         assertThat(alTeclearElPin("Terminal no encontrado para esta sucursal")).isEqualTo(LoginState.TerminalNotActivated)
+    }
+
+    /** Codex r7 #1 de D18: abrió sin internet y sin su serie guardada; sólo «Activar Terminal» la recupera. El aviso es el de verdad, no uno copiado. */
+    @Test fun `la que se quedo sin su serie va a Activar Terminal, que la recupera`() {
+        val sinSerie = mockk<SecureStorage>(relaxed = true) { every { getSerialNumber() } returns null }
+        val auth = AuthRepository(mockk(relaxed = true), sinSerie, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
+        val login = LoginViewModel(auth, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
+        login.loginWithPin("1234", "negocio-1")
+        assertThat(login.state.value).isEqualTo(LoginState.TerminalNotActivated)
     }
 
     @Test fun `la que borraron de Avoqado sigue diciendo su error`() {

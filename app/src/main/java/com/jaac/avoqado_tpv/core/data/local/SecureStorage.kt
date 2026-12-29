@@ -349,7 +349,12 @@ class SecureStorage @Inject constructor(
     /** El proceso nuevo borra lo de la anterior al abrir el almacén, antes de que nadie lo lea. */
     internal fun terminarLaMudanza(prefs: SharedPreferences) {
         runCatching { prefs.getString(KEY_SE_MUDA_A, null)?.let { vaciar(prefs, it) } }
-            .onFailure { mudanzaFallida = true; Timber.e(it, "❌ [Retiro] No se pudo terminar la mudanza") }
+            .onFailure {
+                mudanzaFallida = true
+                // La marca vale para lo que se revisó antes de cerrar la app: si sigue vendiendo en la anterior, hay que revisar otra vez.
+                runCatching { prefs.edit().remove(KEY_SE_MUDA_A).commit() }
+                Timber.e(it, "❌ [Retiro] No se pudo terminar la mudanza")
+            }
     }
 
     // ========== Session Management ==========

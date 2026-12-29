@@ -21,6 +21,6 @@ class TarjetaDelReciboNexgoTest {
 
     @Test
     fun `sin QR el primer renglon no se pega al borde de arriba`() {
-        assertTrue(nota, nota.contains("if (pregunta != null || qrUrl == null) Spacer(modifier = Modifier.height(28.dp))"))
+        assertTrue(nota, Regex("""\} else \{\s+Spacer\(modifier = Modifier\.height\(36\.dp\)\)\s+\}\s+\} else if \(canTakeProofOfSalePhoto\)""").containsMatchIn(nota))
     }
 }

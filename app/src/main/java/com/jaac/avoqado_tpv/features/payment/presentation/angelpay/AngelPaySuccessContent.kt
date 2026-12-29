@@ -326,6 +326,7 @@ fun AngelPaySuccessContent(
                 modifier = Modifier.matchParentSize(),
                 // El QR mide 160dp: la mitad sobresale del borde de arriba. Sin QR (venta sin internet) no hay a qué hacerle lugar.
                 topOverlap = if (isSerializedFlow || pregunta != null || qrUrl == null) 16.dp else 80.dp,
+                deCabeza = !isSerializedFlow && pregunta == null && qrUrl == null,
             )
             Column(
                 modifier = Modifier
@@ -335,8 +336,8 @@ fun AngelPaySuccessContent(
             ) {
                 // ── QR Code Receipt (normal) OR proof-of-sale photo (serialized SIM sale) ──
                 if (!isSerializedFlow) {
-                    if (pregunta != null || qrUrl == null) Spacer(modifier = Modifier.height(28.dp))
                     if (pregunta != null) {
+                        Spacer(modifier = Modifier.height(28.dp))
                         pregunta(qrUrl)
                         Spacer(modifier = Modifier.height(12.dp))
                     } else if (qrUrl != null) {
@@ -377,6 +378,8 @@ fun AngelPaySuccessContent(
                         )
 
                         Spacer(modifier = Modifier.height(16.dp))
+                    } else {
+                        Spacer(modifier = Modifier.height(36.dp))
                     }
                 } else if (canTakeProofOfSalePhoto) {
                     com.jaac.avoqado_tpv.features.payment.presentation.components.ProofOfSalePhotoSection(

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -41,18 +42,20 @@ import com.jaac.avoqado_tpv.R
  * @param topOverlap cuanto se empuja el ticket hacia abajo para que el QR (dibujado
  *   encima, alineado arriba) sobresalga del borde superior. Ese encimado es
  *   deliberado: es lo que hace que se lea como papel y no como tarjeta.
+ * @param deCabeza voltea el dibujo: las muescas pasan del 58 % al 42 % del alto (sin QR, ahi cae la raya de «Total pagado»).
  */
 @Composable
 fun ReceiptTicketBackground(
     modifier: Modifier = Modifier,
     topOverlap: Dp = 0.dp,
+    deCabeza: Boolean = false,
 ) {
     Image(
         painter = painterResource(R.drawable.ilu_ticket_background),
         contentDescription = null,
         contentScale = ContentScale.FillBounds,
         colorFilter = ColorFilter.tint(receiptChromeFill()),
-        modifier = modifier.padding(top = topOverlap),
+        modifier = modifier.padding(top = topOverlap).scale(scaleX = 1f, scaleY = if (deCabeza) -1f else 1f),
     )
 }
 

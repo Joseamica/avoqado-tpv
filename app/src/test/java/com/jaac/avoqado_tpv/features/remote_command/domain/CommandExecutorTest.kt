@@ -275,6 +275,26 @@ class CommandExecutorTest {
         }
     }
 
+    /** hz:f41aa8e2:D1 (Codex r3 #1): el SERVIDOR la dio por entregada, la respuesta se perdió y la terminal sigue quieta en Inicio con la bandeja vacía. */
+    @Test fun `si se pierde la respuesta de la consulta, los siguientes latidos la repiten y luego se callan`() = runTest {
+        coEvery { mockHeartbeatRepository.commandsReady(any()) } returns com.jaac.avoqado_tpv.core.domain.models.Result.Error(
+            com.jaac.avoqado_tpv.core.domain.models.ApiException.NetworkError(java.io.IOException("respuesta perdida")))
+        commandExecutor.recoverPending()
+
+        coEvery { mockHeartbeatRepository.commandsReady(any()) } returns com.jaac.avoqado_tpv.core.domain.models.Result.Success(emptyList())
+        repeat(10) { commandExecutor.recoverPendingOnHeartbeat() }
+        coVerify(exactly = 1 + 4) { mockHeartbeatRepository.commandsReady(any()) }
+    }
+
+    /** Un rechazo con respuesta (401, 5xx) no perdió nada: repetirlo en cada latido sólo cargaría al SERVIDOR. */
+    @Test fun `una consulta rechazada no se repite en los latidos`() = runTest {
+        coEvery { mockHeartbeatRepository.commandsReady(any()) } returns com.jaac.avoqado_tpv.core.domain.models.Result.Error(
+            com.jaac.avoqado_tpv.core.domain.models.ApiException.HttpError(401, "no"))
+        commandExecutor.recoverPending()
+        repeat(5) { commandExecutor.recoverPendingOnHeartbeat() }
+        coVerify(exactly = 1) { mockHeartbeatRepository.commandsReady(any()) }
+    }
+
     /** I-2 (b): un aviso en `CONCILIAR` no tiene salida en el aparato: no frena ninguno de los siete por el motor. */
     @Test fun `un aviso por conciliar no frena ningun comando por el motor`() = runTest {
         every { mockDatabase.libretaDao().contarSinRegistrador() } returns 0

@@ -1466,6 +1466,9 @@ fun AppNavigation(
                     // 📍 Cambaceo: hourly promoter location ping (self-gated by venue flag + 11-18h window)
                     PromoterLocationScheduler.start(context)
 
+                    // hz:784afc7f:D1: la banda de pagados en línea habla de la asistencia de quien ACABA de entrar, no de quien estaba.
+                    vigiaDeFolios.sondearYa()
+
                     // Lo que necesita Inicio (permisos, funciones, configuración…) ya se esperó en AuthRepository.loginWithPin.
                     navController.navigate(NavRoute.Home.route) {
                         popUpTo(NavRoute.Login.route) { inclusive = true }

@@ -26,10 +26,10 @@ import com.jaac.avoqado_tpv.features.remote_command.domain.CommandExpiry
 import com.jaac.avoqado_tpv.features.remote_command.domain.CommandTarget
 import com.jaac.avoqado_tpv.core.data.repository.HeartbeatRepository
 import com.jaac.avoqado_tpv.core.domain.models.Result
-import com.jaac.avoqado_tpv.core.domain.models.ApiException
-import com.jaac.avoqado_tpv.core.data.local.entities.CachedTimeEntryEntity
 import com.jaac.avoqado_tpv.core.data.local.CatalogoGuardado
 import com.jaac.avoqado_tpv.core.data.local.dao.CachedTimeEntryDao
+import com.jaac.avoqado_tpv.core.data.local.dao.dejaSinSaberLaAsistencia
+import com.jaac.avoqado_tpv.core.data.local.dao.recordar
 import com.jaac.avoqado_tpv.core.data.local.dao.ProductCategoryDao
 import com.jaac.avoqado_tpv.features.ordering.domain.ProductRepository
 import com.jaac.avoqado_tpv.core.data.local.mappers.toCategoryEntities
@@ -70,6 +70,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
@@ -264,6 +265,7 @@ class HomeViewModel @Inject constructor(
 
     private val _isAttendanceLoading = MutableStateFlow(true)
     val isAttendanceLoading: StateFlow<Boolean> = _isAttendanceLoading.asStateFlow()
+    private var lecturaDeAsistencia: Job? = null
 
     private val initStartTime = System.currentTimeMillis()
 
@@ -452,7 +454,8 @@ class HomeViewModel @Inject constructor(
      * - Gate action buttons when clock-in is required
      */
     private fun fetchAttendanceState() {
-        viewModelScope.launch(Dispatchers.IO) {
+        lecturaDeAsistencia?.cancel() // si llegara al final, una respuesta vieja taparía la salida que se acaba de registrar
+        lecturaDeAsistencia = viewModelScope.launch(Dispatchers.IO) {
             try {
                 _isAttendanceLoading.value = true
                 val venueId = secureStorage.getVenueId() ?: return@launch
@@ -464,8 +467,9 @@ class HomeViewModel @Inject constructor(
 
                 // Load active time entry
                 val result = timeEntryRepository.findActiveEntryForStaff(venueId, staffId)
+                if (!isActive) return@launch
                 result.onSuccess { entry ->
-                    guardarAsistencia(venueId, staffId, entry)
+                    cachedTimeEntryDao.recordar(venueId, staffId, entry)
                     _currentTimeEntry.value = entry
                     // Populate clockInTime for backward compat
                     if (entry != null) {
@@ -477,10 +481,10 @@ class HomeViewModel @Inject constructor(
                     Timber.d("⏱ [Attendance] Active entry: ${entry?.status ?: "none"}")
                 }.onFailure { error ->
                     Timber.w(error, "⚠️ [Attendance] Failed to fetch active entry")
-                    // Sin red (el servidor no contestó) vale la última entrada que ESTE aparato confirmó para ESTA persona:
+                    // Sin red (el servidor no contestó, o tronó) vale la última entrada que ESTE aparato confirmó para ESTA persona:
                     // dejarla en null apagaba Cobrar y todos los botones con «Registra tu entrada». Un 4xx sí es una
                     // respuesta: no se sustituye. Sin entrada guardada queda como hoy (null).
-                    val entry = if ((error as? ApiException)?.servidorNoContesto == true) {
+                    val entry = if (error.dejaSinSaberLaAsistencia) {
                         asistenciaGuardada(venueId, staffId)
                     } else null
                     _currentTimeEntry.value = entry
@@ -490,32 +494,9 @@ class HomeViewModel @Inject constructor(
             } catch (e: Exception) {
                 Timber.e(e, "❌ [Attendance] Error fetching attendance state")
             } finally {
-                _isAttendanceLoading.value = false
+                if (isActive) _isAttendanceLoading.value = false
             }
         }
-    }
-
-    /**
-     * Al leer la entrada activa con éxito se guarda (o se borra si no hay), como el turno guardado: así la siguiente vez
-     * sin red el aparato sabe si ESTA persona ya checó. Un fallo del guardado nunca tumba la lectura en vivo.
-     */
-    private suspend fun guardarAsistencia(venueId: String, staffId: String, entry: TimeEntry?) {
-        runCatching {
-            if (entry != null) {
-                cachedTimeEntryDao.guardar(
-                    CachedTimeEntryEntity(
-                        venueId = venueId,
-                        staffId = staffId,
-                        entryId = entry.id,
-                        status = entry.status.name,
-                        clockInTime = entry.clockInTime.toString(),
-                        cachedAt = System.currentTimeMillis(),
-                    )
-                )
-            } else {
-                cachedTimeEntryDao.borrar(venueId, staffId)
-            }
-        }.onFailure { Timber.w(it, "⚠️ [Attendance] No se pudo guardar la entrada para sin red") }
     }
 
     /** La entrada guardada de ESTA persona en ESTE negocio (la llave lo garantiza), o null si no hay o no se puede leer. */

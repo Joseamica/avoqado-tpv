@@ -1,12 +1,14 @@
 package com.jaac.avoqado_tpv.features.onlineorders.data
 
+import com.jaac.avoqado_tpv.core.data.local.dao.CachedTimeEntryDao
+import com.jaac.avoqado_tpv.core.data.local.dao.dejaSinSaberLaAsistencia
+import com.jaac.avoqado_tpv.core.data.local.dao.recordar
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.local.dao.PendingPaymentDao
 import com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity
 import com.jaac.avoqado_tpv.core.data.manager.LockScreenManager
 import com.jaac.avoqado_tpv.core.data.manager.MaintenanceManager
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
-import com.jaac.avoqado_tpv.core.domain.models.ApiException
 import com.jaac.avoqado_tpv.core.domain.models.Result as AppResult
 import com.jaac.avoqado_tpv.core.presentation.screens.avisoALaVista
 import com.jaac.avoqado_tpv.features.onlineorders.domain.ComandaDeFolio
@@ -38,7 +40,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
-import java.io.IOException
 import java.math.BigDecimal
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -94,6 +95,8 @@ class VigiaDeFolios internal constructor(
     private val comanda: ComandaDeApoyo,
     /** hz:a5bfc2b4:D1: los cobros de ESTA terminal que el SERVIDOR puede no tener todavía ([cobradosAqui]). */
     private val cola: PendingPaymentDao,
+    /** La última checada que confirmó este aparato: la misma que usa Inicio cuando no se puede preguntar (hz:4c6cc82a:D17). */
+    private val checadas: CachedTimeEntryDao,
 ) {
     @Inject
     constructor(
@@ -109,9 +112,10 @@ class VigiaDeFolios internal constructor(
         bloqueo: LockScreenManager,
         mantenimiento: MaintenanceManager,
         cola: PendingPaymentDao,
+        checadas: CachedTimeEntryDao,
     ) : this(
         folios, shifts, asistencia, ajustes, storage, System::currentTimeMillis, timbre::sonar, despertador::poner,
-        cajaQueAvisa(::appAlFrente, cobro, bloqueo, mantenimiento), comanda, cola,
+        cajaQueAvisa(::appAlFrente, cobro, bloqueo, mantenimiento), comanda, cola, checadas,
     )
 
     /** D661 (Ruling 68): la pantalla que la cajera tiene enfrente (la ruta); la escribe la navegación. */
@@ -135,9 +139,6 @@ class VigiaDeFolios internal constructor(
     /** Lo escribe la vuelta (con [candado]); la vuelta de comandas lo lee sin él para no imprimir lo de otra sucursal. */
     @Volatile
     private var negocioActual: String? = null
-
-    /** Última respuesta de la checada por persona, para el instante sin red (ahí el latido no se puede mandar de todos modos). */
-    private var ultimaEntrada: Pair<String, Boolean>? = null
 
     /** ¿El bucle está vivo? No lo está antes de [iniciar] ni cuando la actividad ya se fue. */
     val corriendo: Boolean get() = trabajo?.isActive == true
@@ -532,7 +533,6 @@ class VigiaDeFolios internal constructor(
         if (venueId == null) {
             // Sin sesión: no consulta, y no se queda lo del negocio anterior en pantalla.
             negocioActual = null
-            ultimaEntrada = null
             olvidarListas()
             if (_estado.value != EstadoDeFolios()) _estado.value = EstadoDeFolios()
             programarAlarma(null)
@@ -763,15 +763,10 @@ class VigiaDeFolios internal constructor(
 
     private suspend fun entradaRegistrada(venueId: String): Boolean {
         val staffId = storage.getStaffId() ?: return false
-        val llave = "$venueId/$staffId"
-        val r = asistencia.findActiveEntryForStaff(venueId, staffId)
-        r.onSuccess { entry ->
-            val ok = entry?.status == TimeEntryStatus.CLOCKED_IN
-            ultimaEntrada = llave to ok
-            return ok
-        }
-        val sinServidor = (r.exceptionOrNull() as? ApiException)?.servidorNoContesto == true || r.exceptionOrNull() is IOException
-        return sinServidor && ultimaEntrada?.takeIf { it.first == llave }?.second == true
+        return asistencia.findActiveEntryForStaff(venueId, staffId).fold(
+            onSuccess = { checadas.recordar(venueId, staffId, it); it?.status == TimeEntryStatus.CLOCKED_IN },
+            onFailure = { it.dejaSinSaberLaAsistencia && runCatching { checadas.leer(venueId, staffId) }.getOrNull()?.status == TimeEntryStatus.CLOCKED_IN.name },
+        )
     }
 
     /** Un 4xx es una respuesta del servidor (no hay "sin conexión"); lo demás (red, 5xx, 502-504) sí. */

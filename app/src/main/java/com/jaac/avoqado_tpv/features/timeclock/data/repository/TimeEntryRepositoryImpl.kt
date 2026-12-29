@@ -55,11 +55,11 @@ class TimeEntryRepositoryImpl @Inject constructor(
             } else {
                 val errorMsg = parseErrorMessage(response.errorBody()?.string(), response.code())
                 Timber.e("❌ Clock in failed: $errorMsg")
-                Result.failure(Exception(errorMsg))
+                Result.failure(ApiException.HttpError(response.code(), errorMsg, errorMsg))
             }
         } catch (e: Exception) {
             Timber.e(e, "❌ Clock in error")
-            Result.failure(e)
+            Result.failure(falla(e))
         }
     }
 
@@ -99,11 +99,11 @@ class TimeEntryRepositoryImpl @Inject constructor(
             } else {
                 val errorMsg = parseErrorMessage(response.errorBody()?.string(), response.code())
                 Timber.e("❌ Clock out failed: $errorMsg")
-                Result.failure(Exception(errorMsg))
+                Result.failure(ApiException.HttpError(response.code(), errorMsg, errorMsg))
             }
         } catch (e: Exception) {
             Timber.e(e, "❌ Clock out error")
-            Result.failure(e)
+            Result.failure(falla(e))
         }
     }
 
@@ -120,11 +120,11 @@ class TimeEntryRepositoryImpl @Inject constructor(
             } else {
                 val errorMsg = parseErrorMessage(response.errorBody()?.string(), response.code())
                 Timber.e("❌ Start break failed: $errorMsg")
-                Result.failure(Exception(errorMsg))
+                Result.failure(ApiException.HttpError(response.code(), errorMsg, errorMsg))
             }
         } catch (e: Exception) {
             Timber.e(e, "❌ Start break error")
-            Result.failure(e)
+            Result.failure(falla(e))
         }
     }
 
@@ -141,11 +141,11 @@ class TimeEntryRepositoryImpl @Inject constructor(
             } else {
                 val errorMsg = parseErrorMessage(response.errorBody()?.string(), response.code())
                 Timber.e("❌ End break failed: $errorMsg")
-                Result.failure(Exception(errorMsg))
+                Result.failure(ApiException.HttpError(response.code(), errorMsg, errorMsg))
             }
         } catch (e: Exception) {
             Timber.e(e, "❌ End break error")
-            Result.failure(e)
+            Result.failure(falla(e))
         }
     }
 
@@ -190,11 +190,11 @@ class TimeEntryRepositoryImpl @Inject constructor(
             } else {
                 val errorMsg = parseErrorMessage(response.errorBody()?.string(), response.code())
                 Timber.e("❌ Get time entries failed: $errorMsg")
-                Result.failure(Exception(errorMsg))
+                Result.failure(ApiException.HttpError(response.code(), errorMsg, errorMsg))
             }
         } catch (e: Exception) {
             Timber.e(e, "❌ Get time entries error")
-            Result.failure(e)
+            Result.failure(falla(e))
         }
     }
 
@@ -211,11 +211,11 @@ class TimeEntryRepositoryImpl @Inject constructor(
             } else {
                 val errorMsg = parseErrorMessage(response.errorBody()?.string(), response.code())
                 Timber.e("❌ Get active entries failed: $errorMsg")
-                Result.failure(Exception(errorMsg))
+                Result.failure(ApiException.HttpError(response.code(), errorMsg, errorMsg))
             }
         } catch (e: Exception) {
             Timber.e(e, "❌ Get active entries error")
-            Result.failure(e)
+            Result.failure(falla(e))
         }
     }
 
@@ -260,25 +260,20 @@ class TimeEntryRepositoryImpl @Inject constructor(
         }
     }
 
-    private fun parseErrorMessage(errorBody: String?, code: Int): String {
-        return when (code) {
-            400 -> errorBody?.let { extractMessage(it) } ?: "Solicitud inválida"
-            401 -> "PIN incorrecto"
-            403 -> "No tienes permiso para esta acción"
-            404 -> "No se encontró el registro"
-            409 -> errorBody?.let { extractMessage(it) } ?: "Ya estás registrado"
-            429 -> "Demasiados intentos. Espera un momento."
-            else -> errorBody?.let { extractMessage(it) } ?: "Error del servidor"
-        }
-    }
+    /** Sin red, host que no resuelve, conexión rechazada o tiempo agotado: no se sabe si el SERVIDOR registró algo. */
+    private fun falla(e: Exception): Exception = if (e is IOException) ApiException.NetworkError(e) else e
 
-    private fun extractMessage(errorBody: String): String {
-        // Try to extract message from JSON error response
-        return try {
-            val regex = """"message"\s*:\s*"([^"]+)"""".toRegex()
-            regex.find(errorBody)?.groupValues?.get(1) ?: errorBody
-        } catch (e: Exception) {
-            errorBody
+    /** La persona lo lee en la pantalla: las palabras del SERVIDOR si las hay, nunca el cuerpo crudo (un 502 trae HTML). */
+    private fun parseErrorMessage(errorBody: String?, code: Int): String {
+        val delServidor = errorBody?.let { """"message"\s*:\s*"([^"]+)"""".toRegex().find(it)?.groupValues?.get(1) }
+        return when (code) {
+            400 -> delServidor ?: "Solicitud inválida"
+            401 -> "PIN incorrecto"
+            403 -> delServidor ?: "No tienes permiso para esta acción"
+            404 -> "No se encontró el registro"
+            409 -> delServidor ?: "Ya estás registrado"
+            429 -> delServidor ?: "Demasiados intentos. Espera un momento."
+            else -> delServidor ?: "Error del servidor"
         }
     }
 }

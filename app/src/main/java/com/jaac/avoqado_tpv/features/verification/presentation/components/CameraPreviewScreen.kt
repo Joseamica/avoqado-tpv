@@ -101,6 +101,7 @@ fun CameraPreviewScreen(
     var hasLocationPermission by remember { mutableStateOf(false) }
     var flashEnabled by remember { mutableStateOf(false) }
     var isCapturing by remember { mutableStateOf(false) }
+    var noSePudoTomar by remember { mutableStateOf(false) }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
 
     // Capture function that can be called from multiple sources (button or volume key)
@@ -108,6 +109,7 @@ fun CameraPreviewScreen(
         val capture = imageCapture
         if (capture != null && !isCapturing) {
             isCapturing = true
+            noSePudoTomar = false
             scope.launch {
                 try {
                     val photoFile = capturePhoto(
@@ -119,6 +121,7 @@ fun CameraPreviewScreen(
                     onPhotoCaptured(photoFile.absolutePath)
                 } catch (e: Exception) {
                     Timber.e(e, "Failed to capture photo")
+                    noSePudoTomar = true
                 } finally {
                     isCapturing = false
                 }
@@ -235,6 +238,19 @@ fun CameraPreviewScreen(
                 photoLabel = photoLabel,
                 modifier = Modifier.fillMaxSize()
             )
+
+            if (noSePudoTomar) {
+                Text(
+                    text = "No se pudo tomar la foto. Inténtalo otra vez.",
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(24.dp)
+                        .background(MaterialTheme.colorScheme.errorContainer, RoundedCornerShape(12.dp))
+                        .padding(16.dp)
+                )
+            }
         } else {
             // Permission denied - request both camera and location
             PermissionDeniedContent(

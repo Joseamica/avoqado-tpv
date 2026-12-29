@@ -5,6 +5,8 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.core.domain.TerminalConfig
+import com.jaac.avoqado_tpv.core.domain.models.ApiException
+import com.jaac.avoqado_tpv.core.domain.models.Result as Respuesta
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.features.ordering.domain.KitchenStatus
 import com.jaac.avoqado_tpv.features.ordering.domain.Order
@@ -36,6 +38,9 @@ import com.jaac.avoqado_tpv.features.payment.domain.repository.PaymentQueueRepos
 import com.jaac.avoqado_tpv.features.payment.domain.usecase.RecordPaymentUseCase
 import com.jaac.avoqado_tpv.features.payment.presentation.angelpay.AngelPayPaymentState
 import com.jaac.avoqado_tpv.features.payment.presentation.angelpay.AngelPayPaymentViewModel
+import com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository
+import com.jaac.avoqado_tpv.features.shift.domain.Shift
+import com.jaac.avoqado_tpv.features.shift.domain.ShiftStatus
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -45,6 +50,7 @@ import io.mockk.mockkObject
 import io.mockk.runs
 import io.mockk.slot
 import io.mockk.unmockkAll
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -624,10 +630,14 @@ class SoloEfectivoSinRedTest {
     // Nexgo (AngelPay)
     // ═══════════════════════════════════════════════════════════════════════════
 
-    private fun nexgo(registrar: RecordPaymentUseCase = mockk(relaxed = true)): AngelPayPaymentViewModel = AngelPayPaymentViewModel(
+    /** [turnos] = el negocio trabaja con turnos y ésta es su caja; sin él, el cobro no la mira. */
+    private fun nexgo(
+        registrar: RecordPaymentUseCase = mockk(relaxed = true),
+        turnos: ShiftRepository? = null,
+    ): AngelPayPaymentViewModel = AngelPayPaymentViewModel(
         appContext = mockk(relaxed = true),
         recordPaymentUseCase = registrar,
-        shiftRepository = mockk(relaxed = true),
+        shiftRepository = turnos ?: mockk(relaxed = true),
         authRepository = mockk(relaxed = true) {
             every { getVenueId() } returns "venue-test-001"
             every { getStaffId() } returns "staff-test-001"
@@ -653,7 +663,8 @@ class SoloEfectivoSinRedTest {
         paymentStateHolder = mockk(relaxed = true),
         // Sin turnos y sin pantallas de calificación/propina: initPayment va directo a «Método de pago».
         tpvSettingsRepository = mockk(relaxed = true) {
-            every { getCurrentSettings() } returns TpvSettings(enableShifts = false, showReviewScreen = false, showTipScreen = false)
+            every { getCurrentSettings() } returns
+                TpvSettings(enableShifts = turnos != null, showReviewScreen = false, showTipScreen = false)
         },
         printerManager = mockk(relaxed = true),
         angelPayTicketBuilder = mockk(relaxed = true),
@@ -760,6 +771,185 @@ class SoloEfectivoSinRedTest {
             esperarQue("la tarjeta de Nexgo se vuelve a encender al volver la red") {
                 (viewModel.state.value as? AngelPayPaymentState.SelectingMerchant)?.motivoSinTarjeta == null
             }
+        } finally {
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
+    // ── hz:4c6cc82a:D20: con turnos, la caja que se quedó sin confirmar al entrar sin red se confirma al tocar «Tarjeta» ──
+
+    private fun turno(id: String, estado: ShiftStatus = ShiftStatus.OPEN, sinConfirmar: Boolean = false) = Shift(
+        id = id, venueId = "venue-test-001", staffId = "staff-test-001", staffName = "Cajera", startTime = "2026-12-28T15:00:00Z",
+        endTime = null, status = estado, startingCash = BigDecimal.ZERO, endingCash = null, totalSales = BigDecimal.ZERO,
+        totalTips = BigDecimal.ZERO, totalOrders = 0, totalCashPayments = BigDecimal.ZERO, totalCardPayments = BigDecimal.ZERO,
+        totalVoucherPayments = BigDecimal.ZERO, totalOtherPayments = BigDecimal.ZERO, totalProductsSold = 0, durationMinutes = null,
+        sinConfirmar = sinConfirmar,
+    )
+
+    private val nadieContesta = Respuesta.Error(
+        ApiException.NetworkError(java.net.ConnectException("sin red")),
+    )
+
+    /** La caja contesta [alPreguntar] mientras hay red; sin red, nadie contesta y queda la última que esta terminal confirmó. */
+    private fun cajaConTurnos(alPreguntar: suspend () -> Respuesta<Shift?>): ShiftRepository =
+        mockk(relaxed = true) {
+            coEvery { getCurrentShift(any()) } coAnswers { if (conexion.isFullyConnected()) alPreguntar() else nadieContesta }
+            coEvery { getCachedOpenShift(any()) } returns turno("turno-guardado")
+        }
+
+    private fun AngelPayPaymentViewModel.motivoALaVista() =
+        (state.value as AngelPayPaymentState.SelectingMerchant).motivoSinTarjeta
+
+    /** Entra sin red y con la caja guardada; vuelve la red con «Forma de pago» a la vista. */
+    private fun nacidaSinRed(turnos: ShiftRepository, registrar: RecordPaymentUseCase = mockk(relaxed = true)): AngelPayPaymentViewModel {
+        sinRed()
+        val viewModel = nexgo(registrar = registrar, turnos = turnos)
+        viewModel.initPayment(amount = "100.00", skipReview = true)
+        esperarMetodoDePago(viewModel)
+        assertThat(viewModel.motivoALaVista()).isEqualTo(MOTIVO_SIN_TARJETA)
+        conRed()
+        esperarQue("la tarjeta se enciende sin salir de la pantalla") { viewModel.motivoALaVista() == null }
+        return viewModel
+    }
+
+    @Test
+    fun `D20 Nexgo con turnos, al volver la red la tarjeta se enciende y al tocarla confirma la caja y sigue`() = runTest {
+        var preguntas = 0
+        val contexto = slot<PaymentContext>()
+        coEvery { registrarPago(context = capture(contexto), cardDetails = any(), authorizationNumber = any(), referenceNumber = any()) } returns
+            Result.success(recibo())
+        val viewModel = nacidaSinRed(cajaConTurnos { preguntas++; Respuesta.Success(turno("turno-de-hoy")) }, registrarPago)
+        try {
+            Thread.sleep(100)
+            assertThat(preguntas).isEqualTo(0) // nadie pregunta por la caja mientras no la toquen: el efectivo no cambia por debajo
+
+            sinRed()
+            esperarQue("se apaga si la red se cae otra vez") { viewModel.motivoALaVista() == MOTIVO_SIN_TARJETA }
+            conRed()
+            esperarQue("y vuelve") { viewModel.motivoALaVista() == null }
+
+            // La prueba no trae cuenta de AngelPay: el cobro sigue hasta ahí, con la caja ya confirmada, y regresa a «Forma de pago».
+            viewModel.startCardPayment()
+            esperarQue("pregunta por la caja") { preguntas == 1 }
+            esperarQue("sigue con el cobro") { viewModel.state.value !is AngelPayPaymentState.ConectandoAngelPay }
+            assertThat((viewModel.state.value as? AngelPayPaymentState.Error)?.message.orEmpty()).doesNotContain("Sin conexión con el servidor")
+
+            viewModel.startCardPayment()
+            Thread.sleep(100)
+            assertThat(preguntas).isEqualTo(1) // ya está confirmada
+        } finally {
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `D20 Nexgo sin una caja abierta que confirme el SERVIDOR no se pide la tarjeta, y se dice`() = runTest {
+        val sinRespuesta = "Sin conexión con el servidor"
+        val casos = listOf(
+            nadieContesta to sinRespuesta,
+            Respuesta.Error(ApiException.HttpError(500, "")) to sinRespuesta,
+            Respuesta.Success(turno("t", sinConfirmar = true)) to sinRespuesta,
+            Respuesta.Success(null) to "Debes abrir la caja",
+            Respuesta.Success(turno("t", ShiftStatus.CLOSED)) to "Debes abrir la caja",
+        )
+        for ((respuesta, texto) in casos) {
+            val viewModel = nacidaSinRed(cajaConTurnos { respuesta })
+            try {
+                viewModel.startCardPayment()
+                esperarQue("lo dice: $texto") { (viewModel.state.value as? AngelPayPaymentState.Error)?.message?.contains(texto) == true }
+                assertThat((viewModel.state.value as AngelPayPaymentState.Error).canRetry).isEqualTo(texto == sinRespuesta)
+                if (texto == sinRespuesta) { // «Reintentar» regresa a «Forma de pago», donde está el efectivo
+                    viewModel.retryAfterError()
+                    esperarMetodoDePago(viewModel)
+                }
+            } finally {
+                viewModel.viewModelScope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun `D20 Nexgo la cripto de una venta nacida sin red pregunta por la caja una sola vez`() = runTest {
+        var preguntas = 0
+        val viewModel = nacidaSinRed(cajaConTurnos { preguntas++; Respuesta.Success(null) })
+        try {
+            viewModel.processCryptoPayment("100.00")
+            esperarQue("lo dice") { (viewModel.state.value as? AngelPayPaymentState.Error)?.message?.contains("Debes abrir la caja") == true }
+            assertThat(preguntas).isEqualTo(1)
+        } finally {
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `D20 Nexgo si la cripto ya confirmo la caja, la tarjeta de esa venta no la vuelve a preguntar`() = runTest {
+        var preguntas = 0
+        val viewModel = nacidaSinRed(cajaConTurnos { preguntas++; Respuesta.Success(turno("turno-de-hoy")) })
+        try {
+            viewModel.processCryptoPayment("100.00")
+            esperarQue("enseña el QR") { viewModel.state.value is AngelPayPaymentState.AwaitingCryptoPayment }
+            viewModel.cancelCryptoPayment()
+            esperarQue("regresa a «Forma de pago»") { viewModel.state.value is AngelPayPaymentState.SelectingMerchant }
+            assertThat(preguntas).isEqualTo(1)
+
+            // Si volviera a preguntar y nadie contestara, «Reintentar» se quedaría trabado (Codex r3 #1).
+            viewModel.startCardPayment()
+            Thread.sleep(100)
+            assertThat(preguntas).isEqualTo(1)
+        } finally {
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `D20 Nexgo la cripto que no confirma la caja no deja sin confirmar una venta que nacio con ella confirmada`() = runTest {
+        var preguntas = 0
+        val viewModel = nacidaSinRed(cajaConTurnos { preguntas++; Respuesta.Success(turno("t", sinConfirmar = preguntas > 1)) })
+        try {
+            repeat(2) { // la primera confirma la caja; la segunda pierde esa respuesta (Codex r4 #1)
+                viewModel.processCryptoPayment("100.00")
+                esperarQue("enseña el QR") { viewModel.state.value is AngelPayPaymentState.AwaitingCryptoPayment }
+                viewModel.cancelCryptoPayment()
+                esperarQue("regresa a «Forma de pago»") { viewModel.state.value is AngelPayPaymentState.SelectingMerchant }
+            }
+            viewModel.startCardPayment()
+            Thread.sleep(100)
+            assertThat(preguntas).isEqualTo(2) // la tarjeta no pregunta: la caja ya estaba confirmada
+        } finally {
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `D20 Nexgo el efectivo de una venta nacida sin red no pregunta por la caja ni cambia de caja`() = runTest {
+        var preguntas = 0
+        val contexto = slot<PaymentContext>()
+        coEvery { registrarPago(context = capture(contexto), cardDetails = any(), authorizationNumber = any(), referenceNumber = any()) } returns
+            Result.success(recibo())
+        val viewModel = nacidaSinRed(cajaConTurnos { preguntas++; Respuesta.Success(turno("otra")) }, registrarPago)
+        try {
+            viewModel.startCashPayment()
+            esperarQue("el efectivo se registra") { contexto.isCaptured }
+            assertThat(contexto.captured.shiftId).isEqualTo("turno-guardado")
+            assertThat(preguntas).isEqualTo(0)
+        } finally {
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `D20 Nexgo la respuesta de la caja que llega cuando ya salió de la pantalla no toca nada`() = runTest {
+        val respuesta = CompletableDeferred<Unit>()
+        var pregunto = false
+        val viewModel = nacidaSinRed(cajaConTurnos { pregunto = true; respuesta.await(); Respuesta.Success(turno("t")) })
+        try {
+            viewModel.startCardPayment()
+            esperarQue("pregunta") { pregunto }
+            assertThat(viewModel.state.value).isEqualTo(AngelPayPaymentState.ConectandoAngelPay)
+            viewModel.resetPayment()
+            respuesta.complete(Unit)
+            Thread.sleep(100)
+            assertThat(viewModel.state.value).isEqualTo(AngelPayPaymentState.Idle)
         } finally {
             viewModel.viewModelScope.cancel()
         }

@@ -113,13 +113,20 @@ class RetiroDeTerminal @Inject constructor(
     suspend fun avisoAlAbrir(): String? = if (estaRetirada()) aviso() else null
 
     /** Lo que lee quien tiene la terminal en la mano. Cuenta lo de todas las sucursales: aquí ya nadie puede entrar a revisarlo. */
-    suspend fun aviso(): String {
-        // Las dos cosas en la misma foto: si el cobro entra entre una y otra, diría que hay dinero atorado.
-        var todoSube = tieneConQueSubir()
-        val guarda = leer { loGuardado(null).also { todoSube = todoSube && it.total == loDeSuSucursal().porSubir } }
-        if (guarda.total == 0) return "Esta terminal fue retirada. Para volver a usarla, pide a Avoqado que la active."
-        // Lo que no puede subir solo (lo rechazado y el cierre que lo espera, lo de otra sucursal) lo destraba Avoqado: esperar no sirve.
-        return "Esta terminal fue retirada. Tiene ${guarda.enTexto()} sin registrar o sin revisar: déjala prendida y con internet, no la borres y avisa a Avoqado" +
+    suspend fun aviso(): String =
+        "Esta terminal fue retirada. " + (loQueTiene() ?: "Para volver a usarla, pide a Avoqado que la active.")
+
+    /** Lo mismo mientras espera su código, aquí o en otra sucursal: todavía la pueden borrar sin saber qué guarda. null si no guarda nada. */
+    suspend fun avisoSinActivar(): String? = loQueTiene()?.let { "Esta terminal no está activada. $it" }
+
+    private suspend fun loQueTiene(): String? {
+        val conSesion = tieneConQueSubir()
+        // Lo que no puede subir solo (lo rechazado y el cierre que lo espera, lo de otra sucursal, lo que no se dejó leer) lo destraba Avoqado:
+        // esperar no sirve.
+        var todoSube = false
+        val guarda = leer { loGuardado(null).also { todoSube = conSesion && it.total == loDeSuSucursal().porSubir } }
+        if (guarda.total == 0) return null
+        return "Tiene ${guarda.enTexto()} sin registrar o sin revisar: déjala prendida y con internet, no la borres y avisa a Avoqado" +
             if (todoSube) " si en una hora dice lo mismo." else "."
     }
 

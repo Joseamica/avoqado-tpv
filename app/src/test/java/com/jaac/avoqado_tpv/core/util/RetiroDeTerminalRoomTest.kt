@@ -29,6 +29,7 @@ import com.jaac.avoqado_tpv.core.domain.models.ActivationResult
 import com.jaac.avoqado_tpv.core.domain.models.Result
 import com.jaac.avoqado_tpv.features.cobropropio.DuenoDelLector
 import com.jaac.avoqado_tpv.features.cobropropio.LectorDelProceso
+import com.jaac.avoqado_tpv.features.giftcards.data.cobrosConSaldoSinConfirmar
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerShadowSweepWorker
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerSweepScheduler
@@ -246,7 +247,10 @@ class RetiroDeTerminalRoomTest {
         assertThat(conFalla.borrarSiYaSubio()).isFalse()
         assertThat(storage.getToken()).isEqualTo("token")
         assertThat(aparato.isDeviceActivated()).isFalse()
-        assertThat(conFalla.aviso()).startsWith("Esta terminal fue retirada. Tiene movimientos sin registrar o sin revisar: déjala prendida")
+        // Codex r6 #3: si no se pudo leer, no se sabe si sube: que avise ya, no en una hora.
+        assertThat(conFalla.aviso()).isEqualTo(
+            "Esta terminal fue retirada. Tiene movimientos sin registrar o sin revisar: déjala prendida y con internet, no la borres y avisa a Avoqado.",
+        )
         assertThat(db.pendingPaymentDao().getPendingCount()).isEqualTo(1)
     }
 
@@ -429,7 +433,7 @@ class RetiroDeTerminalRoomTest {
         assertThat(storage.getVenueId()).isEqualTo("negocio-2")
     }
 
-    /** La ronda que el SERVIDOR rechazó trae productos que nadie más tiene: espera un «Entendido» en «Acciones rechazadas» (Codex r5 #3). */
+    /** La ronda que el SERVIDOR rechazó trae productos que nadie más tiene: la quita un gerente en «Acciones rechazadas» (Codex r5 #3). */
     @Test fun `lo que no es un cobro tambien la detiene, tambien rechazado, hasta que alguien lo revisa`() = runBlocking {
         db.syncIntentDao().insert(SyncIntentEntity(id = "mesa-1", venueId = NEGOCIO, seq = 1, type = "OPEN_TABLE", payloadJson = "{}", status = SyncIntentEntity.STATUS_PENDING))
         assertThat(retiro.pasarA("negocio-2", null)).isEqualTo(
@@ -692,14 +696,14 @@ class RetiroDeTerminalRoomTest {
     private inner class Cifrado {
         val archivo: SharedPreferences = context.getSharedPreferences("cifrado", Context.MODE_PRIVATE)
         val quedo = mutableListOf<Map<String, *>>()
-        var fallaPorDebajo = false
+        var fallaPorDebajo = false // como Android: cambia la memoria y contesta que no llegó al disco (Codex r6 #2)
         private var vez = 0
 
         val debajo = object : SharedPreferences by archivo {
             override fun edit(): SharedPreferences.Editor {
                 val e = archivo.edit()
                 return object : SharedPreferences.Editor by e {
-                    override fun commit() = !fallaPorDebajo && e.commit().also { quedo += archivo.all.toMap() }
+                    override fun commit() = e.commit().also { quedo += archivo.all.toMap() } && !fallaPorDebajo
                     override fun apply() { commit() }
                 }
             }
@@ -766,17 +770,19 @@ class RetiroDeTerminalRoomTest {
         assertThat(danado.estaRetirada()).isFalse()
     }
 
-    @Test fun `con un dato ilegible y el disco lleno sigue siendo de la anterior`() = runBlocking {
+    @Test fun `con un dato ilegible y el disco lleno no se pasa ni pierde lo que siempre se conserva`() = runBlocking {
         val disco = Cifrado()
         val danado = disco.abre()
         danado.saveVenueId(NEGOCIO)
-        danado.saveSessionTokens("token", "refresh", null)
+        danado.saveSerialNumber("AVQD-1")
+        danado.putStringDurably("tienda_hibrida_cobros_con_saldo", """[{"llave":"k","venueId":"$NEGOCIO"}]""")
         danado.mudarAlReabrir("negocio-2")
         disco.fallaPorDebajo = true
         danado.terminarLaMudanza(disco.cifrado)
         assertThat(danado.mudanzaFallida).isTrue()
-        assertThat(danado.getVenueId()).isEqualTo(NEGOCIO)
-        assertThat(danado.getToken()).isEqualTo("token")
+        assertThat(danado.getVenueId()).isNotEqualTo("negocio-2")
+        assertThat(danado.getSerialNumber()).isEqualTo("AVQD-1")
+        assertThat(cobrosConSaldoSinConfirmar(danado, NEGOCIO)).isEqualTo(1)
     }
 
     @Test fun `retirarla no borra el cobro con saldo sin confirmar, y lo dice`() = runBlocking {
@@ -915,6 +921,15 @@ class RetiroDeTerminalRoomTest {
         assertThat(retiro.aviso()).endsWith("avisa a Avoqado si en una hora dice lo mismo.")
         cobroDeMesa(estado = SyncIntentEntity.STATUS_REJECTED)
         assertThat(retiro.aviso()).endsWith("déjala prendida y con internet, no la borres y avisa a Avoqado.")
+    }
+
+    /** Codex r6 #1: también mientras espera el código, la hayan retirado o sólo desactivado. */
+    @Test fun `sin activar dice lo que guarda, y si no guarda nada se calla`() = runBlocking {
+        assertThat(retiro.avisoSinActivar()).isNull()
+        cobroDeMesa(estado = SyncIntentEntity.STATUS_REJECTED)
+        assertThat(retiro.avisoSinActivar()).isEqualTo(
+            "Esta terminal no está activada. Tiene 1 cobro sin registrar o sin revisar: déjala prendida y con internet, no la borres y avisa a Avoqado.",
+        )
     }
 
     /** Codex r5 #5: abrir y cerrar sin internet son dos movimientos en una fila: la lista no da un número que puede ser falso. */

@@ -33,7 +33,10 @@ class ActivationViewModelRetiradaTest {
         every { ultimoEstado } returns null
         every { getVenueId() } returns "negocio-0"
     }
-    private val retiro = mockk<RetiroDeTerminal> { coEvery { aviso() } returns "Esta terminal fue retirada." }
+    private val retiro = mockk<RetiroDeTerminal> {
+        coEvery { aviso() } returns "Esta terminal fue retirada."
+        coEvery { avisoSinActivar() } returns null
+    }
     private val conexion = ConnectionStateManager()
 
     @Before fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher())
@@ -261,6 +264,22 @@ class ActivationViewModelRetiradaTest {
         coEvery { retiro.avisoAlAbrir() } returns "Esta terminal fue retirada."
         pantalla.checkAlreadyActivatedOnBackend()
         assertThat(pantalla.avisoDeRetirada.value).isEqualTo("Tiene 1 cobro de la sucursal anterior")
+    }
+
+    /** Codex r6 #1: dada de alta en otra sucursal y sin su código todavía, el aviso se quitaba: justo cuando alguien puede borrarla. */
+    @Test fun `mientras espera su codigo sigue diciendo lo que guarda`() = runBlocking {
+        val pantalla = pantalla(retirada = true)
+        contesta("RETIRED", activada = false)
+        pantalla.checkAlreadyActivatedOnBackend()
+        coEvery { retiro.avisoSinActivar() } returns "Esta terminal no está activada. Tiene 1 cobro"
+        contesta("INACTIVE", activada = false)
+        repeat(2) {
+            assertThat(pantalla.checkAlreadyActivatedOnBackend()).isFalse()
+            assertThat(pantalla.avisoDeRetirada.value).isEqualTo("Esta terminal no está activada. Tiene 1 cobro")
+        }
+        coEvery { retiro.avisoSinActivar() } returns null // ya no guarda nada
+        pantalla.checkAlreadyActivatedOnBackend()
+        assertThat(pantalla.avisoDeRetirada.value).isNull()
     }
 
     /** Codex r4 #5: la que borraron de Avoqado contesta 404, nunca «RETIRED», y el aviso se quedaba en el del principio. */

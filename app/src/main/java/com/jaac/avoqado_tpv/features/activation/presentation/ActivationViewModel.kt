@@ -337,6 +337,7 @@ class ActivationViewModel @Inject constructor(
                     val aviso = when {
                         status.status == "RETIRED" -> retiroDeTerminal.aviso()
                         seMudo -> retiroDeTerminal.pasarA(requireNotNull(status.venueId), status.venueName)
+                        !status.isActivated -> retiroDeTerminal.avisoSinActivar()
                         else -> null
                     }
                     _avisoDeRetirada.value = aviso

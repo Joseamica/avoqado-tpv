@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
@@ -27,6 +28,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -133,7 +135,10 @@ internal fun CuentasPorCobrarContenido(
             if (sinConexion) AvisoSinConexion(TextosDeCuentas.SIN_CONEXION, TextosDeCuentas.SIN_CONEXION_TITULO)
             Buscador(ui.busqueda, onBuscar, TextosDeCuentas.BUSCAR, KeyboardCapitalization.Words)
             val cuentas = ui.cuentas
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+            val lista = rememberLazyListState()
+            // La que acaba de subir entra hasta arriba, y la lista conserva el renglón que se veía: quedaba escondida y parecía perdida (N86, 29-dic).
+            SideEffect { if (lista.firstVisibleItemIndex == 0 && lista.firstVisibleItemScrollOffset == 0) lista.requestScrollToItem(0) }
+            LazyColumn(Modifier.fillMaxSize(), lista, contentPadding = PaddingValues(bottom = 16.dp)) {
                 items(ui.delAparato, key = { "aparato-${it.llave}" }) { c -> RenglonDelAparato(c, ui.abriendo, ahora, zona, onRegresar, onEntendida) }
                 when {
                     // Una falla que no es la red tapa la lista: puede estar vieja y no hay aviso que lo diga.

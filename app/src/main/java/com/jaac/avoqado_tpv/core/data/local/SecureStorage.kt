@@ -450,12 +450,13 @@ class SecureStorage @Inject constructor(
     /**
      * Save venue ID for multi-tenant isolation
      * @param venueId Venue identifier
+     * @return si quedó en disco: con false, el proceso nuevo vuelve a leer la anterior
      */
-    fun saveVenueId(venueId: String) {
+    fun saveVenueId(venueId: String): Boolean {
         // hz:4c6cc82a:D12: si la reactivan en otro negocio antes de acabar de subir, la sesión del anterior no pasa al nuevo.
         if (estaRetirada() && venueId != getVenueId()) clearAll()
         val cambia = venueId != getVenueId()
-        encryptedPrefs.edit().putString(KEY_VENUE_ID, venueId).remove(KEY_RETIRADA).remove(KEY_SE_MUDA_A)
+        return encryptedPrefs.edit().putString(KEY_VENUE_ID, venueId).remove(KEY_RETIRADA).remove(KEY_SE_MUDA_A)
             .apply {
                 if (cambia) putBoolean(KEY_PIDE_PIN, true) // hz:4c6cc82a:D18: con la sesión de otra sucursal nadie abre en Inicio
                     .remove(KEY_TPV_RESTAURANT_MODE_PENDING_SYNC) // hz:ece191fe:D2: el cambio que la anterior no alcanzó a mandar no es de ésta

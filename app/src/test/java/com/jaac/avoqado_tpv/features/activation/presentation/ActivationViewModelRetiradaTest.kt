@@ -232,6 +232,17 @@ class ActivationViewModelRetiradaTest {
         assertThat(pantalla.hayQueReabrir).isTrue()
     }
 
+    /** Codex r1 #8: con la ventana abierta la retiran: su botón seguía llevándola a una sucursal que ya no la tiene. */
+    @Test fun `si la retiran con la ventana abierta, la ventana se va y queda el aviso`() = runBlocking {
+        coEvery { retiro.pasarConCodigo(any(), any(), false) } returns "Tiene 1 cobro de la sucursal anterior"
+        val pantalla = conCodigoDeOtra()
+        pantalla.activate("QA7391")
+        contesta("RETIRED", activada = false)
+        assertThat(pantalla.checkAlreadyActivatedOnBackend()).isFalse()
+        assertThat(pantalla.state.value).isEqualTo(ActivationState.Idle)
+        assertThat(pantalla.avisoDeRetirada.value).isEqualTo("Esta terminal fue retirada.")
+    }
+
     @Test fun `si no se pudo pasar con codigo lo dice y se puede volver a intentar`() = runBlocking {
         coEvery { retiro.pasarConCodigo(any(), any(), any()) } throws IllegalStateException("disco")
         val pantalla = conCodigoDeOtra()

@@ -18,6 +18,7 @@ import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
+import com.jaac.avoqado_tpv.core.data.local.entity.LocalShiftSessionEntity
 import com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity
 import com.jaac.avoqado_tpv.core.data.local.entity.PendingRefundEntity
 import com.jaac.avoqado_tpv.core.data.network.ApiService
@@ -105,6 +106,12 @@ class RetiroDeTerminalRoomTest {
             authorizationNumber = "EFECTIVO-1", idempotencyKey = "llave-1", paymentProcessor = ProcessorType.BLUMON.name,
             createdAt = System.currentTimeMillis(), syncStatus = estado, permanent = permanente, retryCount = intentos,
         ),
+    )
+
+    private val aprobadoDelMotor = IntentoEntity(
+        attemptId = "1".padStart(32, '0'), operacion = Operacion.VENTA, venueId = NEGOCIO, importeCentavos = 10_000, vinculado = false,
+        posId = "4321", serieBlumon = "SERIE00099", ambiente = Ambiente.SANDBOX, versionSdk = "tpv-prueba",
+        origen = Origen.LOCAL_SIN_SOLICITUD, estado = EstadoDelIntento.APROBADO, registro = EstadoDelRegistro.PENDIENTE,
     )
 
     private fun quedoBorrada() {
@@ -235,12 +242,7 @@ class RetiroDeTerminalRoomTest {
 
     /** El motor propio de la PAX: el aprobado sin registrar, y el que el SERVIDOR registró por su cuenta y todavía no trae su recibo. */
     @Test fun `espera el registro que le falta al motor propio`() = runBlocking {
-        val aprobado = IntentoEntity(
-            attemptId = "1".padStart(32, '0'), operacion = Operacion.VENTA, venueId = NEGOCIO, importeCentavos = 10_000, vinculado = false,
-            posId = "4321", serieBlumon = "SERIE00099", ambiente = Ambiente.SANDBOX, versionSdk = "tpv-prueba",
-            origen = Origen.LOCAL_SIN_SOLICITUD, estado = EstadoDelIntento.APROBADO, registro = EstadoDelRegistro.PENDIENTE,
-        )
-        db.libretaDao().insertar(aprobado)
+        db.libretaDao().insertar(aprobadoDelMotor)
         aparato.checkActivationStatusWithBackend()
         assertThat(retiro.aviso()).startsWith("Esta terminal fue retirada. Está subiendo 1 cobro:")
 
@@ -302,7 +304,7 @@ class RetiroDeTerminalRoomTest {
         assertThat(retiro.avisoAlAbrir()).isEqualTo("Esta terminal fue retirada. Para volver a usarla, pide a Avoqado que la active.")
 
         db.pendingRefundDao().insertIgnore(devolucion("dev-1", PendingRefundEntity.SYNC_STATUS_FAILED))
-        assertThat(retiro.avisoAlAbrir()).isEqualTo("Esta terminal fue retirada. Tiene devoluciones sin registrar o sin revisar: no la borres y avisa a Avoqado.")
+        assertThat(retiro.avisoAlAbrir()).isEqualTo("Esta terminal fue retirada. Tiene ventas, devoluciones o cortes sin registrar o sin revisar: no la borres y avisa a Avoqado.")
     }
 
     @Test fun `sin sesion no hay con que subir, se borra y avisa cuantos cobros tiene`() = runBlocking {
@@ -691,6 +693,76 @@ class RetiroDeTerminalRoomTest {
         assertThat(retiro.pasarConCodigo(NEGOCIO, "Fonda", aunqueGuardeAlgo = true)).isNull()
         reabre()
         assertThat(storage.getString("tienda_hibrida_cobros_con_saldo")).contains("k-negocio-2")
+    }
+
+    private suspend fun corte(id: String, operacion: String? = "op-$id", respuesta: String? = null) = db.localShiftSessionDao().insertar(
+        LocalShiftSessionEntity(
+            localSessionId = id, venueId = NEGOCIO, openingKind = "LOCAL", openingStatus = "CONFIRMED", originalOpenedAt = "2026-12-29T10:00:00Z", startingCash = "0",
+            openedByStaffId = "mesera", closeOperationId = operacion, countedCash = "180", localStatus = "CLOSED", openSlot = null, closeStatus = "REVIEW",
+            closeEvidenceJson = respuesta, createdAt = 1, updatedAt = 1,
+        ),
+    )
+
+    /** Codex r1 #2: el corte que el SERVIDOR rechazó ya no está «por subir», y lo que contó la cajera sólo existe aquí. */
+    @Test fun `el corte que el SERVIDOR rechazo tambien la detiene, y la retirada lo dice`() = runBlocking {
+        corte("conflicto", respuesta = "{}") // el SERVIDOR ya tiene ese conteo: otra caja cerró antes
+        corte("visto", operacion = null) // lo cerraron en otro aparato: aquí nadie contó
+        assertThat(retiro.avisoDeLaAnterior("Fonda Norte")).isNull()
+
+        corte("rechazado")
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).contains("Tiene ventas, devoluciones o cortes de la sucursal anterior sin registrar o sin revisar")
+        aparato.checkActivationStatusWithBackend()
+        quedoBorrada()
+        assertThat(retiro.avisoAlAbrir()).isEqualTo("Esta terminal fue retirada. Tiene ventas, devoluciones o cortes sin registrar o sin revisar: no la borres y avisa a Avoqado.")
+    }
+
+    /** Codex r1 #5: «Está subiendo 1 cobro» tapaba lo que nunca va a subir solo. */
+    @Test fun `mientras sube lo demas tambien dice lo que hay que revisar`() = runBlocking {
+        cobroDeMesa()
+        cobroConSaldo()
+        db.pendingRefundDao().insertIgnore(devolucion("dev-1", PendingRefundEntity.SYNC_STATUS_FAILED))
+        aparato.checkActivationStatusWithBackend()
+        assertThat(retiro.aviso()).isEqualTo(
+            "Esta terminal fue retirada. Está subiendo 1 cobro: déjala prendida y con internet. " +
+                "También tiene 1 cobro y devoluciones o cortes sin registrar o sin revisar: no la borres y avisa a Avoqado.",
+        )
+    }
+
+    /** Codex r1 #6: de regreso de B decía «2 cobros de la sucursal anterior» con uno de B y otro de A, y el de A no la dejaba volver a A. */
+    @Test fun `lo que guarda de una tercera sucursal, o de aquella a la que vuelve, no cuenta ni la detiene`() = runBlocking {
+        cobroDeMesa()
+        venta("PENDING")
+        db.pendingRefundDao().insertIgnore(devolucion("dev-1", PendingRefundEntity.SYNC_STATUS_PENDING))
+        db.paymentAttemptDao().insert(
+            PaymentAttemptEntity(
+                attemptId = "en-duda", venueId = NEGOCIO, processor = "ANGELPAY", state = "INDETERMINADO", amountCents = 1_000, tipCents = 0,
+                recordingRoute = "FAST", paymentContextJson = "{}", createdAt = 1, updatedAt = 1,
+            ),
+        )
+        db.libretaDao().insertar(aprobadoDelMotor)
+        assertThat(retiro.avisoDeLaAnterior("Fonda Norte")).contains("Tiene 4 cobros y devoluciones o cortes de la sucursal anterior")
+        assertThat(retiro.pasarConCodigo("negocio-2", "Fonda Norte", aunqueGuardeAlgo = true)).isNull()
+        reabre()
+
+        db.syncIntentDao().insert(SyncIntentEntity(id = "de-b", venueId = "negocio-2", seq = 1, type = "PAY_CASH", payloadJson = "{}", status = SyncIntentEntity.STATUS_REJECTED))
+        assertThat(retiro.pasarA(NEGOCIO, "Fonda")).contains("Tiene 1 cobro de la sucursal anterior")
+        db.syncIntentDao().dismiss("de-b", "negocio-2")
+        assertThat(retiro.pasarA(NEGOCIO, "Fonda")).isNull()
+    }
+
+    /** Codex r1 #3: si el disco no guarda, el proceso nuevo vuelve a leer la anterior: no se dice que ya se pasó. */
+    @Test fun `si tampoco puede guardar la nueva no dice que ya se paso`() = runBlocking {
+        val editor = mockk<SharedPreferences.Editor>(relaxed = true) { every { commit() } returns false }
+        every { editor.putString(any(), any()) } returns editor
+        every { editor.putBoolean(any(), any()) } returns editor
+        every { editor.remove(any()) } returns editor
+        val sinDisco = SecureStorage(context).also {
+            SecureStorage::class.java.getDeclaredField("encryptedPrefs\$delegate").apply { isAccessible = true }.set(
+                it, lazyOf(mockk<SharedPreferences>(relaxed = true) { every { getString(any(), any()) } returns null; every { edit() } returns editor }),
+            )
+        }
+        val seReinicia = runCatching { RetiroDeTerminal(context, sinDisco) { db }.pasarConCodigo("negocio-2", "Fonda Norte", aunqueGuardeAlgo = true) }.isSuccess
+        assertThat(seReinicia).isFalse()
     }
 
     /** El código, el QR y la activación a distancia guardan la sucursal directo, sin pasar por la pregunta al SERVIDOR. */

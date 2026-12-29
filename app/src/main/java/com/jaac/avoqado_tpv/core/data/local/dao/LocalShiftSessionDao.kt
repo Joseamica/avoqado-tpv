@@ -88,6 +88,14 @@ interface LocalShiftSessionDao {
         OR (close_status = 'REVIEW' AND close_operation_id IS NOT NULL)""")
     suspend fun contarQueBajarDeVersionBorraria(): Int
 
+    /**
+     * hz:ece191fe:D2: cajas en revisión que sólo existen aquí: su apertura o su corte no lo aceptó el SERVIDOR; null = de cualquier sucursal. No cuenta
+     * la que chocó con otro cierre (`close_evidence_json`: el SERVIDOR ya tiene ese conteo) ni la que sólo se vio cerrada desde otro aparato.
+     */
+    @Query("""SELECT COUNT(*) FROM local_shift_sessions WHERE (:venueId IS NULL OR venue_id = :venueId)
+        AND (opening_status = 'REVIEW' OR (close_status = 'REVIEW' AND close_operation_id IS NOT NULL AND close_evidence_json IS NULL))""")
+    suspend fun contarSinRevisar(venueId: String?): Int
+
     @Query("SELECT * FROM local_shift_sessions WHERE venue_id = :venueId ORDER BY created_at, local_session_id LIMIT 20 OFFSET :offset")
     suspend fun pagina(venueId: String, offset: Int): List<LocalShiftSessionEntity>
 

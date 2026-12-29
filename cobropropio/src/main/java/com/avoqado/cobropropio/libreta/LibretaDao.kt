@@ -90,9 +90,13 @@ public interface LibretaDao {
      * y los avisos por entregar. Sin `CONCILIAR` (no tiene salida en el aparato y frenaría para siempre). Sólo FACTORY_RESET y
      * REMOTE_ACTIVATE lo miran; reiniciar o actualizar no borra la libreta. Arreglo r2 (B.2): también toda venta todavía `ENVIADO`,
      * aunque su reverso ya haya salido y su aviso aún no esté encolado (reasignar lo dejaría sin la identidad de su sucursal).
+     * Con [venueId], sólo los de esa sucursal (hz:ece191fe:D2: mover la terminal); null = de todas.
      */
-    @Query("SELECT COUNT(*) FROM intentos WHERE $SQL_MOTOR_OBLIGA OR (operacion = 'VENTA' AND estado = 'ENVIADO') OR reporte = 'PENDIENTE'")
-    public fun contarSinRegistrador(): Int
+    @Query(
+        "SELECT COUNT(*) FROM intentos WHERE (:venueId IS NULL OR venueId = :venueId) " +
+            "AND ($SQL_MOTOR_OBLIGA OR (operacion = 'VENTA' AND estado = 'ENVIADO') OR reporte = 'PENDIENTE')",
+    )
+    public fun contarSinRegistrador(venueId: String? = null): Int
 
     @Query("SELECT * FROM contadores WHERE ksnBaseHex = :base")
     public fun contador(base: String): ContadorEntity?

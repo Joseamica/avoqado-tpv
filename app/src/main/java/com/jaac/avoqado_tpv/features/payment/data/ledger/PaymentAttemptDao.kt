@@ -118,12 +118,12 @@ interface PaymentAttemptDao {
     /**
      * Cuántas obligaciones pendientes hay en el APARATO. Es lo que permite distinguir «no hay con
      * qué confundirse» (una sola, se puede adoptar a ciegas como siempre) de «hay varias», donde
-     * adivinar sería atribuir dinero. Sin venue: la terminal es UNA.
+     * adivinar sería atribuir dinero. Sin venue: la terminal es UNA. Con [venueId], sólo las de esa sucursal (hz:ece191fe:D2).
      */
     @Query("""SELECT COUNT(*) FROM payment_attempts
-        WHERE legacy_shadow = 0 AND kind = 'SALE'
+        WHERE legacy_shadow = 0 AND kind = 'SALE' AND (:venueId IS NULL OR venue_id = :venueId)
         AND state IN ('KERNEL_ACTIVO','AUTORIZANDO','INDETERMINADO','HOST_RESPONDIO','AUTORIZADO','REGISTRO_FALLIDO')""")
-    suspend fun countUnresolvedCharges(): Int
+    suspend fun countUnresolvedCharges(venueId: String? = null): Int
 
     /**
      * hz:4c6cc82a:D18: devoluciones sin resolver ([devolucionSinResolver]) que no entraron a su cola: las que el procesador aprobó y las que no se

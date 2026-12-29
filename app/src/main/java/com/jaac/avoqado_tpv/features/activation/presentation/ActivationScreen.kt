@@ -105,10 +105,10 @@ fun ActivationScreen(
     if (otraSucursal != null) {
         AlertDialog(
             onDismissRequest = { /* Se contesta con un botón: un toque afuera no decide sobre cobros guardados */ },
-            title = { Text(text = "Hay algo sin registrar de la sucursal anterior", fontWeight = FontWeight.Bold) },
+            title = { Text(text = "Hay algo pendiente de la sucursal anterior", fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    text = "${otraSucursal.aviso}\n\nSi la activas de todas formas, se queda guardado aquí sin registrar.",
+                    text = "${otraSucursal.aviso}\n\nSi la activas de todas formas, se queda guardado en esta terminal. No lo cobres ni lo devuelvas otra vez: puede que ya esté registrado.",
                     style = MaterialTheme.typography.bodyMedium
                 )
             },

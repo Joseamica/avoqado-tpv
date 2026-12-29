@@ -263,8 +263,9 @@ interface PendingRefundDao {
     @Query("SELECT * FROM pending_refunds WHERE +venue_id = :venueId AND +permanent = 1 AND idempotency_key IN (:keys)")
     suspend fun rejectedByKeys(venueId: String, keys: List<String>): List<PendingRefundEntity>
 
-    @Query("SELECT COUNT(*) FROM pending_refunds WHERE sync_status IN ('PENDING', 'SYNCING')")
-    suspend fun getPendingCount(): Int
+    /** null = de cualquier sucursal. */
+    @Query("SELECT COUNT(*) FROM pending_refunds WHERE sync_status IN ('PENDING', 'SYNCING') AND (:venueId IS NULL OR venue_id = :venueId)")
+    suspend fun getPendingCount(venueId: String? = null): Int
 
     /**
      * Cuenta lo rechazado que NADIE ha reconocido — el mismo criterio que [blockingForVenue].

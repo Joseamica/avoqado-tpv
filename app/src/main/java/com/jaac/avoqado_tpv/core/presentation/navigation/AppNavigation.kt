@@ -849,13 +849,13 @@ fun AppNavigation(
                             Timber.w("🚪 [AppNavigation] D20: sesión expirada con un cobro en pantalla - el PIN espera a que salga")
                             salidaAlPinVence = android.os.SystemClock.elapsedRealtime() + SalidaAlPin.TOPE_MS
                             salidaAlPinPendiente = retencion.vecesSoltada
-                        } else if (currentRoute != NavRoute.Login.route) {
+                        } else if (SalidaAlPin.saltaAhora(currentRoute)) {
                             Timber.w("🚪 [AppNavigation] Session expired - navigating to Login")
                             navController.navigate(NavRoute.Login.route) {
                                 popUpTo(0) { inclusive = true } // Clear entire back stack
                             }
                         } else {
-                            Timber.d("🔐 [AppNavigation] Already on Login screen - ignoring SessionEvent.Expired")
+                            Timber.d("🔐 [AppNavigation] Already on Login or Activation screen - ignoring SessionEvent.Expired")
                         }
                     }
                     // Reset the expiring state after navigation completes

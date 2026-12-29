@@ -25,4 +25,12 @@ class SalidaAlPinTest {
         assertTrue("Nuevo cobro", SalidaAlPin.yaSalio(pax, Retencion(false, 4), marca = 3))
         assertTrue("Reintentar y otra tarjeta ya en el banco", SalidaAlPin.yaSalio(pax, Retencion(true, 4), marca = 3))
     }
+
+    // hz:4c6cc82a:D18, visto en la PAX: el 401 de la sesión ya muerta llegaba con la mudanza apuntada, la regresaba al PIN y nunca se volvía a abrir.
+    @Test fun `una sesion que muere no saca a nadie de Activar Terminal ni del PIN`() {
+        assertFalse(SalidaAlPin.saltaAhora(NavRoute.Activation.route))
+        assertFalse(SalidaAlPin.saltaAhora(NavRoute.Login.route))
+        assertTrue(SalidaAlPin.saltaAhora(NavRoute.Home.route))
+        assertTrue(SalidaAlPin.saltaAhora(null))
+    }
 }

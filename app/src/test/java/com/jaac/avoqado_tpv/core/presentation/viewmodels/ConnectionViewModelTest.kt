@@ -333,6 +333,47 @@ class ConnectionViewModelTest {
         viewModel.viewModelScope.cancel()
     }
 
+    /** hz:44e1b3e6:D1: el SERVIDOR contestó «retirada»: hay conexión. Con una falla previa bastaba ese 401 para pintar el letrero. */
+    @Test
+    fun `una terminal recien retirada no dice Sin conexion con Avoqado`() = runTest(testDispatcher) {
+        var latidos = 0
+        coEvery { heartbeatRepository.sendHeartbeat(any()) } coAnswers {
+            if (++latidos == 1) return@coAnswers Result.Error(ApiException.NetworkError(java.io.IOException("un parpadeo")))
+            every { deviceInfoManager.isDeviceActivated() } returns false // la marca que deja TokenAuthenticator
+            Result.Error(ApiException.HttpError(401, """{"message":"Terminal has been retired and cannot be used"}"""))
+        }
+        val viewModel = createViewModel()
+        try {
+            runCurrent()
+            advanceTimeBy(2_100) // el segundo latido, el de la retirada
+            runCurrent()
+            assertThat(latidos).isEqualTo(2)
+            assertThat(viewModel.state.value).isEqualTo(ConnectionState.Connected)
+            advanceTimeBy(60_000)
+            assertThat(latidos).isEqualTo(2)
+        } finally {
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
+    /** Codex r1 #7: que haya WiFi no prueba que el SERVIDOR conteste; el cobro y la caja deciden con ese dato. Lo dice «Activar Terminal». */
+    @Test
+    fun `retirada, volver la red no inventa que el SERVIDOR contesto`() = runTest(testDispatcher) {
+        every { deviceInfoManager.isDeviceActivated() } returns false
+        every { networkMonitor.getCurrentNetworkInfo() } returns disconnectedNetworkInfo
+        val viewModel = createViewModel()
+        try {
+            runCurrent()
+            every { networkMonitor.getCurrentNetworkInfo() } returns connectedNetworkInfo
+            fakeNetworkStatus.emit(NetworkStatus.Available)
+            advanceTimeBy(ConnectionViewModel.ONLINE_STABILIZATION_MS + 1)
+            assertThat(viewModel.state.value).isEqualTo(ConnectionState.Connected)
+            verify(exactly = 0) { connectionStateManager.updateState(any(), any(), any()) }
+        } finally {
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
     // ========================================
     // PENDING COMMANDS PROCESSING
     // ========================================

@@ -300,6 +300,29 @@ class TableCheckoutViewModelTest {
         coVerify(exactly = 0) { repository.clearTable(any(), any(), any(), any()) }
     }
 
+    // hz:44e1b3e6:D1 (Codex r7): la terminal retirada no cierra la pantalla entre el toque y el guardado: el efectivo ya se recibió.
+    @Test
+    fun un_efectivo_avisa_que_se_esta_guardando_hasta_que_se_guarda_se_rechaza_o_la_pantalla_muere() = runTest {
+        val cuenta = Result.success(OrderDetail(id = "orden-1", total = BigDecimal("150.00"), amountLeft = BigDecimal("150.00")))
+        coEvery { repository.clearTable(venueId, "mesa-1", "orden-1", false) } returns Result.success(Unit)
+        val guardado = Result.success(TablesRepository.PayCashOutcome(paymentId = null, orderNumber = null, queued = true))
+        val rechazo = Result.failure<TablesRepository.PayCashOutcome>(TablesRepository.PayCashRejectedException("El cobro fue rechazado", "INVALID_PAYLOAD"))
+        for (final in listOf(guardado, rechazo, null)) {
+            tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal("150.00")))
+            coEvery { repository.getOrder(venueId, "orden-1") } returns cuenta
+            val viewModel = createViewModel()
+            val contesta = kotlinx.coroutines.CompletableDeferred<Result<TablesRepository.PayCashOutcome>>()
+            coEvery { repository.payCash(venueId, "orden-1", false, BigDecimal("150.00"), any(), any()) } coAnswers { contesta.await() }
+            assertThat(tableSession.efectivoSinGuardar.get()).isEqualTo(0)
+
+            viewModel.payCash(BigDecimal("150.00"))
+            assertThat(tableSession.efectivoSinGuardar.get()).isEqualTo(1)
+
+            if (final != null) contesta.complete(final) else viewModel.viewModelScope.cancel()
+            assertThat(tableSession.efectivoSinGuardar.get()).isEqualTo(0)
+        }
+    }
+
     @Test
     fun un_efectivo_rechazado_por_numero_le_dice_a_la_cajera_que_no_se_cobro_y_donde_verlo() = runTest {
         // D6: el texto del servidor («La secuencia del dispositivo ya fue utilizada…») no le dice nada a la cajera.

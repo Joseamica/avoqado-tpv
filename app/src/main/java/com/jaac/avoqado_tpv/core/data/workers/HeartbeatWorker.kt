@@ -17,6 +17,7 @@ import com.jaac.avoqado_tpv.core.util.DeviceHealthMonitor
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.core.util.HeartbeatScheduler
 import com.jaac.avoqado_tpv.core.util.NetworkMonitor
+import com.jaac.avoqado_tpv.core.util.RetiroDeTerminal
 import com.jaac.avoqado_tpv.core.util.UpdateCheckManager
 import com.jaac.avoqado_tpv.features.remote_command.data.model.CommandResult
 import com.jaac.avoqado_tpv.features.remote_command.domain.CommandExecutor
@@ -71,7 +72,8 @@ class HeartbeatWorker @AssistedInject constructor(
     private val secureStorage: SecureStorage,
     private val maintenanceManager: MaintenanceManager,
     private val commandExecutor: CommandExecutor,
-    private val updateCheckManager: UpdateCheckManager
+    private val updateCheckManager: UpdateCheckManager,
+    private val retiroDeTerminal: RetiroDeTerminal,
 ) : CoroutineWorker(appContext, workerParams) {
 
     companion object {
@@ -174,12 +176,11 @@ class HeartbeatWorker @AssistedInject constructor(
                     // This happens when device is stolen, employee fired, or security breach
                     // Force clear activation and stop heartbeat immediately
                     // ⚠️ ONLY check for HTTP errors, not connection errors
-                    if (httpError != null && errorMessage.contains("retired", ignoreCase = true)) {
-                        Timber.e("🚨 Terminal has been RETIRED by administrator - clearing all data")
+                    if (httpError != null && com.jaac.avoqado_tpv.core.data.network.avisaQueFueRetirada(errorMessage)) {
+                        Timber.e("🚨 Terminal has been RETIRED by administrator")
 
-                        // Clear ALL data including activation (forces user back to activation screen)
-                        // This revokes device activation, not just user session
-                        secureStorage.clearAll()
+                        // hz:44e1b3e6:D1: aquí sólo se cierra; la memoria se borra al abrir la app o en «Activar Terminal».
+                        if (!retiroDeTerminal.cerrar()) return androidx.work.ListenableWorker.Result.retry()
 
                         // Stop heartbeat worker (no more heartbeats from this device)
                         HeartbeatScheduler.stop(applicationContext)
@@ -208,13 +209,12 @@ class HeartbeatWorker @AssistedInject constructor(
                         Timber.w("⚠️ Terminal NOT FOUND - HTTP 404 (attempt $currentCount/$MAX_NOT_FOUND_BEFORE_CLEAR)")
 
                         if (currentCount >= MAX_NOT_FOUND_BEFORE_CLEAR) {
-                            Timber.e("🚨 Terminal NOT FOUND after $MAX_NOT_FOUND_BEFORE_CLEAR consecutive HTTP 404s - clearing activation data")
+                            Timber.e("🚨 Terminal NOT FOUND after $MAX_NOT_FOUND_BEFORE_CLEAR consecutive HTTP 404s")
+
+                            if (!retiroDeTerminal.cerrar()) return androidx.work.ListenableWorker.Result.retry()
 
                             // Reset counter
                             setNotFoundCount(0)
-
-                            // Clear ALL data including activation (forces user back to activation screen)
-                            secureStorage.clearAll()
 
                             // Stop heartbeat worker (no more heartbeats until re-activated)
                             HeartbeatScheduler.stop(applicationContext)

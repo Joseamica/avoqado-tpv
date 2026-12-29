@@ -62,6 +62,10 @@ interface SyncIntentDao {
     @Query("SELECT EXISTS(SELECT 1 FROM sync_intents WHERE venue_id = :venueId AND status = 'PENDING')")
     suspend fun hasPendingForVenue(venueId: String): Boolean
 
+    /** hz:4c6cc82a:D12: cobros en efectivo de Mesas sin subir, de cualquier sucursal: la terminal retirada ya no recuerda la suya. */
+    @Query("SELECT COUNT(*) FROM sync_intents WHERE type = 'PAY_CASH' AND status = 'PENDING'")
+    suspend fun contarCobrosPorSubir(): Int
+
     @Query("UPDATE sync_intents SET seq = :seq WHERE venue_id = :venueId AND id = :id AND status = 'PENDING'")
     suspend fun cambiarSeqPendiente(venueId: String, id: String, seq: Long): Int
 

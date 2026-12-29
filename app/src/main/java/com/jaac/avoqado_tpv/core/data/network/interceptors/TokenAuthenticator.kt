@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.core.data.network.interceptors
 
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
+import com.jaac.avoqado_tpv.core.data.network.avisaQueFueRetirada
 import com.jaac.avoqado_tpv.core.data.network.parseBackendErrorCode
 import com.jaac.avoqado_tpv.core.domain.models.Result
 import com.jaac.avoqado_tpv.core.observability.CrashlyticsContext
@@ -175,6 +176,14 @@ class TokenAuthenticator @Inject constructor(
 
         if (esPinDeGerenteIncorrecto(response)) {
             Timber.w("🔑 [Auth] 401 OVERRIDE_INVALID_PIN: PIN de gerente incorrecto, no se renueva la sesión")
+            return null
+        }
+
+        // hz:44e1b3e6:D1: renovar no lo arregla (el SERVIDOR sí renueva a una retirada) y el latido se repetía hasta salir como falla de
+        // red. Sólo se marca: la sesión sigue para subir lo guardado (D12) y `AppNavigation` cierra la app cuando no hay cobro en curso.
+        if (avisaQueFueRetirada(runCatching { response.peekBody(8_192).string() }.getOrNull())) {
+            Timber.e("🚨 [Auth] Avoqado retiró esta terminal: no se renueva la sesión")
+            secureStorage.marcarRetirada()
             return null
         }
 

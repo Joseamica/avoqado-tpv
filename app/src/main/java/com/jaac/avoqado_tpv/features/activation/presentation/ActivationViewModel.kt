@@ -6,7 +6,9 @@ import com.jaac.avoqado_tpv.core.domain.models.ApiException
 import com.jaac.avoqado_tpv.core.domain.models.Result
 import com.jaac.avoqado_tpv.core.domain.repository.TerminalConfigRepository
 import com.jaac.avoqado_tpv.core.domain.usecase.ActivateTerminalUseCase
+import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
+import com.jaac.avoqado_tpv.core.util.RetiroDeTerminal
 import com.jaac.avoqado_tpv.features.payment.domain.repository.MerchantRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -59,13 +61,30 @@ class ActivationViewModel @Inject constructor(
     private val activateTerminalUseCase: ActivateTerminalUseCase,
     private val deviceInfoManager: DeviceInfoManager,
     private val terminalConfigRepository: TerminalConfigRepository,
-    private val merchantRepository: MerchantRepository
+    private val merchantRepository: MerchantRepository,
+    private val retiroDeTerminal: RetiroDeTerminal,
+    private val connectionStateManager: ConnectionStateManager,
 ) : ViewModel() {
 
     // ========== State ==========
 
     private val _state = MutableStateFlow<ActivationState>(ActivationState.Idle)
     val state: StateFlow<ActivationState> = _state.asStateFlow()
+
+    /** hz:4c6cc82a:D12: qué pasa con esta terminal si Avoqado la retiró; null si no. */
+    private val _avisoDeRetirada = MutableStateFlow<String?>(null)
+    val avisoDeRetirada: StateFlow<String?> = _avisoDeRetirada.asStateFlow()
+
+    /**
+     * hz:44e1b3e6:D1: el lector y las cuentas de cobro que este proceso cargó son los del negocio que la retiró. Al reactivarla, la app se
+     * vuelve a abrir y carga los del nuevo, como en la activación a distancia (`CommandExecutor`).
+     */
+    var hayQueReabrir = retiroDeTerminal.estaRetirada()
+        private set
+
+    init {
+        viewModelScope.launch { _avisoDeRetirada.compareAndSet(null, retiroDeTerminal.avisoAlAbrir()) }
+    }
 
     /**
      * Device serial number (format: AVQD-{androidId})
@@ -266,20 +285,25 @@ class ActivationViewModel @Inject constructor(
      * @return true if terminal is activated on backend, false otherwise
      */
     suspend fun checkAlreadyActivatedOnBackend(): Boolean {
-        // Don't check if we're already in Loading, Success, or ConfigError state
+        // Don't check if we're already in Loading or Success state
         val currentState = _state.value
-        if (currentState is ActivationState.Loading ||
-            currentState is ActivationState.Success ||
-            currentState is ActivationState.ConfigError) {
-            return false
-        }
+        if (currentState is ActivationState.Loading || currentState is ActivationState.Success) return false
+        // Falta su configuración: sólo sale de aquí con «Reintentar», o si la retiraron (hz:44e1b3e6:D1).
+        val sinConfiguracion = currentState is ActivationState.ConfigError
 
         return try {
             val result = deviceInfoManager.checkActivationStatusWithBackend()
             when (result) {
                 is Result.Success -> {
                     val status = result.data
-                    if (status.isActivated) {
+                    // Aquí no hay latido: esta respuesta es la que quita la banda «Sin internet».
+                    connectionStateManager.updateState(hasInternet = true, hasServer = true)
+                    if (status.status == "RETIRED") {
+                        hayQueReabrir = true
+                        if (sinConfiguracion) _state.compareAndSet(currentState, ActivationState.Idle) // quita el diálogo que tapa el aviso
+                    }
+                    _avisoDeRetirada.value = if (status.status == "RETIRED") retiroDeTerminal.aviso() else null
+                    if (status.isActivated && !sinConfiguracion) {
                         Timber.i("🔄 [Activation] Auto-retry detected terminal is already activated!")
                         Timber.d("   → venueId: ${status.venueId}")
                         Timber.d("   → venueName: ${status.venueName}")
@@ -298,6 +322,8 @@ class ActivationViewModel @Inject constructor(
                 is Result.Error -> {
                     // Server still unreachable - silently ignore (we're already on this screen)
                     Timber.d("🔄 [Activation] Auto-retry: server unreachable (${result.exception?.message})")
+                    // La que borraron de Avoqado contesta 404: ya subió sus cobros y seguiría diciendo «Está subiendo 1 cobro».
+                    _avisoDeRetirada.value = retiroDeTerminal.avisoAlAbrir()
                     false
                 }
             }

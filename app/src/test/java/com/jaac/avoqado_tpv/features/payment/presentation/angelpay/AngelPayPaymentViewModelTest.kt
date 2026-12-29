@@ -6950,12 +6950,12 @@ class AngelPayPaymentViewModelTest {
             vm.flujoSdkForzadoParaPruebas = true
             vm.initPayment(amount = "100.00")
             esperarQueSalgaDeIdle(vm)
+            vm.skipTip("100.00", null) // «Tarjeta» sólo existe en «Forma de pago»
+            esperarEstado(vm) { it is AngelPayPaymentState.SelectingMerchant }
 
             vm.startCardPayment()
             runCurrent()
-            advanceUntilIdle()
-
-            val estado = vm.state.value
+            val estado = esperarEstado(vm) { it is AngelPayPaymentState.Error } // hz:4c6cc82a:D20: antes le pregunta al SERVIDOR
             assertThat(estado).isInstanceOf(AngelPayPaymentState.Error::class.java)
             assertThat((estado as AngelPayPaymentState.Error).message).contains("Sin conexión")
             assertThat(estado.message).contains("efectivo")

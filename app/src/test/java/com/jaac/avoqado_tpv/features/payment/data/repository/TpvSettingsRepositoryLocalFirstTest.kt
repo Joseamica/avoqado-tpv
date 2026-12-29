@@ -126,6 +126,23 @@ class TpvSettingsRepositoryLocalFirstTest {
         verify(exactly = 0) { planManager.update(any(), "venue-anterior") }
     }
 
+    /** Codex r3 #2 de D18: la respuesta pedida desde la anterior, que llega cuando la terminal ya es de la nueva. */
+    @Test
+    fun `refresh ignora los ajustes de la anterior que llegan tarde`() = runTest {
+        every { secureStorage.getTpvSettings() } returns TpvSettings(enableShifts = true)
+        every { secureStorage.getVenueId() } returns "venue-1"
+        repo = TpvSettingsRepository(apiService, secureStorage, planManager)
+        coEvery { apiService.getTerminalConfig("SN-001") } coAnswers {
+            every { secureStorage.getVenueId() } returns "venue-nueva"
+            Response.success(terminalConfigResponse(TpvSettings(enableShifts = false)))
+        }
+
+        assertThat(repo.refreshFromTerminalConfig("SN-001").isFailure).isTrue()
+
+        assertThat(repo.getCurrentSettings().enableShifts).isTrue()
+        verify(exactly = 0) { secureStorage.setShiftSystemEnabled(any()) }
+    }
+
     @Test
     fun `successful old-server refresh disables a stale cached capability`() = runTest {
         every { secureStorage.getTpvSettings() } returns

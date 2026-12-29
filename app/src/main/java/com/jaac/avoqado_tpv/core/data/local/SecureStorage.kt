@@ -1117,8 +1117,9 @@ class SecureStorage @Inject constructor(
     /**
      * Clear ALL data from secure storage
      * ⚠️ USE WITH CAUTION - This will delete everything
+     * @param venueId hz:4c6cc82a:D18: la sucursal que recuerda desde ahora, en la misma escritura: nunca hay un momento sin ninguna.
      */
-    fun clearAll() {
+    fun clearAll(venueId: String? = null) {
         // Device command identity and unacknowledged receipts survive the wipe;
         // neither grants staff, venue or payment access.
         val serial = getSerialNumber()
@@ -1127,6 +1128,7 @@ class SecureStorage @Inject constructor(
         val commandInbox = getString("tpv_command_inbox")
         check(encryptedPrefs.edit().clear()
             .putString(KEY_SERIAL_NUMBER, serial)
+            .putString(KEY_VENUE_ID, venueId)
             .putString("tpv_command_enrolled", enrolled)
             .putString("tpv_command_token", commandToken)
             .putString("tpv_command_inbox", commandInbox).commit()) { "Could not clear terminal data" }

@@ -147,6 +147,23 @@ class ActivationViewModelRetiradaTest {
         assertThat(pantalla.avisoDeRetirada.value).isEqualTo("Esta terminal fue retirada.")
     }
 
+    /** Codex r3 #4 de D18: la consulta que ya iba en camino cerraba «Configuración Pendiente» y mandaba al PIN sin cuentas de cobro. */
+    @Test fun `la consulta que contesta despues de meter el codigo no decide`() = runBlocking {
+        val activar = mockk<ActivateTerminalUseCase> {
+            coEvery { this@mockk.invoke(any(), any()) } returns Result.Success(ActivationResult("negocio-1", "terminal-1", "Fonda", "fonda", "2026-12-28"))
+        }
+        val configuracion = mockk<TerminalConfigRepository> { coEvery { fetchConfig(any()) } returns kotlin.Result.failure(java.io.IOException("sin red")) }
+        every { retiro.estaRetirada() } returns false
+        coEvery { retiro.avisoAlAbrir() } returns null
+        val pantalla = ActivationViewModel(activar, aparato, configuracion, mockk(), retiro, conexion)
+        coEvery { aparato.checkActivationStatusWithBackend() } coAnswers {
+            pantalla.activate("QA7391")
+            Result.Success(ActivationStatusResponse(true, "ACTIVE", "negocio-1", "Fonda", "fonda", null, null))
+        }
+        assertThat(pantalla.checkAlreadyActivatedOnBackend()).isFalse()
+        assertThat(pantalla.state.value).isInstanceOf(ActivationState.ConfigError::class.java)
+    }
+
     /** Codex r2 #4 de D18: la mudan con «Configuración Pendiente» a la vista; «Reintentar» pedía la configuración de otra sucursal, para siempre. */
     @Test fun `con la configuracion pendiente, si la activan en otra sucursal se pasa, o dice que guarda`() = runBlocking {
         every { retiro.estaRetirada() } returns false

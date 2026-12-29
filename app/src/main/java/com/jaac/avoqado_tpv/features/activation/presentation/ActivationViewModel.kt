@@ -293,6 +293,7 @@ class ActivationViewModel @Inject constructor(
 
         return try {
             val result = deviceInfoManager.checkActivationStatusWithBackend()
+            if (_state.value != currentState) return false // metieron el código mientras contestaba: lo decide eso, o el siguiente intento
             when (result) {
                 is Result.Success -> {
                     val status = result.data

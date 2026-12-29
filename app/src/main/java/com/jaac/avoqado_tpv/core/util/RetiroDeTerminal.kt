@@ -62,8 +62,7 @@ class RetiroDeTerminal @Inject constructor(
      */
     suspend fun pasarA(venueId: String, nombre: String?): String? {
         avisoDeLaAnterior(nombre)?.let { return it }
-        secureStorage.clearAll()
-        secureStorage.saveVenueId(venueId)
+        secureStorage.clearAll(venueId)
         LectorDelProceso(context).anotarParaElSiguiente(DuenoDelLector.SDK) // como el borrado de fábrica: lo decide la configuración de la nueva
         Timber.w("🔄 [Retiro] Activada en otra sucursal: ya es la que recuerda")
         return null

@@ -73,7 +73,7 @@ class TpvSettingsRepository @Inject constructor(
 
             if (response.isSuccessful) {
                 val configData = response.body()?.data
-                if (configData?.terminal?.esDeOtraSucursal(requestedVenueId) == true) {
+                if (configData?.terminal?.esDeOtraSucursal(secureStorage.getVenueId()) == true) {
                     Timber.w("🔐 [TpvSettings] Settings of another venue: ignored")
                     return Result.failure(Exception(TERMINAL_DE_OTRA_SUCURSAL))
                 }

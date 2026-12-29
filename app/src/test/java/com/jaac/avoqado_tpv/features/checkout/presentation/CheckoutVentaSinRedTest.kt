@@ -1112,9 +1112,10 @@ class CheckoutVentaSinRedTest {
         }
     }
 
-    @Test fun `D3 P1 con el PIN de una cortesia, un 403 por la cortesia no se sabe y uno por otra cosa si es un no`() = runTest {
+    /** El envío sale una vez (Codex código r2 #1): un 403 nunca es de una cuenta que sí se creó, tampoco con el PIN ya gastado. */
+    @Test fun `D3 P1 con el PIN de una cortesia, un 403 regresa la venta al carrito`() = runTest {
         coEvery { autorizacion.paraCortesia(any(), any(), any()) } returns Autorizacion.ConPin("tok-c")
-        for ((permiso, seSabe) in listOf("orders:comp" to false, "orders:create" to true)) {
+        for (permiso in listOf("orders:comp", "orders:create")) {
             aparato = VentaSinRedEnMemoria()
             coEvery { orderRepository.createOrderWithItems("venue-1", any(), "tok-c") } returns
                 Result.failure(PermisoRequeridoException(permiso, true, "x"))
@@ -1123,10 +1124,30 @@ class CheckoutVentaSinRedTest {
             vm.addProduct(producto(id = "p-2", nombre = "Pan"))
             vm.applyCortesiaToItem(vm.cartState.value.items.first().id, "Cliente frecuente")
             vm.selectCustomer(cliente())
-            assertEquals(permiso, !seSabe, vm.createPayLaterOrder().isSuccess)
-            assertEquals(permiso, if (seSabe) emptyList() else listOf(false), aparato.cuentasPorSubir.value.map { it.subeSola })
+            assertTrue(permiso, vm.createPayLaterOrder().isFailure)
+            assertTrue(permiso, aparato.cuentasPorSubir.value.isEmpty())
+            assertEquals(permiso, 2, vm.cartState.value.items.size)
             vm.viewModelScope.cancel()
         }
+    }
+
+    /** Codex código r2 #2: el disco no aceptó la venta cambiada, así que ahí sigue la de antes, con SU llave. */
+    @Test fun `D3 P1 vaciar quita la venta que quedo en el aparato aunque la ultima no se haya podido guardar`() = runTest {
+        coEvery { orderRepository.createOrderWithItems("venue-1", any()) } returns Result.failure(error422)
+        val vm = viewModel()
+        vm.addProduct(producto())
+        vm.selectCustomer(cliente())
+        assertTrue(vm.createPayLaterOrder().isFailure)
+        val guardada = aparato.carritos["venue-1"]!!.llave
+        aparato.guardarCarritoFalla = true
+        vm.addProduct(producto(id = "p-2", nombre = "Pan"))
+        assertTrue(vm.createPayLaterOrder().isFailure)
+        assertEquals(guardada, aparato.carritos["venue-1"]!!.llave)
+
+        vm.clearCart()
+
+        assertTrue(aparato.carritos.isEmpty())
+        vm.viewModelScope.cancel()
     }
 
     @Test fun `D3 P1 si el aparato no pudo guardarla no se manda nada y la venta sigue ahi`() = runTest {

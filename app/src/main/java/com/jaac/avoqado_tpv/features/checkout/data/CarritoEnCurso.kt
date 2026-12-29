@@ -53,6 +53,7 @@ class CarritoEnCurso @Inject constructor(
     /**
      * `true` si quedó escrito en disco (resultado de `commit()`); `false` ⇒ quien llama no debe seguir como si estuviera guardado.
      * [cliente] es el seleccionado en Cobrar (se guarda lo mínimo para volver a mostrarlo); [guardadoEn] decide la edad al restaurar.
+     * [anterior]: la llave con que ESTA venta ya estaba guardada. Sólo de ella hereda que no caduca: otra venta, no (Codex código r2 #2).
      */
     suspend fun guardar(
         venueId: String,
@@ -60,11 +61,12 @@ class CarritoEnCurso @Inject constructor(
         cart: CartState,
         cliente: Customer? = null,
         guardadoEn: Long = System.currentTimeMillis(),
+        anterior: String? = null,
     ): Boolean = escribiendo {
         val dto = CarritoDto.desde(llave, cart).copy(
             guardadoEn = guardadoEn,
             cliente = cliente?.let(ClienteDto::desde),
-            vieneDeCuenta = leerDto(venueId)?.vieneDeCuenta == true, // la misma venta, con otro intento
+            vieneDeCuenta = anterior != null && leerDto(venueId)?.let { it.vieneDeCuenta && it.llave == anterior } == true,
         )
         prefs.escribir(clave(venueId) to gson.toJson(dto))
     }

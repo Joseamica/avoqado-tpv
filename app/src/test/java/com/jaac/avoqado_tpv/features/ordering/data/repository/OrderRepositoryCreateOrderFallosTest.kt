@@ -1,7 +1,9 @@
 package com.jaac.avoqado_tpv.features.ordering.data.repository
 
 import com.google.common.truth.Truth.assertThat
+import com.jaac.avoqado_tpv.core.data.network.PermisoRequeridoException
 import com.jaac.avoqado_tpv.core.data.network.interceptors.PruebaDeOrigenInterceptor
+import com.jaac.avoqado_tpv.core.di.NetworkModule
 import com.jaac.avoqado_tpv.core.domain.models.ApiException
 import com.jaac.avoqado_tpv.features.ordering.data.api.OrderApiService
 import com.jaac.avoqado_tpv.features.ordering.domain.TpvCreateOrderWithItemsItem
@@ -88,6 +90,31 @@ class OrderRepositoryCreateOrderFallosTest {
 
         assertThat((falla() as ApiException).servidorNoContesto).isTrue()
         assertThat((falla() as ApiException.HttpError).code).isEqualTo(404)
+    }
+
+    /**
+     * hz:ec8ddb18:D3 (Codex código r2 #1 y #4): con la conexión dormida, OkHttp repite solo el envío cuya respuesta se perdió. Si el segundo
+     * trae un «no», la cuenta que el primero sí creó volvería al carrito. «Pagar después» sale una vez; «Cobrar» sigue igual.
+     */
+    @Test fun `P1 Pagar despues sale una sola vez, un no nunca es de un segundo envio que nadie pidio`() {
+        val base = OkHttpClient.Builder().addInterceptor(PruebaDeOrigenInterceptor).build()
+        fun api(cliente: OkHttpClient) = Retrofit.Builder().baseUrl(servidor.url("/")).client(cliente)
+            .addConverterFactory(GsonConverterFactory.create()).build().create(OrderApiService::class.java)
+        repo = OrderRepositoryImpl(
+            api(base), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), api(NetworkModule.clienteDeCobroConSaldo(base)),
+        )
+        for ((fiado, esperado) in listOf(true to ApiException.NetworkError::class.java, false to PermisoRequeridoException::class.java)) {
+            val antes = servidor.requestCount
+            servidor.enqueue(MockResponse().setResponseCode(500)) // deja la conexión abierta para la que sigue
+            servidor.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+            if (!fiado) servidor.enqueue(MockResponse().setResponseCode(403))
+            runBlocking { repo.createOrderWithItems("venue-1", pedido.copy(payLater = fiado)) }
+
+            val e = runBlocking { repo.createOrderWithItems("venue-1", pedido.copy(payLater = fiado)) }.exceptionOrNull()
+
+            assertThat(e).isInstanceOf(esperado)
+            assertThat(servidor.requestCount - antes).isEqualTo(if (fiado) 2 else 3)
+        }
     }
 
     @Test fun `los 4xx conservan el texto de hoy y no cuentan como servidor que no contesto`() {

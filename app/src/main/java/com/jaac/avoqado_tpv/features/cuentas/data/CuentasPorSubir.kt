@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.google.gson.stream.MalformedJsonException
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.network.interceptors.RespuestaAjenaException
 import com.jaac.avoqado_tpv.core.util.CurrencyFormatter
@@ -35,6 +36,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import retrofit2.Response
 import timber.log.Timber
+import java.io.EOFException
 import java.io.IOException
 import java.math.BigDecimal
 import java.util.UUID
@@ -125,23 +127,24 @@ class CuentasPorSubir @Inject constructor(
 
     override suspend fun terminarCuenta(llave: String): Boolean = escribiendo { prefs.escribir(fila(llave) to null) }
 
-    override suspend fun cuentaAlCarrito(llave: String): Boolean = alCarrito(llave, nueva = llave)
+    override suspend fun cuentaAlCarrito(llave: String, corregida: CartState?): Boolean = alCarrito(llave, nueva = llave, corregida)
 
     /** Con [nueva] cuando la llave de la cuenta ya se cerró en el SERVIDOR. Nunca encima de otra venta a medias. */
-    private suspend fun alCarrito(llave: String, nueva: String): Boolean = escribiendo {
+    private suspend fun alCarrito(llave: String, nueva: String, corregida: CartState? = null): Boolean = escribiendo {
         val cuenta = leer(llave) ?: return@escribiendo false
         if (prefs.contains(CarritoEnCurso.clave(cuenta.venueId))) return@escribiendo false
+        val carrito = corregida?.let { CarritoDto.desde(llave, it).copy(cliente = cuenta.carrito.cliente) } ?: cuenta.carrito
         prefs.escribir(
             fila(llave) to null,
             CarritoEnCurso.clave(cuenta.venueId) to
-                gson.toJson(cuenta.carrito.copy(llave = nueva, guardadoEn = System.currentTimeMillis(), vieneDeCuenta = true)),
+                gson.toJson(carrito.copy(llave = nueva, guardadoEn = System.currentTimeMillis(), vieneDeCuenta = true)),
         )
     }
 
     /**
-     * Manda las de la sucursal de la sesión, una por una. Sin conexión se corta. Si por una contestó algo del camino y no el SERVIDOR (un 504),
-     * sigue con las demás: la más vieja no puede atorar a todas (Codex código r1 #8). En los dos casos, el siguiente latido con respuesta pide
-     * otra pasada ([PaymentSyncScheduler.anotarSiSeCorto]).
+     * Manda las de la sucursal de la sesión, una por una. Sin conexión se corta. Si por una contestó algo del camino y no el SERVIDOR (un 504)
+     * o un cuerpo que no se entiende, sigue con las demás: la más vieja no puede atorar a todas (Codex código r1 #8 y r2 #5). En los dos
+     * casos, el siguiente latido con respuesta pide otra pasada ([PaymentSyncScheduler.anotarSiSeCorto]).
      */
     suspend fun subir() {
         val corte: Exception? = subiendo.withLock {
@@ -156,10 +159,10 @@ class CuentasPorSubir @Inject constructor(
                     anotar(cuenta, if (cuenta.subeSola) api.crearOrden(venueId, cuerpo(cuenta)) else cerrarLlave(cuenta))
                 } catch (e: CancellationException) {
                     throw e
-                } catch (e: RespuestaAjenaException) {
-                    ajena = e
                 } catch (e: IOException) {
-                    return@withLock e
+                    // Gson dice con un IOException que el JSON llegó roto o a medias: contestaron, no es falta de conexión.
+                    if (e !is RespuestaAjenaException && e !is MalformedJsonException && e !is EOFException) return@withLock e
+                    ajena = e
                 } catch (e: SesionVencidaException) {
                     return@withLock e
                 } catch (e: Exception) {
@@ -319,16 +322,21 @@ class CuentasPorSubir @Inject constructor(
 
         /**
          * Cuántas ventas viven SÓLO en este aparato, de cualquier sucursal (las de REVISAR ya están en el SERVIDOR). La preguntan quienes
-         * borran la terminal o la pasan a otra sucursal, que no dependen de la red.
+         * borran la terminal o la pasan a otra sucursal, que no dependen de la red. También la que volvió a «Cobrar» y nadie ha cobrado ni
+         * vaciado: sigue sin estar en ningún otro lado (Codex código r2 #6).
          */
-        fun sinRegistrar(context: Context): Int = crudas(disco(context)).count { leerFila(it)?.estado != CuentaPorSubir.Estado.REVISAR }
+        fun sinRegistrar(context: Context): Int = disco(context).let { prefs ->
+            crudas(prefs).count { leerFila(it)?.estado != CuentaPorSubir.Estado.REVISAR } + sucursalesConUnaEnCobrar(prefs).size
+        }
 
         /**
          * Las que sólo viven aquí y son de una sucursal que no es [venueId]: activada en ella, nadie las vería ni las subiría (Codex código r1 #4).
          * Una fila ilegible no cuenta: no se sabe de quién es y dejaría la terminal cerrada en su propia sucursal.
          */
-        fun deOtraSucursal(context: Context, venueId: String): Int =
-            leerTodas(disco(context)).count { it.venueId != venueId && it.estado != CuentaPorSubir.Estado.REVISAR }
+        fun deOtraSucursal(context: Context, venueId: String): Int = disco(context).let { prefs ->
+            leerTodas(prefs).count { it.venueId != venueId && it.estado != CuentaPorSubir.Estado.REVISAR } +
+                sucursalesConUnaEnCobrar(prefs).count { it != venueId }
+        }
 
         /** Las de [venueId] que todavía suben solas: la terminal retirada las espera antes de borrar su sesión. */
         fun porSubir(context: Context, venueId: String): Int =
@@ -338,6 +346,11 @@ class CuentasPorSubir @Inject constructor(
 
         private fun crudas(prefs: SharedPreferences): List<String> =
             prefs.all.filterKeys { it.startsWith(PREFIJO) }.values.filterIsInstance<String>()
+
+        private fun sucursalesConUnaEnCobrar(prefs: SharedPreferences): List<String> = prefs.all.filter { (clave, crudo) ->
+            clave.startsWith(CarritoEnCurso.clave("")) &&
+                runCatching { gson.fromJson(crudo as String, CarritoDto::class.java).vieneDeCuenta }.getOrDefault(false)
+        }.keys.map { it.removePrefix(CarritoEnCurso.clave("")) }
 
         private fun leerTodas(prefs: SharedPreferences): List<CuentaPorSubir> =
             crudas(prefs).mapNotNull(::leerFila).sortedBy { it.creadaEn }

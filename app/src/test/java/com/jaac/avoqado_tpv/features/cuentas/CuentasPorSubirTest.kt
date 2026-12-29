@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.google.gson.stream.MalformedJsonException
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.network.interceptors.RespuestaAjenaException
 import com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler
@@ -39,6 +40,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import retrofit2.Response
+import java.io.EOFException
 import java.io.IOException
 import java.math.BigDecimal
 
@@ -145,6 +147,14 @@ class CuentasPorSubirTest {
         assertThat(aMedias()?.llave).isEqualTo("k1")
         assertThat(aMedias()?.cliente?.id).isEqualTo("c-1")
 
+        // Con otro precio vuelve ya corregida, sin una segunda escritura que pueda faltar (Codex código r2 #3).
+        CarritoEnCurso(contexto).borrar("v1", "k1")
+        cuentas.fiar("k3")
+        val corregida = cart.copy(items = cart.items.map { it.copy(unitPriceCents = 4000) })
+        assertThat(cuentas.cuentaAlCarrito("k3", corregida)).isTrue()
+        assertThat(aMedias()?.cart).isEqualTo(corregida)
+        assertThat(aMedias()?.cliente?.id).isEqualTo("c-1")
+
         cuentas.fiar("k2")
         CarritoEnCurso(contexto).guardar("v1", "otra", cart, null)
         assertThat(cuentas.cuentaAlCarrito("k2")).isFalse()
@@ -232,7 +242,9 @@ class CuentasPorSubirTest {
     }
 
     @Test fun `P1 la más vieja que siempre da 504 no atora a las demás`() = runTest {
-        for (codigo in listOf<() -> Response<JsonObject>>({ no(504) }, { no(522) }, { throw RespuestaAjenaException(404) })) {
+        for (codigo in listOf<() -> Response<JsonObject>>({ no(504) }, { no(522) }, { throw RespuestaAjenaException(404) },
+            // Codex código r2 #5: un 200 con el JSON roto o a medias.
+            { throw MalformedJsonException("x") }, { throw EOFException("End of input") })) {
             limpiar()
             servidor.crear = { if (it["externalId"].asString == "k1") codigo() else orden() }
             val cuentas = abrir()
@@ -350,10 +362,11 @@ class CuentasPorSubirTest {
         assertThat(aMedias()!!.vieneDeCuenta).isTrue()
 
         val carritos = CarritoEnCurso(contexto)
-        carritos.guardar("v1", "k9", cart, ana) // tocó «Cobrar» y no contestó nadie
+        // Le cambió la cantidad y tocó «Cobrar», y no contestó nadie.
+        carritos.guardar("v1", "k9", cart, ana, anterior = aMedias()!!.llave)
         assertThat(aMedias()!!.vieneDeCuenta).isTrue()
 
-        carritos.borrar("v1", "k9")
+        // Otra venta no lo hereda, ni aunque el disco no haya aceptado quitar la de antes (Codex código r2 #2).
         carritos.guardar("v1", "k10", cart, ana)
         assertThat(aMedias()!!.vieneDeCuenta).isFalse()
     }
@@ -422,7 +435,7 @@ class CuentasPorSubirTest {
         cuentas.fiar("k1")
         cuentas.fiar("k2", venueId = "v2")
         disco(contexto).edit().putString("cuenta_rota", "{").commit()
-        CarritoEnCurso(contexto).guardar("v1", "a-medias", cart, null)
+        CarritoEnCurso(contexto).guardar("v1", "a-medias", cart, null) // una venta a medias normal no detiene nada
         assertThat(CuentasPorSubir.sinRegistrar(contexto)).isEqualTo(3)
         assertThat(CuentasPorSubir.deOtraSucursal(contexto, "v1")).isEqualTo(1) // la ilegible no se sabe de quién es
         assertThat(CuentasPorSubir.deOtraSucursal(contexto, "v3")).isEqualTo(2)
@@ -449,5 +462,19 @@ class CuentasPorSubirTest {
             .isEqualTo("""{"firma":"v1.firma","addedAt":"2026-12-29T18:00:00.000Z"}""")
         assertThat(pedido["subtotal"].asInt to pedido["total"].asInt).isEqualTo(10000 to 8000)
         assertThat(cuentas.cuentasPorSubir.value).isEmpty() // el SERVIDOR la guardó por lo mismo: no hay nada que revisar
+    }
+
+    /** Codex código r2 #6: al volver a «Cobrar» seguía viviendo sólo aquí, pero ya nadie la contaba. */
+    @Test fun `P1 la que regresó a Cobrar sigue contando hasta que se cobre o se vacíe`() = runTest {
+        val cuentas = rechazada()
+        servidor.cerrar = { _, _ -> si("""{"released":true}""") }
+        assertThat(cuentas.regresarACobrar("k1")).isEqualTo(Regreso.LISTO)
+        assertThat(CuentasPorSubir.sinRegistrar(contexto)).isEqualTo(1)
+        assertThat(CuentasPorSubir.deOtraSucursal(contexto, "v1")).isEqualTo(0)
+        assertThat(CuentasPorSubir.deOtraSucursal(contexto, "v2")).isEqualTo(1)
+        assertThat(CuentasPorSubir.porSubir(contexto, "v1")).isEqualTo(0) // la retirada no la espera: no sube sola
+
+        CarritoEnCurso(contexto).borrar("v1", aMedias()!!.llave)
+        assertThat(CuentasPorSubir.sinRegistrar(contexto)).isEqualTo(0)
     }
 }

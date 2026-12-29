@@ -23,6 +23,7 @@ import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
+import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import javax.inject.Singleton
 
@@ -142,9 +143,14 @@ object OrderingModule {
         apiService: OrderApiService,
         customerApiService: CustomerApiService,
         draftOrderDao: com.jaac.avoqado_tpv.core.data.local.dao.DraftOrderDao,
-        draftOrderItemDao: com.jaac.avoqado_tpv.core.data.local.dao.DraftOrderItemDao
+        draftOrderItemDao: com.jaac.avoqado_tpv.core.data.local.dao.DraftOrderItemDao,
+        retrofit: Retrofit,
+        okHttpClient: OkHttpClient,
     ): OrderRepository {
-        return OrderRepositoryImpl(apiService, customerApiService, draftOrderDao, draftOrderItemDao)
+        val deUnSoloEnvio = retrofit.newBuilder().client(NetworkModule.clienteDeCobroConSaldo(okHttpClient)).build()
+        return OrderRepositoryImpl(
+            apiService, customerApiService, draftOrderDao, draftOrderItemDao, deUnSoloEnvio.create(OrderApiService::class.java),
+        )
     }
 
     // ==========================================

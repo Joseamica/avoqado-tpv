@@ -922,6 +922,15 @@ class CheckoutViewModel @Inject constructor(
     private var orderAttemptExternalId: String? = null
     private var orderAttemptFingerprint: String? = null
 
+    /**
+     * La llave con que ESTA venta quedó en el aparato. No siempre es la del intento: si el disco no aceptó la última escritura, ahí sigue la de
+     * antes, y ésa es la que «vaciar» tiene que quitar (Codex código r2 #2).
+     */
+    private var llaveGuardada: String? = null
+
+    private suspend fun guardarCarrito(venueId: String, llave: String, cart: CartState, cliente: Customer?): Boolean =
+        ventaSinRed.guardarCarrito(venueId, llave, cart, cliente, anterior = llaveGuardada).also { if (it) llaveGuardada = llave }
+
     /** El borrado del carrito a medias que lanzó el último «vaciar»: la siguiente venta lo espera antes de escribir el suyo. */
     private var borradoDelCarrito: Job? = null
 
@@ -939,7 +948,8 @@ class CheckoutViewModel @Inject constructor(
         // empty state before the referral StateFlow flips.
         soltarDescuentosEnCamino()
         olvidarReferido()
-        val llave = orderAttemptExternalId // la del carrito que quedó en el aparato, si quedó
+        val llave = llaveGuardada
+        llaveGuardada = null
         // ActiveCartState is updated by the collector in init.
         // Venta nueva = llave nueva (la huella ya lo garantizaría; esto es higiene).
         olvidarLlave()
@@ -1510,7 +1520,7 @@ class CheckoutViewModel @Inject constructor(
         val llave = llaveDelIntento(pedido)
         // ANTES del POST: si el proceso muere esperando la respuesta, al reabrir Cobrar vuelve este carrito con ESTA llave y el reintento
         // encuentra la misma orden por `externalId`. Si no quedó escrito, no se sale a la red.
-        if (!ventaSinRed.guardarCarrito(venueId, llave, current, cliente)) {
+        if (!guardarCarrito(venueId, llave, current, cliente)) {
             return Result.failure(IllegalStateException(TEXTO_NO_SE_GUARDO_LA_VENTA))
         }
         val creada = crearOrdenEnLinea(venueId, pedido, llave, pagarDespues = null)
@@ -1574,7 +1584,7 @@ class CheckoutViewModel @Inject constructor(
         val staffId = staffDe(current) ?: return Result.failure(IllegalStateException("No staffId in secure storage"))
         val cliente = _selectedCustomer.value
         val llave = llaveYaUsada ?: llaveDelIntento(pedidoEnLinea(current, staffId, cliente?.id))
-        if (!ventaSinRed.guardarCarrito(venueId, llave, current, cliente)) {
+        if (!guardarCarrito(venueId, llave, current, cliente)) {
             return Result.failure(IllegalStateException(TEXTO_NO_SE_GUARDO_LA_VENTA))
         }
         val shiftId = try {
@@ -1659,7 +1669,7 @@ class CheckoutViewModel @Inject constructor(
         val pedido = pedidoEnLinea(current, staffId, cliente.id)
         val llave = llaveDelIntento(pedido)
         // 4d (Codex r1 #4): antes del PIN y del POST, como en Cobrar.
-        if (!ventaSinRed.guardarCarrito(venueId, llave, current, cliente)) {
+        if (!guardarCarrito(venueId, llave, current, cliente)) {
             return Result.failure(IllegalStateException(TEXTO_NO_SE_GUARDO_LA_VENTA))
         }
         // A nombre de quien vendió, aunque suba con la sesión de otra persona.
@@ -1694,17 +1704,16 @@ class CheckoutViewModel @Inject constructor(
     private class CuentaSinRespuesta(val subeSola: Boolean) : Exception("La cuenta se quedó en la terminal")
 
     /**
-     * Manda la cuenta con la venta ya guardada como tal. Un «no» del SERVIDOR la devuelve al carrito, con su llave; cualquier otra cosa, no: el
-     * envío pudo repetirse solo tras perderse la respuesta (OkHttp), y en el carrito un cambio haría otra cuenta. «No» es sólo lo que
-     * [com.jaac.avoqado_tpv.core.data.network.interceptors.PruebaDeOrigenInterceptor] comprobó que contestó Avoqado (Codex código r1 #2).
-     * [conPinDeCortesia]: ese PIN se gasta al llegar, así que un 403 por la cortesía puede ser el reenvío de una petición que sí la creó.
+     * Manda la cuenta con la venta ya guardada como tal. Un «no» del SERVIDOR la devuelve al carrito, con su llave; cualquier otra cosa, no: la
+     * cuenta puede existir, y en el carrito un cambio haría otra. «No» es sólo lo que
+     * [com.jaac.avoqado_tpv.core.data.network.interceptors.PruebaDeOrigenInterceptor] comprobó que contestó Avoqado (Codex código r1 #2), y
+     * vale porque este envío sale UNA vez: nadie lo repite por su cuenta tras perderse la respuesta (r2 #1 y #4, `OrderRepositoryImpl`).
      */
     private suspend fun mandarCuenta(
         venueId: String,
         llave: String,
         cuenta: CuentaAMandar,
         subeSola: Boolean,
-        conPinDeCortesia: Boolean,
         mandar: suspend () -> Result<Order>,
     ): Result<Order> {
         if (!ventaSinRed.guardarCuenta(venueId, llave, cuenta.cart, cuenta.cliente, subeSola)) {
@@ -1717,12 +1726,13 @@ class CheckoutViewModel @Inject constructor(
             return resultado
         }
         val dijoQueNo = when (fallo) {
-            is PermisoRequeridoException -> !conPinDeCortesia || fallo.required !in setOf(null, "orders:comp")
+            is PermisoRequeridoException, is PreciosCambiaronException -> true
             is ApiException.HttpError -> fallo.code in PERMANENT_HTTP_CODES
-            is PreciosCambiaronException -> true // hz:2790c379:D3: no creó nada; la cuenta corregida la guarda [crearOrdenEnLinea]
             else -> false
         }
-        if (dijoQueNo && ventaSinRed.cuentaAlCarrito(llave)) return resultado
+        // hz:2790c379:D3: con otro precio vuelve ya corregida, en la misma escritura: si se apaga aquí, no regresa con el de antes (r2 #3).
+        val corregida = (fallo as? PreciosCambiaronException)?.let { cuenta.cart.conPreciosDeHoy(it.cambios) }
+        if (dijoQueNo && ventaSinRed.cuentaAlCarrito(llave, corregida)) return resultado
         Timber.w(fallo, "🧾 «Pagar después» sin respuesta: la cuenta se queda en la terminal")
         return Result.failure(CuentaSinRespuesta(subeSola))
     }
@@ -1849,7 +1859,7 @@ class CheckoutViewModel @Inject constructor(
             val mandar = suspend { orderRepository.createOrderWithItems(venueId = venueId, request = cuerpo, overrideToken = token) }
             if (pagarDespues == null) return mandar()
             val sinPin = token == null && pinDelDescuento == null
-            return mandarCuenta(venueId, llave, pagarDespues, pagarDespues.subeSola && sinPin, conPinDeCortesia = token != null, mandar)
+            return mandarCuenta(venueId, llave, pagarDespues, pagarDespues.subeSola && sinPin, mandar)
         }
         suspend fun autorizarElDescuento(d: DescuentoConPin, forzar: Boolean): Result<String?> =
             when (val auth = pedirPinDelDescuento(venueId, llave, d, forzar)) {
@@ -1913,7 +1923,7 @@ class CheckoutViewModel @Inject constructor(
             // Codex D3 r1 #2 y #4: sigue siendo la MISMA venta, con su llave (si el primer envío todavía andaba por ahí, el segundo toque
             // encuentra ésa y no nace otra cuenta), y así queda en el aparato (si se apaga antes, no vuelve con el precio de antes).
             orderAttemptFingerprint = huellaDe(pedidoEnLinea(corregida, pedido.staffId, pedido.customerId))
-            ventaSinRed.guardarCarrito(venueId, llave, corregida, _selectedCustomer.value)
+            if (pagarDespues == null) guardarCarrito(venueId, llave, corregida, _selectedCustomer.value) // la otra ya volvió corregida
             refreshProducts()
             val boton = if (pagarDespues != null) "Confirmar Pagar después" else "Cobrar"
             val aviso = listOfNotNull(avisoDeCambioDePrecio(it.cambios), "Revisa el total y toca «$boton» otra vez.").joinToString("\n")
@@ -2036,6 +2046,7 @@ class CheckoutViewModel @Inject constructor(
         }
         // Su llave para su carrito: el siguiente «Cobrar» sin cambios reusa la misma (ver [llaveDelIntento]).
         orderAttemptExternalId = aMedias.llave
+        llaveGuardada = aMedias.llave
         llaveRecuperada = aMedias.llave // pudo salir antes de morir el proceso: no sabemos
         orderAttemptFingerprint = huellaDe(pedidoEnLinea(cart, staffId, aMedias.cliente?.id))
         // D1: quien la retoma puede no tener el permiso; sólo el aviso (el carrito y su llave no cambian), y «Cobrar» lo vuelve a revisar.

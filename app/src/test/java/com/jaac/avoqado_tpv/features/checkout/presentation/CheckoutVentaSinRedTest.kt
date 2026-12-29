@@ -42,6 +42,8 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.CoroutineStart
@@ -1247,6 +1249,23 @@ class CheckoutVentaSinRedTest {
         assertEquals(AvisoSinConexion(true, 2, 0), vm.avisoSinConexion.value)
         aparato.cuentasPorSubir.value = aparato.cuentasPorSubir.value.map { it.copy(estado = com.jaac.avoqado_tpv.features.cuentas.data.CuentaPorSubir.Estado.RECHAZADA) }
         assertEquals(AvisoSinConexion(true, 1, 0, 1), vm.avisoSinConexion.value)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `D3 la franja no anuncia la cuenta que se esta mandando, solo la que se quedo en la terminal`() = runTest {
+        val respuesta = CompletableDeferred<Result<Order>>()
+        coEvery { orderRepository.createOrderWithItems(any(), any(), any()) } coAnswers { respuesta.await() }
+        val vm = viewModel()
+        vm.addProduct(producto())
+        vm.selectCustomer(cliente())
+        val envio = launch { vm.createPayLaterOrder() }
+        runCurrent()
+        assertEquals(1, aparato.cuentasPorSubir.value.size)
+        assertNull(vm.avisoSinConexion.value)
+
+        respuesta.complete(Result.failure(java.io.IOException("se perdió la respuesta")))
+        envio.join()
+        assertEquals(AvisoSinConexion(false, 1, 0), vm.avisoSinConexion.value)
         vm.viewModelScope.cancel()
     }
 

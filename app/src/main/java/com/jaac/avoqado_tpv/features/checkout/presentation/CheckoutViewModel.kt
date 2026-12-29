@@ -2069,8 +2069,9 @@ class CheckoutViewModel @Inject constructor(
             if (venueId != null) contadoresJob = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
                 try {
                     combine(pendingPaymentDao.contarVentasGuardadas(venueId), pendingPaymentDao.contarConProblema(venueId),
-                        connectionStateManager.connectionState, ventaSinRed.cuentasPorSubir) { guardadas, problemas, conexion, cuentas ->
-                        val (suben, revisar) = cuentas.filter { it.venueId == venueId }.partition { it.estado == CuentaPorSubir.Estado.POR_SUBIR }
+                        connectionStateManager.connectionState, ventaSinRed.cuentasPorSubir, candado.activo) { guardadas, problemas, conexion, cuentas, _ ->
+                        // La que esta pantalla está mandando AHORA no se anuncia: la franja aparecería un segundo y empujaría los botones.
+                        val (suben, revisar) = cuentas.filter { it.venueId == venueId && it.llave != orderAttemptExternalId }.partition { it.estado == CuentaPorSubir.Estado.POR_SUBIR }
                         AvisoSinConexion(!conexion.hasInternet, guardadas + suben.size, problemas, revisar.size)
                             .takeIf { it.sinRed || it.guardadas > 0 || it.conProblema > 0 || it.cuentasPorRevisar > 0 }
                     }.collect { if (secureStorage.getVenueId() == venueId) _avisoSinConexion.value = it }

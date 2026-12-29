@@ -15,6 +15,7 @@ import com.jaac.avoqado_tpv.features.onlineorders.domain.EstadoDeFolios
 import com.jaac.avoqado_tpv.features.onlineorders.domain.hayAlLlegar
 import com.jaac.avoqado_tpv.features.onlineorders.domain.tarjetasQueAvisan
 import com.jaac.avoqado_tpv.features.onlineorders.presentation.TextosPorPagar
+import com.jaac.avoqado_tpv.features.remote_command.presentation.LocalPantallaTapada
 import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntryStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -32,15 +33,17 @@ fun motivoDeAsistencia(entrada: TimeEntryStatus?, laPide: Boolean, leyendo: Bool
 }
 
 /**
- * hz:784afc7f:D3: la entrada y el descanso también se marcan en la tablet. Con el Inicio a la vista, y sólo si el negocio [laPide], se vuelve
- * a [leer] cada 15 s; antes los botones se quedaban con lo de antes hasta deslizar. La primera lectura y la de volver ya las hace el Inicio.
+ * hz:784afc7f:D3: la entrada y el descanso también se marcan en la tablet. Con el Inicio a la vista se vuelve a [leer] cada 15 s; antes los
+ * botones se quedaban con lo de antes hasta deslizar. Al salir, o si el bloqueo o el mantenimiento lo tapan, se suelta también la lectura en
+ * curso. La primera lectura y la de volver ya las hace el Inicio.
  */
 @Composable
-internal fun AsistenciaAlDia(laPide: Boolean, leer: () -> Unit) {
+internal fun AsistenciaAlDia(leer: suspend () -> Unit) {
     val leerYa by rememberUpdatedState(leer)
     val inicio = LocalLifecycleOwner.current
-    LaunchedEffect(laPide, inicio) {
-        if (!laPide) return@LaunchedEffect
+    val tapada = LocalPantallaTapada.current
+    LaunchedEffect(tapada, inicio) {
+        if (tapada) return@LaunchedEffect
         inicio.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             // En Main, el tiempo lo cuenta el Looper: así la prueba lo puede adelantar.
             withContext(Dispatchers.Main) {

@@ -499,5 +499,28 @@ class RetiroDeTerminalRoomTest {
         assertThat(aparato.isDeviceActivated()).isTrue()
     }
 
+    /** Codex r4 #1 de D18: con algo sin registrar de la anterior no se pasa sola; la activan con código y abría en Inicio con la persona de la otra. */
+    @Test fun `activarla con codigo en otra sucursal pide el PIN aunque no estuviera retirada`() {
+        assertThat(storage.abreEnInicio()).isTrue()
+        storage.saveVenueId(NEGOCIO)
+        assertThat(storage.abreEnInicio()).isTrue() // la misma sucursal: cada PIN la vuelve a guardar
+        storage.saveVenueId("otro-negocio")
+        assertThat(storage.abreEnInicio()).isFalse()
+        storage.saveSessionTokens("de-la-nueva", "refresh", null)
+        assertThat(storage.abreEnInicio()).isTrue()
+    }
+
+    /** Codex r4 #2 de D18: lo que llegó de la anterior compara y guarda con el mismo candado; el borrado espera a que termine y se lo lleva. */
+    @Test fun `el borrado espera al que esta guardando`() {
+        val borra = kotlin.concurrent.thread(start = false) { storage.clearAll("otro-negocio") }
+        synchronized(storage) {
+            borra.start()
+            borra.join(300)
+            assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
+        }
+        borra.join()
+        assertThat(storage.getVenueId()).isEqualTo("otro-negocio")
+    }
+
     private companion object { const val NEGOCIO = "negocio-1" }
 }

@@ -143,6 +143,20 @@ class TpvSettingsRepositoryLocalFirstTest {
         verify(exactly = 0) { secureStorage.setShiftSystemEnabled(any()) }
     }
 
+    /** Codex r4 #2 de D18: entre comparar y guardar no cabe la mudanza: las dos cosas, con el candado de [SecureStorage.clearAll]. */
+    @Test
+    fun `refresh compara la sucursal y guarda sin soltar el candado del borrado`() = runTest {
+        val conCandado = mutableListOf<Boolean>()
+        every { secureStorage.getVenueId() } answers { conCandado += Thread.holdsLock(secureStorage); "venue-1" }
+        every { secureStorage.saveTpvSettings(any()) } answers { conCandado += Thread.holdsLock(secureStorage) }
+        every { secureStorage.setShiftSystemEnabled(any()) } answers { conCandado += Thread.holdsLock(secureStorage) }
+        coEvery { apiService.getTerminalConfig("SN-001") } returns Response.success(terminalConfigResponse(TpvSettings.DEFAULT))
+
+        assertThat(repo.refreshFromTerminalConfig("SN-001").isSuccess).isTrue()
+
+        assertThat(conCandado.takeLast(3)).containsExactly(true, true, true)
+    }
+
     @Test
     fun `successful old-server refresh disables a stale cached capability`() = runTest {
         every { secureStorage.getTpvSettings() } returns

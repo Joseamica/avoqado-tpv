@@ -431,7 +431,10 @@ class SecureStorage @Inject constructor(
     fun saveVenueId(venueId: String) {
         // hz:4c6cc82a:D12: si la reactivan en otro negocio antes de acabar de subir, la sesión del anterior no pasa al nuevo.
         if (estaRetirada() && venueId != getVenueId()) clearAll()
-        encryptedPrefs.edit().putString(KEY_VENUE_ID, venueId).remove(KEY_RETIRADA).commit() // al reactivarla el proceso muere enseguida
+        val cambia = venueId != getVenueId()
+        encryptedPrefs.edit().putString(KEY_VENUE_ID, venueId).remove(KEY_RETIRADA)
+            .apply { if (cambia) putBoolean(KEY_PIDE_PIN, true) } // hz:4c6cc82a:D18: con la sesión de otra sucursal nadie abre en Inicio
+            .commit() // al reactivarla el proceso muere enseguida
     }
 
     /**
@@ -1119,6 +1122,7 @@ class SecureStorage @Inject constructor(
      * ⚠️ USE WITH CAUTION - This will delete everything
      * @param venueId hz:4c6cc82a:D18: la sucursal que recuerda desde ahora, en la misma escritura: nunca hay un momento sin ninguna.
      */
+    @Synchronized // con quien compara la sucursal y guarda lo que bajó: o lo borra, o ese ya ve la nueva
     fun clearAll(venueId: String? = null) {
         // Device command identity and unacknowledged receipts survive the wipe;
         // neither grants staff, venue or payment access.

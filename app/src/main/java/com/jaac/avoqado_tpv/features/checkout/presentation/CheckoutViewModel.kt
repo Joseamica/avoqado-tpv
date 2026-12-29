@@ -7,6 +7,7 @@ import com.jaac.avoqado_tpv.core.data.local.CatalogoGuardado
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.local.dao.PendingPaymentDao
 import com.jaac.avoqado_tpv.core.printer.ReportPaymentBlock
+import com.jaac.avoqado_tpv.features.checkout.domain.model.conPreciosDeHoy
 import com.jaac.avoqado_tpv.features.checkout.domain.model.VentaGuardadaVista
 import com.jaac.avoqado_tpv.core.data.network.PermisoRequeridoException
 import com.jaac.avoqado_tpv.core.data.network.textoDePermiso
@@ -67,6 +68,8 @@ import com.jaac.avoqado_tpv.features.ordering.domain.ProductRepository
 import com.jaac.avoqado_tpv.features.ordering.domain.TpvCreateOrderWithItemsItem
 import com.jaac.avoqado_tpv.features.ordering.data.repository.TEXTO_CUPON_SIN_RED_AL_VALIDAR
 import com.jaac.avoqado_tpv.features.ordering.domain.TpvCreateOrderWithItemsRequest
+import com.jaac.avoqado_tpv.features.tables.domain.PreciosCambiaronException
+import com.jaac.avoqado_tpv.features.tables.domain.avisoDeCambioDePrecio
 import com.jaac.avoqado_tpv.features.referrals.domain.model.ValidationResult as ReferralValidationResult
 import com.jaac.avoqado_tpv.features.referrals.domain.usecase.ValidateReferralUseCase
 import com.jaac.avoqado_tpv.features.referrals.presentation.ReferralCaptureUiState
@@ -93,6 +96,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -1663,6 +1667,11 @@ class CheckoutViewModel @Inject constructor(
                 isCortesia = item.isCortesia,
                 cortesiaReason = item.cortesiaReason,
                 itemDiscountId = item.itemDiscountId,
+                // Como la venta sin internet (`armarPedidoParaMobile`): el precio visto viaja sólo con la hora de su menú.
+                displayedUnitPrice = item.unitPriceCents.takeIf { productId != null && item.catalogAt != null },
+                displayedModifierPrices = item.selectedModifiers.associate { it.modifierId to it.priceInCents }
+                    .takeIf { it.isNotEmpty() && productId != null && item.catalogAt != null },
+                catalogAt = item.catalogAt.takeIf { productId != null },
             )
         }
 
@@ -1708,7 +1717,8 @@ class CheckoutViewModel @Inject constructor(
      * es IDÉNTICO al del intento anterior (la respuesta se perdió y el cajero volvió a picar, o el carrito volvió tras morir el proceso),
      * se reusa la misma llave y el backend devuelve la orden original en vez de crear otra — que en free-cart ($0) significaba segunda
      * deducción de stock. Si el carrito CAMBIÓ, la huella difiere y nace llave nueva: jamás se puede recibir de vuelta una orden con los
-     * items viejos. Al CREARSE la orden (o guardarse la venta) la llave se olvida — reusarla entre dos ventas devolvería la anterior.
+     * items viejos (sólo el precio que corrige el SERVIDOR conserva la llave: [crearOrdenEnLinea]). Al CREARSE la orden (o guardarse la
+     * venta) la llave se olvida — reusarla entre dos ventas devolvería la anterior.
      */
     private fun llaveDelIntento(pedido: TpvCreateOrderWithItemsRequest): String {
         val huella = huellaDe(pedido)
@@ -1811,6 +1821,19 @@ class CheckoutViewModel @Inject constructor(
         pinGuardadoDelDescuento = null
         (resultado.exceptionOrNull() as? PermisoRequeridoException)?.let {
             return Result.failure(Exception(textoDePermiso(it.required, it.message.orEmpty())))
+        }
+        // hz:2790c379:D3: el dueño cambió un precio con el producto ya en la cuenta. No se creó nada: la cuenta queda con los de hoy, el
+        // menú se pone al día y la cajera ve el total nuevo antes de volver a tocar.
+        (resultado.exceptionOrNull() as? PreciosCambiaronException)?.let {
+            val corregida = _cartState.updateAndGet { cuenta -> cuenta.conPreciosDeHoy(it.cambios) }
+            // Codex D3 r1 #2 y #4: sigue siendo la MISMA venta, con su llave (si el primer envío todavía andaba por ahí, el segundo toque
+            // encuentra ésa y no nace otra cuenta), y así queda en el aparato (si se apaga antes, no vuelve con el precio de antes).
+            orderAttemptFingerprint = huellaDe(pedidoEnLinea(corregida, pedido.staffId, pedido.customerId))
+            ventaSinRed.guardarCarrito(venueId, llave, corregida, _selectedCustomer.value)
+            refreshProducts()
+            val boton = if (pagarDespues) "Confirmar Pagar después" else "Cobrar"
+            val aviso = listOfNotNull(avisoDeCambioDePrecio(it.cambios), "Revisa el total y toca «$boton» otra vez.").joinToString("\n")
+            return Result.failure(IllegalStateException(aviso))
         }
         return resultado.onSuccess { olvidarLlave() }
     }

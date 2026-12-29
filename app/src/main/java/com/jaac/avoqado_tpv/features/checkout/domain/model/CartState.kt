@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import com.jaac.avoqado_tpv.features.ordering.domain.Discount
 import com.jaac.avoqado_tpv.features.ordering.domain.DiscountType
 import com.jaac.avoqado_tpv.features.ordering.domain.OrderType
+import com.jaac.avoqado_tpv.features.tables.domain.model.CambioDePrecio
 import java.math.BigDecimal
 import java.math.RoundingMode
 
@@ -147,6 +148,21 @@ data class CartState(
     val taxDisplay: String get() = formatCents(taxCents)
     val totalDisplay: String get() = formatCents(totalCents)
 }
+
+/** hz:2790c379:D3 · La misma cuenta con los precios que dijo el SERVIDOR. Sólo los renglones que mostraban el precio que cambió, de ese menú. */
+fun CartState.conPreciosDeHoy(cambios: List<CambioDePrecio>): CartState = copy(
+    items = items.map { renglon ->
+        val productId = (renglon.type as? CartItemType.ProductItem)?.productId ?: return@map renglon
+        fun deHoy(extra: String?, visto: Int) = cambios.firstOrNull {
+            it.productId == productId && it.modifierId == extra && it.displayedUnitPriceCents == visto.toLong() &&
+                it.catalogAt == renglon.catalogAt
+        }?.unitPriceCents?.toInt() ?: visto
+        renglon.copy(
+            unitPriceCents = deHoy(null, renglon.unitPriceCents),
+            selectedModifiers = renglon.selectedModifiers.map { it.copy(priceInCents = deHoy(it.modifierId, it.priceInCents)) },
+        )
+    },
+)
 
 /** Quién recomendó a la clienta de esta venta. [nombre] y [porcentaje] sólo son para volver a enseñarlo. */
 @Immutable

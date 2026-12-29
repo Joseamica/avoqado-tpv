@@ -28,6 +28,7 @@ import com.jaac.avoqado_tpv.features.checkout.data.CarritoDto
 import com.jaac.avoqado_tpv.features.checkout.data.CarritoEnCurso
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
 import com.jaac.avoqado_tpv.features.cuentas.data.CuentaPorSubir
+import com.jaac.avoqado_tpv.features.cuentas.data.CuentasPorSubir
 import com.jaac.avoqado_tpv.features.cobropropio.DuenoDelLector
 import com.jaac.avoqado_tpv.features.cobropropio.LectorDelProceso
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
@@ -412,6 +413,41 @@ class RetiroDeTerminalRoomTest {
         }
     }
 
+    /** Codex código r1 #4: la retiran sin sesión, se borra su memoria y la reactivan en otra: ahí nadie vería la cuenta de la anterior. */
+    @Test fun `D3 P1 retirada y reactivada en otra sucursal no pierde de vista la cuenta de la anterior`() = runBlocking {
+        val disco = context.getSharedPreferences(CarritoEnCurso.PREFS_NAME, Context.MODE_PRIVATE)
+        disco.edit().putString("cuenta_k1", com.google.gson.Gson().toJson(
+            CuentaPorSubir(NEGOCIO, CarritoDto.desde("k1", CartState()), 5000, subeSola = true),
+        )).commit()
+        val codigo = mockk<ApiService> {
+            coEvery { activateTerminal(any()) } returns Response.success(ActivationResponse("negocio-2", "terminal-1", "Fonda Norte", "fonda", "2026-12-29"))
+        }
+        try {
+            storage.clearSession()
+            aparato.checkActivationStatusWithBackend()
+            assertThat(storage.getVenueId()).isNull()
+
+            respuesta = estado("ACTIVE", activada = true, venueId = "negocio-2")
+            aparato.checkActivationStatusWithBackend()
+            assertThat(storage.getVenueId()).isNull()
+            assertThat(aparato.activadaEnOtraSucursal(respuesta)).isTrue()
+            assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).contains("de la sucursal anterior sin registrar")
+            // Con el código tampoco.
+            val error = ActivationRepositoryImpl(codigo, storage, context).activateTerminal("AVQD-1", "QA7391")
+            assertThat((error as com.jaac.avoqado_tpv.core.domain.models.Result.Error).exception.message).contains("de otra sucursal sin registrar")
+            assertThat(storage.getVenueId()).isNull()
+
+            // En la suya, sí: ahí está su cuenta y sube.
+            respuesta = estado("ACTIVE", activada = true)
+            aparato.checkActivationStatusWithBackend()
+            assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
+            assertThat(aparato.activadaEnOtraSucursal(respuesta)).isFalse()
+            assertThat(CuentasPorSubir.porSubir(context, NEGOCIO)).isEqualTo(1)
+        } finally {
+            disco.edit().clear().commit()
+        }
+    }
+
     /** Al abrir la app, la cola de Mesas sale sola y el SERVIDOR rechaza ese efectivo: ya no «está por subir», pero sólo existe aquí. */
     @Test fun `un cobro que el SERVIDOR rechazo y nadie ha resuelto tambien la detiene`() = runBlocking {
         cobroDeMesa(estado = SyncIntentEntity.STATUS_REJECTED)
@@ -554,7 +590,7 @@ class RetiroDeTerminalRoomTest {
         val api = mockk<ApiService> {
             coEvery { activateTerminal(any()) } returns Response.success(ActivationResponse(NEGOCIO, "terminal-1", "Fonda", "fonda", "2026-12-28"))
         }
-        ActivationRepositoryImpl(api, nuevo).activateTerminal("AVQD-1", "QA7391")
+        ActivationRepositoryImpl(api, nuevo, context).activateTerminal("AVQD-1", "QA7391")
         assertThat(disco.values).containsAtLeast(NEGOCIO, "fonda", "AVQD-1", "terminal-1")
     }
 

@@ -65,8 +65,8 @@ class VentaSinRedRepositoryImpl @Inject constructor(
     override suspend fun guardarCarrito(venueId: String, llave: String, cart: CartState, cliente: Customer?): Boolean =
         carritoEnCurso.guardar(venueId, llave, cart, cliente = cliente)
 
-    override suspend fun borrarCarrito(venueId: String) {
-        carritoEnCurso.borrar(venueId)
+    override suspend fun borrarCarrito(venueId: String, llave: String?) {
+        carritoEnCurso.borrar(venueId, llave)
     }
 
     override suspend fun carritoParaRestaurar(venueId: String): CarritoAMedias? {
@@ -79,12 +79,12 @@ class VentaSinRedRepositoryImpl @Inject constructor(
             Timber.e(e, "🛒 [VentaSinRed] No se pudo revisar si la venta a medias ya tiene fila; no se restaura")
             throw IllegalStateException("No se pudo comprobar si la venta ya quedó cobrada. Se conserva; vuelve a intentar.", e)
         }
-        val decision = queHacerConElCarritoAMedias(guardado.guardadoEn, System.currentTimeMillis(), hayFila)
+        val decision = queHacerConElCarritoAMedias(guardado.guardadoEn, System.currentTimeMillis(), hayFila, guardado.vieneDeCuenta)
         if (decision == QueHacerConElCarritoAMedias.RESTAURAR && !guardado.cart.isEmpty) {
             return CarritoAMedias(guardado.llave, guardado.cart, guardado.cliente)
         }
         Timber.i("🛒 [VentaSinRed] Carrito a medias descartado (fila=$hayFila, guardadoEn=${guardado.guardadoEn}, vacío=${guardado.cart.isEmpty})")
-        carritoEnCurso.borrar(venueId)
+        carritoEnCurso.borrar(venueId, guardado.llave)
         return null
     }
 
@@ -106,7 +106,7 @@ class VentaSinRedRepositoryImpl @Inject constructor(
             runCatching { com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.runNow(context) }
                 .onFailure { Timber.w(it, "No se pudo agendar la venta en cero guardada") }
             // La fila ya quedó: el carrito a medias sobra (si muere aquí, al abrir Cobrar se ve la fila y se borra igual).
-            carritoEnCurso.borrar(venta.venueId)
+            carritoEnCurso.borrar(venta.venueId, venta.llave)
         }
     }
 

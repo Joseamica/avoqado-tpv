@@ -98,6 +98,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import com.jaac.avoqado_tpv.features.payment.domain.sync.PERMANENT_HTTP_CODES
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
@@ -912,6 +913,7 @@ class CheckoutViewModel @Inject constructor(
         // empty state before the referral StateFlow flips.
         soltarDescuentosEnCamino()
         olvidarReferido()
+        val llave = orderAttemptExternalId // la del carrito que quedó en el aparato, si quedó
         // ActiveCartState is updated by the collector in init.
         // Venta nueva = llave nueva (la huella ya lo garantizaría; esto es higiene).
         olvidarLlave()
@@ -925,7 +927,7 @@ class CheckoutViewModel @Inject constructor(
         }
         // El cajero vació (o la venta terminó): el carrito a medias del aparato ya no es una venta pendiente.
         secureStorage.getVenueId()?.let { venueId ->
-            borradoDelCarrito = viewModelScope.launch { ventaSinRed.borrarCarrito(venueId) }
+            borradoDelCarrito = viewModelScope.launch { ventaSinRed.borrarCarrito(venueId, llave) }
         }
     }
 
@@ -1455,7 +1457,7 @@ class CheckoutViewModel @Inject constructor(
         return when (caminoDelCobro(llevaOrden, current.totalCents, hayRed)) {
             CaminoDelCobro.RAPIDO -> {
                 // Sin orden y sin carrito durable (como hoy). Un carrito a medias de un intento anterior ya no es esta venta.
-                secureStorage.getVenueId()?.let { ventaSinRed.borrarCarrito(it) }
+                secureStorage.getVenueId()?.let { ventaSinRed.borrarCarrito(it, orderAttemptExternalId) }
                 Result.success(PaymentNavigationPayload.Fast(amountPesos))
             }
             CaminoDelCobro.EN_LINEA -> cobrarEnLinea(current, amountPesos)
@@ -1496,7 +1498,7 @@ class CheckoutViewModel @Inject constructor(
         }
         val order = creada.getOrThrow()
         // La venta en línea terminó de prepararse: la orden ya existe y el cobro sigue en la pantalla de pago.
-        ventaSinRed.borrarCarrito(venueId)
+        ventaSinRed.borrarCarrito(venueId, llave)
         // D5 (Codex r1 #7): con cupón manda el total del SERVIDOR, que acepta un centavo de redondeo: ése se cobra, y sólo es cortesía si
         // allá quedó en $0 (si no, la cuenta se quedaba debiendo $0.01 con la pantalla diciendo «completada»).
         // hz:5fad4f26:D14: sin cupón pasa lo mismo (descuento del cliente que el dueño cambió con el carrito abierto, descuento libre,
@@ -1635,7 +1637,7 @@ class CheckoutViewModel @Inject constructor(
         }
         // A nombre de quien vendió, aunque suba con la sesión de otra persona.
         val cuenta = CuentaAMandar(current.copy(selectedStaffId = staffId), cliente, subeSola = pideInternet == null)
-        ventaSinRed.reservarCuenta(llave)
+        val reservada = ventaSinRed.reservarCuenta(llave)
         val resultado = try {
             when {
                 hayServidor -> crearOrdenEnLinea(venueId, pedido, llave, pagarDespues = cuenta)
@@ -1643,7 +1645,7 @@ class CheckoutViewModel @Inject constructor(
                 else -> Result.failure(IllegalStateException(TEXTO_NO_SE_GUARDO_LA_VENTA))
             }
         } finally {
-            ventaSinRed.soltarCuenta(llave)
+            if (reservada) ventaSinRed.soltarCuenta(llave)
         }
         val fallo = resultado.exceptionOrNull()
         if (fallo != null && fallo !is CuentaSinRespuesta) return Result.failure(fallo)
@@ -1665,7 +1667,9 @@ class CheckoutViewModel @Inject constructor(
     private class CuentaSinRespuesta(val subeSola: Boolean) : Exception("La cuenta se quedó en la terminal")
 
     /**
-     * Manda la cuenta con la venta ya guardada como tal. Un «no» del SERVIDOR la devuelve al carrito, con su llave; cualquier otra cosa, no.
+     * Manda la cuenta con la venta ya guardada como tal. Un «no» del SERVIDOR la devuelve al carrito, con su llave; cualquier otra cosa, no: el
+     * envío pudo repetirse solo tras perderse la respuesta (OkHttp), y en el carrito un cambio haría otra cuenta. «No» es sólo lo que
+     * [com.jaac.avoqado_tpv.core.data.network.interceptors.PruebaDeOrigenInterceptor] comprobó que contestó Avoqado (Codex código r1 #2).
      * [conPinDeCortesia]: ese PIN se gasta al llegar, así que un 403 por la cortesía puede ser el reenvío de una petición que sí la creó.
      */
     private suspend fun mandarCuenta(
@@ -1687,7 +1691,7 @@ class CheckoutViewModel @Inject constructor(
         }
         val dijoQueNo = when (fallo) {
             is PermisoRequeridoException -> !conPinDeCortesia || fallo.required !in setOf(null, "orders:comp")
-            is ApiException.HttpError -> fallo.code in 400..499 && fallo.code != 408 && fallo.code != 429
+            is ApiException.HttpError -> fallo.code in PERMANENT_HTTP_CODES
             else -> false
         }
         if (dijoQueNo && ventaSinRed.cuentaAlCarrito(llave)) return resultado

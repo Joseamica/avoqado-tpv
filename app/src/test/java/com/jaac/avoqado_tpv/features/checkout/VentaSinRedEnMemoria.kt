@@ -40,8 +40,8 @@ class VentaSinRedEnMemoria(var ahora: () -> Long = { System.currentTimeMillis() 
         return true
     }
 
-    override suspend fun borrarCarrito(venueId: String) {
-        carritos.remove(venueId)
+    override suspend fun borrarCarrito(venueId: String, llave: String?) {
+        if (carritos[venueId]?.llave == llave) carritos.remove(venueId)
     }
 
     override suspend fun carritoParaRestaurar(venueId: String): CarritoAMedias? {

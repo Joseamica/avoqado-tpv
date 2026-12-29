@@ -480,10 +480,14 @@ class CheckoutVentaSinRedTest {
 
     @Test
     fun `con red sólo importes ⇒ Fast como hoy y no deja un carrito a medias viejo`() = runTest {
+        coEvery { orderRepository.createOrderWithItems("venue-1", any()) } returns Result.failure(ApiException.HttpError(500, "x", "x"))
         val vm = viewModel()
         // Un intento anterior con productos dejó su carrito durable; el cajero quitó los productos y cobra sólo importes.
-        aparato.carritos["venue-1"] = VentaSinRedEnMemoria.Guardado("llave-vieja", CartState(), null, System.currentTimeMillis())
+        vm.addProduct(producto())
         vm.addCustomAmount("Servicio", 15000)
+        vm.prepareForPayment()
+        assertNotNull(aparato.carritos["venue-1"])
+        vm.removeItem(vm.cartState.value.items.first { it.name != "Servicio" }.id)
 
         val payload = vm.prepareForPayment().getOrThrow()
 
@@ -1063,7 +1067,9 @@ class CheckoutVentaSinRedTest {
 
     @Test fun `D3 P1 cualquier cosa que no sea un no del servidor deja la cuenta en la terminal`() = runTest {
         val sinSaber = listOf(sinRespuesta, error503, ApiException.HttpError(500, "x", "x"), ApiException.HttpError(408, "x", "x"),
-            ApiException.HttpError(429, "x", "x"), IllegalStateException("cuerpo ilegible"))
+            ApiException.HttpError(429, "x", "x"), IllegalStateException("cuerpo ilegible"),
+            // Codex código r1 #2: el envío pudo repetirse solo tras perderse la respuesta; sólo un «no» comprobado regresa la venta.
+            ApiException.HttpError(401, "x", "x"), ApiException.HttpError(409, "x", "x"), ApiException.HttpError(426, "x", "x"))
         for (fallo in sinSaber) {
             aparato = VentaSinRedEnMemoria()
             coEvery { orderRepository.createOrderWithItems("venue-1", any()) } returns Result.failure(fallo)
@@ -1079,7 +1085,7 @@ class CheckoutVentaSinRedTest {
 
     @Test fun `D3 P1 si el servidor dice que no, la venta sigue en la pantalla con su misma llave y sin cuenta guardada`() = runTest {
         val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
-        val noes = listOf(error422, ApiException.HttpError(404, "x", "x"), ApiException.HttpError(409, "x", "x"),
+        val noes = listOf(error422, ApiException.HttpError(404, "x", "x"), ApiException.HttpError(400, "x", "x"),
             PermisoRequeridoException("orders:create", false, "Sin permiso"))
         for (no in noes) {
             aparato = VentaSinRedEnMemoria()

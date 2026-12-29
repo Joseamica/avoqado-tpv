@@ -101,14 +101,14 @@ class CheckoutLecturasTest {
         coEvery { red.getProductByBarcode(any(), any()) } returns Result.failure(IOException("Sin transporte"))
         conexion = ConnectionStateManager().also { it.setInternetConnected(false) }
         kotlinx.coroutines.runBlocking {
-            carritos.borrar("venue-c8")
+            carritos.borrar("venue-c8", carritos.leerGuardado("venue-c8")?.llave)
             db.cachedShiftDao().cacheShift(CachedShiftEntity("T1", "venue-c8", "OPEN", "staff-c8", "Cajera", "2026-10-24T10:00:00Z", "0", 0, null, 0))
         }
     }
 
     @After fun cerrar() {
         modelos.forEach { it.viewModelScope.cancel() }
-        kotlinx.coroutines.runBlocking { carritos.borrar("venue-c8") }
+        kotlinx.coroutines.runBlocking { carritos.borrar("venue-c8", carritos.leerGuardado("venue-c8")?.llave) }
         db.close()
         CheckoutViewModel.despachadorDelCatalogo = Dispatchers.Default
         soltarMain()

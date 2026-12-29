@@ -39,12 +39,13 @@ interface VentaSinRedRepository : CuentasDelAparato {
      */
     suspend fun guardarCarrito(venueId: String, llave: String, cart: CartState, cliente: Customer?): Boolean
 
-    /** La venta terminó (en línea, cobro rápido, $0 guardada) o el cajero vació el carrito: ya no hay venta a medias. */
-    suspend fun borrarCarrito(venueId: String)
+    /** La venta [llave] terminó (en línea, cobro rápido, $0 guardada) o el cajero la vació. Si lo guardado es OTRA venta, no lo toca. */
+    suspend fun borrarCarrito(venueId: String, llave: String?)
 
     /**
      * Al abrir Cobrar: el carrito a medias que hay que devolver (con SU llave), o null. Lo que no se debe restaurar (con fila de pago,
-     * de 24 h o más, sin hora, vacío) lo borra. Una lectura fallida se propaga y conserva el contenido.
+     * de 24 h o más, sin hora, vacío) lo borra; la que ya se había dejado en «Pagar después» no caduca. Una lectura fallida se propaga y
+     * conserva el contenido.
      */
     suspend fun carritoParaRestaurar(venueId: String): CarritoAMedias?
 

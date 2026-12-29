@@ -6,17 +6,20 @@ import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
+import com.jaac.avoqado_tpv.core.data.network.interceptors.RespuestaAjenaException
 import com.jaac.avoqado_tpv.core.util.CurrencyFormatter
 import com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler
 import com.jaac.avoqado_tpv.features.checkout.data.CarritoDto
 import com.jaac.avoqado_tpv.features.checkout.data.CarritoEnCurso
 import com.jaac.avoqado_tpv.features.checkout.data.ClienteDto
+import com.jaac.avoqado_tpv.features.checkout.data.escribir
 import com.jaac.avoqado_tpv.features.checkout.domain.armarPedidoParaMobile
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
 import com.jaac.avoqado_tpv.features.checkout.domain.repository.CuentasDelAparato
 import com.jaac.avoqado_tpv.features.ordering.domain.Customer
 import com.jaac.avoqado_tpv.features.payment.data.api.CerrarLlaveRequest
 import com.jaac.avoqado_tpv.features.payment.data.api.VentaGuardadaApi
+import com.jaac.avoqado_tpv.features.payment.domain.model.OrderNumberFormatter
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -56,7 +59,7 @@ data class CuentaPorSubir(
         RECHAZADA,
         /** Su llave ya no puede dar una cuenta viva: la venta puede volver a «Cobrar». */
         CERRADA,
-        /** Sí se guardó, pero con otro importe o a nombre de otra persona. */
+        /** Sí se guardó, pero no como se dejó (otro importe, otra persona, juntada con otra, con un abono): se lee y ya. */
         REVISAR,
     }
 
@@ -65,7 +68,7 @@ data class CuentaPorSubir(
     val nombre: String get() = carrito.cliente?.aCliente()?.displayName ?: "Cliente"
 }
 
-enum class Regreso { LISTO, HAY_VENTA_A_MEDIAS, YA_ESTABA, SIN_RED, NO_SE_PUDO }
+enum class Regreso { LISTO, HAY_VENTA_A_MEDIAS, YA_ESTABA, SIN_RED, SIN_PERMISO, NO_SE_PUDO }
 
 /**
  * hz:ec8ddb18:D3 (DINERO). «Pagar después» sin respuesta: la cuenta se guarda en el aparato ANTES de mandarla y sube sola con la misma llave,
@@ -73,7 +76,7 @@ enum class Regreso { LISTO, HAY_VENTA_A_MEDIAS, YA_ESTABA, SIN_RED, NO_SE_PUDO }
  * salda la cuenta; ésta sólo la crea.
  *
  * 🔒 La venta vive en UN solo lugar: estas filas están en el MISMO archivo que el carrito a medias ([CarritoEnCurso]) y pasar de uno a otro es
- * una sola escritura ([mover]). Muera cuando muera la app, está en el carrito o aquí, nunca en los dos (Codex plan r3 #1, #2 y #6).
+ * una sola escritura ([escribir]). Muera cuando muera la app, está en el carrito o aquí, nunca en los dos (Codex plan r3 #1, #2 y #6).
  */
 @Singleton
 class CuentasPorSubir @Inject constructor(
@@ -82,7 +85,7 @@ class CuentasPorSubir @Inject constructor(
     private val secureStorage: SecureStorage,
 ) : CuentasDelAparato {
     private val prefs = disco(context)
-    private val candado = Mutex()
+    private val candado = CarritoEnCurso.candado
     private val subiendo = Mutex()
 
     /** Las que alguien está mandando AHORA (la pantalla de Cobrar o la subida). Sólo en memoria: si la app muere, la llave hace seguro repetir. */
@@ -110,15 +113,17 @@ class CuentasPorSubir @Inject constructor(
     ): Boolean = escribiendo {
         val dto = CarritoDto.desde(llave, cart).copy(
             guardadoEn = leer(llave)?.creadaEn ?: System.currentTimeMillis(),
-            cliente = ClienteDto.desde(cliente),
+            // Se queda días en el aparato: sin datos de contacto ni el PIN del gerente, que ya se usó.
+            cliente = ClienteDto.desde(cliente).sinContacto(),
+            autorizacionDelDescuento = null,
         )
-        mover(
+        prefs.escribir(
             fila(llave) to gson.toJson(CuentaPorSubir(venueId, dto, cart.totalCents, subeSola)),
             CarritoEnCurso.clave(venueId) to null,
         )
     }
 
-    override suspend fun terminarCuenta(llave: String): Boolean = escribiendo { mover(fila(llave) to null) }
+    override suspend fun terminarCuenta(llave: String): Boolean = escribiendo { prefs.escribir(fila(llave) to null) }
 
     override suspend fun cuentaAlCarrito(llave: String): Boolean = alCarrito(llave, nueva = llave)
 
@@ -126,19 +131,21 @@ class CuentasPorSubir @Inject constructor(
     private suspend fun alCarrito(llave: String, nueva: String): Boolean = escribiendo {
         val cuenta = leer(llave) ?: return@escribiendo false
         if (prefs.contains(CarritoEnCurso.clave(cuenta.venueId))) return@escribiendo false
-        mover(
+        prefs.escribir(
             fila(llave) to null,
             CarritoEnCurso.clave(cuenta.venueId) to
-                gson.toJson(cuenta.carrito.copy(llave = nueva, guardadoEn = System.currentTimeMillis())),
+                gson.toJson(cuenta.carrito.copy(llave = nueva, guardadoEn = System.currentTimeMillis(), vieneDeCuenta = true)),
         )
     }
 
     /**
-     * Manda las de la sucursal de la sesión, una por una. Si nadie contesta se corta, y el siguiente latido con respuesta pide otra pasada
-     * ([PaymentSyncScheduler.anotarSiSeCorto]).
+     * Manda las de la sucursal de la sesión, una por una. Sin conexión se corta. Si por una contestó algo del camino y no el SERVIDOR (un 504),
+     * sigue con las demás: la más vieja no puede atorar a todas (Codex código r1 #8). En los dos casos, el siguiente latido con respuesta pide
+     * otra pasada ([PaymentSyncScheduler.anotarSiSeCorto]).
      */
     suspend fun subir() {
         val corte: Exception? = subiendo.withLock {
+            var ajena: Exception? = null
             val venueId = secureStorage.getVenueId()?.takeIf { it.isNotBlank() } ?: return
             for (llave in cuentasPorSubir.value.filter { it.venueId == venueId && it.estado == CuentaPorSubir.Estado.POR_SUBIR }.map { it.llave }) {
                 if (secureStorage.getVenueId() != venueId || secureStorage.getToken() == null) return
@@ -149,6 +156,8 @@ class CuentasPorSubir @Inject constructor(
                     anotar(cuenta, if (cuenta.subeSola) api.crearOrden(venueId, cuerpo(cuenta)) else cerrarLlave(cuenta))
                 } catch (e: CancellationException) {
                     throw e
+                } catch (e: RespuestaAjenaException) {
+                    ajena = e
                 } catch (e: IOException) {
                     return@withLock e
                 } catch (e: SesionVencidaException) {
@@ -159,7 +168,7 @@ class CuentasPorSubir @Inject constructor(
                     soltarCuenta(llave)
                 }
             }
-            null
+            ajena
         }
         PaymentSyncScheduler.anotarSiSeCorto(corte)
     }
@@ -175,7 +184,9 @@ class CuentasPorSubir @Inject constructor(
             if (prefs.contains(CarritoEnCurso.clave(cuenta.venueId))) return Regreso.HAY_VENTA_A_MEDIAS
             if (cuenta.estado != CuentaPorSubir.Estado.CERRADA) {
                 try {
-                    anotar(cuenta, cerrarLlave(cuenta))
+                    val r = cerrarLlave(cuenta)
+                    if (r.code() == 403) return Regreso.SIN_PERMISO
+                    anotar(cuenta, r)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: IOException) {
@@ -230,19 +241,34 @@ class CuentasPorSubir @Inject constructor(
             403 -> if (cuenta.estado == CuentaPorSubir.Estado.POR_SUBIR) cambiar(cuenta, cuenta.estado, SIN_PERMISO)
             // 426 pide actualizar la terminal: no dice nada de esta cuenta.
             408, 426, 429 -> Unit
-            409 -> if (error?.texto("code") == "ORDER_KEY_RELEASED") cambiar(cuenta, CuentaPorSubir.Estado.CERRADA, NO_SE_ALCANZO)
+            // Los demás 409 son un choque pasajero, igual que para el SERVIDOR (`avisoDeVentaSinRed.ts`, `LLAVE_OCUPADA`).
+            409 -> when (error?.texto("code")) {
+                "ORDER_KEY_RELEASED" -> cambiar(cuenta, CuentaPorSubir.Estado.CERRADA, NO_SE_ALCANZO)
+                "IDEMPOTENCY_KEY_REUSED" -> cambiar(cuenta, CuentaPorSubir.Estado.RECHAZADA, motivoDelRechazo(null))
+            }
             in 400..499 -> cambiar(cuenta, CuentaPorSubir.Estado.RECHAZADA, motivoDelRechazo(error))
-            // Contestó el borde, no el SERVIDOR (p. ej. mientras se publica): igual que un corte.
-            in 502..504, in 520..527 -> throw IOException("El servidor no contestó (${r.code()})")
+            // Contestó el borde, no el SERVIDOR (p. ej. mientras se publica).
+            in 502..504, in 520..527 -> throw RespuestaAjenaException(r.code())
         }
     }
 
-    /** La cuenta existe, pero ¿es la que se fió? Alguien pudo cancelarla, cambiarle el cliente o el importe (Codex plan r3 #4 y #10). */
+    /**
+     * La cuenta existe, pero ¿es la que se fió? Alguien pudo cancelarla, juntarla, cobrarla o cambiarle el cliente o el importe (Codex plan r3 #4 y
+     * #10, código r1 #1, #5 y #7). Sólo la cancelada de verdad puede volver a «Cobrar»: en las demás la deuda ya está en el SERVIDOR.
+     */
     private suspend fun revisar(cuenta: CuentaPorSubir, orden: JsonObject) {
-        val total = orden.texto("total")?.toBigDecimalOrNull()?.movePointRight(2) ?: return
+        // `total` trae la propina que otra caja ya cobró; `saleTotal`, no (un SERVIDOR de antes no lo manda).
+        val total = (orden.texto("saleTotal") ?: orden.texto("total"))?.toBigDecimalOrNull()?.movePointRight(2) ?: return
         val otra = orden.objeto("otherCustomer")
+        val junta = orden.objeto("juntadaCon")
         when {
+            junta != null -> cambiar(
+                cuenta, CuentaPorSubir.Estado.REVISAR,
+                "Se juntó con la cuenta ${OrderNumberFormatter.display(junta.texto("orderNumber")).orEmpty()}: su importe ya va ahí.",
+            )
             orden.texto("status") in setOf("CANCELLED", "DELETED") -> cambiar(cuenta, CuentaPorSubir.Estado.CERRADA, CANCELADA)
+            orden.texto("payLater") == "false" && orden.texto("paymentStatus") !in setOf("PAID", "REFUNDED") ->
+                cambiar(cuenta, CuentaPorSubir.Estado.REVISAR, CON_UN_ABONO)
             otra != null -> cambiar(
                 cuenta, CuentaPorSubir.Estado.REVISAR,
                 "Se guardó, pero en el panel está a nombre de ${otra.texto("name") ?: "otra persona"}. Revísala ahí.",
@@ -272,7 +298,7 @@ class CuentasPorSubir @Inject constructor(
 
     private suspend fun cambiar(cuenta: CuentaPorSubir, estado: CuentaPorSubir.Estado, motivo: String?) = escribiendo {
         // Lo que ya salió no revive.
-        leer(cuenta.llave)?.let { mover(fila(cuenta.llave) to gson.toJson(it.copy(estado = estado, motivo = motivo))) }
+        leer(cuenta.llave)?.let { prefs.escribir(fila(cuenta.llave) to gson.toJson(it.copy(estado = estado, motivo = motivo))) }
         Unit
     }
 
@@ -280,28 +306,13 @@ class CuentasPorSubir @Inject constructor(
         withContext(Dispatchers.IO) { bloque().also { _cuentas.value = leerTodas(prefs) } }
     }
 
-    /**
-     * 🔒 Todos los [cambios] en UNA escritura. SharedPreferences cambia la memoria antes de saber si el disco aceptó el `commit()`: si no lo
-     * aceptó, la memoria vuelve a lo que había, y nadie sube una cuenta que no quedó guardada (como `PayLaterQueue` de ANDROID).
-     */
-    private fun mover(vararg cambios: Pair<String, String?>): Boolean {
-        val antes = cambios.map { (clave, _) -> clave to prefs.getString(clave, null) }
-        if (aplicar(cambios.asList())) return true
-        Timber.e("🧾 [Cuentas por subir] El disco no aceptó la escritura")
-        aplicar(antes)
-        return false
-    }
-
-    private fun aplicar(cambios: List<Pair<String, String?>>): Boolean = prefs.edit().apply {
-        cambios.forEach { (clave, valor) -> if (valor == null) remove(clave) else putString(clave, valor) }
-    }.commit()
-
     private class SesionVencidaException : Exception("La sesión venció")
 
     companion object {
         private const val PREFIJO = "cuenta_"
         internal const val NO_SE_ALCANZO = "No se alcanzó a guardar."
         internal const val CANCELADA = "Aparece cancelada en el panel. Si todavía te la deben, regrésala a «Cobrar»."
+        internal const val CON_UN_ABONO = "Ya tiene un cobro en otro aparato y no quedó en esta lista. Revísala en el panel."
         internal const val SIN_PERMISO = "El puesto de quien usa la terminal no puede guardarla. Se sube sola cuando entre alguien con permiso."
 
         private val gson = Gson()
@@ -311,6 +322,13 @@ class CuentasPorSubir @Inject constructor(
          * borran la terminal o la pasan a otra sucursal, que no dependen de la red.
          */
         fun sinRegistrar(context: Context): Int = crudas(disco(context)).count { leerFila(it)?.estado != CuentaPorSubir.Estado.REVISAR }
+
+        /**
+         * Las que sólo viven aquí y son de una sucursal que no es [venueId]: activada en ella, nadie las vería ni las subiría (Codex código r1 #4).
+         * Una fila ilegible no cuenta: no se sabe de quién es y dejaría la terminal cerrada en su propia sucursal.
+         */
+        fun deOtraSucursal(context: Context, venueId: String): Int =
+            leerTodas(disco(context)).count { it.venueId != venueId && it.estado != CuentaPorSubir.Estado.REVISAR }
 
         /** Las de [venueId] que todavía suben solas: la terminal retirada las espera antes de borrar su sesión. */
         fun porSubir(context: Context, venueId: String): Int =

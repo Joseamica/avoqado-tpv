@@ -113,7 +113,8 @@ class CuentasPorCobrarViewModelTest {
         val vm = vm()
         val casos = mapOf(
             Regreso.LISTO to null, Regreso.HAY_VENTA_A_MEDIAS to TextosDeCuentas.VENTA_A_MEDIAS, Regreso.YA_ESTABA to TextosDeCuentas.YA_ESTABA,
-            Regreso.SIN_RED to TextosDeCuentas.SIN_RED_PARA_REGRESAR, Regreso.NO_SE_PUDO to TextosDeCuentas.NO_SE_PUDO_REGRESAR,
+            Regreso.SIN_RED to TextosDeCuentas.SIN_RED_PARA_REGRESAR,
+            Regreso.SIN_PERMISO to TextosDeCuentas.SIN_PERMISO_PARA_REGRESAR, Regreso.NO_SE_PUDO to TextosDeCuentas.NO_SE_PUDO_REGRESAR,
         )
         for ((regreso, aviso) in casos) {
             coEvery { aparato.regresarACobrar("k1") } returns regreso
@@ -133,6 +134,11 @@ class CuentasPorCobrarViewModelTest {
         assertThat(TextosDeCuentas.delAparato(guardada(), ahora)).isEqualTo("Por subir: se sube sola al volver la conexión.")
         assertThat(TextosDeCuentas.delAparato(guardada(subeSola = false), ahora)).isEqualTo("Sin confirmar: la terminal revisa sola si se guardó.")
         assertThat(TextosDeCuentas.delAparato(guardada(), creada.plusSeconds(25 * 3600))).contains("más de un día")
+        // Codex código r1 #9: que falte el permiso no esconde que ya lleva más de un día.
+        val sinPermiso = guardada(motivo = "El puesto no puede guardarla.")
+        assertThat(TextosDeCuentas.delAparato(sinPermiso, ahora)).isEqualTo("El puesto no puede guardarla.")
+        assertThat(TextosDeCuentas.delAparato(sinPermiso, creada.plusSeconds(25 * 3600)))
+            .isEqualTo("El puesto no puede guardarla. Lleva más de un día así: avisa a un gerente.")
         val rechazada = guardada(CuentaPorSubir.Estado.RECHAZADA, "Un producto de esta venta ya no existe.")
         assertThat(TextosDeCuentas.delAparato(rechazada, ahora)).isEqualTo("No se pudo guardar. Un producto de esta venta ya no existe.")
         assertThat(TextosDeCuentas.enElInicio(emptyList())).isNull()

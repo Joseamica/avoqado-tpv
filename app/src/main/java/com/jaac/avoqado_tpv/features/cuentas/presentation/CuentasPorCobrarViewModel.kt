@@ -64,8 +64,10 @@ object TextosDeCuentas {
     /** Qué le pasa a una cuenta que sigue en la terminal. */
     fun delAparato(c: CuentaPorSubir, ahora: Instant): String = when {
         c.estado == CuentaPorSubir.Estado.RECHAZADA -> "No se pudo guardar. ${c.motivo.orEmpty()}".trim()
+        c.estado != CuentaPorSubir.Estado.POR_SUBIR -> c.motivo.orEmpty()
+        ahora.toEpochMilli() - c.creadaEn > UN_DIA_MS ->
+            c.motivo?.let { "$it Lleva más de un día así: avisa a un gerente." } ?: "Lleva más de un día sin subir. Si hay internet, avisa a Avoqado."
         c.motivo != null -> c.motivo
-        ahora.toEpochMilli() - c.creadaEn > UN_DIA_MS -> "Lleva más de un día sin subir. Si hay internet, avisa a Avoqado."
         c.subeSola -> "Por subir: se sube sola al volver la conexión."
         else -> "Sin confirmar: la terminal revisa sola si se guardó."
     }
@@ -84,6 +86,7 @@ object TextosDeCuentas {
     val VENTA_A_MEDIAS = AvisoDeCuenta("En «Cobrar» hay una venta a medias", "Termínala o vacíala primero.")
     val YA_ESTABA = AvisoDeCuenta("Esta cuenta sí se guardó", "Ya no hace falta regresarla: búscala en esta lista.")
     val SIN_RED_PARA_REGRESAR = AvisoDeCuenta("No se pudo regresar a Cobrar", "Sin conexión: hazlo cuando vuelva la conexión.")
+    val SIN_PERMISO_PARA_REGRESAR = AvisoDeCuenta("No se pudo regresar a Cobrar", "Tu puesto no puede hacerlo. Pídeselo a un gerente.")
     val NO_SE_PUDO_REGRESAR = AvisoDeCuenta("No se pudo regresar a Cobrar", "Inténtalo de nuevo.")
 
     val YA_NO_ESTA = AvisoDeCuenta("Esta cuenta ya no está por cobrar", "Ya se cobró o se cerró en otro aparato.")
@@ -222,6 +225,7 @@ class CuentasPorCobrarViewModel @Inject constructor(
                 Regreso.LISTO -> abrirCobrar()
                 Regreso.HAY_VENTA_A_MEDIAS -> avisar(TextosDeCuentas.VENTA_A_MEDIAS)
                 Regreso.SIN_RED -> avisar(TextosDeCuentas.SIN_RED_PARA_REGRESAR)
+                Regreso.SIN_PERMISO -> avisar(TextosDeCuentas.SIN_PERMISO_PARA_REGRESAR)
                 Regreso.NO_SE_PUDO -> avisar(TextosDeCuentas.NO_SE_PUDO_REGRESAR)
                 Regreso.YA_ESTABA -> {
                     avisar(TextosDeCuentas.YA_ESTABA)
@@ -233,7 +237,7 @@ class CuentasPorCobrarViewModel @Inject constructor(
         }
     }
 
-    /** «Entendido» en una que sí se guardó, con otro importe o a otro nombre: ya está en el SERVIDOR. */
+    /** «Entendido» en una que sí se guardó, aunque no como se dejó: ya está en el SERVIDOR. */
     fun entendida(cuenta: CuentaPorSubir) {
         viewModelScope.launch { aparato.terminarCuenta(cuenta.llave) }
     }

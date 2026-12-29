@@ -2,15 +2,15 @@ package com.jaac.avoqado_tpv.features.cuentas
 
 import android.app.Application
 import android.content.Context
-import android.content.ContextWrapper
-import android.content.SharedPreferences
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
+import com.jaac.avoqado_tpv.core.data.network.interceptors.RespuestaAjenaException
 import com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler
 import com.jaac.avoqado_tpv.features.checkout.data.CarritoEnCurso
+import com.jaac.avoqado_tpv.features.checkout.data.DiscoLleno
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItem
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItemType
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
@@ -197,6 +197,15 @@ class CuentasPorSubirTest {
                 (Estado.REVISAR to "Se guardó, pero en el panel está a nombre de Eva Ruiz. Revísala ahí."),
             si("""{"order":{"id":"o1","total":90,"status":"CANCELLED","paymentStatus":"PENDING"}}""") to
                 (Estado.CERRADA to "Aparece cancelada en el panel. Si todavía te la deben, regrésala a «Cobrar»."),
+            // Codex código r1 #7: otra caja ya la cobró con $10 de propina.
+            orden(total = "100", extra = ""","saleTotal":90,"payLater":true""") to null,
+            // #1: el SERVIDOR cancela la que se junta, pero su deuda vive en la otra. Nunca vuelve a «Cobrar».
+            si("""{"order":{"id":"o1","total":0,"saleTotal":0,"status":"CANCELLED","paymentStatus":"PENDING","juntadaCon":{"orderId":"o2","orderNumber":"ORD-000012"}}}""") to
+                (Estado.REVISAR to "Se juntó con la cuenta 000012: su importe ya va ahí."),
+            // #5: nació «para cobrar» y ya tenía un abono: no quedó como fiado. Si ya está pagada, no hay nada que avisar.
+            si("""{"order":{"id":"o1","total":90,"saleTotal":90,"payLater":false,"status":"CONFIRMED","paymentStatus":"PARTIAL"}}""") to
+                (Estado.REVISAR to "Ya tiene un cobro en otro aparato y no quedó en esta lista. Revísala en el panel."),
+            si("""{"order":{"id":"o1","total":90,"saleTotal":90,"payLater":false,"status":"COMPLETED","paymentStatus":"PAID"}}""") to null,
         )
         for ((respuesta, esperado) in casos) {
             limpiar()
@@ -209,18 +218,31 @@ class CuentasPorSubirTest {
     }
 
     @Test fun `P1 sin respuesta se queda, corta la pasada y pide otra cuando el SERVIDOR conteste`() = runTest {
-        for (fallo in listOf<suspend (JsonObject) -> Response<JsonObject>>({ throw IOException("timeout") }, { no(503) }, { no(522) })) {
+        servidor.crear = { throw IOException("timeout") }
+        val cuentas = abrir()
+        cuentas.fiar("k1")
+        cuentas.fiar("k2")
+
+        cuentas.subir()
+
+        assertThat(servidor.subidas).hasSize(1)
+        assertThat(cuentas.cuentasPorSubir.value.map { it.estado }).containsExactly(Estado.POR_SUBIR, Estado.POR_SUBIR)
+        assertThat(PaymentSyncScheduler.tomarSubidaSinRespuesta()).isTrue()
+    }
+
+    @Test fun `P1 la más vieja que siempre da 504 no atora a las demás`() = runTest {
+        for (codigo in listOf<() -> Response<JsonObject>>({ no(504) }, { no(522) }, { throw RespuestaAjenaException(404) })) {
             limpiar()
-            servidor.subidas.clear()
-            servidor.crear = fallo
+            servidor.crear = { if (it["externalId"].asString == "k1") codigo() else orden() }
             val cuentas = abrir()
             cuentas.fiar("k1")
             cuentas.fiar("k2")
+            cuentas.fiar("k3")
 
             cuentas.subir()
 
-            assertThat(servidor.subidas).hasSize(1)
-            assertThat(cuentas.cuentasPorSubir.value.map { it.estado }).containsExactly(Estado.POR_SUBIR, Estado.POR_SUBIR)
+            assertThat(cuentas.una().llave).isEqualTo("k1")
+            assertThat(cuentas.una().estado).isEqualTo(Estado.POR_SUBIR)
             assertThat(PaymentSyncScheduler.tomarSubidaSinRespuesta()).isTrue()
         }
     }
@@ -229,7 +251,8 @@ class CuentasPorSubirTest {
         val sinCambio = Estado.POR_SUBIR to null
         val casos = listOf(
             no(500) to sinCambio, no(408) to sinCambio, no(426) to sinCambio, no(429) to sinCambio, si("{}") to sinCambio,
-            no(409, """{"code":"IDEMPOTENCY_KEY_REUSED"}""") to sinCambio,
+            no(409, """{"code":"CONFLICT"}""") to sinCambio,
+            no(409, """{"code":"IDEMPOTENCY_KEY_REUSED","message":"Key reused"}""") to (Estado.RECHAZADA to "El sistema no la aceptó."),
             no(409, """{"code":"ORDER_KEY_RELEASED"}""") to (Estado.CERRADA to "No se alcanzó a guardar."),
             no(403) to (Estado.POR_SUBIR to "El puesto de quien usa la terminal no puede guardarla. Se sube sola cuando entre alguien con permiso."),
             no(400, """{"code":"PRODUCT_NOT_FOUND","message":"Products not found: p-1"}""") to
@@ -319,12 +342,40 @@ class CuentasPorSubirTest {
         assertThat(System.currentTimeMillis() - carrito.guardadoEn!!).isLessThan(60_000L)
     }
 
+    @Test fun `P1 la que regresó no caduca, aunque se vuelva a intentar, hasta que se cobre o se vacíe`() = runTest {
+        val cuentas = rechazada()
+        servidor.cerrar = { _, _ -> si("""{"released":true}""") }
+        cuentas.regresarACobrar("k1")
+        assertThat(aMedias()!!.vieneDeCuenta).isTrue()
+
+        val carritos = CarritoEnCurso(contexto)
+        carritos.guardar("v1", "k9", cart, ana) // tocó «Cobrar» y no contestó nadie
+        assertThat(aMedias()!!.vieneDeCuenta).isTrue()
+
+        carritos.borrar("v1", "k9")
+        carritos.guardar("v1", "k10", cart, ana)
+        assertThat(aMedias()!!.vieneDeCuenta).isFalse()
+    }
+
+    @Test fun `guarda de quién es, sin su teléfono ni su correo ni el PIN del gerente`() = runTest {
+        val cuentas = abrir()
+        cuentas.guardarCuenta("v1", "k1", cart.copy(autorizacionDelDescuento = "tok-secreto"), ana.copy(email = "ana@x.mx"), subeSola = false)
+        val crudo = disco(contexto).getString("cuenta_k1", null)!!
+        for (dato in listOf("tok-secreto", "ana@x.mx", "5550000000")) assertThat(crudo).doesNotContain(dato)
+        assertThat(cuentas.una().nombre).isEqualTo("Ana López")
+
+        cuentas.guardarCuenta("v1", "k2", cart, ana.copy(firstName = null, lastName = null), subeSola = true)
+        assertThat(cuentas.cuentasPorSubir.value.first { it.llave == "k2" }.nombre).isEqualTo("5550000000")
+    }
+
     @Test fun `P1 si la cuenta sí existía no regresa, sin internet no regresa, y nunca pisa otra venta a medias`() = runTest {
         val cuentas = rechazada()
         servidor.cerrar = { _, _ -> throw IOException("sin red") }
         assertThat(cuentas.regresarACobrar("k1")).isEqualTo(Regreso.SIN_RED)
         servidor.cerrar = { _, _ -> no(500) }
         assertThat(cuentas.regresarACobrar("k1")).isEqualTo(Regreso.NO_SE_PUDO)
+        servidor.cerrar = { _, _ -> no(403) }
+        assertThat(cuentas.regresarACobrar("k1")).isEqualTo(Regreso.SIN_PERMISO)
         assertThat(cuentas.una().estado).isEqualTo(Estado.RECHAZADA)
         assertThat(aMedias()).isNull()
 
@@ -332,7 +383,7 @@ class CuentasPorSubirTest {
         servidor.cerradas.clear()
         assertThat(cuentas.regresarACobrar("k1")).isEqualTo(Regreso.HAY_VENTA_A_MEDIAS)
         assertThat(servidor.cerradas).isEmpty()
-        CarritoEnCurso(contexto).borrar("v1")
+        CarritoEnCurso(contexto).borrar("v1", "otra")
 
         servidor.cerrar = { _, _ -> si("""{"released":false,"order":{"id":"o1","total":90,"status":"PENDING"}}""") }
         assertThat(cuentas.regresarACobrar("k1")).isEqualTo(Regreso.YA_ESTABA)
@@ -372,28 +423,13 @@ class CuentasPorSubirTest {
         disco(contexto).edit().putString("cuenta_rota", "{").commit()
         CarritoEnCurso(contexto).guardar("v1", "a-medias", cart, null)
         assertThat(CuentasPorSubir.sinRegistrar(contexto)).isEqualTo(3)
+        assertThat(CuentasPorSubir.deOtraSucursal(contexto, "v1")).isEqualTo(1) // la ilegible no se sabe de quién es
+        assertThat(CuentasPorSubir.deOtraSucursal(contexto, "v3")).isEqualTo(2)
         assertThat(abrir().cuentasPorSubir.value).hasSize(2)
 
         servidor.crear = { orden(total = "80") }
         cuentas.subir()
         assertThat(cuentas.cuentasPorSubir.value.first { it.llave == "k1" }.estado).isEqualTo(Estado.REVISAR)
         assertThat(CuentasPorSubir.sinRegistrar(contexto)).isEqualTo(2)
-    }
-
-    /** `commit()` cambia la memoria y contesta que el disco no aceptó, como Android con el almacenamiento lleno. */
-    private class DiscoLleno(base: Context) : ContextWrapper(base) {
-        override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
-            val real = super.getSharedPreferences(name, mode)
-            return object : SharedPreferences by real {
-                override fun edit(): SharedPreferences.Editor {
-                    val editor = real.edit()
-                    return object : SharedPreferences.Editor by editor {
-                        override fun putString(k: String, v: String?) = apply { editor.putString(k, v) }
-                        override fun remove(k: String) = apply { editor.remove(k) }
-                        override fun commit(): Boolean = editor.commit().let { false }
-                    }
-                }
-            }
-        }
     }
 }

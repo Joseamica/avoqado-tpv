@@ -203,7 +203,8 @@ class CartStateTest {
     fun `un descuento a mano en porcentaje sigue a la venta y se redondea al centavo como el del catalogo`() {
         for ((centavos, piezas, percent, esperado) in listOf(
             listOf(4900, 1, 15, 735), listOf(4900, 4, 15, 2940), listOf(999, 1, 15, 150), listOf(3333, 1, 10, 333), listOf(1, 1, 50, 1),
-            listOf(4900, 1, 100, 4900), listOf(30_000_000, 1, 15, 4_500_000),
+            listOf(4900, 1, 100, 4900),
+            listOf(30_000_000, 1, 100, 30_000_000), // × 100 ya no cabe en un Int
         )) {
             val venta = ventaDe(centavos, piezas)
             assertEquals(esperado, venta.copy(manualDiscountPercent = percent).discountCents)

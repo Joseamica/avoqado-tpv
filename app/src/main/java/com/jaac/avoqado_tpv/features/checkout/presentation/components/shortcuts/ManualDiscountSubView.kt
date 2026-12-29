@@ -134,10 +134,10 @@ private fun ManualDiscountFormBody(
                 .fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Current state banner
-            cartState.manualDiscountCents.takeIf { it > 0 }?.let { current ->
+            // Current state banner. Sigue puesto aunque ahora rebaje $0.00 (todo en cortesía): vuelve con el siguiente producto.
+            if (cartState.hayDescuentoAMano) {
                 CurrentDiscountBanner(
-                    amountText = "−$${String.format(java.util.Locale.US, "%,.2f", current / 100.0)}",
+                    amountText = "−$${String.format(java.util.Locale.US, "%,.2f", cartState.manualDiscountCents / 100.0)}",
                     reason = cartState.manualDiscountLabel,
                     onClear = onClear,
                 )
@@ -219,10 +219,10 @@ private fun ManualDiscountFormBody(
                 enabled = computedCents > 0,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(if (cartState.manualDiscountCents > 0) "Reemplazar descuento" else "Aplicar")
+                Text(if (cartState.hayDescuentoAMano) "Reemplazar descuento" else "Aplicar")
             }
 
-            if (cartState.manualDiscountCents > 0 || cartState.orderDiscount != null) {
+            if (cartState.hayDescuentoAMano || cartState.orderDiscount != null) {
                 OutlinedButton(
                     onClick = {
                         onClear()

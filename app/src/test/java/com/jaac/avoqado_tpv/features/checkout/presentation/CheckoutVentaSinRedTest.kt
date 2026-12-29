@@ -1511,13 +1511,12 @@ class CheckoutVentaSinRedTest {
         val despues = viewModel()
         assertEquals(735, despues.cartState.value.discountCents)
         despues.prepareForPayment()
-        assertEquals("Sin cambios es la misma venta", 1, enviados.map { it.externalId }.distinct().size)
-
         despues.addProduct(producto(centavos = 4900))
         assertEquals(1470, despues.cartState.value.discountCents)
         despues.prepareForPayment()
-        assertEquals("Con otro producto es otra venta", 2, enviados.map { it.externalId }.distinct().size)
-        assertEquals(BigDecimal("14.70"), enviados.last().discount)
+        assertEquals(listOf(BigDecimal("7.35"), BigDecimal("7.35"), BigDecimal("14.70")), enviados.map { it.discount })
+        assertEquals("Sin cambios es la misma venta", enviados[0].externalId, enviados[1].externalId)
+        assertTrue("Con otro producto es otra venta", enviados[1].externalId != enviados[2].externalId)
         despues.viewModelScope.cancel()
     }
 

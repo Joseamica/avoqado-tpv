@@ -642,6 +642,8 @@ class CheckoutViewModelReferralTest {
         assertEquals(490, viewModel.cartState.value.discountCents)
         assertEquals(0, viewModel.cartState.value.manualDiscountCents)
         assertEquals(null, viewModel.cartState.value.manualDiscountSource)
+        viewModel.clearReferral()
+        assertEquals(490, viewModel.cartState.value.discountCents)
         viewModel.applyOrderDiscount(null)
         assertEquals(0, viewModel.cartState.value.discountCents)
         viewModel.viewModelScope.cancel()

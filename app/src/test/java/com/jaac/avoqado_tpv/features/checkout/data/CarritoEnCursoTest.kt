@@ -203,14 +203,18 @@ class CarritoEnCursoTest {
 
     /** hz:717fda70:D1 · La versión anterior sólo guardaba pesos: la venta vuelve con lo que la cajera ya había visto. */
     @Test fun `el descuento guardado en pesos por la version anterior vuelve igual`() = runTest {
-        CarritoEnCurso(contexto).guardar("venue-1", llave, carritoCompleto().copy(orderDiscount = null, manualDiscountFixedCents = 735))
-        val prefs = contexto.getSharedPreferences("avoqado_carrito_en_curso", android.content.Context.MODE_PRIVATE)
-        assertThat(prefs.getString("carrito_venue-1", null)).doesNotContain("manualDiscountPercent")
+        // Escrito a mano como lo dejaba la 2.25.x, sin pasar por el DTO de ahora: si alguien renombra el campo, esto se pone rojo.
+        val viejo = """{"version":1,"llave":"$llave","items":[{"id":"r-1","productId":"p-1","name":"Papas",""" +
+            """"unitPriceCents":4900,"quantity":1,"modifiers":[],"isCortesia":false}],"manualDiscountCents":735,""" +
+            """"manualDiscountReason":"Vecina","selectedStaffId":"s","selectedStaffName":"S","guardadoEn":1,"descuentoEsDelCliente":false}"""
+        contexto.getSharedPreferences("avoqado_carrito_en_curso", android.content.Context.MODE_PRIVATE)
+            .edit().putString("carrito_venue-1", viejo).commit()
 
         val vuelto = CarritoEnCurso(contexto).leer("venue-1")!!.second
 
         assertThat(vuelto.manualDiscountPercent).isNull()
         assertThat(vuelto.discountCents).isEqualTo(735)
+        assertThat(vuelto.totalCents).isEqualTo(4165)
     }
 
     @Test fun `la marca booleana de quitar de una version de prueba se lee como null y el carrito vuelve`() = runTest {

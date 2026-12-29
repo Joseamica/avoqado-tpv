@@ -7,6 +7,7 @@ import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItem
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItemType
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
 import com.jaac.avoqado_tpv.features.checkout.presentation.components.cart.CartDetailsSheet
+import com.jaac.avoqado_tpv.features.checkout.presentation.components.shortcuts.ManualDiscountSubView
 import com.jaac.avoqado_tpv.features.tables.presentation.TAMANO_DE_LA_TERMINAL
 import com.jaac.avoqado_tpv.features.tables.presentation.cerrarPantallas
 import com.jaac.avoqado_tpv.features.tables.presentation.conLetraGrande
@@ -50,5 +51,26 @@ class ImporteDelDescuentoEnLaHojaTest {
                 assertThat(textosCortados()).containsNoneOf("−$7.35", "Descuento ($motivo)")
             }
         }
+    }
+
+    /** hz:717fda70:D1 (Codex r1 #1) · Con todo en cortesía el 10 % rebaja $0.00, pero sigue puesto: vuelve con el siguiente producto. */
+    @Test
+    fun `un porcentaje que ahora rebaja cero se sigue viendo y se puede quitar`() {
+        val pantalla = nodos {
+            ManualDiscountSubView(
+                cartState = CartState(
+                    items = listOf(
+                        CartItem(
+                            type = CartItemType.ProductItem("p-1"), name = "Papas", unitPriceCents = 4900,
+                            isCortesia = true, cortesiaReason = "VIP",
+                        ),
+                    ),
+                    manualDiscountPercent = 10,
+                ),
+                onApply = { _, _ -> }, onApplyPercent = { _, _ -> }, onClear = {}, onBack = {},
+            )
+        }
+        assertThat(pantalla.filter { it.dice("−$0.00 · 10%") }).hasSize(1)
+        assertThat(pantalla.filter { it.dice("Quitar descuento") }).hasSize(1)
     }
 }

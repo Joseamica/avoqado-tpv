@@ -25,5 +25,6 @@ class MontoFijoEnCentavosTest {
         assertThat(montoFijoEnCentavos("19.", 15_000)).isEqualTo(1_900)
         assertThat(montoFijoEnCentavos(".5", 15_000)).isEqualTo(50)
         assertThat(montoFijoEnCentavos("19.9", 15_000)).isEqualTo(1_990)
+        assertThat(montoFijoEnCentavos("19.999", 15_000)).isEqualTo(2_000)
     }
 }

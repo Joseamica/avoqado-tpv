@@ -431,6 +431,19 @@ class TimeclockViewModelTest {
     }
 
     @Test
+    fun `P1 Cancelar la foto y no poder releer — no enseña TRABAJANDO, que ya puede ser viejo`() = prueba {
+        ajustes = ajustes.copy(requireClockOutPhoto = true)
+        reloj.lecturas(listOf(ok(dentro), Result.failure(sinRed)))
+        val vm = abrir()
+        vm.clockOut()
+        advanceUntilIdle()
+        vm.cancelPhotoCapture()
+        advanceUntilIdle()
+
+        assertThat((vm.state.value as TimeclockState.Error).message).isEqualTo("No se pudo leer tu asistencia. No hubo conexión.")
+    }
+
+    @Test
     fun `P1 Cancelar y enseguida Tomar Foto — ya no abre la cámara de una salida cancelada`() = prueba {
         ajustes = ajustes.copy(requireClockOutPhoto = true)
         reloj.leer = { ok(dentro) }
@@ -446,18 +459,21 @@ class TimeclockViewModelTest {
 
     @Test
     fun `P1 Cancelar cuando la foto ya se está subiendo — esa salida sigue siendo una salida`() = prueba {
-        coEvery { fotos.uploadClockOutPhoto(any(), any(), any(), any(), any()) } coAnswers { delay(3_000); Result.success("https://foto/selfie") }
+        coEvery { fotos.uploadClockInPhoto(any(), any(), any(), any(), any()) } coAnswers { delay(3_000); Result.success("https://foto/selfie") }
         reloj.salida = { Result.failure(ApiException.HttpError(400, "no se pudo")) }
         reloj.entrada = { Result.failure(ApiException.HttpError(400, "ya tiene entrada")) }
         ajustes = ajustes.copy(requireClockOutPhoto = true)
         reloj.leer = { ok(dentro) }
         val vm = conFotoDeSalida()
         vm.confirmPhoto()
+        advanceTimeBy(1_000)
         vm.cancelPhotoCapture()
+        assertThat(vm.state.value).isInstanceOf(TimeclockState.UploadingPhoto::class.java)
         advanceUntilIdle()
 
         assertThat(reloj.entradas).isEqualTo(0)
         assertThat(reloj.salidas).isEqualTo(1)
+        assertThat(reloj.fotoDeSalida).isEqualTo("https://foto/selfie")
     }
 
     @Test
@@ -542,6 +558,7 @@ class TimeclockViewModelTest {
     private class RelojDeMentira : TimeEntryRepository {
         var entradas = 0
         var salidas = 0
+        var fotoDeSalida: String? = null
         val ventanas = mutableListOf<Pair<String?, String?>>()
         var entrada: suspend () -> Result<TimeEntry> = { error("nadie pidió la entrada") }
         var salida: suspend () -> Result<TimeEntry> = { error("nadie pidió la salida") }
@@ -560,7 +577,7 @@ class TimeclockViewModelTest {
         override suspend fun clockOut(
             venueId: String, staffId: String, pin: String, checkOutPhotoUrl: String?, clockOutLatitude: Double?,
             clockOutLongitude: Double?, clockOutAccuracy: Float?, depositPhotoUrl: String?, skipReason: String?,
-        ): Result<TimeEntry> { salidas++; return salida() }
+        ): Result<TimeEntry> { salidas++; fotoDeSalida = checkOutPhotoUrl; return salida() }
 
         override suspend fun getTimeEntries(
             venueId: String, staffId: String?, startDate: String?, endDate: String?, limit: Int, offset: Int,

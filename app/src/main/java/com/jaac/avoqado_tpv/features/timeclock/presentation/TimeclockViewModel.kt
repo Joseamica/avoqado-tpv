@@ -130,10 +130,11 @@ class TimeclockViewModel @Inject constructor(
 
     /**
      * Load current timeclock status for the verified staff member
+     * @param siFalla lo que el SERVIDOR acaba de confirmar, tras un registro bueno. Sin eso no se enseña ningún estado: el último puede ser viejo.
      */
-    private suspend fun loadTimeclockStatus(staffId: String, staffName: String) {
+    private suspend fun loadTimeclockStatus(staffId: String, staffName: String, siFalla: TimeclockState.Ready? = null) {
         val lectura = leer(staffId, staffName)
-        val ready = lectura.getOrNull()?.also { cachedTimeEntryDao.recordar(venueId, staffId, it.currentEntry) } ?: ultimaLectura
+        val ready = lectura.getOrNull()?.also { cachedTimeEntryDao.recordar(venueId, staffId, it.currentEntry) } ?: siFalla
         if (ready == null) {
             _state.value = TimeclockState.Error(noSePudoLeer(lectura.exceptionOrNull()))
             return
@@ -719,7 +720,7 @@ class TimeclockViewModel @Inject constructor(
                 clearPhotoState()
                 recordar(entry)
                 _events.emit(TimeclockEvent.ClockInSuccess(entry))
-                loadTimeclockStatus(staffId, staffName)
+                loadTimeclockStatus(staffId, staffName, siFalla = ultimaLectura)
             },
             onFailure = { error ->
                 Timber.e(error, "❌ Clock in failed")
@@ -788,7 +789,7 @@ class TimeclockViewModel @Inject constructor(
                 clearPhotoState()
                 recordar(entry)
                 _events.emit(TimeclockEvent.ClockOutSuccess(entry, entry.totalHours))
-                loadTimeclockStatus(staffId, staffName)
+                loadTimeclockStatus(staffId, staffName, siFalla = ultimaLectura)
             },
             onFailure = { error ->
                 Timber.e(error, "❌ Clock out failed")
@@ -835,7 +836,7 @@ class TimeclockViewModel @Inject constructor(
                     Timber.i("✅ Break started")
                     recordar(entry)
                     _events.emit(TimeclockEvent.BreakStarted(entry))
-                    loadTimeclockStatus(staffId, staffName)
+                    loadTimeclockStatus(staffId, staffName, siFalla = ultimaLectura)
                 },
                 onFailure = { error ->
                     Timber.e(error, "❌ Start break failed")
@@ -864,7 +865,7 @@ class TimeclockViewModel @Inject constructor(
                     Timber.i("✅ Break ended")
                     recordar(entry)
                     _events.emit(TimeclockEvent.BreakEnded(entry))
-                    loadTimeclockStatus(staffId, staffName)
+                    loadTimeclockStatus(staffId, staffName, siFalla = ultimaLectura)
                 },
                 onFailure = { error ->
                     Timber.e(error, "❌ End break failed")

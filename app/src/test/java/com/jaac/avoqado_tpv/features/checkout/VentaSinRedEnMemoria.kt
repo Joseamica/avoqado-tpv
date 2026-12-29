@@ -34,7 +34,7 @@ class VentaSinRedEnMemoria(var ahora: () -> Long = { System.currentTimeMillis() 
     var antesDeLeerConfirmacion: (suspend (String) -> Unit)? = null
     var antesDeMarcarVista: (suspend (String) -> Unit)? = null
 
-    override suspend fun guardarCarrito(venueId: String, llave: String, cart: CartState, cliente: Customer?): Boolean {
+    override suspend fun guardarCarrito(venueId: String, llave: String, cart: CartState, cliente: Customer?, anterior: String?): Boolean {
         if (guardarCarritoFalla) return false
         carritos[venueId] = Guardado(llave, cart, cliente, ahora())
         return true
@@ -78,11 +78,11 @@ class VentaSinRedEnMemoria(var ahora: () -> Long = { System.currentTimeMillis() 
         return true
     }
 
-    override suspend fun cuentaAlCarrito(llave: String): Boolean {
+    override suspend fun cuentaAlCarrito(llave: String, corregida: CartState?): Boolean {
         val cuenta = cuentasPorSubir.value.firstOrNull { it.llave == llave } ?: return false
         if (volverAlCarritoFalla || cuenta.venueId in carritos) return false
         terminarCuenta(llave)
-        carritos[cuenta.venueId] = Guardado(llave, cuenta.carrito.aCarrito(), cuenta.carrito.cliente?.aCliente(), ahora())
+        carritos[cuenta.venueId] = Guardado(llave, corregida ?: cuenta.carrito.aCarrito(), cuenta.carrito.cliente?.aCliente(), ahora())
         return true
     }
 

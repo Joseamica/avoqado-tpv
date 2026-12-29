@@ -62,8 +62,8 @@ class VentaSinRedRepositoryImpl @Inject constructor(
     cuentas: CuentasPorSubir,
 ) : VentaSinRedRepository, CuentasDelAparato by cuentas {
 
-    override suspend fun guardarCarrito(venueId: String, llave: String, cart: CartState, cliente: Customer?): Boolean =
-        carritoEnCurso.guardar(venueId, llave, cart, cliente = cliente)
+    override suspend fun guardarCarrito(venueId: String, llave: String, cart: CartState, cliente: Customer?, anterior: String?): Boolean =
+        carritoEnCurso.guardar(venueId, llave, cart, cliente = cliente, anterior = anterior)
 
     override suspend fun borrarCarrito(venueId: String, llave: String?) {
         carritoEnCurso.borrar(venueId, llave)

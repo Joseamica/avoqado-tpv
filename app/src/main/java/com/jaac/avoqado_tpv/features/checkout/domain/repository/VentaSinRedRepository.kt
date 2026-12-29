@@ -25,8 +25,8 @@ interface CuentasDelAparato {
     /** El SERVIDOR ya la tiene, o la persona ya leyó su aviso: sale del aparato. */
     suspend fun terminarCuenta(llave: String): Boolean
 
-    /** El SERVIDOR contestó que no: vuelve a ser el carrito a medias, con su misma llave. */
-    suspend fun cuentaAlCarrito(llave: String): Boolean
+    /** El SERVIDOR contestó que no: vuelve a ser el carrito a medias, con su misma llave. [corregida]: como quedó si cambió un precio. */
+    suspend fun cuentaAlCarrito(llave: String, corregida: CartState? = null): Boolean
 }
 
 /**
@@ -35,9 +35,9 @@ interface CuentasDelAparato {
 interface VentaSinRedRepository : CuentasDelAparato {
     /**
      * El carrito, su llave y el cliente seleccionado, ANTES del primer POST en línea y antes de navegar con una venta local.
-     * `false` = no quedó escrito: quien llama no sale a la red.
+     * `false` = no quedó escrito: quien llama no sale a la red. [anterior]: la llave con que esta misma venta ya estaba guardada.
      */
-    suspend fun guardarCarrito(venueId: String, llave: String, cart: CartState, cliente: Customer?): Boolean
+    suspend fun guardarCarrito(venueId: String, llave: String, cart: CartState, cliente: Customer?, anterior: String? = null): Boolean
 
     /** La venta [llave] terminó (en línea, cobro rápido, $0 guardada) o el cajero la vació. Si lo guardado es OTRA venta, no lo toca. */
     suspend fun borrarCarrito(venueId: String, llave: String?)

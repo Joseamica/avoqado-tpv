@@ -415,7 +415,7 @@ class CheckoutViewModel @Inject constructor(
             (!soloAviso && candado.rechaza("poner el descuento del cliente"))
         ) return
         val cart = _cartState.value
-        if (!usar && !cart.descuentoEsDelCliente && (cart.orderDiscount != null || cart.manualDiscountCents > 0)) {
+        if (!usar && !cart.descuentoEsDelCliente && (cart.orderDiscount != null || cart.hayDescuentoAMano)) {
             _avisoDescuentoDelCliente.value = AvisoDescuentoDelCliente.YaHayOtro(nombre, valor)
             return
         }
@@ -423,14 +423,11 @@ class CheckoutViewModel @Inject constructor(
         _avisoDescuentoDelCliente.value = null
         if (soloAviso) return
         _cartState.update {
-            it.copy(
+            it.sinDescuentoAMano().copy(
                 orderDiscount = d.comoDescuento(),
                 descuentoEsDelCliente = true,
                 autorizacionDelDescuento = autorizacion ?: it.autorizacionDelDescuento,
                 descuentosDelClienteQuitados = it.descuentosDelClienteQuitados - cliente.id,
-                manualDiscountCents = 0,
-                manualDiscountReason = null,
-                manualDiscountSource = null,
             )
         }
     }
@@ -752,25 +749,36 @@ class CheckoutViewModel @Inject constructor(
     fun applyManualOrderDiscount(amountCents: Int, reason: String?) {
         if (candado.rechaza("aplicar un descuento")) return
         soltarDescuentosEnCamino()
-        applyManualOrderDiscountInternal(amountCents, reason, source = null)
+        applyManualOrderDiscountInternal(amountCents, percent = null, reason, source = null)
+    }
+
+    /** «Descuento › Porcentaje» (hz:717fda70:D1): se guarda el %, no los pesos de este momento; sigue a la venta si cambian los productos. */
+    fun applyManualPercentDiscount(percent: Int, reason: String?) {
+        if (candado.rechaza("aplicar un descuento")) return
+        soltarDescuentosEnCamino()
+        applyManualOrderDiscountInternal(amountCents = 0, percent, reason, source = null)
     }
 
     /** Internal hook used by both the manual subview and the referral flow. */
     private fun applyManualOrderDiscountInternal(
         amountCents: Int,
+        percent: Int?,
         reason: String?,
         source: String?,
     ) {
         // 4d (hz:a3cf9914:D28): sin «Aplicar descuentos» se pone igual y, al cobrar, un gerente lo autoriza con su PIN, atado a esa
         // venta y a ese importe. El PIN necesita red: sin ella se dice aquí, antes de que la cajera lo cuente en la cuenta.
-        if (amountCents > 0 && (!_canApplyDiscount.value || permisosDe != sesionActual()) && !connectionStateManager.hasInternet()) {
+        if ((amountCents > 0 || percent != null) && (!_canApplyDiscount.value || permisosDe != sesionActual()) &&
+            !connectionStateManager.hasInternet()
+        ) {
             _aviso.value = TEXTO_DESCUENTO_SIN_RED
             return
         }
         require(amountCents >= 0) { "Manual discount must be non-negative" }
         _cartState.update { current ->
             current.copy(
-                manualDiscountCents = amountCents,
+                manualDiscountFixedCents = amountCents,
+                manualDiscountPercent = percent,
                 manualDiscountReason = reason?.trim()?.takeIf { it.isNotEmpty() },
                 manualDiscountSource = source,
                 // Manual + predefined are mutually exclusive — clear the
@@ -784,13 +792,7 @@ class CheckoutViewModel @Inject constructor(
     /** Clears any manual order discount currently applied. */
     fun clearManualOrderDiscount() {
         if (candado.rechaza("quitar el descuento")) return
-        _cartState.update {
-            it.copy(
-                manualDiscountCents = 0,
-                manualDiscountReason = null,
-                manualDiscountSource = null,
-            )
-        }
+        _cartState.update { it.sinDescuentoAMano() }
     }
 
     /**
@@ -857,12 +859,7 @@ class CheckoutViewModel @Inject constructor(
                         couponCode = codigo,
                     )
                     _cartState.update {
-                        it.copy(
-                            orderDiscount = asDiscount,
-                            descuentoEsDelCliente = false,
-                            manualDiscountCents = 0,
-                            manualDiscountReason = null,
-                        )
+                        it.sinDescuentoAMano().copy(orderDiscount = asDiscount, descuentoEsDelCliente = false)
                     }
                     Result.success(Unit)
                 }
@@ -1092,12 +1089,7 @@ class CheckoutViewModel @Inject constructor(
     private fun clearReferralDiscountOnly() {
         _cartState.update { current ->
             if (current.manualDiscountSource == REFERRAL_DISCOUNT_SOURCE) {
-                current.copy(
-                    manualDiscountCents = 0,
-                    manualDiscountReason = null,
-                    manualDiscountSource = null,
-                    referido = null,
-                )
+                current.sinDescuentoAMano().copy(referido = null)
             } else {
                 current.copy(referido = null)
             }
@@ -1106,18 +1098,15 @@ class CheckoutViewModel @Inject constructor(
 
     /**
      * Applies the referral percent discount as a manual order-level discount
-     * tagged with [REFERRAL_DISCOUNT_SOURCE]. Computed against the current
-     * gross subtotal (matching what `ManualDiscountSubView` does for PERCENT
-     * mode).
+     * tagged with [REFERRAL_DISCOUNT_SOURCE]. Se guarda el %, así que sigue a la
+     * venta como «Descuento › Porcentaje» (hz:717fda70:D1).
      */
     private fun applyReferralDiscount(discountPercent: Int, referrerName: String) {
         val pct = discountPercent.coerceIn(0, 100)
         if (pct == 0) return
-        val subtotal = _cartState.value.subtotalCents
-        if (subtotal <= 0) return
-        val amount = (subtotal * pct / 100).coerceAtMost(subtotal)
         applyManualOrderDiscountInternal(
-            amountCents = amount,
+            amountCents = 0,
+            percent = pct,
             reason = "Referido por $referrerName ($pct%)",
             source = REFERRAL_DISCOUNT_SOURCE,
         )
@@ -1968,6 +1957,7 @@ class CheckoutViewModel @Inject constructor(
             return "No se ha podido recuperar la venta anterior. Vuelve a intentar antes de cobrar."
         }
         if (_ventaSinMostrar.value != null) return "Revisa primero la venta que ya quedó cobrada y guardada."
+        if (!cart.cabeEnLaTerminal) return "Esta venta es demasiado grande para la terminal. Cóbrala en varias partes"
         val sesion = sesionActual()
         // 4d: el descuento a mano sin permiso lo autoriza un gerente al cobrar; sin red no se puede pedir el PIN.
         if (descuentoAManoSinPermiso(cart) && !connectionStateManager.hasInternet()) return TEXTO_DESCUENTO_SIN_RED

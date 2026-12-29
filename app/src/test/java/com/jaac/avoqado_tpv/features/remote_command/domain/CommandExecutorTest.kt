@@ -56,6 +56,7 @@ class CommandExecutorTest {
     private lateinit var mockAngelPayAuthRepository: AngelPayAuthRepository
     private lateinit var mockHeartbeatRepository: HeartbeatRepository
     private val motorDelProceso = mockk<MotorDelProceso>(relaxed = true)
+    private val cobro = com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.PaymentStateHolder()
 
     // System under test
     private val mockDatabase = mockk<com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase>(relaxed = true)
@@ -111,7 +112,7 @@ class CommandExecutorTest {
             context = mockContext,
             commandInbox = CommandInbox(mockSecureStorage),
             databaseProvider = Provider { mockDatabase },
-            paymentStateProvider = mockk(relaxed = true),
+            paymentStateProvider = cobro,
             lockScreenManager = mockLockScreenManager,
             maintenanceManager = mockMaintenanceManager,
             secureStorage = mockSecureStorage,
@@ -121,6 +122,28 @@ class CommandExecutorTest {
             heartbeatRepositoryProvider = Provider { mockHeartbeatRepository },
             motorDelProceso = Provider { motorDelProceso },
         )
+    }
+
+    /** hz:44e1b3e6:D1: lo que espera una terminal retirada antes de cerrarse o borrarse, en los dos motores y en cualquier pantalla. */
+    @Test fun `cobroEnCurso cuenta la tarjeta de los dos motores, la devolucion y el motor propio, no la pantalla`() {
+        CommandExecutionWindow.setRoute("tables")
+        CommandExecutionWindow.setForeground(false)
+        assertThat(commandExecutor.cobroEnCurso()).isFalse()
+        cobro.setChargeAttemptActive(true) // PAX y Nexgo: desde el importe hasta el resultado
+        assertThat(commandExecutor.cobroEnCurso()).isTrue()
+        assertThat(commandExecutor.dineroEnCurso()).isFalse()
+        cobro.setChargeAttemptActive(false)
+        cobro.setCharging(true) // la tarjeta en el banco, o su registro con la pantalla ya cerrada
+        assertThat(commandExecutor.cobroEnCurso()).isTrue()
+        assertThat(commandExecutor.dineroEnCurso()).isTrue()
+        cobro.setCharging(false)
+        cobro.marcarDevolucionEnCurso()
+        assertThat(commandExecutor.cobroEnCurso()).isTrue()
+        cobro.terminarDevolucionEnCurso()
+        every { motorDelProceso.estaOcupado() } returns true
+        assertThat(commandExecutor.cobroEnCurso()).isTrue()
+        every { motorDelProceso.estaOcupado() } returns false
+        assertThat(commandExecutor.cobroEnCurso()).isFalse()
     }
 
     @After

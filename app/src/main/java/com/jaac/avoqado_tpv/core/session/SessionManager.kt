@@ -131,10 +131,11 @@ class SessionManager @Inject constructor() {
     /**
      * Notify that the terminal has been deactivated
      *
-     * Called by HeartbeatWorker when backend reports terminal status = RETIRED.
+     * Called by AppNavigation ([com.jaac.avoqado_tpv.core.presentation.navigation.SalidaPorRetiro]) when the terminal was
+     * RETIRED or lost its activation, once no charge or refund is in progress.
      * This is a security measure to remotely disable stolen or unauthorized terminals.
      *
-     * This will trigger navigation to Activation screen and clear ALL data (including venueId).
+     * This will trigger navigation to Activation screen. The data is cleared by `RetiroDeTerminal`, after uploading what is pending.
      */
     fun notifyTerminalDeactivated() {
         Timber.e("🔐 [SessionManager] Terminal deactivated remotely - emitting event")

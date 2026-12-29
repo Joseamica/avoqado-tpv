@@ -43,6 +43,7 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -575,6 +576,95 @@ class CheckoutViewModelReferralTest {
 
         assertEquals(ReferralCaptureUiState.Valid("Ana", 15), viewModel.referralValidation.value)
         assertEquals(3_000, viewModel.cartState.value.manualDiscountCents)
+        viewModel.viewModelScope.cancel()
+    }
+
+    // ─────────────────────────────────────────────────────────────────────
+    // hz:717fda70:D1 — el % del referido sigue a la venta
+    // ─────────────────────────────────────────────────────────────────────
+
+    /** La clienta «c-1» con unas papas de $49.00 y un referido del 15 % ya validado. */
+    private fun conReferidoDe15(viewModel: CheckoutViewModel) {
+        coEvery { validateReferralUseCase(any(), any(), any()) } returns validoDe15
+        viewModel.selectCustomer(fakeCustomer("c-1"))
+        viewModel.addProduct(fakeProduct(priceCents = 4_900))
+        viewModel.onReferralCodeChange("ANA-2026")
+        viewModel.validateReferralCode()
+        assertEquals(735, viewModel.cartState.value.discountCents)
+    }
+
+    @Test
+    fun `D1 al agregar piezas el referido rebaja su porcentaje de todas, y al quitarlas vuelve a bajar`() = runTest {
+        val viewModel = createViewModel()
+        conReferidoDe15(viewModel)
+
+        repeat(3) { viewModel.incrementQuantity(viewModel.cartState.value.items.single().id) }
+        assertEquals(19_600, viewModel.cartState.value.subtotalCents)
+        assertEquals(2_940, viewModel.cartState.value.discountCents)
+        assertEquals(16_660, viewModel.cartState.value.totalCents)
+
+        repeat(3) { viewModel.decrementQuantity(viewModel.cartState.value.items.single().id) }
+        assertEquals(735, viewModel.cartState.value.discountCents)
+        assertEquals(4_165, viewModel.cartState.value.totalCents)
+
+        viewModel.addProduct(fakeProduct(priceCents = 10_000))
+        assertEquals(2_235, viewModel.cartState.value.discountCents)
+        viewModel.removeItem(viewModel.cartState.value.items.last().id)
+        assertEquals(735, viewModel.cartState.value.discountCents)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `D1 con todo en cortesia el referido no rebaja nada y vuelve al agregar otro producto`() = runTest {
+        val viewModel = createViewModel()
+        conReferidoDe15(viewModel)
+
+        viewModel.applyCortesiaToItem(viewModel.cartState.value.items.single().id, "VIP")
+        assertEquals(0, viewModel.cartState.value.discountCents)
+
+        viewModel.addCustomAmount("Extra", 10_000)
+        assertEquals(1_500, viewModel.cartState.value.discountCents)
+
+        viewModel.clearReferral()
+        assertEquals(0, viewModel.cartState.value.discountCents)
+        viewModel.addCustomAmount("Otro", 10_000)
+        assertEquals(0, viewModel.cartState.value.discountCents)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `D2 otro porcentaje reemplaza al del referido y quitarlo deja solo quien la recomendo`() = runTest {
+        val viewModel = createViewModel()
+        conReferidoDe15(viewModel)
+        assertTrue(viewModel.cartState.value.descuentoDelReferidoPuesto)
+
+        viewModel.applyManualPercentDiscount(10, null)
+        assertFalse(viewModel.cartState.value.descuentoDelReferidoPuesto)
+
+        viewModel.clearManualOrderDiscount()
+        assertFalse(viewModel.cartState.value.descuentoDelReferidoPuesto)
+        assertTrue(viewModel.referralValidation.value is ReferralCaptureUiState.Valid)
+        assertEquals(0, viewModel.cartState.value.discountCents)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `D1 un cupon reemplaza al referido completo - quitar el codigo no toca el cupon`() = runTest {
+        val viewModel = createViewModel()
+        conReferidoDe15(viewModel)
+        assertTrue(viewModel.cartState.value.descuentoDelReferidoPuesto)
+        coEvery { discountRepository.validateCoupon(any(), "DESC10", any(), any()) } returns Result.success(cupon())
+
+        assertTrue(viewModel.validateAndApplyCoupon("DESC10").isSuccess)
+
+        assertFalse("El referido sigue, su descuento ya no (hz:ec8ddb18:D2)", viewModel.cartState.value.descuentoDelReferidoPuesto)
+        assertEquals(490, viewModel.cartState.value.discountCents)
+        assertEquals(0, viewModel.cartState.value.manualDiscountCents)
+        assertEquals(null, viewModel.cartState.value.manualDiscountSource)
+        viewModel.clearReferral()
+        assertEquals(490, viewModel.cartState.value.discountCents)
+        viewModel.applyOrderDiscount(null)
+        assertEquals(0, viewModel.cartState.value.discountCents)
         viewModel.viewModelScope.cancel()
     }
 

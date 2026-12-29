@@ -131,7 +131,7 @@ class PedidoParaMobileTest {
     }
 
     @Test fun `el descuento manual viaja en centavos y sin id`() {
-        val cart = CartState(items = listOf(cafe()), manualDiscountCents = 500)
+        val cart = CartState(items = listOf(cafe()), manualDiscountFixedCents = 500)
 
         val raiz = json(armarPedidoParaMobile(cart, llave, "staff-1", null, creadaEn, productos())).asJsonObject
 
@@ -139,6 +139,16 @@ class PedidoParaMobileTest {
         assertThat(raiz.has("orderDiscountId")).isFalse()
         assertThat(raiz["total"].asInt).isEqualTo(11500)
         assertThat(raiz["subtotal"].asInt).isEqualTo(12000)
+    }
+
+    /** hz:717fda70:D1 · $120.00 con 15 %: sin red viaja el importe de ahora, no el de cuando se puso. */
+    @Test fun `un descuento a mano en porcentaje viaja en centavos, sobre lo que hay en la venta`() {
+        val cart = CartState(items = listOf(cafe()), manualDiscountPercent = 15)
+
+        val raiz = json(armarPedidoParaMobile(cart, llave, "staff-1", null, creadaEn, productos())).asJsonObject
+
+        assertThat(raiz["discount"].asInt).isEqualTo(1800)
+        assertThat(raiz["total"].asInt).isEqualTo(10200)
     }
 
     @Test fun `el precio visto viaja solo junto con catalogAt`() {

@@ -262,6 +262,10 @@ interface PendingPaymentDao {
     """)
     suspend fun getPendingCount(): Int
 
+    /** hz:4c6cc82a:D12: lo que todavía puede subir, también lo que agotó sus intentos por la red ([resetAllFailed] lo regresa a la fila). */
+    @Query("SELECT COUNT(*) FROM pending_payments WHERE sync_status IN ('PENDING', 'SYNCING') OR (sync_status = 'FAILED' AND permanent = 0)")
+    suspend fun contarPorSubir(): Int
+
     /** Efectivo nuevo y legacy del negocio, con la misma semántica de prefijos que QueuedPayment.isCash. */
     @Query("""
         SELECT COUNT(*) FROM pending_payments

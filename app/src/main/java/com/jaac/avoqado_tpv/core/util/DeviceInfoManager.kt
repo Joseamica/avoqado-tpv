@@ -36,7 +36,8 @@ import javax.inject.Singleton
 class DeviceInfoManager @Inject constructor(
     @ApplicationContext private val context: Context,
     private val secureStorage: SecureStorage,
-    private val apiService: ApiService
+    private val apiService: ApiService,
+    private val retiroDeTerminal: RetiroDeTerminal,
 ) {
 
     /**
@@ -223,7 +224,7 @@ class DeviceInfoManager @Inject constructor(
      */
     fun isDeviceActivated(): Boolean {
         val venueId = secureStorage.getVenueId()
-        return venueId != null
+        return venueId != null && !secureStorage.estaRetirada()
     }
 
     /**
@@ -267,8 +268,8 @@ class DeviceInfoManager @Inject constructor(
                 // DO NOT clear on !isActivated - could be temporary server issue
                 // This prevents losing venueId when server is down and comes back up
                 if (status.status == "RETIRED") {
-                    Timber.w("🚨 Terminal RETIRED by administrator - clearing all local data")
-                    secureStorage.clearAll()
+                    Timber.w("🚨 Terminal RETIRED by administrator")
+                    retiroDeTerminal.borrarSiYaSubio()
                 } else if (!status.isActivated) {
                     // Terminal not activated but NOT retired - preserve venueId for recovery
                     // User will be sent to Activation screen but can recover when server confirms
@@ -278,17 +279,20 @@ class DeviceInfoManager @Inject constructor(
                     // ✅ Square/Toast pattern: Restore local cache from backend if missing
                     // This handles: app reinstall, cache clear, data migration, variant switch
                     val localVenueId = secureStorage.getVenueId()
-                    if (localVenueId == null && status.venueId != null) {
+                    // hz:4c6cc82a:D12: también si la reactivan después de retirarla, haya acabado de subir o no.
+                    if ((localVenueId == null || secureStorage.estaRetirada()) && status.venueId != null) {
                         Timber.w("🔄 Restoring activation data from backend (local cache was empty)")
                         Timber.d("   → venueId: ${status.venueId}")
                         Timber.d("   → serialNumber: $serialNumber")
-                        secureStorage.saveVenueId(status.venueId)
                         secureStorage.saveSerialNumber(serialNumber)
+                        secureStorage.saveVenueId(status.venueId) // al final: deja las dos en disco antes de que la app se vuelva a abrir
                     }
                 }
 
                 Result.Success(status)
             } else {
+                // hz:44e1b3e6:D1: la borraron de Avoqado (el latido la cerró tras diez 404). Aquí también contesta 404, nunca «RETIRED».
+                if (response.code() == 404 && retiroDeTerminal.estaRetirada()) retiroDeTerminal.borrarSiYaSubio()
                 val errorMessage = "Error checking activation: ${response.code()} ${response.message()}"
                 Timber.e("❌ Backend activation check failed: $errorMessage")
                 Result.Error(ApiException.HttpError(response.code(), errorMessage))

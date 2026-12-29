@@ -8,7 +8,6 @@ import com.jaac.avoqado_tpv.core.data.network.ApiService
 import com.jaac.avoqado_tpv.core.data.network.dto.ActivationStatusResponse
 import com.jaac.avoqado_tpv.core.domain.models.ApiException
 import com.jaac.avoqado_tpv.core.domain.models.Result
-import com.jaac.avoqado_tpv.features.cuentas.data.CuentasPorSubir
 import dagger.hilt.android.qualifiers.ApplicationContext
 import timber.log.Timber
 import java.math.BigInteger
@@ -235,12 +234,11 @@ class DeviceInfoManager @Inject constructor(
 
     /**
      * hz:4c6cc82a:D18: ¿el SERVIDOR la tiene activada en una sucursal que no es la que recuerda? Se le pasa la respuesta de
-     * [checkActivationStatusWithBackend], que ya guardó la del SERVIDOR si aquí no había ninguna o si estaba retirada. También si todavía
-     * guarda cuentas de «Pagar después» de otra (hz:ec8ddb18:D3): sobreviven al borrado de la retirada, y en la nueva nadie las vería.
+     * [checkActivationStatusWithBackend], que ya guardó la del SERVIDOR si aquí no había ninguna o si la retirada volvió a la suya.
      */
     fun activadaEnOtraSucursal(status: ActivationStatusResponse): Boolean {
-        val alla = status.venueId?.takeIf { status.isActivated } ?: return false
-        return secureStorage.getVenueId().let { it != null && it != alla } || CuentasPorSubir.deOtraSucursal(context, alla) > 0
+        val aqui = secureStorage.getVenueId()
+        return status.isActivated && status.venueId != null && aqui != null && status.venueId != aqui
     }
 
     /**
@@ -298,11 +296,9 @@ class DeviceInfoManager @Inject constructor(
                     // ✅ Square/Toast pattern: Restore local cache from backend if missing
                     // This handles: app reinstall, cache clear, data migration, variant switch
                     val localVenueId = secureStorage.getVenueId()
-                    // hz:4c6cc82a:D12: también si la reactivan después de retirarla, haya acabado de subir o no.
-                    // hz:ec8ddb18:D3: no si guarda cuentas de otra sucursal; «Activar Terminal» dice que las tiene ([activadaEnOtraSucursal]).
-                    if ((localVenueId == null || secureStorage.estaRetirada()) && status.venueId != null &&
-                        CuentasPorSubir.deOtraSucursal(context, status.venueId) == 0
-                    ) {
+                    // hz:4c6cc82a:D12: también si la reactivan después de retirarla, haya acabado de subir o no. En otra sucursal, no
+                    // (hz:ece191fe:D2): es [activadaEnOtraSucursal], y antes de pasarse dice lo que guarda de la anterior.
+                    if (status.venueId != null && (localVenueId == null || (secureStorage.estaRetirada() && localVenueId == status.venueId))) {
                         Timber.w("🔄 Restoring activation data from backend (local cache was empty)")
                         Timber.d("   → venueId: ${status.venueId}")
                         Timber.d("   → serialNumber: $serialNumber")

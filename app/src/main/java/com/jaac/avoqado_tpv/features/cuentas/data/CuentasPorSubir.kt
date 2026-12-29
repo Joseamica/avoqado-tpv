@@ -333,26 +333,19 @@ class CuentasPorSubir @Inject constructor(
         private val gson = Gson()
 
         /**
-         * Cuántas ventas viven SÓLO en este aparato, de cualquier sucursal (las de REVISAR ya están en el SERVIDOR). La preguntan quienes
+         * Cuántas ventas de [venueId] (null = todas) viven SÓLO en este aparato; las de REVISAR ya están en el SERVIDOR. La preguntan quienes
          * borran la terminal o la pasan a otra sucursal, que no dependen de la red. También la que volvió a «Cobrar» y nadie ha cobrado ni
-         * vaciado: sigue sin estar en ningún otro lado (Codex código r2 #6).
+         * vaciado: sigue sin estar en ningún otro lado (Codex código r2 #6). Una fila ilegible sólo cuenta entre todas: no se sabe de quién es
+         * y dejaría la terminal cerrada en su propia sucursal.
          */
-        fun sinRegistrar(context: Context): Int = disco(context).let { prefs ->
-            crudas(prefs).count { leerFila(it)?.estado != CuentaPorSubir.Estado.REVISAR } + sucursalesConUnaEnCobrar(prefs).size
+        fun sinRegistrar(context: Context, venueId: String? = null): Int = disco(context).let { prefs ->
+            crudas(prefs).map(::leerFila).count { it?.estado != CuentaPorSubir.Estado.REVISAR && (venueId == null || it?.venueId == venueId) } +
+                sucursalesConUnaEnCobrar(prefs).count { venueId == null || it == venueId }
         }
 
-        /**
-         * Las que sólo viven aquí y son de una sucursal que no es [venueId]: activada en ella, nadie las vería ni las subiría (Codex código r1 #4).
-         * Una fila ilegible no cuenta: no se sabe de quién es y dejaría la terminal cerrada en su propia sucursal.
-         */
-        fun deOtraSucursal(context: Context, venueId: String): Int = disco(context).let { prefs ->
-            leerTodas(prefs).count { it.venueId != venueId && it.estado != CuentaPorSubir.Estado.REVISAR } +
-                sucursalesConUnaEnCobrar(prefs).count { it != venueId }
-        }
-
-        /** Las de [venueId] que todavía suben solas: la terminal retirada las espera antes de borrar su sesión. */
-        fun porSubir(context: Context, venueId: String): Int =
-            leerTodas(disco(context)).count { it.venueId == venueId && it.estado == CuentaPorSubir.Estado.POR_SUBIR }
+        /** Las de [venueId] (null = todas) que todavía suben solas: la terminal retirada las espera antes de borrar su sesión. */
+        fun porSubir(context: Context, venueId: String?): Int =
+            leerTodas(disco(context)).count { (venueId == null || it.venueId == venueId) && it.estado == CuentaPorSubir.Estado.POR_SUBIR }
 
         private fun disco(context: Context) = context.getSharedPreferences(CarritoEnCurso.PREFS_NAME, Context.MODE_PRIVATE)
 

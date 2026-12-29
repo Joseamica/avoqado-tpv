@@ -458,7 +458,7 @@ class RetiroDeTerminalRoomTest {
         assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isEqualTo(AVISA_YA.replace("1 cobro", "2 cobros"))
         verify(exactly = 1) { PaymentSyncScheduler.runNow(any()) }
 
-        db.syncIntentDao().resolve("rechazado", SyncIntentEntity.STATUS_ACKED, null, null, null)
+        db.syncIntentDao().dismiss("rechazado", NEGOCIO)
         storage.clearSession()
         assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isEqualTo(AVISA_YA)
         verify(exactly = 1) { PaymentSyncScheduler.runNow(any()) }

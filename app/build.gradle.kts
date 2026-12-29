@@ -460,6 +460,8 @@ android {
         unitTests.isReturnDefaultValues = true
         unitTests.all {
             it.jvmArgs("-Xmx2g")
+            // Que el CI diga el motivo del fallo y no sólo su línea (hz:4c6cc82a:D21).
+            it.testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
             // Sólo en CI (hz:99798b09:D2): ~8,000 pruebas en un proceso tardan más de 30 min; con dos, 16. En la Mac sigue en uno.
             if (System.getenv("CI") == "true") it.maxParallelForks = 2
             // Robolectric registra Conscrypt como proveedor GLOBAL de la JVM (en Linux; en macOS no carga). Con unas pruebas

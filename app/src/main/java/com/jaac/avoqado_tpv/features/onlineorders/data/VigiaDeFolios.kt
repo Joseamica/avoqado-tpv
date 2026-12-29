@@ -213,11 +213,11 @@ class VigiaDeFolios internal constructor(
     }
 
     /**
-     * hz:784afc7f:D1: entró alguien con su PIN. La última lectura trae la asistencia de quien estaba («Termina tu descanso…»): sus pagados en
-     * línea dejan de avisar hasta leer la de quien entró, que se pide ya.
+     * hz:784afc7f:D1: entró alguien con su PIN. La última lectura trae la asistencia de quien estaba («Termina tu descanso…»): la banda espera
+     * a la de quien entró, que se pide ya. Los pedidos se quedan: son del negocio, y sin internet son lo único que se ve de ellos.
      */
     fun entroAlguien() {
-        _estado.update { it.copy(tarjetasPorAbrir = emptyList()) }
+        _estado.update { it.copy(asistenciaDeOtro = true) }
         sondearYa()
     }
 

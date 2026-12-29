@@ -121,7 +121,7 @@ data class AvisoDePagados(val texto: String, val llevaAPorPagar: Boolean)
  * ([avisoALaVista]). null = no hay nada que avisar ahí (o la lista no es de una lectura en vivo: sin red o vieja, no).
  */
 fun avisoDePagadosEnLinea(estado: EstadoDeFolios, ahoraMs: Long, aLaVista: Boolean): AvisoDePagados? {
-    if (!aLaVista) return null
+    if (!aLaVista || estado.asistenciaDeOtro) return null
     val n = tarjetasQueAvisan(estado, ahoraMs).size.takeIf { it > 0 } ?: return null
     // Ruling 67: sin entrada (o sin turno) dice por dónde se entra y sólo informa: nunca entra a «Pedidos por pagar» saltándose el Inicio.
     // Ronda 4: en el orden del recuadro del Inicio, que pide primero la entrada y después el turno.

@@ -1387,7 +1387,13 @@ class VigiaDeFoliosTest {
             assertThat(banda()).isNull()
             lecturaDeAna.complete(Unit) // llega tarde: no se publica
             assertThat(banda()).isNull()
+            val buena = respuesta
+            respuesta = { Result.failure(IOException("sin red")) } // y se cae el internet antes de leer lo de Beto
             lecturaDeBeto.complete(Unit)
+            assertThat(banda()).isNull()
+            assertThat(vigia.estado.value.tarjetasPorAbrir.map { it.orderId }).containsExactly("t1") // el pedido pagado se sigue viendo
+            respuesta = buena
+            vigia.sondearYa()
             assertThat(banda()).isEqualTo("Registra tu entrada para abrir el pedido pagado")
         }
     }

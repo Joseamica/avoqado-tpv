@@ -318,11 +318,15 @@ fun AngelPaySuccessContent(
         // Mismo asset y mismo encimado del QR que el riel Blumon (PaymentScreen).
         Spacer(modifier = Modifier.weight(1f))
 
+        // Una dirección vacía no es dirección (misma regla que el ticket, QrDelRecibo): el
+        // servidor puede contestar sin recibo y la recuperación por S5/S6 lo deja en "".
+        val qrUrl = state.receipt?.receiptUrl?.takeIf { showReceiptScreen && QrDelRecibo.debeIntentarse(it) }
         Box(modifier = Modifier.fillMaxWidth()) {
             ReceiptTicketBackground(
                 modifier = Modifier.matchParentSize(),
-                // El QR mide 160dp: la mitad sobresale del borde de arriba.
-                topOverlap = if (isSerializedFlow || pregunta != null) 16.dp else 80.dp,
+                // El QR mide 160dp: la mitad sobresale del borde de arriba. Sin QR (venta sin internet) no hay a qué hacerle lugar.
+                topOverlap = if (isSerializedFlow || pregunta != null || qrUrl == null) 16.dp else 80.dp,
+                deCabeza = !isSerializedFlow && pregunta == null && qrUrl == null,
             )
             Column(
                 modifier = Modifier
@@ -332,14 +336,11 @@ fun AngelPaySuccessContent(
             ) {
                 // ── QR Code Receipt (normal) OR proof-of-sale photo (serialized SIM sale) ──
                 if (!isSerializedFlow) {
-                    // Una dirección vacía no es dirección (misma regla que el ticket, QrDelRecibo): el
-                    // servidor puede contestar sin recibo y la recuperación por S5/S6 lo deja en "".
-                    val qrUrl = state.receipt?.receiptUrl?.takeIf { QrDelRecibo.debeIntentarse(it) }
                     if (pregunta != null) {
                         Spacer(modifier = Modifier.height(28.dp))
-                        pregunta(qrUrl?.takeIf { showReceiptScreen })
+                        pregunta(qrUrl)
                         Spacer(modifier = Modifier.height(12.dp))
-                    } else if (showReceiptScreen && qrUrl != null) {
+                    } else if (qrUrl != null) {
                         Box(
                             modifier = Modifier
                                 .size(160.dp)
@@ -377,6 +378,8 @@ fun AngelPaySuccessContent(
                         )
 
                         Spacer(modifier = Modifier.height(16.dp))
+                    } else {
+                        Spacer(modifier = Modifier.height(36.dp))
                     }
                 } else if (canTakeProofOfSalePhoto) {
                     com.jaac.avoqado_tpv.features.payment.presentation.components.ProofOfSalePhotoSection(

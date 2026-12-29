@@ -469,7 +469,6 @@ class CobroConSaldoRepository @Inject constructor(
     }
 
     private companion object {
-        const val LLAVE_DEL_ALMACEN = "tienda_hibrida_cobros_con_saldo"
         const val INTENTOS = 3
         const val PAUSA_MS = 400L
         val JSON = "application/json; charset=utf-8".toMediaType()
@@ -500,3 +499,9 @@ class CobroConSaldoRepository @Inject constructor(
 
 /** Pesos (número JSON) → centavos exactos, sin pasar por Double. */
 private fun BigDecimal.centavos(): Long = setScale(2, RoundingMode.HALF_UP).movePointRight(2).longValueExact()
+
+private const val LLAVE_DEL_ALMACEN = "tienda_hibrida_cobros_con_saldo"
+
+/** hz:4c6cc82a:D18: los que este aparato guarda sin desenlace, de cualquier negocio. Lanza si no se entienden: «no se sabe» no es «no hay». */
+internal fun cobrosConSaldoSinConfirmar(storage: SecureStorage): Int =
+    storage.getString(LLAVE_DEL_ALMACEN)?.let { com.google.gson.JsonParser.parseString(it).asJsonArray.size() } ?: 0

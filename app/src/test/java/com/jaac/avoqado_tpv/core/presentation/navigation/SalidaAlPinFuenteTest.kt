@@ -90,4 +90,8 @@ class SalidaAlPinFuenteTest {
         assertTrue(pantalla.contains("PROOF_SALE_SESSION_CLOSED_MESSAGE"))
         assertTrue("cámara abierta al cerrarse la sesión", pantalla.contains("if (sesionCerrada) { showProofOfSaleCamera = false; viewingPhotoLabel = null }"))
     }
+
+    @Test fun `la sesion vencida pregunta desde que pantalla salta`() {
+        assertTrue(entre(navegacion, "is SessionEvent.Expired ->", "Session expired - navigating to Login").contains("else if (SalidaAlPin.saltaAhora(currentRoute))"))
+    }
 }

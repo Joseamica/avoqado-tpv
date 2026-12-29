@@ -24,4 +24,7 @@ internal object SalidaAlPin {
     /** ¿Ya salió del resultado que se retuvo con [marca]? (otra pantalla, se soltó, o se soltó y empezó otro cobro) */
     fun yaSalio(ruta: String?, retencion: Retencion, marca: Long): Boolean =
         ruta !in RUTAS_DE_COBRO || !retencion.activa || retencion.vecesSoltada != marca
+
+    /** ¿La sesión que murió lleva al PIN desde [ruta]? «Activar Terminal» ya no tiene sesión y decide ella misma a dónde se va. */
+    fun saltaAhora(ruta: String?): Boolean = ruta != NavRoute.Login.route && ruta != NavRoute.Activation.route
 }

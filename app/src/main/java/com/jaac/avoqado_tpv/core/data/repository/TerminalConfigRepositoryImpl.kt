@@ -5,6 +5,7 @@ import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.network.ApiService
 import com.jaac.avoqado_tpv.core.data.network.dto.AngelPayAuthDto
 import com.jaac.avoqado_tpv.core.data.network.dto.TerminalConfigData
+import com.jaac.avoqado_tpv.core.data.network.dto.TERMINAL_DE_OTRA_SUCURSAL
 import com.jaac.avoqado_tpv.core.data.network.dto.toDomain
 import com.jaac.avoqado_tpv.core.domain.repository.TerminalConfigRepository
 import com.jaac.avoqado_tpv.core.domain.repository.TerminalInfo
@@ -117,6 +118,11 @@ class TerminalConfigRepositoryImpl @Inject constructor(
             val data = body.data
             val terminal = data.terminal
             val venue = terminal.venue
+
+            if (terminal.esDeOtraSucursal(secureStorage.getVenueId())) {
+                Timber.w("🔐 [TerminalConfig] Config of another venue: ignored")
+                return Result.failure(Exception(TERMINAL_DE_OTRA_SUCURSAL))
+            }
 
             // Cache `angelpayAuth` for AngelPayCredentialResolver (Task 25 — spec §6.5).
             // PIN is in-memory only — never persisted to SecureStorage or disk (§4.5b).

@@ -227,6 +227,20 @@ class DeviceInfoManager @Inject constructor(
         return venueId != null && !secureStorage.estaRetirada()
     }
 
+    /** Lo último que contestó el SERVIDOR en este proceso: si ya la tenía en otra sucursal, perder la red después no lo cambia. */
+    @Volatile
+    var ultimoEstado: ActivationStatusResponse? = null
+        private set
+
+    /**
+     * hz:4c6cc82a:D18: ¿el SERVIDOR la tiene activada en una sucursal que no es la que recuerda? Se le pasa la respuesta de
+     * [checkActivationStatusWithBackend], que ya guardó la del SERVIDOR si aquí no había ninguna o si estaba retirada.
+     */
+    fun activadaEnOtraSucursal(status: ActivationStatusResponse): Boolean {
+        val aqui = secureStorage.getVenueId()
+        return status.isActivated && status.venueId != null && aqui != null && status.venueId != aqui
+    }
+
     /**
      * Check activation status with backend
      *
@@ -262,7 +276,10 @@ class DeviceInfoManager @Inject constructor(
 
             if (response.isSuccessful && response.body() != null) {
                 val status = response.body()!!
+                ultimoEstado = status
                 Timber.d("✅ Backend activation check: isActivated=${status.isActivated}, status=${status.status}")
+                // hz:4c6cc82a:D18: se apagó a media activación, con la sucursal guardada y la serie no: sin ella ningún PIN entra.
+                if (secureStorage.getVenueId() != null && secureStorage.getSerialNumber() == null) secureStorage.saveSerialNumber(serialNumber)
 
                 // 🚨 SECURITY: Only clear local data if terminal is RETIRED (stolen/revoked)
                 // DO NOT clear on !isActivated - could be temporary server issue

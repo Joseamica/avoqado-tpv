@@ -34,11 +34,11 @@ class RetiroDeTerminal @Inject constructor(
     suspend fun cerrar(): Boolean {
         secureStorage.marcarRetirada()
         if (!tieneConQueSubir()) return true
-        val sube = leer {
+        val guarda = leer {
             pendingPaymentDao().resetAllFailed() // las que agotaron sus intentos por la red también suben; las rechazadas, no
-            loQueSubeConEstaSesion()
+            loDeSuSucursal()
         }
-        if (sube.porSubir == 0) return true
+        if (guarda.porSubir == 0) return true
         PaymentSyncScheduler.runNow(context)
         LedgerSweepScheduler.runOnceNow(context) // las tarjetas aprobadas que faltan por registrar van por su propio camino
         Timber.w("🚨 [Retiro] Terminal retirada con dinero sin subir: se sube antes de borrar")
@@ -54,7 +54,7 @@ class RetiroDeTerminal @Inject constructor(
      */
     suspend fun borrarSiYaSubio(): Boolean {
         if (!cerrar()) return false
-        if (leer { loGuardado(secureStorage.getVenueId().orEmpty()) }.hay) {
+        if (leer { loDeSuSucursal() }.hay) {
             secureStorage.clearSession()
             return false
         }
@@ -72,6 +72,7 @@ class RetiroDeTerminal @Inject constructor(
      */
     suspend fun pasarA(venueId: String, nombre: String?): String? {
         avisoDeLaAnterior(nombre)?.let { return it }
+        check(!secureStorage.mudanzaFallida) { "Could not clear the previous venue" }
         mudar(venueId)
         return null
     }
@@ -82,21 +83,7 @@ class RetiroDeTerminal @Inject constructor(
      */
     suspend fun pasarConCodigo(venueId: String, nombre: String?, aunqueGuardeAlgo: Boolean): String? {
         if (!aunqueGuardeAlgo) avisoDeLaAnterior(nombre)?.let { return it }
-        try {
-            mudar(venueId)
-        } catch (e: IllegalStateException) {
-            Timber.e(e, "❌ [Retiro] No se puede borrar lo de la anterior: con el código se pasa sin borrarlo")
-            val anterior = secureStorage.getVenueId()
-            val retirada = secureStorage.estaRetirada()
-            // Lo que no puede pasar a la nueva: quién estaba adentro y cómo cobraba. Quitarlo no necesita leerlo, y queda en disco junto con la nueva.
-            secureStorage.clearSession()
-            secureStorage.clearTpvSettings()
-            if (!secureStorage.saveVenueId(venueId)) {
-                anterior?.let(secureStorage::saveVenueId) // el intento fallido ya dejó la nueva en memoria: la siguiente pregunta la daría por pasada
-                if (retirada) secureStorage.marcarRetirada()
-                throw e
-            }
-        }
+        mudar(venueId)
         return null
     }
 
@@ -112,7 +99,7 @@ class RetiroDeTerminal @Inject constructor(
      * existen aquí. Lo de otras sucursales no cuenta: ya se avisó al dejarlas, y detendría a la que vuelve justo a resolverlo (hz:ece191fe:D2).
      */
     suspend fun avisoDeLaAnterior(nombre: String?): String? {
-        val guarda = leer { loGuardado(secureStorage.getVenueId().orEmpty()) }
+        val guarda = leer { loDeSuSucursal() }
         if (!guarda.hay) return null
         Timber.w("⚠️ [Retiro] Activada en otra sucursal con algo de la anterior sin registrar: no se pasa")
         return "Esta terminal ahora es de ${nombre?.let { "«$it»" } ?: "otra sucursal"}. " +
@@ -127,16 +114,15 @@ class RetiroDeTerminal @Inject constructor(
     /** Lo que lee quien tiene la terminal en la mano. Cuenta lo de todas las sucursales: aquí ya nadie puede entrar a revisarlo. */
     suspend fun aviso(): String {
         // Las dos cosas en la misma foto: si el cobro entra entre una y otra, diría que hay dinero atorado.
-        var sube = NO_SE_SABE
-        val todo = leer { loGuardado(null).also { sube = loQueSubeConEstaSesion() } }
-        val subiendo = tieneConQueSubir() && sube.porSubir > 0
-        val queda = if (subiendo) todo.sinLoQueSube(sube) else todo
+        var subiendo = tieneConQueSubir()
+        val guarda = leer {
+            subiendo = subiendo && loDeSuSucursal().porSubir > 0
+            loGuardado(null)
+        }
         return "Esta terminal fue retirada. " + when {
-            // Lo que ya no puede subir solo (un cierre detrás de un cobro rechazado, la caja de otro negocio) se queda aquí: lo destraba Avoqado.
-            subiendo -> "Está subiendo ${if (sube.cobrosPorSubir > 0) enCobros(sube.cobrosPorSubir) else "lo que tenía guardado"}: déjala prendida y con internet. " +
-                if (queda.hay) "También tiene ${queda.enTexto()} $SIN_REVISAR" else "Si en una hora dice lo mismo, avisa a Avoqado."
-            queda.sinRevisar > 0 -> "Tiene ${queda.enTexto()} $SIN_REVISAR"
-            queda.hay -> "Tiene ${if (queda.cobrosPorSubir > 0) enCobros(queda.cobrosPorSubir) else "algo"} por subir: no la borres y avisa a Avoqado."
+            // Lo que no puede subir solo (un cierre detrás de un cobro rechazado, lo de otra sucursal) se queda aquí: lo destraba Avoqado.
+            subiendo -> "Todavía tiene ${guarda.enTexto()}: déjala prendida y con internet para que suba, y no la borres. Si en una hora dice lo mismo, avisa a Avoqado."
+            guarda.hay -> "Tiene ${guarda.enTexto()} sin registrar o sin revisar: no la borres y avisa a Avoqado."
             else -> "Para volver a usarla, pide a Avoqado que la active."
         }
     }
@@ -146,47 +132,50 @@ class RetiroDeTerminal @Inject constructor(
         listOf(secureStorage.getVenueId(), secureStorage.getStaffId(), secureStorage.getToken()).none { it.isNullOrBlank() }
 
     /**
-     * Lo que sólo existe en esta terminal. «Por subir» sube solo si hay con qué; «sin revisar», no: el SERVIDOR lo rechazó o lo registró distinto, o no
-     * se sabe si pasó, y lo resuelve una persona en su sucursal. «Otros» son devoluciones y cortes; «resto», rondas de Mesas y recibos.
+     * Lo que sólo existe en esta terminal, por tipo y completo: una lista que calla algo deja olvidado justo eso. [porSubir] es cuánto de ello sube solo
+     * con la sesión de su sucursal; lo demás lo rechazó el SERVIDOR, lo registró distinto o no se sabe si pasó, y lo resuelve ahí una persona.
      */
-    private data class Guardado(val cobrosPorSubir: Int, val otrosPorSubir: Int, val restoPorSubir: Int, val cobrosSinRevisar: Int, val otrosSinRevisar: Int) {
-        val porSubir = cobrosPorSubir + otrosPorSubir + restoPorSubir
-        val sinRevisar = cobrosSinRevisar + otrosSinRevisar
-        val hay = porSubir + sinRevisar > 0
-
-        fun sinLoQueSube(sube: Guardado) = copy(
-            cobrosPorSubir = cobrosPorSubir - sube.cobrosPorSubir, otrosPorSubir = otrosPorSubir - sube.otrosPorSubir, restoPorSubir = restoPorSubir - sube.restoPorSubir,
-        )
+    private class Guardado(val cobros: Int, val devoluciones: Int, val cajas: Int, val otros: Int, val porSubir: Int) {
+        val hay = cobros + devoluciones + cajas + otros > 0
 
         fun enTexto(): String {
-            val cobros = cobrosPorSubir + cobrosSinRevisar
+            val lista = listOfNotNull(
+                (if (cobros == 1) "1 cobro" else "$cobros cobros").takeIf { cobros > 0 },
+                (if (devoluciones == 1) "1 devolución" else "$devoluciones devoluciones").takeIf { devoluciones > 0 },
+                (if (cajas == 1) "1 apertura o cierre de caja" else "$cajas aperturas o cierres de caja").takeIf { cajas > 0 },
+            )
             return when {
-                cobros == 0 -> "ventas, devoluciones o cortes"
-                otrosPorSubir + otrosSinRevisar > 0 -> "${enCobros(cobros)} y devoluciones o cortes"
-                else -> enCobros(cobros)
+                lista.isEmpty() -> "movimientos"
+                otros > 0 -> lista.joinToString(", ") + " y otros movimientos"
+                lista.size == 1 -> lista.single()
+                else -> lista.dropLast(1).joinToString(", ") + " y " + lista.last()
             }
         }
     }
 
     /**
-     * hz:ece191fe:D2: la única cuenta de lo que guarda, para las tres preguntas: si se puede borrar, si se puede pasar a otra sucursal y qué se lee.
-     * [venueId] null = de todas. [ventasDe]: de quién contar las ventas y devoluciones de la cola.
+     * hz:ece191fe:D2: la única cuenta de lo que guarda [venueId] (null = todas), para las tres preguntas: si se puede borrar, si se puede pasar a otra
+     * sucursal y qué se lee.
      */
-    private suspend fun AvoqadoDatabase.loGuardado(venueId: String?, ventasDe: String? = venueId): Guardado = Guardado(
+    private suspend fun AvoqadoDatabase.loGuardado(venueId: String?): Guardado {
         // Los cobros con tarjeta, de los dos motores, son los mismos que espera el borrado de fábrica (`CommandExecutor`).
-        cobrosPorSubir = syncIntentDao().contarCobrosPorSubir(venueId) + pendingPaymentDao().contarPorSubir(ventasDe) +
-            paymentAttemptDao().countUnresolvedCharges(venueId) + libretaDao().contarSinRegistrador(venueId),
-        otrosPorSubir = pendingRefundDao().getPendingCount(ventasDe) + localShiftSessionDao().contarPorReproducir(venueId),
-        restoPorSubir = syncIntentDao().contarLoDemasPorSubir(venueId) +
-            libretaDao().candidatosAlRegistro(venueId ?: secureStorage.getVenueId().orEmpty(), Long.MAX_VALUE).size,
-        cobrosSinRevisar = syncIntentDao().contarCobrosRechazados(venueId) + pendingPaymentDao().contarSinRevisar(venueId) +
-            paymentAttemptDao().contarPorReconocer(venueId) + cobrosConSaldoSinConfirmar(secureStorage, venueId),
-        otrosSinRevisar = pendingRefundDao().getFailedCount(venueId) + paymentAttemptDao().contarDevolucionesSinCola(venueId) +
-            localShiftSessionDao().contarSinRevisar(venueId),
-    )
+        val cobros = syncIntentDao().contarCobrosPorSubir(venueId) + pendingPaymentDao().contarPorSubir(venueId) +
+            paymentAttemptDao().countUnresolvedCharges(venueId) + libretaDao().contarSinRegistrador(venueId)
+        val devoluciones = pendingRefundDao().getPendingCount(venueId)
+        val cajas = localShiftSessionDao().contarPorReproducir(venueId)
+        val otros = syncIntentDao().contarLoDemasPorSubir(venueId) + libretaDao().contarSinRecibo(venueId)
+        return Guardado(
+            cobros = cobros + syncIntentDao().contarCobrosRechazados(venueId) + pendingPaymentDao().contarSinRevisar(venueId) +
+                paymentAttemptDao().contarPorReconocer(venueId) + cobrosConSaldoSinConfirmar(secureStorage, venueId),
+            devoluciones = devoluciones + pendingRefundDao().getFailedCount(venueId) + paymentAttemptDao().contarDevolucionesSinCola(venueId),
+            cajas = cajas + localShiftSessionDao().contarSinRevisar(venueId),
+            otros = otros,
+            porSubir = cobros + devoluciones + cajas + otros,
+        )
+    }
 
-    /** Mesas, los cortes y las tarjetas sólo suben con la sesión de su sucursal; las ventas y devoluciones de la cola las manda la que haya. */
-    private suspend fun AvoqadoDatabase.loQueSubeConEstaSesion(): Guardado = loGuardado(secureStorage.getVenueId().orEmpty(), ventasDe = null)
+    /** Lo único que su sesión puede subir: la venta de un turno, el corte o la mesa de otra sucursal, no. */
+    private suspend fun AvoqadoDatabase.loDeSuSucursal(): Guardado = loGuardado(secureStorage.getVenueId().orEmpty())
 
     /** En una sola foto: entre dos lecturas, un cobro que pasa de una cola a otra no estaría en ninguna. Si no se puede leer, no se sabe: se cuida igual. */
     private suspend fun leer(consulta: suspend AvoqadoDatabase.() -> Guardado): Guardado = try {
@@ -200,9 +189,6 @@ class RetiroDeTerminal @Inject constructor(
     }
 
     private companion object {
-        const val SIN_REVISAR = "sin registrar o sin revisar: no la borres y avisa a Avoqado."
-        val NO_SE_SABE = Guardado(cobrosPorSubir = 0, otrosPorSubir = 0, restoPorSubir = 1, cobrosSinRevisar = 0, otrosSinRevisar = 0)
-
-        fun enCobros(n: Int) = if (n == 1) "1 cobro" else "$n cobros"
+        val NO_SE_SABE = Guardado(cobros = 0, devoluciones = 0, cajas = 0, otros = 1, porSubir = 1)
     }
 }

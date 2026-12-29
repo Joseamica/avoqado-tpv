@@ -98,6 +98,13 @@ public interface LibretaDao {
     )
     public fun contarSinRegistrador(venueId: String? = null): Int
 
+    /** hz:ece191fe:D2: los de [candidatosAlRegistro] que el SERVIDOR ya registró y sólo esperan su recibo; null = de todas las sucursales. */
+    @Query(
+        """SELECT COUNT(*) FROM intentos WHERE (:venueId IS NULL OR venueId = :venueId) AND operacion = 'VENTA'
+        AND registro = 'REGISTRADO' AND estado = 'APROBADO' AND servidorEvidencia = 'APROBADO' AND registroRecibo IS NULL""",
+    )
+    public fun contarSinRecibo(venueId: String?): Int
+
     @Query("SELECT * FROM contadores WHERE ksnBaseHex = :base")
     public fun contador(base: String): ContadorEntity?
 

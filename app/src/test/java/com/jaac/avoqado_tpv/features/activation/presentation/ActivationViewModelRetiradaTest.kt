@@ -192,7 +192,7 @@ class ActivationViewModelRetiradaTest {
         assertThat(guardaAlgo.avisoDeRetirada.value).isEqualTo("Tiene 1 cobro de la sucursal anterior")
     }
 
-    private fun conCodigoDeOtra(configuracion: TerminalConfigRepository = mockk()): ActivationViewModel {
+    private fun conCodigoDeOtra(): ActivationViewModel {
         every { retiro.estaRetirada() } returns false
         coEvery { retiro.avisoAlAbrir() } returns null
         val activar = mockk<ActivateTerminalUseCase> {
@@ -200,7 +200,7 @@ class ActivationViewModelRetiradaTest {
                 Result.Success(ActivationResult("negocio-2", "terminal-1", "Fonda Norte", "norte", "2026-12-29", esOtraSucursal = true))
         }
         // Sin configuración ni cuentas simuladas: con la app por reabrirse no se piden.
-        return ActivationViewModel(activar, aparato, configuracion, mockk(), retiro, conexion)
+        return ActivationViewModel(activar, aparato, mockk(), mockk(), retiro, conexion)
     }
 
     /** hz:ece191fe:D2: con código se iba a la otra sucursal sin decir que guardaba cobros de la anterior. */
@@ -242,15 +242,6 @@ class ActivationViewModelRetiradaTest {
         assertThat(pantalla.checkAlreadyActivatedOnBackend()).isFalse()
         assertThat(pantalla.state.value).isEqualTo(ActivationState.Idle)
         assertThat(pantalla.avisoDeRetirada.value).isEqualTo("Esta terminal fue retirada.")
-    }
-
-    /** Codex r2 #5: si no se pudo borrar lo de la anterior y ésta quedó guardada encima, su configuración se exige como siempre. */
-    @Test fun `si se guardo encima de la anterior exige la configuracion antes del PIN`() = runBlocking {
-        coEvery { retiro.pasarConCodigo(any(), any(), any()) } returns null
-        every { aparato.getVenueId() } returns "negocio-2"
-        val pantalla = conCodigoDeOtra(mockk { coEvery { fetchConfig(any()) } returns kotlin.Result.failure(java.io.IOException("sin red")) })
-        pantalla.activate("QA7391")
-        assertThat(pantalla.state.value).isInstanceOf(ActivationState.ConfigError::class.java)
     }
 
     @Test fun `si no se pudo pasar con codigo lo dice y se puede volver a intentar`() = runBlocking {

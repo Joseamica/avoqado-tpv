@@ -87,6 +87,12 @@ class SecureStorage @Inject constructor(
         private const val KEY_RETIRADA = "terminal_retirada"
         private const val KEY_PIDE_PIN = "terminal_pide_pin"
         private const val KEY_SE_MUDA_A = "terminal_se_muda_a"
+
+        /**
+         * Device command identity and unacknowledged receipts survive the wipe; neither grants staff, venue or payment access.
+         * hz:ece191fe:D2: el cobro con saldo sin confirmar tampoco se va: cada uno trae su sucursal, y sólo en ella se ve y se comprueba.
+         */
+        private val SOBREVIVEN_AL_BORRADO = listOf(KEY_SERIAL_NUMBER, "tpv_command_enrolled", "tpv_command_token", "tpv_command_inbox", LLAVE_DEL_ALMACEN)
         private const val KEY_VENUE_SLUG = "venue_slug"  // 📸 For Firebase Storage path: venues/{venueSlug}/verifications/
         private const val KEY_STAFF_ID = "staff_id"
         private const val KEY_FIRMA_DE_AUTOR = "firma_de_autor"
@@ -322,6 +328,9 @@ class SecureStorage @Inject constructor(
         }
     }
 
+    /** El mismo archivo por debajo del cifrado. Sólo para borrar ([vaciar]): nada de aquí se entiende. */
+    private val sinDescifrar: SharedPreferences by lazy { context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
+
     /**
      * Create EncryptedSharedPreferences instance
      *
@@ -342,10 +351,11 @@ class SecureStorage @Inject constructor(
      * anterior que conteste después volvería a guardar lo suyo.
      */
     fun mudarAlReabrir(venueId: String) =
-        check(!mudanzaFallida && encryptedPrefs.edit().putString(KEY_SE_MUDA_A, venueId).commit()) { "Could not save the new venue" }
+        check(encryptedPrefs.edit().putString(KEY_SE_MUDA_A, venueId).commit()) { "Could not save the new venue" }
 
-    /** El borrado falló al abrir la app: volver a abrirla sola daría lo mismo, una y otra vez. Se queda en «Activar Terminal», donde el código sí la pasa. */
-    @Volatile private var mudanzaFallida = false
+    /** El borrado falló al abrir la app: volver a abrirla sola daría lo mismo, una y otra vez. Se queda en «Activar Terminal», donde el código lo intenta otra vez. */
+    @Volatile var mudanzaFallida = false
+        private set
 
     /** El proceso nuevo borra lo de la anterior al abrir el almacén, antes de que nadie lo lea. */
     internal fun terminarLaMudanza(prefs: SharedPreferences) {
@@ -450,14 +460,12 @@ class SecureStorage @Inject constructor(
     /**
      * Save venue ID for multi-tenant isolation
      * @param venueId Venue identifier
-     * @return si quedó en disco: con false, el proceso nuevo vuelve a leer la anterior
      */
-    fun saveVenueId(venueId: String): Boolean {
+    fun saveVenueId(venueId: String) {
         // hz:4c6cc82a:D12: si la reactivan en otro negocio antes de acabar de subir, la sesión del anterior no pasa al nuevo.
-        // Borrar lee cada dato: con uno dañado no se puede, y el código es la salida (hz:ece191fe:D2); de eso se encarga `RetiroDeTerminal.pasarConCodigo`.
-        if (estaRetirada() && venueId != getVenueId()) runCatching { clearAll() }.onFailure { Timber.e(it, "❌ [Retiro] No se pudo borrar lo de la anterior") }
+        if (estaRetirada() && venueId != getVenueId()) clearAll()
         val cambia = venueId != getVenueId()
-        return encryptedPrefs.edit().putString(KEY_VENUE_ID, venueId).remove(KEY_RETIRADA).remove(KEY_SE_MUDA_A)
+        encryptedPrefs.edit().putString(KEY_VENUE_ID, venueId).remove(KEY_RETIRADA).remove(KEY_SE_MUDA_A)
             .apply { if (cambia) putBoolean(KEY_PIDE_PIN, true) } // hz:4c6cc82a:D18: con la sesión de otra sucursal nadie abre en Inicio
             .commit() // al reactivarla el proceso muere enseguida
     }
@@ -1149,21 +1157,17 @@ class SecureStorage @Inject constructor(
     fun clearAll() = vaciar(encryptedPrefs)
 
     private fun vaciar(prefs: SharedPreferences, venueId: String? = null) {
-        // Device command identity and unacknowledged receipts survive the wipe;
-        // neither grants staff, venue or payment access.
-        val serial = prefs.getString(KEY_SERIAL_NUMBER, null)
-        val enrolled = prefs.getString("tpv_command_enrolled", null)
-        val commandToken = prefs.getString("tpv_command_token", null)
-        val commandInbox = prefs.getString("tpv_command_inbox", null)
-        // hz:ece191fe:D2: el cobro con saldo sin confirmar tampoco se va: cada uno trae su sucursal, y sólo en ella se ve y se comprueba.
-        val cobrosConSaldo = prefs.getString(LLAVE_DEL_ALMACEN, null)
-        check(prefs.edit().clear()
-            .putString(KEY_SERIAL_NUMBER, serial)
-            .putString(KEY_VENUE_ID, venueId)
-            .putString("tpv_command_enrolled", enrolled)
-            .putString("tpv_command_token", commandToken)
-            .putString("tpv_command_inbox", commandInbox)
-            .putString(LLAVE_DEL_ALMACEN, cobrosConSaldo).commit()) { "Could not clear terminal data" }
+        // Un dato dañado no se conserva, pero tampoco impide borrar lo demás (hz:ece191fe:D2).
+        val quedan = SOBREVIVEN_AL_BORRADO.associateWith { runCatching { prefs.getString(it, null) }.getOrNull() } + (KEY_VENUE_ID to venueId)
+        fun SharedPreferences.Editor.conLoQueQueda() = apply { quedan.forEach { (llave, valor) -> putString(llave, valor) } }
+        val listo = runCatching { prefs.edit().clear().conLoQueQueda().commit() }.getOrElse {
+            // `clear` del almacén cifrado lee todo antes de borrarlo. Por debajo se borra sin leer, menos las dos llaves con que descifra; lo escribe
+            // el `commit`, junto con lo que queda.
+            Timber.e(it, "❌ [SecureStorage] Hay un dato que no se deja leer: se borra sin descifrar")
+            sinDescifrar.edit().apply { sinDescifrar.all.keys.filterNot { llave -> llave.startsWith("__androidx_security_crypto") }.forEach(::remove) }.apply()
+            prefs.edit().conLoQueQueda().commit()
+        }
+        check(listo) { "Could not clear terminal data" }
         Timber.w("All secure storage data cleared")
     }
 

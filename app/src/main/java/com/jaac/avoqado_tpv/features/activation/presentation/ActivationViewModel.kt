@@ -132,12 +132,37 @@ class ActivationViewModel @Inject constructor(
             when (val result = activateTerminalUseCase(serialNumber, activationCode)) {
                 is Result.Success -> {
                     Timber.i("✅ Terminal activated successfully: venueId=${result.data.venueId}")
+
                     if (result.data.esOtraSucursal) {
                         pasarse(result.data.venueId, result.data.venueName, aunqueGuardeAlgo = false)
                         return@launch
                     }
 
-                    _state.value = conSuConfiguracion(result.data.venueId, result.data.venueName)
+                    // CRITICAL: Fetch terminal config BEFORE allowing navigation to login
+                    // This loads merchant accounts with proper CUIDs for payment recording
+                    // Without this, payments will fail with 400 error (missing merchantAccountId)
+                    // Note: State is already Loading from line 109, no need to set again
+                    Timber.d("🔧 [Activation] Fetching terminal config...")
+
+                    val configResult = fetchTerminalConfigAfterActivation()
+
+                    if (configResult.isSuccess) {
+                        _state.value = ActivationState.Success(
+                            venueId = result.data.venueId,
+                            venueName = result.data.venueName
+                        )
+                    } else {
+                        // Config fetch failed - show error with retry option
+                        // User cannot proceed until config is loaded (payments would fail)
+                        Timber.e("❌ [Activation] Config fetch failed - blocking navigation")
+                        _state.value = ActivationState.ConfigError(
+                            venueId = result.data.venueId,
+                            venueName = result.data.venueName,
+                            message = "Terminal activada, pero no se pudo cargar la configuración.\n\n" +
+                                    "Los pagos con tarjeta no funcionarán sin esta configuración.\n\n" +
+                                    "Verifica tu conexión a internet e intenta nuevamente."
+                        )
+                    }
                 }
 
                 is Result.Error -> {
@@ -147,26 +172,6 @@ class ActivationViewModel @Inject constructor(
                 }
             }
         }
-    }
-
-    /**
-     * CRITICAL: Fetch terminal config BEFORE allowing navigation to login
-     * This loads merchant accounts with proper CUIDs for payment recording
-     * Without this, payments will fail with 400 error (missing merchantAccountId)
-     */
-    private suspend fun conSuConfiguracion(venueId: String, venueName: String): ActivationState {
-        Timber.d("🔧 [Activation] Fetching terminal config...")
-        if (fetchTerminalConfigAfterActivation().isSuccess) return ActivationState.Success(venueId, venueName)
-        // Config fetch failed - show error with retry option
-        // User cannot proceed until config is loaded (payments would fail)
-        Timber.e("❌ [Activation] Config fetch failed - blocking navigation")
-        return ActivationState.ConfigError(
-            venueId = venueId,
-            venueName = venueName,
-            message = "Terminal activada, pero no se pudo cargar la configuración.\n\n" +
-                    "Los pagos con tarjeta no funcionarán sin esta configuración.\n\n" +
-                    "Verifica tu conexión a internet e intenta nuevamente."
-        )
     }
 
     /**
@@ -190,12 +195,7 @@ class ActivationViewModel @Inject constructor(
         _state.value = try {
             val aviso = retiroDeTerminal.pasarConCodigo(venueId, venueName, aunqueGuardeAlgo)
             _avisoDeRetirada.value = aviso // con «Ahora no» se queda dicho en la pantalla
-            when {
-                aviso != null -> ActivationState.OtraSucursal(venueId, venueName, aviso)
-                // No se pudo borrar lo de la anterior y ésta quedó guardada encima: con ajustes ajenos, su configuración se exige como siempre.
-                deviceInfoManager.getVenueId() == venueId -> conSuConfiguracion(venueId, venueName)
-                else -> ActivationState.Success(venueId, venueName)
-            }
+            if (aviso == null) ActivationState.Success(venueId, venueName) else ActivationState.OtraSucursal(venueId, venueName, aviso)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

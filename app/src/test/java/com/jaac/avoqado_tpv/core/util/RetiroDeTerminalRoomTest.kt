@@ -32,6 +32,7 @@ import com.jaac.avoqado_tpv.features.cobropropio.LectorDelProceso
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerShadowSweepWorker
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerSweepScheduler
+import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerUnknownRecovery
 import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity
 import com.jaac.avoqado_tpv.features.payment.domain.processor.ProcessorType
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
@@ -115,10 +116,18 @@ class RetiroDeTerminalRoomTest {
     )
 
     private fun quedoBorrada() {
-        assertThat(storage.getVenueId()).isNull() // para todos los demás ya no tiene sucursal: nada de fondo trabaja con ella
-        assertThat(storage.sucursalQueRecuerda()).isEqualTo(NEGOCIO) // hz:ece191fe:D2: para decirlo si la reactivan en otra
+        assertThat(storage.getVenueId()).isNull()
         assertThat(storage.getToken()).isNull()
         assertThat(storage.estaRetirada()).isTrue() // para decirlo al volver a abrirla sin internet
+        assertThat(aparato.isDeviceActivated()).isFalse()
+    }
+
+    /** hz:ece191fe:D2: todavía guarda algo que ya no sube solo. Nadie adentro y nadie entra, pero sigue siendo de su sucursal: es la única que lo resuelve. */
+    private fun quedoCerrada(deQuien: String = NEGOCIO) {
+        assertThat(storage.getVenueId()).isEqualTo(deQuien)
+        assertThat(storage.getToken()).isNull()
+        assertThat(storage.getStaffId()).isNull()
+        assertThat(storage.estaRetirada()).isTrue()
         assertThat(aparato.isDeviceActivated()).isFalse()
     }
 
@@ -283,9 +292,13 @@ class RetiroDeTerminalRoomTest {
         assertThat(retiro.avisoAlAbrir()).isEqualTo("Esta terminal fue retirada. Está subiendo 1 cobro: déjala prendida y con internet. Si en una hora dice lo mismo, avisa a Avoqado.")
     }
 
-    @Test fun `lo que el SERVIDOR ya rechazo no la detiene`() = runBlocking {
+    @Test fun `con algo que el SERVIDOR ya rechazo se cierra la sesion, y se borra sola cuando alguien lo resuelve`() = runBlocking {
         cobroDeMesa(estado = SyncIntentEntity.STATUS_REJECTED)
-        venta("FAILED", permanente = true)
+        aparato.checkActivationStatusWithBackend()
+        quedoCerrada()
+        verify(exactly = 0) { PaymentSyncScheduler.runNow(any()) } // no hay nada que subir
+
+        db.syncIntentDao().dismiss("cobro-1", NEGOCIO)
         aparato.checkActivationStatusWithBackend()
         quedoBorrada()
     }
@@ -296,7 +309,7 @@ class RetiroDeTerminalRoomTest {
         venta("FAILED", permanente = true)
         cobroConSaldo()
         aparato.checkActivationStatusWithBackend()
-        quedoBorrada()
+        quedoCerrada()
         assertThat(retiro.avisoAlAbrir()).isEqualTo("Esta terminal fue retirada. Tiene 3 cobros sin registrar o sin revisar: no la borres y avisa a Avoqado.")
 
         db.syncIntentDao().dismiss("cobro-1", NEGOCIO)
@@ -308,13 +321,13 @@ class RetiroDeTerminalRoomTest {
         assertThat(retiro.avisoAlAbrir()).isEqualTo("Esta terminal fue retirada. Tiene ventas, devoluciones o cortes sin registrar o sin revisar: no la borres y avisa a Avoqado.")
     }
 
-    @Test fun `sin sesion no hay con que subir, se borra y avisa cuantos cobros tiene`() = runBlocking {
+    @Test fun `sin sesion no hay con que subir, sigue siendo de su sucursal y avisa cuantos cobros tiene`() = runBlocking {
         cobroDeMesa("cobro-1", seq = 1)
         cobroDeMesa("cobro-2", seq = 2)
         venta("FAILED", intentos = 10)
         storage.clearSession()
         aparato.checkActivationStatusWithBackend()
-        quedoBorrada()
+        quedoCerrada()
         // La cajera llega a «Activar Terminal» y se va el internet: el aviso sale igual, sin esperar otra respuesta del SERVIDOR.
         assertThat(retiro.avisoAlAbrir()).isEqualTo("Esta terminal fue retirada. Tiene 3 cobros por subir: no la borres y avisa a Avoqado.")
     }
@@ -330,11 +343,11 @@ class RetiroDeTerminalRoomTest {
     }
 
     /** Sin la serie guardada, el PIN contesta «El dispositivo debe activarse primero» y el latido de fondo no arranca. */
-    /** hz:ece191fe:D2, visto en la PAX: ya borrada no recordaba de cuál era, y entraba derecho a la otra con un cobro que sólo existe aquí. */
-    @Test fun `ya borrada, si la reactivan en otra sucursal primero dice lo que guarda`() = runBlocking {
+    /** hz:ece191fe:D2, visto en la PAX: se borraba, no recordaba de cuál era, y entraba derecho a la otra con un cobro que sólo existe aquí. */
+    @Test fun `la que guarda algo, si la reactivan en otra sucursal primero lo dice`() = runBlocking {
         cobroDeMesa(estado = SyncIntentEntity.STATUS_REJECTED)
         aparato.checkActivationStatusWithBackend()
-        quedoBorrada()
+        quedoCerrada()
 
         respuesta = enElNorte
         aparato.checkActivationStatusWithBackend()
@@ -666,22 +679,55 @@ class RetiroDeTerminalRoomTest {
     @Test fun `si al abrir no pudo borrar lo de la anterior, el codigo la pasa igual`() = runBlocking {
         storage.terminarLaMudanza(mockk { every { getString(any(), any()) } returns "negocio-2"; every { edit() } throws SecurityException("ilegible") })
         storage.setRestaurantModePendingSync(true)
+        storage.setShiftSystemEnabled(false)
         assertThat(retiro.pasarConCodigo("negocio-2", "Fonda Norte", aunqueGuardeAlgo = false)).isNull()
         assertThat(storage.getVenueId()).isEqualTo("negocio-2")
         assertThat(storage.abreEnInicio()).isFalse()
         assertThat(storage.getRestaurantModePendingSync()).isFalse() // el cambio de A sin enviar no se le aplica a B
+        assertThat(storage.isShiftSystemEnabled()).isTrue() // Codex r3 #2: ni cobra sin caja porque A no la pedía
+    }
+
+    /** Lo mismo si además estaba retirada: borrar todo lee cada dato, y con uno ilegible tampoco la dejaba pasar con código. */
+    @Test fun `retirada y con un dato ilegible, el codigo la pasa sin la sesion ni los ajustes de la anterior`() = runBlocking {
+        val real = context.getSharedPreferences("ilegible", Context.MODE_PRIVATE)
+        val ilegible = object : SharedPreferences by real {
+            override fun edit(): SharedPreferences.Editor {
+                val e = real.edit()
+                return object : SharedPreferences.Editor by e { override fun clear() = throw SecurityException("ilegible") }
+            }
+        }
+        val danado = SecureStorage(context).also {
+            SecureStorage::class.java.getDeclaredField("encryptedPrefs\$delegate").apply { isAccessible = true }.set(it, lazyOf<SharedPreferences>(ilegible))
+        }
+        danado.saveVenueId(NEGOCIO)
+        danado.saveSessionTokens("token", "refresh", null)
+        danado.saveStaffId("mesera")
+        danado.setShiftSystemEnabled(false)
+        danado.marcarRetirada()
+        danado.terminarLaMudanza(mockk { every { getString(any(), any()) } returns "negocio-2"; every { edit() } throws SecurityException("ilegible") })
+
+        assertThat(RetiroDeTerminal(context, danado) { db }.pasarConCodigo("negocio-2", "Fonda Norte", aunqueGuardeAlgo = true)).isNull()
+        assertThat(danado.getVenueId()).isEqualTo("negocio-2")
+        assertThat(danado.estaRetirada()).isFalse()
+        assertThat(danado.getToken()).isNull()
+        assertThat(danado.isShiftSystemEnabled()).isTrue()
     }
 
     @Test fun `retirarla no borra el cobro con saldo sin confirmar, y lo dice`() = runBlocking {
         cobroConSaldo()
+        storage.saveVenueCity("la ciudad de su sucursal")
         aparato.checkActivationStatusWithBackend()
-        quedoBorrada()
+        quedoCerrada()
         assertThat(retiro.avisoAlAbrir()).isEqualTo("Esta terminal fue retirada. Tiene 1 cobro sin registrar o sin revisar: no la borres y avisa a Avoqado.")
 
         respuesta = estado("ACTIVE", activada = true)
         aparato.checkActivationStatusWithBackend()
         assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
         assertThat(storage.getString("tienda_hibrida_cobros_con_saldo")).contains("k-$NEGOCIO") // la cajera lo comprueba en su folio
+        // Codex r3 #1: volver a la suya no borra nada antes de guardarla; un apagón entre las dos cosas la dejaba sin sucursal y con el cobro.
+        assertThat(storage.getVenueCity()).isEqualTo("la ciudad de su sucursal")
+        assertThat(aparato.isDeviceActivated()).isTrue()
+        assertThat(storage.abreEnInicio()).isFalse()
     }
 
     /** Al moverla ya no se pierde: contar el de otra sucursal la dejaría sin poder volver a ella para comprobarlo. */
@@ -696,10 +742,10 @@ class RetiroDeTerminalRoomTest {
         assertThat(storage.getString("tienda_hibrida_cobros_con_saldo")).contains("k-negocio-2")
     }
 
-    private suspend fun corte(id: String, operacion: String? = "op-$id", respuesta: String? = null) = db.localShiftSessionDao().insertar(
+    private suspend fun corte(id: String, operacion: String? = "op-$id", respuesta: String? = null, estado: String = "REVIEW") = db.localShiftSessionDao().insertar(
         LocalShiftSessionEntity(
             localSessionId = id, venueId = NEGOCIO, openingKind = "LOCAL", openingStatus = "CONFIRMED", originalOpenedAt = "2026-12-29T10:00:00Z", startingCash = "0",
-            openedByStaffId = "mesera", closeOperationId = operacion, countedCash = "180", localStatus = "CLOSED", openSlot = null, closeStatus = "REVIEW",
+            openedByStaffId = "mesera", closeOperationId = operacion, countedCash = "180", localStatus = "CLOSED", openSlot = null, closeStatus = estado,
             closeEvidenceJson = respuesta, createdAt = 1, updatedAt = 1,
         ),
     )
@@ -713,8 +759,73 @@ class RetiroDeTerminalRoomTest {
         corte("rechazado")
         assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).contains("Tiene ventas, devoluciones o cortes de la sucursal anterior sin registrar o sin revisar")
         aparato.checkActivationStatusWithBackend()
-        quedoBorrada()
+        quedoCerrada()
         assertThat(retiro.avisoAlAbrir()).isEqualTo("Esta terminal fue retirada. Tiene ventas, devoluciones o cortes sin registrar o sin revisar: no la borres y avisa a Avoqado.")
+    }
+
+    /** Codex r3 #3, visto en la PAX: la cajera cerró su caja sin internet, salió, y la pantalla sólo decía «pide a Avoqado que la active». */
+    @Test fun `el corte que falta subir, sin nadie adentro, tampoco se calla, ni al retirarla en otra sucursal`() = runBlocking {
+        corte("por-subir", estado = "PENDING")
+        storage.clearSession()
+        aparato.checkActivationStatusWithBackend()
+        quedoCerrada()
+        val loDice = "Esta terminal fue retirada. Tiene algo por subir: no la borres y avisa a Avoqado."
+        assertThat(retiro.avisoAlAbrir()).isEqualTo(loDice)
+
+        assertThat(retiro.pasarConCodigo("negocio-2", "Fonda Norte", aunqueGuardeAlgo = true)).isNull()
+        reabre()
+        aparato.checkActivationStatusWithBackend()
+        quedoBorrada() // en ésta no guarda nada
+        assertThat(retiro.avisoAlAbrir()).isEqualTo(loDice) // ronda de dirección: lo de la primera se callaba
+    }
+
+    @Test fun `la ronda sin mandar de la primera sucursal tambien se dice al retirarla en la segunda`() = runBlocking {
+        db.syncIntentDao().insert(SyncIntentEntity(id = "ronda", venueId = NEGOCIO, seq = 1, type = "ADD_ITEMS", payloadJson = "{}", status = SyncIntentEntity.STATUS_PENDING))
+        assertThat(retiro.pasarConCodigo("negocio-2", "Fonda Norte", aunqueGuardeAlgo = true)).isNull()
+        reabre()
+        assertThat(retiro.aviso()).isEqualTo("Esta terminal fue retirada. Tiene algo por subir: no la borres y avisa a Avoqado.")
+    }
+
+    /** Codex r3 #4: la tarjeta en duda de A no la puede subir la sesión de B: decía «Está subiendo», y conservaba esa sesión para siempre. */
+    @Test fun `la tarjeta de la primera sucursal no dice que esta subiendo con la sesion de la segunda`() = runBlocking {
+        db.paymentAttemptDao().insert(
+            PaymentAttemptEntity(
+                attemptId = "en-duda", venueId = NEGOCIO, processor = "ANGELPAY", state = "INDETERMINADO", amountCents = 1_000, tipCents = 0,
+                recordingRoute = "FAST", paymentContextJson = "{}", createdAt = 1, updatedAt = 1,
+            ),
+        )
+        storage.saveVenueId("negocio-2")
+        storage.saveSessionTokens("de-la-nueva", "refresh", null)
+        storage.saveStaffId("cajera")
+        aparato.checkActivationStatusWithBackend()
+        assertThat(storage.getToken()).isNull()
+        verify(exactly = 0) { LedgerSweepScheduler.runOnceNow(any()) }
+        assertThat(retiro.aviso()).isEqualTo("Esta terminal fue retirada. Tiene 1 cobro por subir: no la borres y avisa a Avoqado.")
+    }
+
+    @Test fun `sin sesion y sin poder leer la base no dice que esta subiendo, ni borra`() = runBlocking {
+        storage.clearSession()
+        val conFalla = RetiroDeTerminal(context, storage) { throw android.database.sqlite.SQLiteDiskIOException("disco") }
+        conFalla.borrarSiYaSubio()
+        quedoCerrada()
+        assertThat(conFalla.aviso()).isEqualTo("Esta terminal fue retirada. Tiene algo por subir: no la borres y avisa a Avoqado.")
+    }
+
+    /** Preguntar por una tarjeta de AngelPay gasta uno de sus cinco intentos: retirada y sin nadie adentro, se guardan para cuando vuelva. */
+    @Test fun `retirada y sin sesion no gasta los intentos de la tarjeta en duda`() = runBlocking {
+        every { LedgerSweepScheduler.runServerRecoveryNow(any()) } returns Unit
+        val dudas = mockk<LedgerUnknownRecovery>(relaxed = true)
+        suspend fun pasada() = TestListenableWorkerBuilder<LedgerShadowSweepWorker>(context).setWorkerFactory(object : WorkerFactory() {
+            override fun createWorker(appContext: Context, workerClassName: String, workerParameters: WorkerParameters) = LedgerShadowSweepWorker(
+                appContext, workerParameters, db.paymentAttemptDao(), mockk(relaxed = true), storage, mockk(relaxed = true), mockk(relaxed = true), dudas,
+            )
+        }).build().doWork()
+        storage.marcarRetirada()
+        pasada() // todavía con sesión: es la que pide `cerrar`
+        coVerify(exactly = 1) { dudas.recover(NEGOCIO, any()) }
+        storage.clearSession()
+        pasada()
+        coVerify(exactly = 1) { dudas.recover(any(), any()) }
     }
 
     /** Codex r1 #5: «Está subiendo 1 cobro» tapaba lo que nunca va a subir solo. */

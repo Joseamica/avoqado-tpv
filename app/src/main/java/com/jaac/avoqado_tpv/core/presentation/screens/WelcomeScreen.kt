@@ -116,7 +116,6 @@ import com.jaac.avoqado_tpv.features.modules.domain.model.ModuleSalesGoal
 import com.jaac.avoqado_tpv.core.presentation.components.TimeclockStatusCard
 import com.jaac.avoqado_tpv.features.messaging.presentation.TpvMessageUiModel
 import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntry
-import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntryStatus
 import dagger.hilt.android.EntryPointAccessors
 import java.math.BigDecimal
 
@@ -296,6 +295,7 @@ fun WelcomeScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
+    AsistenciaAlDia(viewModel::ponerAlDiaLaAsistencia)
 
     // Main content
     WelcomeScreenContent(
@@ -691,8 +691,8 @@ internal fun WelcomeScreenContent(
     val motivoSinTurno = if (isOffline) "Sin conexión" else "Abre la caja primero"
 
     // ⏱ Attendance gating: require clock-in before operational buttons
-    val isClockedIn = currentTimeEntry?.status == TimeEntryStatus.CLOCKED_IN
-    val canWork = isClockedIn || !requireClockInToLogin
+    val motivoSinEntrada = motivoDeAsistencia(currentTimeEntry?.status, requireClockInToLogin, leyendo = isAttendanceLoading)
+    val canWork = motivoSinEntrada == null
 
     // 📱 Get module labels for simplified mode
     val moduleLabels = serializedInventoryConfig?.labels
@@ -711,7 +711,7 @@ internal fun WelcomeScreenContent(
                     icon = Icons.Default.QrCodeScanner,
                     label = "Vender",
                     enabled = canWork,
-                    badge = if (!canWork) "Registra tu entrada" else null,
+                    badge = motivoSinEntrada,
                     onClick = onNavigateToSerializedSale
                 )
             )
@@ -732,7 +732,7 @@ internal fun WelcomeScreenContent(
                         badge = when {
                             serializedInventoryPlanLocked ->
                                 "Plan ${PlanTier.PREMIUM.displayName}"
-                            !canWork -> "Registra tu entrada"
+                            !canWork -> motivoSinEntrada
                             else -> null
                         },
                         onClick = onNavigateToInventoryRegister
@@ -858,7 +858,7 @@ internal fun WelcomeScreenContent(
             val quickPayBadge = when {
                 sucursalSuspendida != null -> com.jaac.avoqado_tpv.features.permissions.presentation.PermisoDeCobrar.INSIGNIA_SUSPENDIDA
                 sinPermisoDeCobrar != null -> com.jaac.avoqado_tpv.features.permissions.presentation.PermisoDeCobrar.INSIGNIA
-                !canWork -> "Registra tu entrada"
+                !canWork -> motivoSinEntrada
                 !canOperate -> motivoSinTurno
                 else -> null
             }
@@ -887,7 +887,7 @@ internal fun WelcomeScreenContent(
             val tablesEnabled = !tablesPlanLocked && canOperate && canWork
             val tablesBadge = when {
                 tablesPlanLocked -> "Plan Pro"
-                !canWork -> "Registra tu entrada"
+                !canWork -> motivoSinEntrada
                 !canOperate -> motivoSinTurno
                 else -> null
             }
@@ -910,7 +910,7 @@ internal fun WelcomeScreenContent(
         if (tpvSettings.showCheckout) {
             val checkoutEnabled = canOperate && canWork
             val checkoutBadge = when {
-                !canWork -> "Registra tu entrada"
+                !canWork -> motivoSinEntrada
                 !canOperate -> motivoSinTurno
                 else -> null
             }
@@ -936,7 +936,7 @@ internal fun WelcomeScreenContent(
         }
 
         // «Pedidos por pagar» (tienda híbrida): junto a «Cobrar», con su misma condición. Sólo pinta lo que decide el vigía.
-        recuadroPorPagar(estadoDeFolios, canOperate, canWork, motivoSinTurno)?.let { r ->
+        recuadroPorPagar(estadoDeFolios, canOperate, motivoSinEntrada, motivoSinTurno)?.let { r ->
             allButtons.add(
                 ActionButton(
                     icon = Icons.Default.Receipt,

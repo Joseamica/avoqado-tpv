@@ -1,5 +1,12 @@
 package com.jaac.avoqado_tpv.core.presentation.screens
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.jaac.avoqado_tpv.core.presentation.navigation.NavRoute
 import com.jaac.avoqado_tpv.features.giftcards.data.SolicitudDeSaldo
 import com.jaac.avoqado_tpv.features.giftcards.data.TextosDeSaldo
@@ -8,6 +15,46 @@ import com.jaac.avoqado_tpv.features.onlineorders.domain.EstadoDeFolios
 import com.jaac.avoqado_tpv.features.onlineorders.domain.hayAlLlegar
 import com.jaac.avoqado_tpv.features.onlineorders.domain.tarjetasQueAvisan
 import com.jaac.avoqado_tpv.features.onlineorders.presentation.TextosPorPagar
+import com.jaac.avoqado_tpv.features.remote_command.presentation.LocalPantallaTapada
+import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntryStatus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+/**
+ * Por qué la asistencia tiene apagados los botones de venta del Inicio; null = puede vender. En descanso tampoco se vende, pero su entrada
+ * ya está: pedirla otra vez la mandaba a registrar algo que no le falta (hz:784afc7f:D1). Mientras se está [leyendo] no se sabe, y se dice así.
+ */
+fun motivoDeAsistencia(entrada: TimeEntryStatus?, laPide: Boolean, leyendo: Boolean = false): String? = when {
+    !laPide || entrada == TimeEntryStatus.CLOCKED_IN -> null
+    entrada == TimeEntryStatus.ON_BREAK -> "Estás en descanso"
+    leyendo -> "Cargando…"
+    else -> "Registra tu entrada"
+}
+
+/**
+ * hz:784afc7f:D3: la entrada y el descanso también se marcan en la tablet. Con el Inicio a la vista se vuelve a [leer] cada 15 s; antes los
+ * botones se quedaban con lo de antes hasta deslizar. Al salir, o si el bloqueo o el mantenimiento lo tapan, se suelta también la lectura en
+ * curso. La primera lectura y la de volver ya las hace el Inicio.
+ */
+@Composable
+internal fun AsistenciaAlDia(leer: suspend () -> Unit) {
+    val leerYa by rememberUpdatedState(leer)
+    val inicio = LocalLifecycleOwner.current
+    val tapada = LocalPantallaTapada.current
+    LaunchedEffect(tapada, inicio) {
+        if (tapada) return@LaunchedEffect
+        inicio.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            // En Main, el tiempo lo cuenta el Looper: así la prueba lo puede adelantar.
+            withContext(Dispatchers.Main) {
+                while (true) {
+                    delay(15_000)
+                    leerYa()
+                }
+            }
+        }
+    }
+}
 
 /** Lo que el recuadro «Pedidos por pagar» del inicio pinta. La pantalla sólo pinta; el latido lo decide el vigía. */
 data class RecuadroPorPagar(
@@ -26,13 +73,13 @@ data class RecuadroPorPagar(
 )
 
 /**
- * `null` si el servidor no pidió el recuadro. Misma condición que «Cobrar»: turno abierto y entrada registrada.
+ * `null` si el servidor no pidió el recuadro. Misma condición que «Cobrar»: turno abierto y sin [motivoSinEntrada] ([motivoDeAsistencia]).
  * D661: [ahoraMs] decide si los pagados en línea de la lista avisan ([tarjetasQueAvisan]).
  */
 fun recuadroPorPagar(
     estado: EstadoDeFolios,
     canOperate: Boolean,
-    canWork: Boolean,
+    motivoSinEntrada: String?,
     motivoSinTurno: String?,
     ahoraMs: Long = System.currentTimeMillis(),
 ): RecuadroPorPagar? {
@@ -45,7 +92,7 @@ fun recuadroPorPagar(
     val sinListaPeroVisto = estado.actualizadoEnMs == null && estado.sinConexion && estado.recuadroVistoAntes
     // hz:a5bfc2b4:D1: también mientras uno pagado espere la hora de su salida, aunque abajo no cuente como «por entregar».
     if (!estado.showTile && porAbrir == 0 && !hayAlLlegar(estado) && !sinListaPeroVisto && estado.counts.enEspera == 0) return null
-    if (!canWork) return RecuadroPorPagar(false, "Registra tu entrada", pagadosEnLinea, false)
+    if (motivoSinEntrada != null) return RecuadroPorPagar(false, motivoSinEntrada, pagadosEnLinea, false)
     // Ruling 67: sin turno sigue apagado (el turno se abre primero) y, si suena uno pagado en línea, dice por dónde se entra.
     if (!canOperate) {
         val entrada = if (porAbrir > 0) TextosPorPagar.abreTuTurno(porAbrir) else null
@@ -109,11 +156,12 @@ data class AvisoDePagados(val texto: String, val llevaAPorPagar: Boolean)
  * ([avisoALaVista]). null = no hay nada que avisar ahí (o la lista no es de una lectura en vivo: sin red o vieja, no).
  */
 fun avisoDePagadosEnLinea(estado: EstadoDeFolios, ahoraMs: Long, aLaVista: Boolean): AvisoDePagados? {
-    if (!aLaVista) return null
+    if (!aLaVista || estado.asistenciaDeOtro) return null
     val n = tarjetasQueAvisan(estado, ahoraMs).size.takeIf { it > 0 } ?: return null
     // Ruling 67: sin entrada (o sin turno) dice por dónde se entra y sólo informa: nunca entra a «Pedidos por pagar» saltándose el Inicio.
     // Ronda 4: en el orden del recuadro del Inicio, que pide primero la entrada y después el turno.
     return when {
+        estado.enDescanso -> AvisoDePagados(TextosPorPagar.terminaTuDescanso(n), llevaAPorPagar = false)
         estado.sinEntrada -> AvisoDePagados(TextosPorPagar.registraTuEntrada(n), llevaAPorPagar = false)
         estado.sinTurno -> AvisoDePagados(TextosPorPagar.abreTuTurno(n), llevaAPorPagar = false)
         else -> AvisoDePagados(TextosPorPagar.avisoDePagadosEnLinea(n), llevaAPorPagar = true)

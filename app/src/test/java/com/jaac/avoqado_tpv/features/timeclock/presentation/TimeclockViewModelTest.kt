@@ -592,6 +592,6 @@ class TimeclockViewModelTest {
         override suspend fun startBreak(timeEntryId: String): Result<TimeEntry> = error("no se usa")
         override suspend fun endBreak(timeEntryId: String): Result<TimeEntry> = error("no se usa")
         override suspend fun getActiveTimeEntries(venueId: String): Result<List<TimeEntry>> = error("no se usa")
-        override suspend fun findActiveEntryForStaff(venueId: String, staffId: String): Result<TimeEntry?> = error("no se usa")
+        override suspend fun findActiveEntryForStaff(venueId: String, staffId: String, deFondo: Boolean): Result<TimeEntry?> = error("no se usa")
     }
 }

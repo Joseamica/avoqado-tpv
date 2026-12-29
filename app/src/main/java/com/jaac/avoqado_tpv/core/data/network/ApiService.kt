@@ -1214,7 +1214,9 @@ interface ApiService {
         @Path("staffId") staffId: String,
         @Query("startDate") startDate: String? = null,
         @Query("endDate") endDate: String? = null,
-        @Query("limit") limit: Int = 10
+        @Query("limit") limit: Int = 10,
+        // hz:784afc7f:D3: "1" cuando el Inicio la vuelve a leer solo; null (no se manda) si la pidió alguien.
+        @Header(com.jaac.avoqado_tpv.core.data.network.interceptors.TokenAuthenticator.SEGUNDO_PLANO) segundoPlano: String? = null,
     ): Response<com.jaac.avoqado_tpv.features.timeclock.data.dto.TimeEntriesListResponseDto>
 
     // ========== Venue Modules ==========

@@ -212,6 +212,15 @@ class VigiaDeFolios internal constructor(
         despertar.trySend(Unit)
     }
 
+    /**
+     * hz:784afc7f:D1: entró alguien con su PIN. La última lectura trae la asistencia de quien estaba («Termina tu descanso…»): la banda espera
+     * a la de quien entró, que se pide ya. Los pedidos se quedan: son del negocio, y sin internet son lo único que se ve de ellos.
+     */
+    fun entroAlguien() {
+        _estado.update { it.copy(asistenciaDeOtro = true) }
+        sondearYa()
+    }
+
     /** D661 (Ruling 69): ESTA terminal abrió [orderId]: si su comanda no sale aquí, se avisa hasta que salga en otra o se descarte. */
     fun abiertoAqui(orderId: String, folio: String) {
         synchronized(candadoDeAvisos) { abiertosAqui[orderId] = folio }
@@ -549,8 +558,10 @@ class VigiaDeFolios internal constructor(
         // (se mira en cada vuelta, con la pantalla que tiene enfrente). Ruling 67: sin turno o sin entrada no cobra aquí, pero sigue
         // sonando, anunciándose y diciendo por dónde se entra.
         val conTurno = turnoAbierto(venueId)
+        val persona = storage.getStaffId()
         // Ronda 4: la entrada se mira también sin turno: el Inicio la pide primero, y el aviso lo dice en ese orden.
-        val conEntrada = entradaCumplida(venueId)
+        val entrada = if (ajustes.getCurrentSettings().requireClockInToLogin) estadoDeLaEntrada(venueId) else TimeEntryStatus.CLOCKED_IN.name
+        val conEntrada = entrada == TimeEntryStatus.CLOCKED_IN.name
         val cobra = conTurno && conEntrada
         val pedidaEn = reloj()
         val pagina = folios.listar(venueId, cobra, avisaTarjetas = anunciaQueAvisa(rutaALaVista)).getOrElse { error ->
@@ -564,6 +575,7 @@ class VigiaDeFolios internal constructor(
             Timber.w(error, "[Folios] sin respuesta del servidor")
             return@withLock ESPERA_TRAS_FALLO_MS
         }
+        if (storage.getStaffId() != persona) return@withLock 0L // cambió la persona a media lectura: se lee otra vez con la suya
         val ahora = reloj()
         pagina1Pagar = pagina.porPagar; pagina1Entregar = pagina.porEntregar; cursoresPagina1 = pagina.siguientes
         // R79 #6: las páginas extra NO regresan a la página 1; se releen después de esta vuelta (ver [releerSeccion]). Una sección
@@ -574,7 +586,8 @@ class VigiaDeFolios internal constructor(
         val visto = pagina.showTile || pagina.alLlegar.isNotEmpty() || pagina.conteo.alLlegar > 0 || pagina.tarjetasPorAbrir.isNotEmpty()
         if (storage.getRecuadroPorPagarVisto(venueId) != visto) storage.setRecuadroPorPagarVisto(venueId, visto)
         _estado.value = componer(
-            pagina.aEstado(ahora, pedidaEn, sinTurno = !conTurno, sinEntrada = !conEntrada).copy(errorAlCargarMas = _estado.value.errorAlCargarMas),
+            pagina.aEstado(ahora, pedidaEn, sinTurno = !conTurno, sinEntrada = !conEntrada)
+                .copy(enDescanso = entrada == TimeEntryStatus.ON_BREAK.name, errorAlCargarMas = _estado.value.errorAlCargarMas),
         )
         if (extras.values.any { it.isNotEmpty() }) releer.trySend(Unit)
         programarAlarma(pagina)
@@ -746,10 +759,6 @@ class VigiaDeFolios internal constructor(
     /** `turnoPermiteVender || !sistemaDeTurnos`, igual que «Cobrar». */
     private suspend fun turnoAbierto(venueId: String): Boolean = !storage.isShiftSystemEnabled() || hayTurnoParaVender(venueId)
 
-    /** `entradaRegistrada || !checadaObligatoria`, igual que «Cobrar» (con o sin turno). */
-    private suspend fun entradaCumplida(venueId: String): Boolean =
-        !ajustes.getCurrentSettings().requireClockInToLogin || entradaRegistrada(venueId)
-
     private suspend fun hayTurnoParaVender(venueId: String): Boolean =
         when (val r = shifts.getCurrentShift(venueId)) {
             is AppResult.Success -> turnoPermiteVender(r.data, sinConexion = false, ultimoConocido = null)
@@ -761,11 +770,12 @@ class VigiaDeFolios internal constructor(
             }
         }
 
-    private suspend fun entradaRegistrada(venueId: String): Boolean {
-        val staffId = storage.getStaffId() ?: return false
+    /** El de quien usa la terminal, el mismo que enseña el Inicio (con o sin turno); null = no tiene entrada, o no se sabe. */
+    private suspend fun estadoDeLaEntrada(venueId: String): String? {
+        val staffId = storage.getStaffId() ?: return null
         return asistencia.findActiveEntryForStaff(venueId, staffId).fold(
-            onSuccess = { checadas.recordar(venueId, staffId, it); it?.status == TimeEntryStatus.CLOCKED_IN },
-            onFailure = { it.dejaSinSaberLaAsistencia && runCatching { checadas.leer(venueId, staffId) }.getOrNull()?.status == TimeEntryStatus.CLOCKED_IN.name },
+            onSuccess = { checadas.recordar(venueId, staffId, it); it?.status?.name },
+            onFailure = { e -> if (e.dejaSinSaberLaAsistencia) runCatching { checadas.leer(venueId, staffId) }.getOrNull()?.status else null },
         )
     }
 

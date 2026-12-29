@@ -70,8 +70,8 @@ class TimeclockViewModel @Inject constructor(
     var ultimaLectura: TimeclockState.Ready? = null
         private set
 
-    /** Lo que se mandó y no se pudo preguntar cómo quedó («tu salida»). */
-    private var sinConfirmar: String? = null
+    /** Se mandó y no se pudo preguntar cómo quedó: «Reintentar» hace esa misma pregunta, por ese mismo turno. */
+    private var preguntaPendiente: (suspend () -> Unit)? = null
 
     // Photo queue state — supports multi-step photo capture
     private var photoQueue: MutableList<PhotoType> = mutableListOf()
@@ -138,7 +138,6 @@ class TimeclockViewModel @Inject constructor(
             _state.value = TimeclockState.Error(noSePudoLeer(lectura.exceptionOrNull()))
             return
         }
-        sinConfirmar = null
         _state.value = ready
         maybeAutoTrigger(ready.currentEntry)
     }
@@ -216,8 +215,7 @@ class TimeclockViewModel @Inject constructor(
         val turno = ultimaLectura?.currentEntry
         val ahora = withTimeoutOrNull(TOPE_RELECTURA_MS) { leer(staffId, staffName, turno).getOrNull() }
         if (ahora == null) {
-            ultimaLectura = null
-            sinConfirmar = que
+            preguntaPendiente = { trasUnFallo(staffId, staffName, que, error, siQuedo) }
             _state.value = TimeclockState.Error(
                 "No se pudo confirmar $que. ${motivo(error)}\n\nToca «Reintentar» para ver si quedó. Si te tienes que ir, avísale a tu gerente."
             )
@@ -231,7 +229,8 @@ class TimeclockViewModel @Inject constructor(
                 rechazo(error) != null -> AvisoDelChecador("No se registró $que", motivo(error))
                 else -> AvisoDelChecador(
                     "No se pudo confirmar $que",
-                    "${motivo(error)} Inténtalo otra vez. Si ya quedó, no se repite. Si te tienes que ir, avísale a tu gerente."
+                    if (turno != null && ahora.currentEntry == null) "${motivo(error)} Tu turno ya está cerrado: avísale a tu gerente para que revise tu hora de salida."
+                    else "${motivo(error)} Inténtalo otra vez. Si ya quedó, no se repite. Si te tienes que ir, avísale a tu gerente."
                 )
             }
         )
@@ -242,14 +241,12 @@ class TimeclockViewModel @Inject constructor(
     private fun rechazo(error: Throwable?) = (error as? ApiException.HttpError)?.takeIf { it.code in 400..499 }?.userMessage
 
     private fun motivo(error: Throwable?): String = rechazo(error)
-        ?: if (error is ApiException.NetworkError) "Sin conexión." else "Avoqado no contestó."
+        ?: if (error is ApiException.NetworkError) "No hubo conexión." else "Avoqado no contestó."
 
-    /** «No se registró» sólo mientras no se haya mandado nada: después, sin poder preguntar, no se sabe. */
-    private fun noSePudoLeer(error: Throwable?): String = when {
-        sinConfirmar != null -> "No se pudo confirmar $sinConfirmar."
-        autoActionTriggered -> "No se pudo leer tu asistencia."
-        autoAction == "clockIn" -> "No se registró tu entrada."
-        autoAction == "clockOut" -> "No se registró tu salida."
+    /** Todavía no se manda nada: ni la entrada ni la salida que se pidió desde Inicio. */
+    private fun noSePudoLeer(error: Throwable?): String = when (autoAction) {
+        "clockIn" -> "No se registró tu entrada."
+        "clockOut" -> "No se registró tu salida."
         else -> "No se pudo leer tu asistencia."
     } + " " + motivo(error)
 
@@ -783,6 +780,8 @@ class TimeclockViewModel @Inject constructor(
             onFailure = { error ->
                 Timber.e(error, "❌ Clock out failed")
                 clearPhotoState()
+                // A una salida, el SERVIDOR sólo contesta 400 si ya no hay entrada abierta: que Inicio no la reviva si no puede preguntar.
+                if ((error as? ApiException.HttpError)?.code == 400) cachedTimeEntryDao.recordar(venueId, staffId, null)
                 // La que cerró el sistema («salida olvidada») no es esta salida: el SERVIDOR explica qué pasó.
                 trasUnFallo(staffId, staffName, "tu salida", error) { ahora ->
                     ahora.recentEntries.firstOrNull { it.id == turno && it.status == TimeEntryStatus.CLOCKED_OUT && !it.autoClockOut }
@@ -875,7 +874,10 @@ class TimeclockViewModel @Inject constructor(
      * Retry loading after error
      */
     fun retry() {
-        verifyPinAndLoadStatus()
+        val pregunta = preguntaPendiente ?: return verifyPinAndLoadStatus()
+        preguntaPendiente = null
+        _state.value = TimeclockState.Loading
+        viewModelScope.launch { pregunta() }
     }
 
     private companion object {

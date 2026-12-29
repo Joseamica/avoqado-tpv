@@ -76,7 +76,7 @@ class TimeclockViewModelTest {
         reloj.salida = { Result.failure(sinRed) }
         val vm = abrir(autoAction = "clockOut")
         // El último estado puede ser viejo: no se enseña ninguno.
-        assertThat((vm.state.value as TimeclockState.Error).message).startsWith("No se pudo confirmar tu salida. Sin conexión.")
+        assertThat((vm.state.value as TimeclockState.Error).message).startsWith("No se pudo confirmar tu salida. No hubo conexión.")
 
         vm.retry() // sigue sin poder preguntar: la petición sí se mandó, no se afirma que no quedó
         advanceUntilIdle()
@@ -111,6 +111,33 @@ class TimeclockViewModelTest {
 
         // El último estado puede ser viejo: no se enseña ninguno.
         assertThat((vm.state.value as TimeclockState.Error).message).startsWith("No se pudo confirmar tu salida. Tu entrada del lunes se cerró como salida olvidada")
+        assertThat(guardada).isNull() // 400 al salir = ya no hay entrada abierta: Inicio no la revive
+    }
+
+    @Test
+    fun `P1 Reintentar pregunta por el MISMO turno — ve que esa salida sí quedó y sigue como un registro normal`() = prueba {
+        reloj.lecturas(listOf(ok(dentro), Result.failure(sinRed), ok(fuera)))
+        reloj.salida = { Result.failure(sinRed) }
+        val vm = abrir(autoAction = "clockOut")
+        vm.retry()
+        advanceUntilIdle()
+
+        assertThat(eventos).containsExactly(TimeclockEvent.ClockOutSuccess(fuera, fuera.totalHours))
+        assertThat(reloj.ventanas.last()).isEqualTo("2026-12-27T00:00:00" to null) // desde el día de ese turno, no sólo hoy
+    }
+
+    @Test
+    fun `P1 Reintentar y el sistema ya había cerrado ese turno — lo dice, no sólo «FUERA DE TURNO»`() = prueba {
+        reloj.lecturas(listOf(ok(dentro), Result.failure(sinRed), ok(fuera.copy(autoClockOut = true))))
+        reloj.salida = { Result.failure(sinRed) }
+        val vm = abrir(autoAction = "clockOut")
+        vm.retry()
+        advanceUntilIdle()
+
+        val aviso = (vm.state.value as TimeclockState.Ready).aviso
+        assertThat(aviso?.titulo).isEqualTo("No se pudo confirmar tu salida")
+        assertThat(aviso?.detalle).contains("Tu turno ya está cerrado")
+        assertThat(eventos).isEmpty()
     }
 
     @Test
@@ -269,7 +296,7 @@ class TimeclockViewModelTest {
 
         val error = vm.state.value as TimeclockState.Error
         assertThat(error.message).startsWith("No se registró tu salida.")
-        assertThat(error.message).contains("Sin conexión.")
+        assertThat(error.message).contains("No hubo conexión.")
         assertThat(eventos).isEmpty()
         assertThat(reloj.salidas).isEqualTo(0)
 

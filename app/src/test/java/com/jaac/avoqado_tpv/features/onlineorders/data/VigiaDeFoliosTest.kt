@@ -1309,6 +1309,20 @@ class VigiaDeFoliosTest {
         }
     }
 
+    /** hz:4c6cc82a:D17 — con un 500, Inicio ya usa la última entrada confirmada; el aviso de pedidos pagados tiene que decir lo mismo. */
+    @Test
+    fun `un 500 al preguntar la entrada no la quita — vale la última que confirmó este aparato`() = runTest {
+        checadaObligatoria = true
+        entradaRegistrada = true
+        respuesta = { Result.success(pagina(porPagar = emptyList(), tarjetas = listOf(tarjeta("t1")))) }
+        conVigia { vigia ->
+            assertThat(vigia.estado.value.sinEntrada).isFalse()
+            coEvery { asistencia.findActiveEntryForStaff("v1", "st1") } returns kotlin.Result.failure(ApiException.HttpError(500, "tronó"))
+            vigia.sondearYa()
+            assertThat(vigia.estado.value.sinEntrada).isFalse()
+        }
+    }
+
     /**
      * Ronda 4 (Minor): sin turno y sin entrada, el recuadro del Inicio pide primero la entrada («Registra tu entrada») y la banda
      * pedía el turno: dos instrucciones distintas en la misma pantalla. El vigía mira la entrada también sin turno, y la banda sigue

@@ -1,12 +1,12 @@
 package com.jaac.avoqado_tpv.features.onlineorders.data
 
+import com.jaac.avoqado_tpv.core.data.local.dao.dejaSinSaberLaAsistencia
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.local.dao.PendingPaymentDao
 import com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity
 import com.jaac.avoqado_tpv.core.data.manager.LockScreenManager
 import com.jaac.avoqado_tpv.core.data.manager.MaintenanceManager
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
-import com.jaac.avoqado_tpv.core.domain.models.ApiException
 import com.jaac.avoqado_tpv.core.domain.models.Result as AppResult
 import com.jaac.avoqado_tpv.core.presentation.screens.avisoALaVista
 import com.jaac.avoqado_tpv.features.onlineorders.domain.ComandaDeFolio
@@ -38,7 +38,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
-import java.io.IOException
 import java.math.BigDecimal
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -770,8 +769,7 @@ class VigiaDeFolios internal constructor(
             ultimaEntrada = llave to ok
             return ok
         }
-        val sinServidor = (r.exceptionOrNull() as? ApiException)?.servidorNoContesto == true || r.exceptionOrNull() is IOException
-        return sinServidor && ultimaEntrada?.takeIf { it.first == llave }?.second == true
+        return r.exceptionOrNull().dejaSinSaberLaAsistencia && ultimaEntrada?.takeIf { it.first == llave }?.second == true
     }
 
     /** Un 4xx es una respuesta del servidor (no hay "sin conexión"); lo demás (red, 5xx, 502-504) sí. */

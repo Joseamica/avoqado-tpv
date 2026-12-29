@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.timeclock.presentation
 
 import android.content.res.Configuration
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
@@ -66,6 +67,8 @@ fun TimeclockScreen(
     val outputDirectory = remember {
         File(context.cacheDir, "clockin_photos").apply { mkdirs() }
     }
+
+    BackHandler(onBack = onNavigateBack) // como la flecha: sin esto Inicio regresaba sin volver a preguntar
 
     val hasAutoAction = viewModel.hasAutoAction
 

@@ -26,9 +26,9 @@ import com.jaac.avoqado_tpv.features.remote_command.domain.CommandExpiry
 import com.jaac.avoqado_tpv.features.remote_command.domain.CommandTarget
 import com.jaac.avoqado_tpv.core.data.repository.HeartbeatRepository
 import com.jaac.avoqado_tpv.core.domain.models.Result
-import com.jaac.avoqado_tpv.core.domain.models.ApiException
 import com.jaac.avoqado_tpv.core.data.local.CatalogoGuardado
 import com.jaac.avoqado_tpv.core.data.local.dao.CachedTimeEntryDao
+import com.jaac.avoqado_tpv.core.data.local.dao.dejaSinSaberLaAsistencia
 import com.jaac.avoqado_tpv.core.data.local.dao.recordar
 import com.jaac.avoqado_tpv.core.data.local.dao.ProductCategoryDao
 import com.jaac.avoqado_tpv.features.ordering.domain.ProductRepository
@@ -484,7 +484,7 @@ class HomeViewModel @Inject constructor(
                     // Sin red (el servidor no contestó, o tronó) vale la última entrada que ESTE aparato confirmó para ESTA persona:
                     // dejarla en null apagaba Cobrar y todos los botones con «Registra tu entrada». Un 4xx sí es una
                     // respuesta: no se sustituye. Sin entrada guardada queda como hoy (null).
-                    val entry = if ((error as? ApiException)?.servidorNoContesto == true || (error as? ApiException.HttpError)?.code == 500) {
+                    val entry = if (error.dejaSinSaberLaAsistencia) {
                         asistenciaGuardada(venueId, staffId)
                     } else null
                     _currentTimeEntry.value = entry

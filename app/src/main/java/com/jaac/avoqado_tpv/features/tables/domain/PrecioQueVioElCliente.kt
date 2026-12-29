@@ -23,6 +23,9 @@ fun avisoDeCambioDePrecio(cambios: List<CambioDePrecio>): String? =
         "$quien $verbo de precio: ahora cuesta ${pesos(BigDecimal.valueOf(cobrado, 2))}."
     }.joinToString("\n").ifEmpty { null }
 
+/** «Cobrar» con internet (hz:2790c379:D3): el SERVIDOR no creó la venta porque estos precios ya no son los que mostró la terminal. */
+class PreciosCambiaronException(val cambios: List<CambioDePrecio>) : Exception("El precio de algunos productos cambió.")
+
 internal fun BigDecimal.enCentavos(): Int = movePointRight(2).setScale(0, RoundingMode.HALF_UP).toInt()
 
 /** ¿Un precio del menú de [antes] todavía vale para el SERVIDOR al llegar el de [ahora]? Las dos horas las puso él: no cuenta el reloj de la terminal. */

@@ -7,6 +7,7 @@ import com.jaac.avoqado_tpv.core.data.local.CatalogoGuardado
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.local.dao.PendingPaymentDao
 import com.jaac.avoqado_tpv.core.printer.ReportPaymentBlock
+import com.jaac.avoqado_tpv.features.checkout.domain.model.conPreciosDeHoy
 import com.jaac.avoqado_tpv.features.checkout.domain.model.VentaGuardadaVista
 import com.jaac.avoqado_tpv.core.data.network.PermisoRequeridoException
 import com.jaac.avoqado_tpv.core.data.network.textoDePermiso
@@ -67,6 +68,8 @@ import com.jaac.avoqado_tpv.features.ordering.domain.ProductRepository
 import com.jaac.avoqado_tpv.features.ordering.domain.TpvCreateOrderWithItemsItem
 import com.jaac.avoqado_tpv.features.ordering.data.repository.TEXTO_CUPON_SIN_RED_AL_VALIDAR
 import com.jaac.avoqado_tpv.features.ordering.domain.TpvCreateOrderWithItemsRequest
+import com.jaac.avoqado_tpv.features.tables.domain.PreciosCambiaronException
+import com.jaac.avoqado_tpv.features.tables.domain.avisoDeCambioDePrecio
 import com.jaac.avoqado_tpv.features.referrals.domain.model.ValidationResult as ReferralValidationResult
 import com.jaac.avoqado_tpv.features.referrals.domain.usecase.ValidateReferralUseCase
 import com.jaac.avoqado_tpv.features.referrals.presentation.ReferralCaptureUiState
@@ -1663,6 +1666,11 @@ class CheckoutViewModel @Inject constructor(
                 isCortesia = item.isCortesia,
                 cortesiaReason = item.cortesiaReason,
                 itemDiscountId = item.itemDiscountId,
+                // Como la venta sin internet (`armarPedidoParaMobile`): el precio visto viaja sólo con la hora de su menú.
+                displayedUnitPrice = item.unitPriceCents.takeIf { productId != null && item.catalogAt != null },
+                displayedModifierPrices = item.selectedModifiers.associate { it.modifierId to it.priceInCents }
+                    .takeIf { it.isNotEmpty() && productId != null && item.catalogAt != null },
+                catalogAt = item.catalogAt.takeIf { productId != null },
             )
         }
 
@@ -1811,6 +1819,15 @@ class CheckoutViewModel @Inject constructor(
         pinGuardadoDelDescuento = null
         (resultado.exceptionOrNull() as? PermisoRequeridoException)?.let {
             return Result.failure(Exception(textoDePermiso(it.required, it.message.orEmpty())))
+        }
+        // hz:2790c379:D3: el dueño cambió un precio con el producto ya en la cuenta. No se creó nada: la cuenta queda con los de hoy, el
+        // menú se pone al día y la cajera ve el total nuevo antes de volver a tocar.
+        (resultado.exceptionOrNull() as? PreciosCambiaronException)?.let {
+            _cartState.update { cuenta -> cuenta.conPreciosDeHoy(it.cambios) }
+            refreshProducts()
+            val boton = if (pagarDespues) "Pagar después" else "Cobrar"
+            val aviso = listOfNotNull(avisoDeCambioDePrecio(it.cambios), "Revisa el total y toca «$boton» otra vez.").joinToString("\n")
+            return Result.failure(IllegalStateException(aviso))
         }
         return resultado.onSuccess { olvidarLlave() }
     }

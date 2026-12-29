@@ -84,6 +84,14 @@ data class CartState(
     val hayDescuentoAMano: Boolean
         get() = manualDiscountPercent != null || manualDiscountFixedCents > 0
 
+    /** ¿Hay algo que «Quitar descuento» quite? El de a mano (o el del referido), el del catálogo o el cupón. */
+    val hayDescuentoDeCuenta: Boolean
+        get() = hayDescuentoAMano || orderDiscount != null
+
+    /** El referido puede seguir en la venta con su descuento ya cambiado por otro o quitado. */
+    val descuentoDelReferidoPuesto: Boolean
+        get() = orderDiscount == null && manualDiscountSource != null
+
     /**
      * Lo que rebaja AHORA el descuento a mano: el % sigue a la venta y el monto fijo nunca pasa de lo que vale. Travels as `discount` (no
      * `orderDiscountId`) to the createOrderWithItems endpoint, which accepts freeform amounts.

@@ -109,10 +109,14 @@ fun ShortcutsGridView(
 ) {
     var screen by remember { mutableStateOf(ShortcutsScreen.MAIN) }
 
-    LaunchedEffect(sinRed, canCompItems, canApplyDiscount) {
+    // Sin red y sin permiso no hay PIN que lo autorice, pero el que ya está sí se puede quitar: «Cobrar» lo pide (hz:ec8ddb18:D2).
+    val descuentoSoloParaQuitar = sinRed && !canApplyDiscount
+    val descuentoApagado = descuentoSoloParaQuitar && !cartState.hayDescuentoDeCuenta
+
+    LaunchedEffect(sinRed, canCompItems, descuentoApagado) {
         // «Pagar después» NO se cierra solo: su envío vive en esa vista y cerrarla lo cortaría a medias. Sin red, «Confirmar» lo dice.
         if ((sinRed && screen == ShortcutsScreen.COUPON) ||
-            (sinRed && !canApplyDiscount && screen == ShortcutsScreen.DISCOUNT)) screen = ShortcutsScreen.MAIN
+            (descuentoApagado && screen == ShortcutsScreen.DISCOUNT)) screen = ShortcutsScreen.MAIN
     }
 
     when (screen) {
@@ -122,7 +126,7 @@ fun ShortcutsGridView(
                 cartIsEmpty = cartState.isEmpty,
                 sinRed = sinRed,
                 canCompItems = canCompItems,
-                canApplyDiscount = canApplyDiscount,
+                descuentoApagado = descuentoApagado,
                 shortcuts = shortcuts,
                 onShortcutTap = onShortcutTap,
                 onConfigureTap = onConfigureTap,
@@ -148,6 +152,7 @@ fun ShortcutsGridView(
             modifier = modifier,
             planLocked = manualDiscountPlanLocked,
             loAutorizaUnGerente = !canApplyDiscount,
+            soloQuitar = descuentoSoloParaQuitar,
         )
         ShortcutsScreen.COUPON -> CouponSubView(
             cartState = cartState,
@@ -187,7 +192,7 @@ private fun ShortcutsMainGrid(
     cartIsEmpty: Boolean,
     sinRed: Boolean,
     canCompItems: Boolean,
-    canApplyDiscount: Boolean,
+    descuentoApagado: Boolean,
     shortcuts: List<MosaicShortcut>,
     onShortcutTap: (MosaicShortcut) -> Unit,
     onConfigureTap: () -> Unit,
@@ -286,7 +291,7 @@ private fun ShortcutsMainGrid(
             val bloqueo = when {
                 sinRed && tile.screen in listOf(ShortcutsScreen.COUPON, ShortcutsScreen.PAY_LATER) -> "Necesita internet"
                 // 4d: sin «Aplicar descuentos» se pone y lo autoriza un gerente con su PIN al cobrar; el PIN necesita red.
-                sinRed && !canApplyDiscount && tile.screen == ShortcutsScreen.DISCOUNT -> "Necesita internet"
+                descuentoApagado && tile.screen == ShortcutsScreen.DISCOUNT -> "Necesita internet"
                 else -> null
             }
             ActionTileView(

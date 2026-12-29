@@ -68,12 +68,14 @@ fun ManualDiscountSubView(
     planLocked: Boolean = false,
     /** 4d: la sesión no tiene «Aplicar descuentos»: se pone igual y, al cobrar, un gerente lo autoriza con su PIN. */
     loAutorizaUnGerente: Boolean = false,
+    /** Sin red no hay PIN que lo autorice: sólo se puede quitar el que ya está. */
+    soloQuitar: Boolean = false,
 ) {
     Column(modifier = modifier.fillMaxSize()) {
         SubViewHeader(title = "Descuento", onBack = onBack)
         if (loAutorizaUnGerente) {
             Text(
-                text = "Al cobrar, un gerente lo autoriza con su PIN",
+                text = if (soloQuitar) "Sin internet sólo puedes quitarlo" else "Al cobrar, un gerente lo autoriza con su PIN",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -84,7 +86,7 @@ fun ManualDiscountSubView(
         // dimmed + non-interactive behind the upsell card. Back stays usable
         // (header is outside the gate). Entitlement decision unchanged.
         PlanGate(
-            locked = planLocked,
+            locked = planLocked && !soloQuitar,
             featureTitle = "Descuento manual",
             tier = PlanTier.PRO,
             modifier = Modifier.fillMaxSize(),
@@ -95,6 +97,7 @@ fun ManualDiscountSubView(
                 onApplyPercent = onApplyPercent,
                 onClear = onClear,
                 onBack = onBack,
+                soloQuitar = soloQuitar,
             )
         }
     }
@@ -111,6 +114,7 @@ private fun ManualDiscountFormBody(
     onApplyPercent: (percent: Int, reason: String?) -> Unit,
     onClear: () -> Unit,
     onBack: () -> Unit,
+    soloQuitar: Boolean,
 ) {
     var mode by remember { mutableStateOf(DiscountMode.PERCENT) }
     var input by remember { mutableStateOf("") }
@@ -144,10 +148,16 @@ private fun ManualDiscountFormBody(
             }
             if (cartState.orderDiscount != null) {
                 Text(
-                    text = "Descuento actual: ${cartState.orderDiscount.name} (${cartState.orderDiscount.formattedValue}). Si aplicas uno manual, este será reemplazado.",
+                    text = "Descuento actual: ${cartState.orderDiscount.name} (${cartState.orderDiscount.formattedValue})." +
+                        if (soloQuitar) "" else " Si aplicas uno manual, este será reemplazado.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+
+            if (soloQuitar) {
+                BotonQuitarDescuento(onClear, onBack)
+                return@Column
             }
 
             // Mode selector
@@ -222,18 +232,21 @@ private fun ManualDiscountFormBody(
                 Text(if (cartState.hayDescuentoAMano) "Reemplazar descuento" else "Aplicar")
             }
 
-            if (cartState.hayDescuentoAMano || cartState.orderDiscount != null) {
-                OutlinedButton(
-                    onClick = {
-                        onClear()
-                        onBack()
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Quitar descuento")
-                }
-            }
+            if (cartState.hayDescuentoDeCuenta) BotonQuitarDescuento(onClear, onBack)
         }
+    }
+}
+
+@Composable
+private fun BotonQuitarDescuento(onClear: () -> Unit, onBack: () -> Unit) {
+    OutlinedButton(
+        onClick = {
+            onClear()
+            onBack()
+        },
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text("Quitar descuento")
     }
 }
 

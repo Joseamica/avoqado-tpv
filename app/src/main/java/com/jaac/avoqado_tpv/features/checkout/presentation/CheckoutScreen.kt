@@ -530,6 +530,7 @@ fun CheckoutScreen(
                         },
                         planLocked = referralPlanLocked,
                         necesitaInternet = sinRed,
+                        descuentoPuesto = cartState.descuentoDelReferidoPuesto,
                     )
                 },
             )

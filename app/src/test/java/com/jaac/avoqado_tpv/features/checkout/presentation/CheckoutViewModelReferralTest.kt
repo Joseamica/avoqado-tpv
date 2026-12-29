@@ -43,6 +43,7 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -635,10 +636,12 @@ class CheckoutViewModelReferralTest {
     fun `D1 un cupon reemplaza al referido completo - quitar el codigo no toca el cupon`() = runTest {
         val viewModel = createViewModel()
         conReferidoDe15(viewModel)
+        assertTrue(viewModel.cartState.value.descuentoDelReferidoPuesto)
         coEvery { discountRepository.validateCoupon(any(), "DESC10", any(), any()) } returns Result.success(cupon())
 
         assertTrue(viewModel.validateAndApplyCoupon("DESC10").isSuccess)
 
+        assertFalse("El referido sigue, su descuento ya no (hz:ec8ddb18:D2)", viewModel.cartState.value.descuentoDelReferidoPuesto)
         assertEquals(490, viewModel.cartState.value.discountCents)
         assertEquals(0, viewModel.cartState.value.manualDiscountCents)
         assertEquals(null, viewModel.cartState.value.manualDiscountSource)

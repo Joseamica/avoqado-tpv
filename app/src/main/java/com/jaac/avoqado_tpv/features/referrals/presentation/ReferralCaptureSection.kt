@@ -93,6 +93,8 @@ fun ReferralCaptureSection(
     modifier: Modifier = Modifier,
     planLocked: Boolean = false,
     necesitaInternet: Boolean = false,
+    /** Con otro descuento encima, o ya quitado, sólo queda quién recomendó a la clienta: su % ya no se dice (hz:ec8ddb18:D2). */
+    descuentoPuesto: Boolean = true,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
 
@@ -164,7 +166,7 @@ fun ReferralCaptureSection(
 
             is ReferralCaptureUiState.Valid -> ValidBanner(
                 referrerName = state.referrerName,
-                discountPercent = state.discountPercent,
+                discountPercent = state.discountPercent.takeIf { descuentoPuesto },
                 onClear = onClear,
             )
 
@@ -231,7 +233,7 @@ private fun InputRow(
 @Composable
 private fun ValidBanner(
     referrerName: String,
-    discountPercent: Int,
+    discountPercent: Int?,
     onClear: () -> Unit,
 ) {
     Row(
@@ -256,11 +258,13 @@ private fun ValidBanner(
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            Text(
-                text = "Se aplicó $discountPercent% descuento",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (discountPercent != null) {
+                Text(
+                    text = "Se aplicó $discountPercent% descuento",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         Spacer(modifier = Modifier.width(8.dp))
         OutlinedButton(

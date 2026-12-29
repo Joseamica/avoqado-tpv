@@ -3,6 +3,8 @@ package com.jaac.avoqado_tpv.features.checkout.data
 import android.content.Context
 import android.content.SharedPreferences
 import com.google.gson.Gson
+import com.google.gson.annotations.SerializedName
+import com.jaac.avoqado_tpv.core.domain.automaticos.AutomaticoDelRenglon
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItem
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItemType
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
@@ -218,6 +220,9 @@ data class ItemDto(
     val cortesiaReason: String?,
     val itemDiscountId: String?,
     val catalogAt: String?,
+    /** hz:2eb4740a:D13. Nulos en lo guardado antes de estos campos. */
+    @SerializedName("automatico") val automatico: AutomaticoDto? = null,
+    @SerializedName("automaticoQuitado") val automaticoQuitado: Boolean? = null,
 ) {
     fun aRenglon() = CartItem(
         id = id,
@@ -226,6 +231,8 @@ data class ItemDto(
         imageUrl = imageUrl, colorHex = colorHex, categoryId = categoryId,
         selectedModifiers = modifiers, itemNote = itemNote, priceAdjustmentCents = priceAdjustmentCents,
         isCortesia = isCortesia, cortesiaReason = cortesiaReason, itemDiscountId = itemDiscountId, catalogAt = catalogAt,
+        automatico = automatico?.run { AutomaticoDelRenglon(id, nombre, porcentaje, firma, agregadoEn) },
+        automaticoQuitado = automaticoQuitado == true,
     )
 
     companion object {
@@ -237,9 +244,20 @@ data class ItemDto(
             modifiers = item.selectedModifiers, itemNote = item.itemNote, priceAdjustmentCents = item.priceAdjustmentCents,
             isCortesia = item.isCortesia, cortesiaReason = item.cortesiaReason, itemDiscountId = item.itemDiscountId,
             catalogAt = item.catalogAt,
+            automatico = item.automatico?.run { AutomaticoDto(id, nombre, porcentaje, firma, agregadoEn) },
+            automaticoQuitado = item.automaticoQuitado,
         )
     }
 }
+
+/** [AutomaticoDelRenglon] en el disco, con sus nombres escritos: R8 le renombra los campos al del dominio. */
+data class AutomaticoDto(
+    @SerializedName("id") val id: String,
+    @SerializedName("nombre") val nombre: String,
+    @SerializedName("porcentaje") val porcentaje: Double,
+    @SerializedName("firma") val firma: String,
+    @SerializedName("agregadoEn") val agregadoEn: String,
+)
 
 /**
  * El cliente seleccionado, lo mínimo para volver a mostrarlo SIN red (nombre y contacto). Puntos, visitas y grupo vienen del servidor:

@@ -1752,6 +1752,7 @@ class CheckoutViewModel @Inject constructor(
                 displayedModifierPrices = item.selectedModifiers.associate { it.modifierId to it.priceInCents }
                     .takeIf { it.isNotEmpty() && productId != null && item.catalogAt != null },
                 catalogAt = item.catalogAt.takeIf { productId != null },
+                automatico = item.automaticoVigente,
             )
         }
 

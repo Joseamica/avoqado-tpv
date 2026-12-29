@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.ordering.data.dto
 
 import com.google.gson.annotations.SerializedName
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.AutoDiscountRequest
 
 /**
  * API Response Wrapper
@@ -204,6 +205,8 @@ data class TpvCreateOrderWithItemsItemDto(
     @SerializedName("displayedUnitPrice") val displayedUnitPrice: Int? = null,
     @SerializedName("displayedModifierPrices") val displayedModifierPrices: Map<String, Int>? = null,
     @SerializedName("catalogAt") val catalogAt: String? = null,
+    // hz:2eb4740a:D13: el descuento que la terminal le puso solo, como en Mesas. Gson omite el nulo.
+    @SerializedName("autoDiscount") val autoDiscount: AutoDiscountRequest? = null,
 )
 
 /**

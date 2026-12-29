@@ -268,4 +268,14 @@ class OrderRepositoryCreateOrderFallosTest {
         assertThat(e).isNotInstanceOf(ApiException::class.java)
         assertThat(e!!.message).isEqualTo("Invalid response from server")
     }
+
+    /** hz:2eb4740a:D13 · También con cupón o descuento de la cuenta: el que falló es el del producto. */
+    @Test fun `un descuento automatico que no se pudo comprobar sale con el texto del SERVIDOR`() {
+        val texto = "Un descuento de esta venta no se pudo comprobar. Quítalo y vuelve a cobrar."
+        for (venta in listOf(pedido, pedido.copy(orderDiscountId = "d-10"))) {
+            servidor.enqueue(MockResponse().setResponseCode(400).setBody("""{"message":"$texto","code":"AUTO_DISCOUNT_INVALIDO"}"""))
+            val e = runBlocking { repo.createOrderWithItems("venue-1", venta) }.exceptionOrNull() as ApiException.HttpError
+            assertThat(e.userMessage).isEqualTo(texto)
+        }
+    }
 }

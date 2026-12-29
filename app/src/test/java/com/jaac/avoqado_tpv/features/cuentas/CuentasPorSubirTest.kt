@@ -14,6 +14,7 @@ import com.jaac.avoqado_tpv.features.checkout.data.DiscoLleno
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItem
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItemType
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
+import com.jaac.avoqado_tpv.features.checkout.horaFeliz
 import com.jaac.avoqado_tpv.features.cuentas.data.CuentaPorSubir
 import com.jaac.avoqado_tpv.features.cuentas.data.CuentaPorSubir.Estado
 import com.jaac.avoqado_tpv.features.cuentas.data.CuentasPorSubir
@@ -431,5 +432,22 @@ class CuentasPorSubirTest {
         cuentas.subir()
         assertThat(cuentas.cuentasPorSubir.value.first { it.llave == "k1" }.estado).isEqualTo(Estado.REVISAR)
         assertThat(CuentasPorSubir.sinRegistrar(contexto)).isEqualTo(2)
+    }
+
+    // ── El descuento que se puso solo (hz:2eb4740a:D13) ─────────────────────────────────────────────────────────────────────────
+
+    @Test fun `P1 la cuenta con un descuento automatico sube con su firma y su total rebajado, aunque la app haya muerto`() = runTest {
+        servidor.crear = { orden(total = "80") }
+        val rebajada = CartState(items = cart.items.map { it.copy(automatico = horaFeliz) })
+        abrir().guardarCuenta("v1", "k1", rebajada, ana, subeSola = true)
+
+        val cuentas = abrir() // la app murió y volvió
+        cuentas.subir()
+
+        val pedido = servidor.subidas.single()
+        assertThat(pedido.getAsJsonArray("items").single().asJsonObject["autoDiscount"].toString())
+            .isEqualTo("""{"firma":"v1.firma","addedAt":"2026-12-29T18:00:00.000Z"}""")
+        assertThat(pedido["subtotal"].asInt to pedido["total"].asInt).isEqualTo(10000 to 8000)
+        assertThat(cuentas.cuentasPorSubir.value).isEmpty() // el SERVIDOR la guardó por lo mismo: no hay nada que revisar
     }
 }

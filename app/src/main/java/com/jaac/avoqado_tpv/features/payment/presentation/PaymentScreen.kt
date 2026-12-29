@@ -77,6 +77,7 @@ import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoLoadingOverlay
 import com.jaac.avoqado_tpv.core.presentation.components.consumirToques
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTextField
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTopBar
+import com.jaac.avoqado_tpv.core.presentation.components.LineaDeRebaja
 import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
 import com.jaac.avoqado_tpv.features.cobropropio.BotonReiniciar
 import com.jaac.avoqado_tpv.features.cobropropio.TextosDeLaDevolucion
@@ -2883,6 +2884,11 @@ private fun PaymentSuccessContent(
                             )
                         }
                     }
+                }
+
+                // hz:2eb4740a:D13: los productos van a precio completo; sin esto no cuadraban con lo cobrado.
+                receipt?.descuentos.orEmpty().filter { it.monto.signum() > 0 }.forEach {
+                    LineaDeRebaja(it.nombre.ifBlank { "Descuento" }, it.monto.movePointRight(2).toLong(), Modifier.padding(vertical = 4.dp))
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))

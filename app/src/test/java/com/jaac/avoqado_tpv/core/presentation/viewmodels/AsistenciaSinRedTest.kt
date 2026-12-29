@@ -20,6 +20,7 @@ import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntry
 import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntryStatus
 import com.jaac.avoqado_tpv.features.timeclock.domain.repository.TimeEntryRepository
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.unmockkAll
@@ -31,6 +32,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.setMain
@@ -61,6 +63,7 @@ class AsistenciaSinRedTest {
 
     private val testDispatcher = UnconfinedTestDispatcher()
     private val creados = mutableListOf<HomeViewModel>()
+    private val sinContestar = mutableListOf<kotlinx.coroutines.CompletableDeferred<kotlin.Result<TimeEntry?>>>()
 
     private lateinit var secureStorage: SecureStorage
     private lateinit var timeEntryRepository: TimeEntryRepository
@@ -114,6 +117,7 @@ class AsistenciaSinRedTest {
 
     @After
     fun tearDown() {
+        sinContestar.forEach { it.complete(sinRed()) } // si la prueba falló antes de contestar, la limpieza la esperaría para siempre
         try {
             runBlocking {
                 creados.forEach { it.viewModelScope.cancel() }
@@ -243,6 +247,107 @@ class AsistenciaSinRedTest {
         assertThat(dao.filas).isEmpty()
     }
 
+    /** hz:784afc7f:D3: Inicio pregunta solo cada 15 s; lo que se marcó en la tablet se ve sin deslizar y sin que nada parpadee. */
+    @Test
+    fun `lo que se marca en la tablet llega al Inicio sin decir Cargando`() {
+        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF) } returns kotlin.Result.success(null)
+        val vm = crearVm()
+        esperarAsistencia(vm)
+        assertThat(motivo(vm)).isEqualTo("Registra tu entrada")
+
+        for ((contesta, dice) in listOf(trabajando to null, trabajando.copy(status = TimeEntryStatus.ON_BREAK) to "Estás en descanso", trabajando to null, null to "Registra tu entrada")) {
+            assertThat(leerDeFondo(vm, kotlin.Result.success(contesta))).containsExactly(false)
+            assertThat(motivo(vm)).isEqualTo(dice)
+            assertThat(dao.filas[VENUE to STAFF]?.status).isEqualTo(contesta?.status?.name) // y es lo que dirá si luego se va la red
+        }
+    }
+
+    @Test
+    fun `si la lectura de fondo falla se queda lo que se veia, y lo guardado tambien`() {
+        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF) } returns kotlin.Result.success(trabajando)
+        val vm = crearVm()
+        esperarAsistencia(vm)
+        val guardado = dao.filas.toMap()
+        assertThat(guardado).isNotEmpty()
+
+        // La segunda vuelta, sin copia guardada: tampoco así se apagan los botones.
+        for (enElAparato in listOf(guardado, emptyMap())) {
+            dao.filas.clear()
+            dao.filas.putAll(enElAparato)
+            for (falla in listOf(sinRed()) + listOf(401, 403, 404, 429, 500, 503).map { kotlin.Result.failure(ApiException.HttpError(it, "falla")) }) {
+                leerDeFondo(vm, falla)
+                assertThat(canWork(vm)).isTrue()
+                assertThat(vm.clockInTime.value).isEqualTo("Desde las 09:30")
+                assertThat(dao.filas).isEqualTo(enElAparato)
+            }
+        }
+    }
+
+    @Test
+    fun `P1 la lectura de fondo no corta la que va en curso, y deslizar si la corta`() {
+        val lenta = kotlinx.coroutines.CompletableDeferred<kotlin.Result<TimeEntry?>>()
+        val preguntas = java.util.concurrent.atomic.AtomicInteger()
+        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } coAnswers { preguntas.incrementAndGet(); lenta.await() }
+        val vm = crearVm()
+        esperarA { preguntas.get() == 1 }
+
+        runBlocking { withTimeout(10_000) { repeat(3) { vm.ponerAlDiaLaAsistencia() } } } // si cada una cortara a la anterior, con el SERVIDOR lento ninguna terminaría
+        Thread.sleep(200)
+        assertThat(preguntas.get()).isEqualTo(1)
+
+        lenta.complete(kotlin.Result.success(trabajando))
+        esperarAsistencia(vm)
+        assertThat(canWork(vm)).isTrue()
+
+        // La de fondo pregunta y se queda esperando; sale en la tablet y desliza: manda la nueva, aunque la vieja sí llegue después.
+        val (vieja, _) = leerDeFondoSinRespuesta(vm)
+        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF) } returns kotlin.Result.success(null)
+        vm.refreshDashboard()
+        esperarA { vm.currentTimeEntry.value == null }
+        vieja.complete(kotlin.Result.success(trabajando))
+        Thread.sleep(300)
+        assertThat(motivo(vm)).isEqualTo("Registra tu entrada")
+        assertThat(dao.filas).isEmpty()
+    }
+
+    /** Codex r1 #1: el checador también guarda la asistencia. Una respuesta vieja del Inicio no puede volver a encender «Cobrar». */
+    @Test
+    fun `P1 al salir del Inicio se suelta la lectura de fondo, y su respuesta vieja no resucita la entrada`() {
+        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF) } returns kotlin.Result.success(trabajando)
+        val vm = crearVm()
+        esperarAsistencia(vm)
+
+        val (vieja, inicio) = leerDeFondoSinRespuesta(vm)
+        val lectura = lecturaDe(vm)
+        runBlocking { inicio.cancelAndJoin() } // la persona toca «Registrar Salida»: el Inicio deja de verse
+        dao.filas.clear() // y el checador lee que ya no hay entrada abierta
+        vieja.complete(kotlin.Result.success(trabajando))
+        runBlocking { withTimeout(10_000) { lectura.join() } }
+        assertThat(dao.filas).isEmpty()
+    }
+
+    /** Codex r1 #4: el dueño lo cambia en Ajustes de la terminal o en el panel; el Inicio no vuelve a nacer. */
+    @Test
+    fun `si el negocio empieza a pedir la entrada el Inicio se entera, y si deja de pedirla ya no pregunta`() {
+        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } returns kotlin.Result.success(null)
+        pideLaEntrada(false)
+        val vm = crearVm()
+        esperarAsistencia(vm)
+        runBlocking { vm.ponerAlDiaLaAsistencia() }
+        assertThat(motivo(vm)).isNull()
+        coVerify(exactly = 0) { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, deFondo = true) }
+
+        pideLaEntrada(true)
+        runBlocking { vm.ponerAlDiaLaAsistencia() }
+        assertThat(motivo(vm)).isEqualTo("Registra tu entrada")
+        coVerify(exactly = 1) { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, deFondo = true) }
+
+        pideLaEntrada(false)
+        runBlocking { vm.ponerAlDiaLaAsistencia() }
+        assertThat(motivo(vm)).isNull()
+        coVerify(exactly = 1) { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, deFondo = true) }
+    }
+
     @Test
     fun `un 403 del servidor es una respuesta, no un sin red ⇒ no resucita la guardada ni la borra`() {
         dao.filas[VENUE to STAFF] = guardada(status = "CLOCKED_IN")
@@ -293,13 +398,54 @@ class AsistenciaSinRedTest {
         }
     }
 
+    /** Codex r1 #2: el SERVIDOR contesta 200 con la lista vacía. El 404 lo da el borde de Render sin servidor detrás (medido el 15-dic). */
     @Test
-    fun `repositorio - un 404 sigue siendo exito sin entrada`() = runBlocking {
-        coEvery { api.getMyTimeEntries(any(), any(), any(), any(), any()) } returns
-            Response.error(404, "".toResponseBody())
-        val r = repo.findActiveEntryForStaff(VENUE, STAFF)
-        assertThat(r.isSuccess).isTrue()
-        assertThat(r.getOrNull()).isNull()
+    fun `repositorio - un 404 no quiere decir que no tenga entrada`() = runBlocking {
+        coEvery { api.getMyTimeEntries(any(), any(), any(), any(), any(), any()) } returns
+            Response.error(404, "Not Found".toResponseBody())
+        for (deFondo in listOf(false, true)) {
+            val falla = repo.findActiveEntryForStaff(VENUE, STAFF, deFondo).exceptionOrNull()
+            assertThat((falla as ApiException.HttpError).code).isEqualTo(404)
+        }
+    }
+
+    /** Codex r1 #3: sin «Verificando sesión…», sin salto al PIN y sin «Actualización requerida» por una consulta que nadie pidió. */
+    @Test
+    fun `repositorio - sólo la de fondo va marcada de segundo plano`() = runBlocking {
+        val marcas = mutableListOf<String?>()
+        coEvery { api.getMyTimeEntries(any(), any(), any(), any(), any(), captureNullable(marcas)) } returns
+            Response.success(TimeEntriesListResponseDto(success = true, data = emptyList(), meta = null))
+        repo.findActiveEntryForStaff(VENUE, STAFF)
+        repo.findActiveEntryForStaff(VENUE, STAFF, deFondo = true)
+        assertThat(marcas).containsExactly(null, "1").inOrder()
+
+        val parametro = ApiService::class.java.methods.first { it.name == "getMyTimeEntries" }.parameterAnnotations
+            .flatMap { it.toList() }.filterIsInstance<retrofit2.http.Header>().single()
+        assertThat(parametro.value).isEqualTo(com.jaac.avoqado_tpv.core.data.network.interceptors.TokenAuthenticator.SEGUNDO_PLANO)
+    }
+
+    /** Codex r1 #6: `Timber.e` es un reporte de Crashlytics; con el SERVIDOR caído serían cuatro por minuto en cada terminal. */
+    @Test
+    fun `repositorio - una falla del servidor o una lectura cortada no se reportan como error`() = runBlocking {
+        val errores = mutableListOf<String>()
+        val arbol = object : timber.log.Timber.Tree() {
+            override fun log(priority: Int, tag: String?, message: String, t: Throwable?) { if (priority >= android.util.Log.ERROR) errores += message }
+        }
+        timber.log.Timber.plant(arbol)
+        try {
+            for (codigo in listOf(401, 404, 429, 500, 503)) {
+                coEvery { api.getMyTimeEntries(any(), any(), any(), any(), any(), any()) } returns Response.error(codigo, "".toResponseBody())
+                repo.findActiveEntryForStaff(VENUE, STAFF, deFondo = true)
+            }
+            val preguntada = kotlinx.coroutines.CompletableDeferred<Unit>()
+            coEvery { api.getMyTimeEntries(any(), any(), any(), any(), any(), any()) } coAnswers { preguntada.complete(Unit); kotlinx.coroutines.awaitCancellation() }
+            val lectura = launch(Dispatchers.IO) { repo.findActiveEntryForStaff(VENUE, STAFF, deFondo = true) }
+            preguntada.await()
+            lectura.cancelAndJoin()
+        } finally {
+            timber.log.Timber.uproot(arbol)
+        }
+        assertThat(errores).isEmpty()
     }
 
     @Test
@@ -354,6 +500,43 @@ class AsistenciaSinRedTest {
     /** `_isAttendanceLoading` nace en true y baja a false en el `finally` del fetch (que corre en Dispatchers.IO). */
     private fun esperarAsistencia(vm: HomeViewModel) = runBlocking {
         withTimeout(10_000) { vm.isAttendanceLoading.first { !it } }
+    }
+
+    private fun esperarA(ya: () -> Boolean) = runBlocking { withTimeout(10_000) { while (!ya()) kotlinx.coroutines.delay(10) } }
+
+    private val trabajando = entrada(id = "te-1", status = TimeEntryStatus.CLOCKED_IN, clockIn = LocalDateTime.of(2026, 10, 21, 9, 30))
+
+    private fun pideLaEntrada(si: Boolean) =
+        every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings.DEFAULT.copy(requireClockInToLogin = si)
+
+    private fun lecturaDe(vm: HomeViewModel) =
+        HomeViewModel::class.java.getDeclaredField("lecturaDeAsistencia").apply { isAccessible = true }.get(vm) as Job
+
+    /**
+     * El Inicio pregunta solo y el SERVIDOR no contesta hasta que se complete lo que regresa. `NonCancellable`: como una respuesta que ya venía
+     * en camino, llega aunque la lectura se haya soltado. El Job es el Inicio a la vista.
+     */
+    private fun leerDeFondoSinRespuesta(vm: HomeViewModel): Pair<kotlinx.coroutines.CompletableDeferred<kotlin.Result<TimeEntry?>>, Job> {
+        val preguntada = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val contesta = kotlinx.coroutines.CompletableDeferred<kotlin.Result<TimeEntry?>>().also { sinContestar += it }
+        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, deFondo = true) } coAnswers {
+            preguntada.complete(Unit)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { contesta.await() }
+        }
+        val inicio = kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch { vm.ponerAlDiaLaAsistencia() }
+        runBlocking { withTimeout(10_000) { preguntada.await() } }
+        return contesta to inicio
+    }
+
+    /** Una lectura de fondo entera, con el SERVIDOR contestando [respuesta]. Regresa todo lo que «Cargando…» valió mientras tanto. */
+    private fun leerDeFondo(vm: HomeViewModel, respuesta: kotlin.Result<TimeEntry?>): Set<Boolean> {
+        val cargando = java.util.concurrent.ConcurrentHashMap.newKeySet<Boolean>()
+        val mira = kotlinx.coroutines.CoroutineScope(Dispatchers.Unconfined).launch { vm.isAttendanceLoading.collect { cargando += it } }
+        val (contesta, inicio) = leerDeFondoSinRespuesta(vm)
+        contesta.complete(respuesta)
+        runBlocking { withTimeout(10_000) { inicio.join() } }
+        mira.cancel()
+        return cargando
     }
 
     /** Lo que decide WelcomeScreen. */

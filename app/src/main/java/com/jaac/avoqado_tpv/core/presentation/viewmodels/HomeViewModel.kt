@@ -452,12 +452,14 @@ class HomeViewModel @Inject constructor(
      * for the logged-in staff member. Used by WelcomeScreen to:
      * - Show TimeclockStatusCard with real-time status
      * - Gate action buttons when clock-in is required
+     *
+     * [deFondo] = nadie la pidió ([ponerAlDiaLaAsistencia]): no dice «Cargando…» y, si falla, deja lo que se veía.
      */
-    private fun fetchAttendanceState() {
+    private fun fetchAttendanceState(deFondo: Boolean = false): Job {
         lecturaDeAsistencia?.cancel() // si llegara al final, una respuesta vieja taparía la salida que se acaba de registrar
-        lecturaDeAsistencia = viewModelScope.launch(Dispatchers.IO) {
+        return viewModelScope.launch(Dispatchers.IO) {
             try {
-                _isAttendanceLoading.value = true
+                if (!deFondo) _isAttendanceLoading.value = true
                 val venueId = secureStorage.getVenueId() ?: return@launch
                 val staffId = secureStorage.getStaffId() ?: return@launch
 
@@ -466,7 +468,7 @@ class HomeViewModel @Inject constructor(
                 _requireClockInToLogin.value = settings.requireClockInToLogin
 
                 // Load active time entry
-                val result = timeEntryRepository.findActiveEntryForStaff(venueId, staffId)
+                val result = timeEntryRepository.findActiveEntryForStaff(venueId, staffId, deFondo)
                 if (!isActive) return@launch
                 result.onSuccess { entry ->
                     cachedTimeEntryDao.recordar(venueId, staffId, entry)
@@ -480,6 +482,7 @@ class HomeViewModel @Inject constructor(
                     }
                     Timber.d("⏱ [Attendance] Active entry: ${entry?.status ?: "none"}")
                 }.onFailure { error ->
+                    if (deFondo) return@launch
                     Timber.w(error, "⚠️ [Attendance] Failed to fetch active entry")
                     // Sin red (el servidor no contestó, o tronó) vale la última entrada que ESTE aparato confirmó para ESTA persona:
                     // dejarla en null apagaba Cobrar y todos los botones con «Registra tu entrada». Un 4xx sí es una
@@ -491,12 +494,14 @@ class HomeViewModel @Inject constructor(
                     _clockInTime.value = entry?.let { "Desde las ${it.clockInTime.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))}" }
                     if (entry != null) Timber.i("📦 [Attendance] Sin red: usando la entrada guardada ${entry.id} (${entry.status})")
                 }
+            } catch (e: CancellationException) {
+                throw e // la cortó una lectura más nueva: no es un error
             } catch (e: Exception) {
                 Timber.e(e, "❌ [Attendance] Error fetching attendance state")
             } finally {
                 if (isActive) _isAttendanceLoading.value = false
             }
-        }
+        }.also { lecturaDeAsistencia = it }
     }
 
     /** La entrada guardada de ESTA persona en ESTE negocio (la llave lo garantiza), o null si no hay o no se puede leer. */
@@ -530,6 +535,23 @@ class HomeViewModel @Inject constructor(
      */
     fun refreshAttendance() {
         fetchAttendanceState()
+    }
+
+    /**
+     * hz:784afc7f:D3: la vuelve a leer con el Inicio a la vista ([com.jaac.avoqado_tpv.core.presentation.screens.AsistenciaAlDia]): la entrada
+     * o el descanso se pudo marcar en la tablet. Nunca corta una lectura en curso: con el SERVIDOR lento, ninguna terminaría. Y si la persona
+     * sale del Inicio, la suelta: el checador guarda la misma asistencia, y una respuesta vieja volvería a encender «Cobrar».
+     */
+    suspend fun ponerAlDiaLaAsistencia() {
+        val laPide = tpvSettingsRepository.getCurrentSettings().requireClockInToLogin // pudo cambiar en Ajustes sin que el Inicio naciera otra vez
+        _requireClockInToLogin.value = laPide
+        if (!laPide || lecturaDeAsistencia?.isActive == true) return
+        val lectura = fetchAttendanceState(deFondo = true)
+        try {
+            lectura.join()
+        } finally {
+            lectura.cancel()
+        }
     }
 
     /**

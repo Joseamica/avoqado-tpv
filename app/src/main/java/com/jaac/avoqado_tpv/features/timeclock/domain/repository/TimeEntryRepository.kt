@@ -105,10 +105,12 @@ interface TimeEntryRepository {
      *
      * @param venueId Venue identifier
      * @param staffId Staff member identifier
+     * @param deFondo nadie la pidió en pantalla: con la sesión vencida falla sin enseñar «Verificando sesión…»
      * @return Result with TimeEntry if clocked in, null if not
      */
     suspend fun findActiveEntryForStaff(
         venueId: String,
-        staffId: String
+        staffId: String,
+        deFondo: Boolean = false,
     ): Result<TimeEntry?>
 }

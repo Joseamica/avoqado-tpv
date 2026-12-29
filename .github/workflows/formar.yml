@@ -36,7 +36,7 @@ jobs:
           mkdir -p ~/.gradle
           cat >> ~/.gradle/gradle.properties <<'EOF'
           org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8
-          kotlin.daemon.jvmargs=-Xmx3g
+          kotlin.daemon.jvmargs=-Xmx5g
           org.gradle.workers.max=2
           org.gradle.daemon=false
           org.gradle.parallel=false

@@ -597,7 +597,7 @@ class CheckoutViewModelReferralTest {
         val viewModel = createViewModel()
         conReferidoDe15(viewModel)
 
-        repeat(3) { viewModel.addProduct(fakeProduct(priceCents = 4_900)) }
+        repeat(3) { viewModel.incrementQuantity(viewModel.cartState.value.items.single().id) }
         assertEquals(19_600, viewModel.cartState.value.subtotalCents)
         assertEquals(2_940, viewModel.cartState.value.discountCents)
         assertEquals(16_660, viewModel.cartState.value.totalCents)
@@ -605,6 +605,11 @@ class CheckoutViewModelReferralTest {
         repeat(3) { viewModel.decrementQuantity(viewModel.cartState.value.items.single().id) }
         assertEquals(735, viewModel.cartState.value.discountCents)
         assertEquals(4_165, viewModel.cartState.value.totalCents)
+
+        viewModel.addProduct(fakeProduct(priceCents = 10_000))
+        assertEquals(2_235, viewModel.cartState.value.discountCents)
+        viewModel.removeItem(viewModel.cartState.value.items.last().id)
+        assertEquals(735, viewModel.cartState.value.discountCents)
         viewModel.viewModelScope.cancel()
     }
 

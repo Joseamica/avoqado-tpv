@@ -482,7 +482,7 @@ private fun TotalsBreakdown(cartState: CartState, onQuitarDescuentoDelCliente: (
             val label = when {
                 isFullyComped -> "Cortesía"
                 cartState.orderDiscount != null -> "Descuento (${cartState.orderDiscount.name})"
-                cartState.manualDiscountReason != null -> "Descuento (${cartState.manualDiscountReason})"
+                cartState.manualDiscountLabel != null -> "Descuento (${cartState.manualDiscountLabel})"
                 else -> "Descuento"
             }
             if (cartState.descuentoEsDelCliente && cartState.orderDiscount != null && onQuitarDescuentoDelCliente != null) {

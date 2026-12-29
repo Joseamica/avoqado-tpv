@@ -194,6 +194,51 @@ class CartStateTest {
         assertEquals(0, state.totalCents)
     }
 
+    // hz:717fda70:D1 · Lo que rebaja el descuento a mano se calcula sobre lo que hay ahora en la venta.
+
+    private fun ventaDe(centavos: Int, piezas: Int = 1) =
+        CartState(items = listOf(CartItem(type = CartItemType.CustomAmount, name = "Papas", unitPriceCents = centavos, quantity = piezas)))
+
+    @Test
+    fun `un descuento a mano en porcentaje sigue a la venta y se redondea al centavo como el del catalogo`() {
+        for ((centavos, piezas, percent, esperado) in listOf(
+            listOf(4900, 1, 15, 735), listOf(4900, 4, 15, 2940), listOf(999, 1, 15, 150), listOf(3333, 1, 10, 333), listOf(1, 1, 50, 1),
+            listOf(4900, 1, 100, 4900), listOf(30_000_000, 1, 15, 4_500_000),
+        )) {
+            val venta = ventaDe(centavos, piezas)
+            assertEquals(esperado, venta.copy(manualDiscountPercent = percent).discountCents)
+            assertEquals(esperado, venta.copy(orderDiscount = percentageDiscount(percent)).discountCents)
+            assertEquals(venta.subtotalCents - esperado, venta.copy(manualDiscountPercent = percent).totalCents)
+        }
+        assertEquals(0, CartState(manualDiscountPercent = 15).discountCents)
+        assertTrue(CartState(manualDiscountPercent = 15).hayDescuentoAMano)
+    }
+
+    @Test
+    fun `un monto fijo no cambia con la venta y nunca rebaja mas de lo que vale`() {
+        assertEquals(5000, ventaDe(4900, piezas = 4).copy(manualDiscountFixedCents = 5000).manualDiscountCents)
+        assertEquals(4900, ventaDe(4900).copy(manualDiscountFixedCents = 5000).manualDiscountCents)
+        assertEquals(0, CartState(manualDiscountFixedCents = 5000).manualDiscountCents)
+    }
+
+    @Test
+    fun `la hoja dice el porcentaje, el motivo o los dos, y el del referido una sola vez`() {
+        assertEquals("10%", CartState(manualDiscountPercent = 10).manualDiscountLabel)
+        assertEquals("10% · Vecina", CartState(manualDiscountPercent = 10, manualDiscountReason = "Vecina").manualDiscountLabel)
+        assertEquals("Vecina", CartState(manualDiscountFixedCents = 500, manualDiscountReason = "Vecina").manualDiscountLabel)
+        assertEquals(null, CartState(manualDiscountFixedCents = 500).manualDiscountLabel)
+        val referido = CartState(
+            manualDiscountPercent = 15, manualDiscountReason = "Referido por Ana (15%)", manualDiscountSource = "REFERRAL_NEW_CUSTOMER",
+        )
+        assertEquals("Referido por Ana (15%)", referido.manualDiscountLabel)
+    }
+
+    @Test
+    fun `sinDescuentoAMano lo quita completo`() {
+        val puesto = CartState(manualDiscountPercent = 15, manualDiscountFixedCents = 1, manualDiscountReason = "x", manualDiscountSource = "y")
+        assertEquals(CartState(), puesto.sinDescuentoAMano())
+    }
+
     @Test
     fun `hasOnlyCustomAmounts is true when cart has only manual amounts`() {
         val custom = CartItem(

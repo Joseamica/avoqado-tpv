@@ -58,7 +58,7 @@ class CarritoEnCursoTest {
             scope = DiscountScope.ORDER, conditions = DiscountConditions(BigDecimal("50"), null, null, "14:00", "18:00"),
             active = true, requiresAuthorization = false,
         ),
-        manualDiscountCents = 0, orderNote = "para llevar", selectedStaffId = "staff-1", selectedStaffName = "María",
+        manualDiscountFixedCents = 0, orderNote = "para llevar", selectedStaffId = "staff-1", selectedStaffName = "María",
         orderType = OrderType.PICKUP, referido = ReferidoDeLaVenta("ANA-2026", "Ana", 10),
     )
 
@@ -191,6 +191,26 @@ class CarritoEnCursoTest {
         assertThat(guardado.cart.descuentosDelClienteQuitados).isEmpty()
         assertThat(guardado.cart.autorizacionDelDescuento).isNull()
         assertThat(guardado.cliente?.descuentoDelCliente).isNull()
+    }
+
+    /** hz:717fda70:D1 */
+    @Test fun `el descuento a mano en porcentaje vuelve como porcentaje`() = runTest {
+        val carrito = carritoCompleto().copy(orderDiscount = null, manualDiscountPercent = 15, manualDiscountReason = "Vecina")
+        CarritoEnCurso(contexto).guardar("venue-1", llave, carrito)
+
+        assertThat(CarritoEnCurso(contexto).leer("venue-1")!!.second).isEqualTo(carrito)
+    }
+
+    /** hz:717fda70:D1 · La versión anterior sólo guardaba pesos: la venta vuelve con lo que la cajera ya había visto. */
+    @Test fun `el descuento guardado en pesos por la version anterior vuelve igual`() = runTest {
+        CarritoEnCurso(contexto).guardar("venue-1", llave, carritoCompleto().copy(orderDiscount = null, manualDiscountFixedCents = 735))
+        val prefs = contexto.getSharedPreferences("avoqado_carrito_en_curso", android.content.Context.MODE_PRIVATE)
+        assertThat(prefs.getString("carrito_venue-1", null)).doesNotContain("manualDiscountPercent")
+
+        val vuelto = CarritoEnCurso(contexto).leer("venue-1")!!.second
+
+        assertThat(vuelto.manualDiscountPercent).isNull()
+        assertThat(vuelto.discountCents).isEqualTo(735)
     }
 
     @Test fun `la marca booleana de quitar de una version de prueba se lee como null y el carrito vuelve`() = runTest {

@@ -23,13 +23,15 @@ data class CartState(
     val items: List<CartItem> = emptyList(),
     val orderDiscount: Discount? = null,
     /**
-     * Operator-typed order-level discount in cents. Mutually exclusive with
+     * Operator-typed order-level discount. Mutually exclusive with
      * [orderDiscount] (predefined). Used by the Shortcuts → Descuento manual
-     * subview when no Discount entity backs the reduction. Travels as
-     * `discount` (no `orderDiscountId`) to the new createOrderWithItems
-     * endpoint, which accepts freeform amounts.
+     * subview when no Discount entity backs the reduction.
+     *
+     * hz:717fda70:D1 · Es lo que escribió la cajera: un % ([manualDiscountPercent], también el del referido) o, si es null, estos centavos.
+     * Lo que rebaja ahora, y lo que viaja, es [manualDiscountCents].
      */
-    val manualDiscountCents: Int = 0,
+    val manualDiscountFixedCents: Int = 0,
+    val manualDiscountPercent: Int? = null,
     val manualDiscountReason: String? = null,
     /**
      * Optional tag identifying who created the manual discount. Used by the
@@ -73,12 +75,24 @@ data class CartState(
             .filter { it.type is CartItemType.ProductItem }
             .sumOf { it.totalPriceCents }
 
+    val hayDescuentoAMano: Boolean
+        get() = manualDiscountPercent != null || manualDiscountFixedCents > 0
+
+    /**
+     * Lo que rebaja AHORA el descuento a mano: el % sigue a la venta y el monto fijo nunca pasa de lo que vale. Travels as `discount` (no
+     * `orderDiscountId`) to the createOrderWithItems endpoint, which accepts freeform amounts.
+     */
+    val manualDiscountCents: Int
+        get() = (manualDiscountPercent?.let { porcentajeEnCentavos(subtotalCents, it) } ?: manualDiscountFixedCents)
+            .coerceIn(0, subtotalCents.coerceAtLeast(0))
+
+    /** Cómo se llama en la hoja. El % se dice porque su importe cambia con la venta; el referido ya lo trae en su motivo. */
+    val manualDiscountLabel: String?
+        get() = listOfNotNull(manualDiscountPercent?.takeIf { manualDiscountSource == null }?.let { "$it%" }, manualDiscountReason)
+            .joinToString(" · ").ifEmpty { null }
+
     val discountCents: Int
-        get() = when {
-            orderDiscount != null -> orderDiscount.calculateDiscountCents(subtotalCents)
-            manualDiscountCents > 0 -> manualDiscountCents.coerceAtMost(subtotalCents)
-            else -> 0
-        }
+        get() = orderDiscount?.calculateDiscountCents(subtotalCents) ?: manualDiscountCents
 
     /**
      * Portion of the discount that "lands on" taxable items, proportional to
@@ -110,6 +124,10 @@ data class CartState(
     val isEmpty: Boolean
         get() = items.isEmpty()
 
+    fun sinDescuentoAMano() = copy(
+        manualDiscountFixedCents = 0, manualDiscountPercent = null, manualDiscountReason = null, manualDiscountSource = null,
+    )
+
     val subtotalDisplay: String get() = formatCents(subtotalCents)
     val discountDisplay: String get() = formatCents(discountCents)
     val taxDisplay: String get() = formatCents(taxCents)
@@ -119,6 +137,9 @@ data class CartState(
 /** Quién recomendó a la clienta de esta venta. [nombre] y [porcentaje] sólo son para volver a enseñarlo. */
 @Immutable
 data class ReferidoDeLaVenta(val codigo: String, val nombre: String, val porcentaje: Int)
+
+/** Un % entero al centavo, como el SERVIDOR y avoqado-android. En `Long`: en `Int` se desborda arriba de $214,748. */
+internal fun porcentajeEnCentavos(subtotalCents: Int, percent: Int): Int = ((subtotalCents.toLong() * percent + 50) / 100).toInt()
 
 private fun formatCents(cents: Int): String =
     "$${String.format(java.util.Locale.US, "%,.2f", cents / 100.0)}"

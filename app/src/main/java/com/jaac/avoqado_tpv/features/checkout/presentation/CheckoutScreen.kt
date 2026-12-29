@@ -314,6 +314,7 @@ fun CheckoutScreen(
                         onApplyCortesia = viewModel::applyCortesiaToItem,
                         onRemoveCortesia = viewModel::removeCortesiaFromItem,
                         onApplyManualDiscount = viewModel::applyManualOrderDiscount,
+                        onApplyManualPercentDiscount = viewModel::applyManualPercentDiscount,
                         onClearManualDiscount = {
                             viewModel.clearManualOrderDiscount()
                             // Also clear any predefined/coupon-derived order

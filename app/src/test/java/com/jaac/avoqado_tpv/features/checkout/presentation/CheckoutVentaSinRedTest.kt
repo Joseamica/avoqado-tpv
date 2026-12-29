@@ -1434,12 +1434,99 @@ class CheckoutVentaSinRedTest {
 
     // ── hz:717fda70:D1: el descuento a mano que viaja es el que se ve ───────────────────────────────────────────────────────────
 
+    @Test fun `D1 el porcentaje a mano sigue a la venta y viaja el importe de ahora`() = runTest {
+        val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
+        coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados)) } returns
+            Result.success(ordenDelServidor(BigDecimal("166.60")))
+        val vm = viewModel()
+        vm.addProduct(producto(centavos = 4900))
+        vm.applyManualPercentDiscount(15, "Vecina")
+        assertEquals(735, vm.cartState.value.discountCents)
+        repeat(3) { vm.addProduct(producto(centavos = 4900)) }
+        assertEquals(2940, vm.cartState.value.discountCents)
+
+        vm.prepareForPayment().getOrThrow()
+
+        assertEquals(BigDecimal("29.40"), enviados.single().discount)
+        assertEquals(BigDecimal("196.00"), enviados.single().subtotal)
+        assertEquals(BigDecimal("166.60"), enviados.single().total)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `D1 sin permiso, el gerente autoriza el importe con el que se cobra, no el de cuando se puso`() = runTest {
+        coEvery { permissions.hasPermission("discounts:apply") } returns false
+        val llaves = mutableListOf<String>()
+        pinDelDescuento(Autorizacion.ConPin("tok-d"), llaves)
+        val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
+        coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados)) } returns
+            Result.success(ordenDelServidor(BigDecimal("166.60")))
+        val vm = viewModel()
+        vm.addProduct(producto(centavos = 4900))
+        vm.applyManualPercentDiscount(15, null)
+        repeat(3) { vm.addProduct(producto(centavos = 4900)) }
+
+        vm.prepareForPayment().getOrThrow()
+
+        assertEquals(listOf("descuento-venta:manual:${enviados.single().externalId}:m2940"), llaves)
+        assertEquals(BigDecimal("29.40"), enviados.single().discount)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `D1 un cien por ciento a mano sigue siendo cortesia aunque se agreguen productos`() = runTest {
+        coEvery { permissions.hasPermission("orders:comp") } returns false
+        val vm = viewModel()
+        vm.addProduct(producto())
+        vm.applyManualPercentDiscount(100, null)
+        vm.addProduct(producto("p-2"))
+        assertEquals(0, vm.cartState.value.totalCents)
+        connectionStateManager.setInternetConnected(false)
+
+        assertTrue("Sin red y sin permiso, una cortesía no se guarda", vm.prepareForPayment().isFailure)
+        assertTrue(aparato.filas.isEmpty())
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `D1 sin permiso y sin red el porcentaje tampoco se pone`() = runTest {
+        coEvery { permissions.hasPermission("discounts:apply") } returns false
+        connectionStateManager.setInternetConnected(false)
+        val vm = viewModel()
+        vm.addProduct(producto())
+        val antes = vm.cartState.value
+
+        vm.applyManualPercentDiscount(15, null)
+
+        assertEquals(antes, vm.cartState.value)
+        assertEquals(TEXTO_DESCUENTO_SIN_RED, vm.aviso.value)
+    }
+
+    @Test fun `D1 la app se cierra a media venta, vuelve con su porcentaje y la misma llave, y sigue a la venta`() = runTest {
+        val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
+        coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados)) } returns Result.failure(error422)
+        val antes = viewModel()
+        antes.addProduct(producto(centavos = 4900))
+        antes.applyManualPercentDiscount(15, "Vecina")
+        antes.prepareForPayment()
+        antes.viewModelScope.cancel()
+
+        val despues = viewModel()
+        assertEquals(735, despues.cartState.value.discountCents)
+        despues.prepareForPayment()
+        assertEquals("Sin cambios es la misma venta", 1, enviados.map { it.externalId }.distinct().size)
+
+        despues.addProduct(producto(centavos = 4900))
+        assertEquals(1470, despues.cartState.value.discountCents)
+        despues.prepareForPayment()
+        assertEquals("Con otro producto es otra venta", 2, enviados.map { it.externalId }.distinct().size)
+        assertEquals(BigDecimal("14.70"), enviados.last().discount)
+        despues.viewModelScope.cancel()
+    }
+
     @Test fun `D1 un monto fijo mayor que lo que queda viaja topado, con el total que se ve`() = runTest {
         val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
         coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados)) } returns
             Result.success(ordenDelServidor(BigDecimal.ZERO))
         val vm = viewModel()
-        repeat(4) { vm.addProduct(producto(centavos = 4900)) }
+        vm.addProduct(producto(centavos = 4900), quantity = 4)
         vm.applyManualOrderDiscount(5000, null)
         repeat(3) { vm.decrementQuantity(vm.cartState.value.items.single().id) }
         assertEquals(0, vm.cartState.value.totalCents)

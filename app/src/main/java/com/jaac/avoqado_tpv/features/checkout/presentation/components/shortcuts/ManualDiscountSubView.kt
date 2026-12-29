@@ -34,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
+import com.jaac.avoqado_tpv.features.checkout.domain.model.porcentajeEnCentavos
 import com.jaac.avoqado_tpv.features.plan.domain.model.PlanTier
 import com.jaac.avoqado_tpv.features.plan.presentation.PlanGate
 
@@ -42,9 +43,10 @@ import com.jaac.avoqado_tpv.features.plan.presentation.PlanGate
  *  - **Porcentaje**: 0-100 of the gross subtotal
  *  - **Monto fijo**: any value up to the subtotal
  *
- * Reason is optional but recommended for audit. The amount is stored locally
- * on the cart as `manualDiscountCents` and travels to the backend in the
- * `discount` field (no Discount entity backing it).
+ * Reason is optional but recommended for audit. El carrito guarda lo que se
+ * escribió (el % o el monto) y lo que rebaja en ese momento,
+ * `manualDiscountCents`, travels to the backend in the `discount` field (no
+ * Discount entity backing it).
  *
  * If a predefined discount is currently applied, this view replaces it on
  * apply (UI shows a banner explaining the swap).
@@ -59,6 +61,7 @@ import com.jaac.avoqado_tpv.features.plan.presentation.PlanGate
 fun ManualDiscountSubView(
     cartState: CartState,
     onApply: (amountCents: Int, reason: String?) -> Unit,
+    onApplyPercent: (percent: Int, reason: String?) -> Unit,
     onClear: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -89,6 +92,7 @@ fun ManualDiscountSubView(
             ManualDiscountFormBody(
                 cartState = cartState,
                 onApply = onApply,
+                onApplyPercent = onApplyPercent,
                 onClear = onClear,
                 onBack = onBack,
             )
@@ -104,6 +108,7 @@ fun ManualDiscountSubView(
 private fun ManualDiscountFormBody(
     cartState: CartState,
     onApply: (amountCents: Int, reason: String?) -> Unit,
+    onApplyPercent: (percent: Int, reason: String?) -> Unit,
     onClear: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -133,7 +138,7 @@ private fun ManualDiscountFormBody(
             cartState.manualDiscountCents.takeIf { it > 0 }?.let { current ->
                 CurrentDiscountBanner(
                     amountText = "−$${String.format(java.util.Locale.US, "%,.2f", current / 100.0)}",
-                    reason = cartState.manualDiscountReason,
+                    reason = cartState.manualDiscountLabel,
                     onClear = onClear,
                 )
             }
@@ -206,7 +211,8 @@ private fun ManualDiscountFormBody(
             Button(
                 onClick = {
                     if (computedCents > 0) {
-                        onApply(computedCents, reason.trim().takeIf { it.isNotEmpty() })
+                        val motivo = reason.trim().takeIf { it.isNotEmpty() }
+                        if (mode == DiscountMode.PERCENT) onApplyPercent(porcentajeEscrito(input), motivo) else onApply(computedCents, motivo)
                         onBack()
                     }
                 },
@@ -233,14 +239,12 @@ private fun ManualDiscountFormBody(
 
 private enum class DiscountMode { PERCENT, AMOUNT }
 
+private fun porcentajeEscrito(input: String): Int = (input.toIntOrNull() ?: 0).coerceIn(0, 100)
+
 private fun computeManualDiscountCents(mode: DiscountMode, input: String, subtotalCents: Int): Int {
     if (subtotalCents <= 0 || input.isBlank()) return 0
     return when (mode) {
-        DiscountMode.PERCENT -> {
-            val pct = input.toIntOrNull() ?: return 0
-            val clamped = pct.coerceIn(0, 100)
-            (subtotalCents * clamped / 100).coerceAtMost(subtotalCents)
-        }
+        DiscountMode.PERCENT -> porcentajeEnCentavos(subtotalCents, porcentajeEscrito(input))
         DiscountMode.AMOUNT -> {
             val pesos = input.toDoubleOrNull() ?: return 0
             (pesos * 100).toInt().coerceIn(0, subtotalCents)

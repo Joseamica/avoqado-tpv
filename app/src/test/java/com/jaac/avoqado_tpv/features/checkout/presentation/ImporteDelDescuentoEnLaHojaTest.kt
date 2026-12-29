@@ -38,7 +38,7 @@ class ImporteDelDescuentoEnLaHojaTest {
                     CartDetailsSheet(
                         cartState = CartState(
                             items = listOf(CartItem(type = CartItemType.ProductItem("p-1"), name = "Papas", unitPriceCents = 4900)),
-                            manualDiscountCents = 735, manualDiscountReason = motivo,
+                            manualDiscountFixedCents = 735, manualDiscountReason = motivo,
                         ),
                         customerName = null, onCustomerTap = {}, onClose = {}, onClearCart = {}, onRemoveItem = {}, onIncrementQuantity = {},
                         onDecrementQuantity = {}, onAddNote = {}, onApplyTax = null, onCharge = {},

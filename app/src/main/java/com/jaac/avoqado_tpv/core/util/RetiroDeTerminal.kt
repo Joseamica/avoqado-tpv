@@ -48,8 +48,7 @@ class RetiroDeTerminal @Inject constructor(
      */
     suspend fun borrarSiYaSubio(): Boolean {
         if (!cerrar()) return false
-        secureStorage.clearAll()
-        secureStorage.marcarRetirada() // al volver a abrirla, también sin internet, dice que la retiraron y si le quedaron cobros
+        secureStorage.vaciarLaRetirada() // al volver a abrirla, también sin internet, dice que la retiraron y si le quedaron cobros
         return true
     }
 
@@ -116,7 +115,7 @@ class RetiroDeTerminal @Inject constructor(
         var sinRevisar = 0
         var devoluciones = 0
         val (cobros, subiendo) = leer(0 to true) {
-            // hz:ece191fe:D2: esto no sube solo. Se resuelve en su sucursal, y ya borrada la terminal no recuerda cuál era: cuentan todas.
+            // hz:ece191fe:D2: esto no sube solo. Se resuelve en su sucursal; cuentan todas, porque aquí ya nadie puede entrar a revisarlo.
             sinRevisar = cobrosSinRevisar(null) + cobrosConSaldoSinConfirmar(secureStorage)
             devoluciones = pendingRefundDao().run { getPendingCount() + getFailedCount() } + paymentAttemptDao().contarDevolucionesSinCola(null)
             cobrosPorSubir() to (tieneConQueSubir() && quedaPorSubir())

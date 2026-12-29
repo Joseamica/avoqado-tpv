@@ -234,7 +234,7 @@ class DeviceInfoManager @Inject constructor(
 
     /**
      * hz:4c6cc82a:D18: ¿el SERVIDOR la tiene activada en una sucursal que no es la que recuerda? Se le pasa la respuesta de
-     * [checkActivationStatusWithBackend], que ya guardó la del SERVIDOR si aquí no había ninguna o si estaba retirada.
+     * [checkActivationStatusWithBackend], que ya guardó la del SERVIDOR si aquí no había ninguna o si la retirada volvió a la suya.
      */
     fun activadaEnOtraSucursal(status: ActivationStatusResponse): Boolean {
         val aqui = secureStorage.getVenueId()

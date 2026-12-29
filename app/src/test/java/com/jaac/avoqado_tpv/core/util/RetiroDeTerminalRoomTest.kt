@@ -108,9 +108,10 @@ class RetiroDeTerminalRoomTest {
     )
 
     private fun quedoBorrada() {
-        assertThat(storage.getVenueId()).isNull()
+        assertThat(storage.getVenueId()).isEqualTo(NEGOCIO) // hz:ece191fe:D2: recuerda de cuál era, para decirlo si la reactivan en otra
         assertThat(storage.getToken()).isNull()
         assertThat(storage.estaRetirada()).isTrue() // para decirlo al volver a abrirla sin internet
+        assertThat(aparato.isDeviceActivated()).isFalse()
     }
 
     @Test fun `sin nada guardado se borra al momento, como siempre`() = runBlocking {
@@ -326,6 +327,24 @@ class RetiroDeTerminalRoomTest {
     }
 
     /** Sin la serie guardada, el PIN contesta «El dispositivo debe activarse primero» y el latido de fondo no arranca. */
+    /** hz:ece191fe:D2, visto en la PAX: ya borrada no recordaba de cuál era, y entraba derecho a la otra con un cobro que sólo existe aquí. */
+    @Test fun `ya borrada, si la reactivan en otra sucursal primero dice lo que guarda`() = runBlocking {
+        cobroDeMesa(estado = SyncIntentEntity.STATUS_REJECTED)
+        aparato.checkActivationStatusWithBackend()
+        quedoBorrada()
+
+        respuesta = enElNorte
+        aparato.checkActivationStatusWithBackend()
+        assertThat(aparato.activadaEnOtraSucursal(enElNorte)).isTrue()
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).contains("Tiene 1 cobro de la sucursal anterior")
+
+        db.syncIntentDao().dismiss("cobro-1", NEGOCIO)
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isNull()
+        reabre()
+        assertThat(storage.getVenueId()).isEqualTo("negocio-2")
+        assertThat(aparato.isDeviceActivated()).isTrue()
+    }
+
     @Test fun `recien reinstalada y reactivada desde Avoqado guarda tambien su serie`() = runBlocking {
         context.getSharedPreferences("retiro", Context.MODE_PRIVATE).edit().clear().commit()
         aparato.checkActivationStatusWithBackend()

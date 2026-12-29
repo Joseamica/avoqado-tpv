@@ -1149,7 +1149,14 @@ class SecureStorage @Inject constructor(
      */
     fun clearAll() = vaciar(encryptedPrefs)
 
-    private fun vaciar(prefs: SharedPreferences, venueId: String? = null) {
+    /**
+     * La que Avoqado retiró, ya sin nada por subir: como [clearAll], pero sigue diciendo que la retiraron ([marcarRetirada]) y de qué sucursal
+     * era. Sin eso, si la reactivan en otra, entraría sin decir lo que guarda de ésta (hz:ece191fe:D2).
+     */
+    @Synchronized
+    fun vaciarLaRetirada() = vaciar(encryptedPrefs, getVenueId(), retirada = true)
+
+    private fun vaciar(prefs: SharedPreferences, venueId: String? = null, retirada: Boolean = false) {
         // Device command identity and unacknowledged receipts survive the wipe;
         // neither grants staff, venue or payment access.
         val serial = prefs.getString(KEY_SERIAL_NUMBER, null)
@@ -1164,7 +1171,9 @@ class SecureStorage @Inject constructor(
             .putString("tpv_command_enrolled", enrolled)
             .putString("tpv_command_token", commandToken)
             .putString("tpv_command_inbox", commandInbox)
-            .putString(LLAVE_DEL_ALMACEN, cobrosConSaldo).commit()) { "Could not clear terminal data" }
+            .putString(LLAVE_DEL_ALMACEN, cobrosConSaldo)
+            .apply { if (retirada) putBoolean(KEY_RETIRADA, true).putBoolean(KEY_PIDE_PIN, true) }
+            .commit()) { "Could not clear terminal data" }
         Timber.w("All secure storage data cleared")
     }
 

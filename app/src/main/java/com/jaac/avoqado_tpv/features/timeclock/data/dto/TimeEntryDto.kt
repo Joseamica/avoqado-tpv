@@ -28,7 +28,6 @@ data class TimeEntryDto(
     val checkInPhotoUrl: String?, // Firebase Storage URL of clock-in photo (anti-fraud)
     val facadePhotoUrl: String? = null, // Firebase URL: store front photo at clock-in
     val depositPhotoUrl: String? = null, // Firebase URL: bank deposit voucher at clock-out
-    val checkOutPhotoUrl: String? = null, // Firebase Storage URL of clock-out photo
     val staff: StaffInfoDto?,
     val breaks: List<TimeEntryBreakDto>?,
     val autoClockOut: Boolean?, // Was this entry auto-closed by the system?
@@ -127,7 +126,6 @@ fun TimeEntryDto.toDomain(zoneId: ZoneId = com.jaac.avoqado_tpv.core.util.VenueT
         checkInPhotoUrl = checkInPhotoUrl,
         facadePhotoUrl = facadePhotoUrl,
         depositPhotoUrl = depositPhotoUrl,
-        checkOutPhotoUrl = checkOutPhotoUrl,
         breaks = breaks?.map { it.toDomain(zoneId) } ?: emptyList(),
         autoClockOut = autoClockOut ?: false,
         autoClockOutNote = autoClockOutNote

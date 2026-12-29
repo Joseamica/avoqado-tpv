@@ -71,17 +71,21 @@ class TimeclockViewModelTest {
     }
 
     @Test
-    fun `P1 salida sin internet y sin poder releer — NO pasa a fuera de turno`() = prueba {
-        reloj.lecturas(listOf(ok(dentro), Result.failure(sinRed)))
+    fun `P1 salida sin internet y sin poder releer — no enseña ningún estado, y Reintentar vuelve a preguntar`() = prueba {
+        reloj.lecturas(listOf(ok(dentro), Result.failure(sinRed), Result.failure(sinRed), ok(dentro)))
         reloj.salida = { Result.failure(sinRed) }
-        val vm = abrir()
-        vm.clockOut()
-        advanceUntilIdle()
+        val vm = abrir(autoAction = "clockOut")
+        // El último estado puede ser viejo: no se enseña ninguno.
+        assertThat((vm.state.value as TimeclockState.Error).message).startsWith("No se pudo confirmar tu salida. Sin conexión.")
 
-        val listo = vm.state.value as TimeclockState.Ready
-        assertThat(listo.currentEntry).isEqualTo(dentro)
-        assertThat(listo.aviso?.titulo).isEqualTo("No se pudo confirmar tu salida")
-        assertThat(listo.aviso?.detalle).startsWith("Sin conexión.")
+        vm.retry() // sigue sin poder preguntar: la petición sí se mandó, no se afirma que no quedó
+        advanceUntilIdle()
+        assertThat((vm.state.value as TimeclockState.Error).message).startsWith("No se pudo confirmar tu salida.")
+
+        vm.retry()
+        advanceUntilIdle()
+        assertThat((vm.state.value as TimeclockState.Ready).currentEntry).isEqualTo(dentro)
+        assertThat(reloj.salidas).isEqualTo(1) // Reintentar pregunta; no manda otra salida sola
     }
 
     @Test
@@ -98,44 +102,42 @@ class TimeclockViewModelTest {
     }
 
     @Test
-    fun `P1 la terminal reenvió sola y contestaron 400 — sin poder releer no se afirma que no quedó`() = prueba {
+    fun `P1 contestaron 400 y no se puede releer — dice lo que contestó el SERVIDOR sin enseñar un estado que lo contradiga`() = prueba {
         reloj.lecturas(listOf(ok(dentro), Result.failure(sinRed)))
-        reloj.salida = { Result.failure(ApiException.HttpError(400, "x", "El empleado no tiene entrada registrada")) }
+        reloj.salida = { Result.failure(ApiException.HttpError(400, "x", "Tu entrada del lunes se cerró como salida olvidada")) }
         val vm = abrir()
         vm.clockOut()
         advanceUntilIdle()
 
-        val aviso = (vm.state.value as TimeclockState.Ready).aviso
-        assertThat(aviso?.titulo).isEqualTo("No se pudo confirmar tu salida")
-        assertThat(aviso?.detalle).startsWith("El empleado no tiene entrada registrada")
+        // El último estado puede ser viejo: no se enseña ninguno.
+        assertThat((vm.state.value as TimeclockState.Error).message).startsWith("No se pudo confirmar tu salida. Tu entrada del lunes se cerró como salida olvidada")
     }
 
     @Test
-    fun `P1 salió desde otro aparato mientras subía su foto — esta foto no quedó y se dice`() = prueba {
+    fun `P1 repite la salida con otra foto y ya había quedado — ya está fuera, no se le dice que no se registró`() = prueba {
         ajustes = ajustes.copy(requireDepositPhoto = true)
-        coEvery { fotos.uploadDepositPhoto(any(), any(), any(), any(), any()) } returns Result.success("https://foto/mia")
-        reloj.lecturas(listOf(ok(dentro), ok(fuera)))
+        coEvery { fotos.uploadDepositPhoto(any(), any(), any(), any(), any()) } returns Result.success("https://foto/segunda")
+        val conLaPrimera = fuera.copy(depositPhotoUrl = "https://foto/primera")
+        reloj.lecturas(listOf(ok(dentro), ok(conLaPrimera)))
         reloj.salida = { Result.failure(ApiException.HttpError(400, "x", "El empleado no tiene entrada registrada")) }
         val vm = conFotoDeSalida()
         vm.confirmPhoto()
         advanceUntilIdle()
 
-        assertThat((vm.state.value as TimeclockState.Ready).aviso?.titulo).isEqualTo("No se registró tu salida")
-        assertThat(eventos).isEmpty()
+        assertThat(eventos).containsExactly(TimeclockEvent.ClockOutSuccess(conLaPrimera, conLaPrimera.totalHours))
     }
 
     @Test
-    fun `respuesta perdida con foto — la checada trae esta misma foto y se trata como registrada`() = prueba {
-        ajustes = ajustes.copy(requireDepositPhoto = true)
-        coEvery { fotos.uploadDepositPhoto(any(), any(), any(), any(), any()) } returns Result.success("https://foto/mia")
-        val conMiFoto = fuera.copy(depositPhotoUrl = "https://foto/mia")
-        reloj.lecturas(listOf(ok(dentro), ok(conMiFoto)))
+    fun `P1 guardar para Inicio tarda más de 5 segundos — no tira lo que contestó el SERVIDOR`() = prueba {
+        reloj.lecturas(listOf(ok(dentro), ok(fuera)))
         reloj.salida = { Result.failure(sinRed) }
-        val vm = conFotoDeSalida()
-        vm.confirmPhoto()
+        val vm = abrir()
+        demoraAlGuardar = 6_000
+        vm.clockOut()
         advanceUntilIdle()
 
-        assertThat(eventos).containsExactly(TimeclockEvent.ClockOutSuccess(conMiFoto, conMiFoto.totalHours))
+        assertThat((vm.state.value as TimeclockState.Ready).currentEntry).isNull()
+        assertThat(eventos).containsExactly(TimeclockEvent.ClockOutSuccess(fuera, fuera.totalHours))
     }
 
     @Test
@@ -201,7 +203,7 @@ class TimeclockViewModelTest {
         vm.clockOut()
         advanceUntilIdle()
 
-        assertThat((vm.state.value as TimeclockState.Ready).aviso?.titulo).isEqualTo("No se pudo confirmar tu salida")
+        assertThat((vm.state.value as TimeclockState.Error).message).startsWith("No se pudo confirmar tu salida.")
         assertThat(currentTime - antes).isAtMost(5_000)
     }
 
@@ -368,6 +370,19 @@ class TimeclockViewModelTest {
         assertThat(vm.state.value).isInstanceOf(TimeclockState.Ready::class.java)
     }
 
+    @Test
+    fun `P1 cierra la cámara mientras se guardaba la foto — esa foto tardía ya no regresa a pedir confirmación`() = prueba {
+        val vm = conFotoTomada()
+        vm.startPhotoCapture()
+        reloj.leer = { delay(3_000); ok() }
+        vm.cancelPhotoCapture()
+        vm.onPhotoCaptured("/no/existe-tardia.jpg")
+
+        assertThat(vm.state.value).isEqualTo(TimeclockState.Loading) // antes: PhotoPreview, y se podía confirmar
+        advanceUntilIdle()
+        assertThat(vm.state.value).isInstanceOf(TimeclockState.Ready::class.java)
+    }
+
     // ───────────── ayudas ─────────────
 
     private fun TestScope.conFotoDeSalida(): TimeclockViewModel {
@@ -398,10 +413,11 @@ class TimeclockViewModelTest {
 
     /** La checada que lee Inicio cuando no hay internet. */
     private var guardada: CachedTimeEntryEntity? = null
+    private var demoraAlGuardar = 0L
     private val libreta = object : CachedTimeEntryDao {
-        override suspend fun guardar(e: CachedTimeEntryEntity) { guardada = e }
+        override suspend fun guardar(e: CachedTimeEntryEntity) { delay(demoraAlGuardar); guardada = e }
         override suspend fun leer(venueId: String, staffId: String) = guardada
-        override suspend fun borrar(venueId: String, staffId: String) { guardada = null }
+        override suspend fun borrar(venueId: String, staffId: String) { delay(demoraAlGuardar); guardada = null }
     }
 
     /** El PIN tarda 1 ms (virtual) para que la prueba ya esté escuchando los eventos cuando arranque lo automático. */

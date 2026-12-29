@@ -3,6 +3,7 @@ package com.jaac.avoqado_tpv.features.verification.presentation.components
 import android.Manifest
 import android.content.BroadcastReceiver
 import android.content.Context
+import android.widget.Toast
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
@@ -119,6 +120,7 @@ fun CameraPreviewScreen(
                     onPhotoCaptured(photoFile.absolutePath)
                 } catch (e: Exception) {
                     Timber.e(e, "Failed to capture photo")
+                    Toast.makeText(context, "No se pudo tomar la foto. Inténtalo otra vez.", Toast.LENGTH_LONG).show()
                 } finally {
                     isCapturing = false
                 }

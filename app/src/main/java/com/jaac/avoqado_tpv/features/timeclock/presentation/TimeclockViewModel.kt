@@ -66,9 +66,12 @@ class TimeclockViewModel @Inject constructor(
     private var currentStaffId: String? = null
     private var currentStaffName: String? = null
 
-    /** Lo último que contestó el SERVIDOR. Si una lectura falla se enseña esto: no poder leer no es «sin entrada» (hz:4c6cc82a:D17). */
+    /** Lo último que contestó el SERVIDOR: lo que se ve detrás de «Registrando…», y tras un registro bueno si falla la lectura que sigue. */
     var ultimaLectura: TimeclockState.Ready? = null
         private set
+
+    /** Lo que se mandó y no se pudo preguntar cómo quedó («tu salida»). */
+    private var sinConfirmar: String? = null
 
     // Photo queue state — supports multi-step photo capture
     private var photoQueue: MutableList<PhotoType> = mutableListOf()
@@ -130,11 +133,12 @@ class TimeclockViewModel @Inject constructor(
      */
     private suspend fun loadTimeclockStatus(staffId: String, staffName: String) {
         val lectura = leer(staffId, staffName)
-        val ready = lectura.getOrNull() ?: ultimaLectura
+        val ready = lectura.getOrNull()?.also { cachedTimeEntryDao.recordar(venueId, staffId, it.currentEntry) } ?: ultimaLectura
         if (ready == null) {
             _state.value = TimeclockState.Error(noSePudoLeer(lectura.exceptionOrNull()))
             return
         }
+        sinConfirmar = null
         _state.value = ready
         maybeAutoTrigger(ready.currentEntry)
     }
@@ -178,10 +182,7 @@ class TimeclockViewModel @Inject constructor(
                     recentEntries = entries,
                     totalHoursToday = totalHours,
                     requireClockInToLogin = requireClockInToLogin
-                ).also {
-                    ultimaLectura = it
-                    cachedTimeEntryDao.recordar(venueId, staffId, it.currentEntry)
-                }
+                ).also { ultimaLectura = it }
             }
         } catch (e: CancellationException) {
             throw e
@@ -199,11 +200,11 @@ class TimeclockViewModel @Inject constructor(
     }
 
     /**
-     * No quedó, o no se sabe. Se relee: si sí quedó (se perdió la respuesta, o un reenvío contestó «ya tiene entrada») sigue como un
-     * registro normal; si no, la persona lo lee en la pantalla y ve su estado de verdad.
-     *
-     * «No se registró» sólo con dos pruebas: el SERVIDOR dijo que no Y la relectura lo confirma. El «no» solo puede ser del reenvío de una
-     * que sí quedó, y sin respuesta la primera puede estar guardándose todavía aunque la relectura no la vea.
+     * No quedó, o no se sabe. Se le pregunta otra vez al SERVIDOR, que es quien sabe:
+     * - ya está como lo pidió (se perdió la respuesta, o lo hizo en otro aparato): sigue como un registro normal;
+     * - no se pudo preguntar: no se enseña ningún estado, porque el último puede ser viejo; «Reintentar» vuelve a preguntar;
+     * - sigue como antes: lo lee en la pantalla. «No se registró» sólo si el SERVIDOR dijo que no: sin respuesta, la primera puede estar
+     *   guardándose todavía aunque aquí no se vea.
      */
     private suspend fun trasUnFallo(
         staffId: String,
@@ -212,16 +213,25 @@ class TimeclockViewModel @Inject constructor(
         error: Throwable,
         siQuedo: (TimeclockState.Ready) -> TimeclockEvent?
     ) {
-        val antes = ultimaLectura ?: return // sólo se checa después de leer
-        val ahora = withTimeoutOrNull(TOPE_RELECTURA_MS) { leer(staffId, staffName, antes.currentEntry).getOrNull() }
-        val evento = ahora?.let(siQuedo)
-        _state.value = (ahora ?: antes).copy(
+        val turno = ultimaLectura?.currentEntry
+        val ahora = withTimeoutOrNull(TOPE_RELECTURA_MS) { leer(staffId, staffName, turno).getOrNull() }
+        if (ahora == null) {
+            ultimaLectura = null
+            sinConfirmar = que
+            _state.value = TimeclockState.Error(
+                "No se pudo confirmar $que. ${motivo(error)}\n\nToca «Reintentar» para ver si quedó. Si te tienes que ir, avísale a tu gerente."
+            )
+            return
+        }
+        cachedTimeEntryDao.recordar(venueId, staffId, ahora.currentEntry) // fuera del tope: guardar lento no tira la respuesta
+        val evento = siQuedo(ahora)
+        _state.value = ahora.copy(
             aviso = when {
                 evento != null -> null
-                ahora != null && rechazo(error) != null -> AvisoDelChecador("No se registró $que", motivo(error))
+                rechazo(error) != null -> AvisoDelChecador("No se registró $que", motivo(error))
                 else -> AvisoDelChecador(
                     "No se pudo confirmar $que",
-                    "${motivo(error)} Si ya quedó, no se repite. Si te tienes que ir, avísale a tu gerente."
+                    "${motivo(error)} Inténtalo otra vez. Si ya quedó, no se repite. Si te tienes que ir, avísale a tu gerente."
                 )
             }
         )
@@ -232,12 +242,14 @@ class TimeclockViewModel @Inject constructor(
     private fun rechazo(error: Throwable?) = (error as? ApiException.HttpError)?.takeIf { it.code in 400..499 }?.userMessage
 
     private fun motivo(error: Throwable?): String = rechazo(error)
-        ?: "${if (error is ApiException.NetworkError) "Sin conexión." else "Avoqado no contestó."} Inténtalo otra vez."
+        ?: if (error is ApiException.NetworkError) "Sin conexión." else "Avoqado no contestó."
 
-    /** Todavía no se manda nada: ni la entrada ni la salida que se pidió desde Inicio. */
-    private fun noSePudoLeer(error: Throwable?): String = when (autoAction) {
-        "clockIn" -> "No se registró tu entrada."
-        "clockOut" -> "No se registró tu salida."
+    /** «No se registró» sólo mientras no se haya mandado nada: después, sin poder preguntar, no se sabe. */
+    private fun noSePudoLeer(error: Throwable?): String = when {
+        sinConfirmar != null -> "No se pudo confirmar $sinConfirmar."
+        autoActionTriggered -> "No se pudo leer tu asistencia."
+        autoAction == "clockIn" -> "No se registró tu entrada."
+        autoAction == "clockOut" -> "No se registró tu salida."
         else -> "No se pudo leer tu asistencia."
     } + " " + motivo(error)
 
@@ -432,6 +444,7 @@ class TimeclockViewModel @Inject constructor(
      * @param localPath Local file path of the captured photo
      */
     fun onPhotoCaptured(localPath: String) {
+        if (_state.value !is TimeclockState.CapturingPhoto) return // cerró la cámara mientras se guardaba: esa foto ya no cuenta
         val staffId = currentStaffId ?: return
         val staffName = currentStaffName ?: return
         val photoType = currentPhotoType ?: PhotoType.CLOCK_IN_SELFIE
@@ -701,12 +714,7 @@ class TimeclockViewModel @Inject constructor(
             onFailure = { error ->
                 Timber.e(error, "❌ Clock in failed")
                 clearPhotoState()
-                // Con otra foto es la entrada de otro aparato: la evidencia de ésta no quedó.
-                trasUnFallo(staffId, staffName, "tu entrada", error) { ahora ->
-                    ahora.currentEntry
-                        ?.takeIf { (photoUrl == null || it.checkInPhotoUrl == photoUrl) && (facadePhotoUrl == null || it.facadePhotoUrl == facadePhotoUrl) }
-                        ?.let(TimeclockEvent::ClockInSuccess)
-                }
+                trasUnFallo(staffId, staffName, "tu entrada", error) { it.currentEntry?.let(TimeclockEvent::ClockInSuccess) }
             }
         )
     }
@@ -752,12 +760,11 @@ class TimeclockViewModel @Inject constructor(
         }
 
         val turno = ultimaLectura?.currentEntry?.id
-        val selfie = pendingClockOutSelfieUrl
         val result = timeEntryRepository.clockOut(
             venueId = venueId,
             staffId = staffId,
             pin = pin,
-            checkOutPhotoUrl = selfie,
+            checkOutPhotoUrl = pendingClockOutSelfieUrl,
             clockOutLatitude = location?.latitude,
             clockOutLongitude = location?.longitude,
             clockOutAccuracy = location?.accuracy,
@@ -776,10 +783,9 @@ class TimeclockViewModel @Inject constructor(
             onFailure = { error ->
                 Timber.e(error, "❌ Clock out failed")
                 clearPhotoState()
-                // La que cerró el sistema («salida olvidada») u otro aparato (otra foto) no es esta salida: el SERVIDOR explica qué pasó.
+                // La que cerró el sistema («salida olvidada») no es esta salida: el SERVIDOR explica qué pasó.
                 trasUnFallo(staffId, staffName, "tu salida", error) { ahora ->
                     ahora.recentEntries.firstOrNull { it.id == turno && it.status == TimeEntryStatus.CLOCKED_OUT && !it.autoClockOut }
-                        ?.takeIf { (depositPhotoUrl == null || it.depositPhotoUrl == depositPhotoUrl) && (selfie == null || it.checkOutPhotoUrl == selfie) }
                         ?.let { TimeclockEvent.ClockOutSuccess(it, it.totalHours) }
                 }
             }

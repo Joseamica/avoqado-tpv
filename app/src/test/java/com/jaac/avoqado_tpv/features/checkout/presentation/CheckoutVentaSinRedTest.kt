@@ -1432,6 +1432,25 @@ class CheckoutVentaSinRedTest {
         vm.viewModelScope.cancel()
     }
 
+    // ── hz:717fda70:D1: el descuento a mano que viaja es el que se ve ───────────────────────────────────────────────────────────
+
+    @Test fun `D1 un monto fijo mayor que lo que queda viaja topado, con el total que se ve`() = runTest {
+        val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
+        coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados)) } returns
+            Result.success(ordenDelServidor(BigDecimal.ZERO))
+        val vm = viewModel()
+        repeat(4) { vm.addProduct(producto(centavos = 4900)) }
+        vm.applyManualOrderDiscount(5000, null)
+        repeat(3) { vm.decrementQuantity(vm.cartState.value.items.single().id) }
+        assertEquals(0, vm.cartState.value.totalCents)
+
+        vm.prepareForPayment()
+
+        assertEquals(BigDecimal("49.00"), enviados.single().discount)
+        assertEquals(BigDecimal("0.00"), enviados.single().total)
+        vm.viewModelScope.cancel()
+    }
+
     // ── D5 (5-nov): el cupón baja el total, llega hasta el cable y, sin red, se dice ────────────────────────────────────────────
 
     private fun cuponDiez(valor: Int = 10, tope: java.math.BigDecimal? = null) = com.jaac.avoqado_tpv.features.ordering.domain.CouponCode(

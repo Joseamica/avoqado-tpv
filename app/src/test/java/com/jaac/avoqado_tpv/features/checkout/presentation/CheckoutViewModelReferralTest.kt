@@ -579,6 +579,70 @@ class CheckoutViewModelReferralTest {
     }
 
     // ─────────────────────────────────────────────────────────────────────
+    // hz:717fda70:D1 — el % del referido sigue a la venta
+    // ─────────────────────────────────────────────────────────────────────
+
+    /** La clienta «c-1» con unas papas de $49.00 y un referido del 15 % ya validado. */
+    private fun conReferidoDe15(viewModel: CheckoutViewModel) {
+        coEvery { validateReferralUseCase(any(), any(), any()) } returns validoDe15
+        viewModel.selectCustomer(fakeCustomer("c-1"))
+        viewModel.addProduct(fakeProduct(priceCents = 4_900))
+        viewModel.onReferralCodeChange("ANA-2026")
+        viewModel.validateReferralCode()
+        assertEquals(735, viewModel.cartState.value.discountCents)
+    }
+
+    @Test
+    fun `D1 al agregar piezas el referido rebaja su porcentaje de todas, y al quitarlas vuelve a bajar`() = runTest {
+        val viewModel = createViewModel()
+        conReferidoDe15(viewModel)
+
+        repeat(3) { viewModel.addProduct(fakeProduct(priceCents = 4_900)) }
+        assertEquals(19_600, viewModel.cartState.value.subtotalCents)
+        assertEquals(2_940, viewModel.cartState.value.discountCents)
+        assertEquals(16_660, viewModel.cartState.value.totalCents)
+
+        repeat(3) { viewModel.decrementQuantity(viewModel.cartState.value.items.single().id) }
+        assertEquals(735, viewModel.cartState.value.discountCents)
+        assertEquals(4_165, viewModel.cartState.value.totalCents)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `D1 con todo en cortesia el referido no rebaja nada y vuelve al agregar otro producto`() = runTest {
+        val viewModel = createViewModel()
+        conReferidoDe15(viewModel)
+
+        viewModel.applyCortesiaToItem(viewModel.cartState.value.items.single().id, "VIP")
+        assertEquals(0, viewModel.cartState.value.discountCents)
+
+        viewModel.addCustomAmount("Extra", 10_000)
+        assertEquals(1_500, viewModel.cartState.value.discountCents)
+
+        viewModel.clearReferral()
+        assertEquals(0, viewModel.cartState.value.discountCents)
+        viewModel.addCustomAmount("Otro", 10_000)
+        assertEquals(0, viewModel.cartState.value.discountCents)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `D1 un cupon reemplaza al referido completo - quitar el codigo no toca el cupon`() = runTest {
+        val viewModel = createViewModel()
+        conReferidoDe15(viewModel)
+        coEvery { discountRepository.validateCoupon(any(), "DESC10", any(), any()) } returns Result.success(cupon())
+
+        assertTrue(viewModel.validateAndApplyCoupon("DESC10").isSuccess)
+
+        assertEquals(490, viewModel.cartState.value.discountCents)
+        assertEquals(0, viewModel.cartState.value.manualDiscountCents)
+        assertEquals(null, viewModel.cartState.value.manualDiscountSource)
+        viewModel.applyOrderDiscount(null)
+        assertEquals(0, viewModel.cartState.value.discountCents)
+        viewModel.viewModelScope.cancel()
+    }
+
+    // ─────────────────────────────────────────────────────────────────────
     // hz:0dc01bdd:D16 — la respuesta de «Aplicar cupón» llega tarde
     // ─────────────────────────────────────────────────────────────────────
 

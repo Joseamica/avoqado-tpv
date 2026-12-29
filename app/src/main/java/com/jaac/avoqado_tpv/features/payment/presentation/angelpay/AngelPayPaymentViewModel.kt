@@ -89,6 +89,7 @@ import com.jaac.avoqado_tpv.features.payment.domain.repository.EstadoEnCola
 import com.jaac.avoqado_tpv.features.payment.domain.repository.PaymentQueueRepository
 import com.jaac.avoqado_tpv.features.payment.domain.usecase.RecordPaymentUseCase
 import com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository
+import com.jaac.avoqado_tpv.features.shift.domain.ShiftStatus
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -103,6 +104,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
@@ -595,6 +597,32 @@ class AngelPayPaymentViewModel @Inject constructor(
         tarjetaSinRed = turnoSinConfirmar || !connectionStateManager.hasInternet(),
         cuentasDeRespaldo = false,
     )
+
+    private fun actualizarMotivoSinTarjeta() {
+        val estado = _state.value as? AngelPayPaymentState.SelectingMerchant ?: return
+        val motivo = motivoSinTarjeta()
+        if (motivo != estado.motivoSinTarjeta && _state.compareAndSet(estado, estado.copy(motivoSinTarjeta = motivo))) {
+            Timber.i("💵 [AngelPay] Cambió la conexión en «Método de pago»: sólo efectivo=${motivo != null}")
+        }
+    }
+
+    /**
+     * hz:4c6cc82a:D20: el cobro empezó sin servidor, con la caja guardada en el aparato ([turnoSinConfirmar]), y la red volvió: el SERVIDOR
+     * dice si hay una caja abierta. Sólo con un sí se quita el freno de la tarjeta; con cualquier otra respuesta sigue en sólo efectivo y
+     * se vuelve a preguntar con el siguiente latido. Lo que llega tarde (ya se está cobrando, o es otra venta) no cambia nada.
+     */
+    private suspend fun confirmarTurnoAlVolverLaRed(): Boolean {
+        val venueId = cachedVenueId
+        if (!turnoSinConfirmar || venueId == null || !connectionStateManager.isFullyConnected()) return false
+        val intento = currentPaymentAttemptId
+        val turno = withContext(Dispatchers.IO) { shiftRepository.getCurrentShift(venueId) }.getOrNull()
+        if (turno?.status != ShiftStatus.OPEN || turno.sinConfirmar) return false
+        if (_state.value !is AngelPayPaymentState.SelectingMerchant || currentPaymentAttemptId != intento || !turnoSinConfirmar) return false
+        cachedShiftId = turno.id
+        turnoSinConfirmar = false
+        Timber.i("💵 [AngelPay] Volvió la red y el servidor confirmó la caja: la tarjeta ya puede cobrar")
+        return true
+    }
 
     private var cachedVenueId: String? = null
     private var cachedStaffId: String? = null
@@ -1395,15 +1423,16 @@ class AngelPayPaymentViewModel @Inject constructor(
 
         // 💵 D2: «Método de pago» sigue a la conexión mientras está a la vista (sólo efectivo ⇄ tarjeta). Con
         // soloEfectivo el motivo es fijo; sólo reescribe si la pantalla sigue en el MISMO estado (compareAndSet).
+        // hz:4c6cc82a:D20: también al llegar a ella (la red pudo volver en la propina), y si la caja quedó sin confirmar se
+        // vuelve a preguntar por ella: sin eso la tarjeta seguía apagada toda la venta aunque la red ya hubiera vuelto.
         viewModelScope.launch {
-            connectionStateManager.connectionState.collect {
-                val estado = _state.value as? AngelPayPaymentState.SelectingMerchant ?: return@collect
-                val motivo = motivoSinTarjeta()
-                if (motivo != estado.motivoSinTarjeta &&
-                    _state.compareAndSet(estado, estado.copy(motivoSinTarjeta = motivo))
-                ) {
-                    Timber.i("💵 [AngelPay] Cambió la conexión en «Método de pago»: sólo efectivo=${motivo != null}")
-                }
+            combine(
+                connectionStateManager.connectionState,
+                _state.map { it is AngelPayPaymentState.SelectingMerchant }.distinctUntilChanged(),
+            ) { _, aLaVista -> aLaVista }.collectLatest { aLaVista ->
+                if (!aLaVista) return@collectLatest
+                actualizarMotivoSinTarjeta()
+                if (confirmarTurnoAlVolverLaRed()) actualizarMotivoSinTarjeta()
             }
         }
 

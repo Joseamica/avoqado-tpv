@@ -804,7 +804,8 @@ fun AppNavigation(
                 suPantalla = null
                 continue
             }
-            val dineroEnCurso = commandExecutor.dineroEnCurso() || cobroConSaldo.motivoParaNoCobrarRemoto(null) != null
+            val dineroEnCurso = commandExecutor.dineroEnCurso() || cobroConSaldo.motivoParaNoCobrarRemoto(null) != null ||
+                kioskEntryPoint.tableSession().efectivoSinGuardar.get() > 0
             val cobroEnCurso = dineroEnCurso || commandExecutor.cobroEnCurso()
             val ahora = android.os.SystemClock.elapsedRealtime()
             sinCobroDesde = if (cobroEnCurso) null else sinCobroDesde ?: ahora

@@ -74,6 +74,7 @@ class SalidaPorRetiroTest {
         assertTrue("los dos motores y el propio", revision.contains("commandExecutor.dineroEnCurso()") && revision.contains("commandExecutor.cobroEnCurso()"))
         assertTrue("la pantalla que tenía, o la que movió dinero", revision.contains("if (suPantalla == null || dineroEnCurso) suPantalla = pantalla?.id"))
         assertTrue("el cobro con saldo", revision.contains("cobroConSaldo.motivoParaNoCobrarRemoto(null) != null"))
+        assertTrue("el efectivo de Mesas que se está guardando", revision.contains("tableSession().efectivoSinGuardar.get() > 0"))
         assertTrue(revision.contains("sessionManager.notifyTerminalDeactivated()"))
         assertFalse("quedó una revisión suelta", navegacion.contains("deviceInfoManager.getVenueId() == null"))
     }

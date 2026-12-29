@@ -1863,6 +1863,7 @@ class TableCheckoutViewModel @Inject constructor(
 
         _state.update { it.copy(isProcessingCash = true, errorMessage = null, avisoDelCobro = null) }
         cobrosIniciados++
+        tableSession.efectivoSinGuardar.incrementAndGet()
         viewModelScope.launch {
             // D86 (Codex r5): leer la cuenta, calcular el saldo y cobrar van EN FILA, nunca a la vez.
             fila.withLock {
@@ -1991,7 +1992,7 @@ class TableCheckoutViewModel @Inject constructor(
                 },
             )
         }
-        }
+        }.invokeOnCompletion { tableSession.efectivoSinGuardar.decrementAndGet() }
     }
 
     /**

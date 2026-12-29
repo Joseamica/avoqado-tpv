@@ -82,6 +82,7 @@
 
 - **Un reembolso ya hecho que Avoqado no alcanza a registrar ya no dice «Cobro aprobado» (hz:52f9dbb7:D3)**: con la red mala, la terminal decía «Cobro aprobado» y «en cuanto Avoqado registre el pago» en un reembolso. Ahora dice «Reembolso aprobado» y «registre el reembolso». Con el motor propio y con el SDK de Blumon TPV.
 - **«Ticket pendiente» ya se lee en la PAX (hz:6e9bf65f:D11)**: si Avoqado no contesta justo al aprobarse la tarjeta, ese texto salía en gris claro sobre el cuadro blanco del QR. Ahora va en gris oscuro, porque el cuadro es blanco también de noche.
+- **Cobrar: se ve cuánto se descontó aunque el nombre del descuento sea largo (hz:f0195707:D3)**: en la hoja de la venta, «Descuento (Referido por …)» ocupaba todo el renglón y el importe no salía. Ahora el nombre baja al segundo renglón y el importe siempre se lee. Lo que se cobra no cambia.
 
 ---
 

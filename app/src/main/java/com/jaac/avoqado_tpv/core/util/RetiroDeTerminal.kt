@@ -2,6 +2,7 @@ package com.jaac.avoqado_tpv.core.util
 
 import android.content.Context
 import androidx.room.withTransaction
+import com.avoqado.cobropropio.dominio.Operacion
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.features.cobropropio.DuenoDelLector
@@ -159,8 +160,8 @@ class RetiroDeTerminal @Inject constructor(
     private suspend fun AvoqadoDatabase.loGuardado(venueId: String?): Guardado {
         // Los cobros con tarjeta, de los dos motores, son los mismos que espera el borrado de fábrica (`CommandExecutor`).
         val cobros = syncIntentDao().contarCobrosPorSubir(venueId) + pendingPaymentDao().contarPorSubir(venueId) +
-            paymentAttemptDao().countUnresolvedCharges(venueId) + libretaDao().contarSinRegistrador(venueId)
-        val devoluciones = pendingRefundDao().getPendingCount(venueId)
+            paymentAttemptDao().countUnresolvedCharges(venueId) + libretaDao().contarSinRegistrador(venueId, Operacion.VENTA)
+        val devoluciones = pendingRefundDao().getPendingCount(venueId) + libretaDao().contarSinRegistrador(venueId, Operacion.CANCELACION)
         val cajas = localShiftSessionDao().contarPorReproducir(venueId)
         val otros = syncIntentDao().contarLoDemas(venueId, SyncIntentEntity.STATUS_PENDING) + libretaDao().contarSinRecibo(venueId)
         return Guardado(

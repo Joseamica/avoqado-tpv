@@ -13,7 +13,9 @@ import com.avoqado.cobropropio.dominio.Operacion
 import com.avoqado.cobropropio.dominio.Origen
 import com.avoqado.cobropropio.libreta.EstadoDelIntento
 import com.avoqado.cobropropio.libreta.EstadoDelRegistro
+import com.avoqado.cobropropio.libreta.EstadoDelReporte
 import com.avoqado.cobropropio.libreta.IntentoEntity
+import com.avoqado.cobropropio.libreta.ResultadoParaReportar
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
@@ -969,6 +971,63 @@ class RetiroDeTerminalRoomTest {
         } finally {
             Dispatchers.resetMain()
         }
+    }
+
+    /** Codex r8 #1: la misma pantalla abierta. Lo último que guardaba terminó de subir y se fue la red: ya no dice que lo guarda. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun `con la pantalla abierta, el aviso sigue a lo que guarda aunque no haya internet`() = runBlocking {
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+        try {
+            val casos = mapOf(
+                "desactivada" to estado("INACTIVE", activada = false),
+                "espera su código en la otra" to estado("INACTIVE", activada = false, venueId = "negocio-2"),
+                "activada en la otra" to estado("ACTIVE", activada = true, venueId = "negocio-2"),
+                "retirada" to estado("RETIRED", activada = false),
+            )
+            casos.entries.forEachIndexed { i, (caso, contesta) ->
+                sinInternet = false
+                respuesta = contesta
+                cobroDeMesa("cobro-$i", SyncIntentEntity.STATUS_REJECTED, seq = i + 1L)
+                val pantalla = ActivationViewModel(mockk(), aparato, mockk(), mockk(), retiro, ConnectionStateManager())
+                pantalla.checkAlreadyActivatedOnBackend()
+                assertWithMessage(caso).that(pantalla.avisoDeRetirada.value).contains("iene 1 cobro")
+
+                sinInternet = true
+                db.syncIntentDao().dismiss("cobro-$i", NEGOCIO)
+                repeat(2) { pantalla.checkAlreadyActivatedOnBackend() }
+                assertWithMessage("$caso, ya sin nada").that(pantalla.avisoDeRetirada.value.orEmpty()).doesNotContain("iene ")
+
+                cobroDeMesa("otro-$i", SyncIntentEntity.STATUS_REJECTED, seq = i + 10L)
+                pantalla.checkAlreadyActivatedOnBackend()
+                assertWithMessage("$caso, otra vez con algo").that(pantalla.avisoDeRetirada.value).contains("iene 1 cobro")
+                db.syncIntentDao().dismiss("otro-$i", NEGOCIO)
+            }
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    /** Codex r8 #2: la devolución del motor propio que se quedó sin respuesta salía como «1 cobro», y quien avisa buscaba una venta. */
+    @Test fun `lo del motor propio se dice por su nombre, venta o devolucion`() = runBlocking {
+        val cobrada = aprobadoDelMotor.copy(registro = EstadoDelRegistro.REGISTRADO, registroRecibo = "recibo-1")
+        val enDuda = cobrada.copy(
+            attemptId = "2".padStart(32, '0'), operacion = Operacion.CANCELACION, operacionOriginal = cobrada.attemptId, estado = EstadoDelIntento.NO_SE,
+            registro = null, registroRecibo = null, reporte = EstadoDelReporte.PENDIENTE, resultadoParaReportar = ResultadoParaReportar.PUDO_ENTRAR,
+        )
+        db.libretaDao().insertar(cobrada)
+        db.libretaDao().insertar(enDuda)
+        assertThat(retiro.aviso()).startsWith("Esta terminal fue retirada. Tiene 1 devolución sin registrar o sin revisar:")
+        assertThat(retiro.avisoDeLaAnterior("Norte")).startsWith("Esta terminal ahora es de «Norte». Tiene 1 devolución de la sucursal anterior")
+
+        for (viva in listOf(EstadoDelIntento.ANOTADO, EstadoDelIntento.ENVIADO)) {
+            db.openHelper.writableDatabase.execSQL("UPDATE intentos SET estado = '$viva', reporte = 'NO_APLICA' WHERE operacion = 'CANCELACION'")
+            assertWithMessage("$viva").that(retiro.aviso()).contains("Tiene 1 devolución sin registrar")
+        }
+
+        db.libretaDao().insertar(aprobadoDelMotor.copy(attemptId = "3".padStart(32, '0')))
+        assertThat(retiro.aviso()).contains("Tiene 1 cobro y 1 devolución sin registrar")
+        aparato.checkActivationStatusWithBackend()
+        assertThat(storage.getToken()).isEqualTo("token") // y se sigue cuidando
     }
 
     /** Codex r5 #5: abrir y cerrar sin internet son dos movimientos en una fila: la lista no da un número que puede ser falso. */

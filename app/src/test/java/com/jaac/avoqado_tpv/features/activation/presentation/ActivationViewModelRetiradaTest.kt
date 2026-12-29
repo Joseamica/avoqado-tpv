@@ -96,6 +96,8 @@ class ActivationViewModelRetiradaTest {
         assertThat(pantalla.state.value).isEqualTo(ActivationState.Idle)
         assertThat(pantalla.avisoDeRetirada.value).isEqualTo("Tiene 1 cobro de la sucursal anterior")
 
+        every { aparato.ultimoEstado } returns ActivationStatusResponse(true, "ACTIVE", "negocio-1", "Fonda", "fonda", null, null) // lo que acaba de contestar
+        coEvery { retiro.avisoDeLaAnterior("Fonda") } returns "Tiene 1 cobro de la sucursal anterior"
         coEvery { aparato.checkActivationStatusWithBackend() } returns Result.Error(ApiException.NetworkError(java.io.IOException("sin red")))
         assertThat(pantalla.checkAlreadyActivatedOnBackend()).isFalse()
         assertThat(pantalla.avisoDeRetirada.value).isEqualTo("Tiene 1 cobro de la sucursal anterior") // se fue el internet: no se borra

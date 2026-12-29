@@ -57,6 +57,9 @@ fun ActivationScreen(
     onRetryConfig: (() -> Unit)? = null,
     onOpenQrScanner: (() -> Unit)? = null,
     avisoDeRetirada: String? = null,
+    otraSucursal: ActivationState.OtraSucursal? = null,
+    onActivarDeTodasFormas: () -> Unit = {},
+    onAhoraNo: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var activationCode by remember { mutableStateOf("") }
@@ -94,6 +97,26 @@ fun ActivationScreen(
                 ) {
                     Text("Reintentar")
                 }
+            }
+        )
+    }
+
+    // hz:ece191fe:D2: el código es de otra sucursal y la terminal guarda algo de la anterior
+    if (otraSucursal != null) {
+        AlertDialog(
+            onDismissRequest = { /* Se contesta con un botón: un toque afuera no decide sobre cobros guardados */ },
+            title = { Text(text = "Hay algo sin registrar de la sucursal anterior", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = "${otraSucursal.aviso}\n\nSi la activas de todas formas, se queda guardado aquí sin registrar.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(onClick = onAhoraNo, shape = RoundedCornerShape(50)) { Text("Ahora no") }
+            },
+            dismissButton = {
+                TextButton(onClick = onActivarDeTodasFormas) { Text("Activar de todas formas") }
             }
         )
     }

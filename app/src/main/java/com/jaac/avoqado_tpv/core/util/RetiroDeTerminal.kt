@@ -63,10 +63,29 @@ class RetiroDeTerminal @Inject constructor(
      */
     suspend fun pasarA(venueId: String, nombre: String?): String? {
         avisoDeLaAnterior(nombre)?.let { return it }
+        mudar(venueId)
+        return null
+    }
+
+    /**
+     * hz:ece191fe:D2: lo mismo que [pasarA], cuando quien la tiene en la mano metió el código de [venueId]. Es la salida de lo que nunca se va a
+     * resolver aquí (hz:4c6cc82a:D18): con [aunqueGuardeAlgo] se pasa igual. Los cobros de la anterior no se borran: siguen guardados a su nombre.
+     */
+    suspend fun pasarConCodigo(venueId: String, nombre: String?, aunqueGuardeAlgo: Boolean): String? {
+        if (!aunqueGuardeAlgo) avisoDeLaAnterior(nombre)?.let { return it }
+        try {
+            mudar(venueId)
+        } catch (e: IllegalStateException) {
+            Timber.e(e, "❌ [Retiro] No se puede borrar lo de la anterior: con el código se pasa sin borrarlo")
+            secureStorage.saveVenueId(venueId)
+        }
+        return null
+    }
+
+    private fun mudar(venueId: String) {
         secureStorage.mudarAlReabrir(venueId)
         LectorDelProceso(context).anotarParaElSiguiente(DuenoDelLector.SDK) // como el borrado de fábrica: lo decide la configuración de la nueva
         Timber.w("🔄 [Retiro] Activada en otra sucursal: se pasa al volver a abrir la app")
-        return null
     }
 
     /**
@@ -76,7 +95,7 @@ class RetiroDeTerminal @Inject constructor(
     suspend fun avisoDeLaAnterior(nombre: String?): String? {
         val (queda, cobros) = leer(true to 0) {
             val anterior = secureStorage.getVenueId().orEmpty()
-            val sinRevisar = cobrosSinRevisar(anterior) + cobrosConSaldoSinConfirmar(secureStorage)
+            val sinRevisar = cobrosSinRevisar(anterior) + cobrosConSaldoSinConfirmar(secureStorage, anterior)
             val devoluciones = pendingRefundDao().blockingForVenue(anterior).size + paymentAttemptDao().contarDevolucionesSinCola(anterior)
             (sinRevisar + devoluciones > 0 || quedaPorSubir()) to cobrosPorSubir() + sinRevisar
         }
@@ -95,14 +114,16 @@ class RetiroDeTerminal @Inject constructor(
     /** Lo que lee quien tiene la terminal en la mano. */
     suspend fun aviso(): String {
         // Las dos cosas en la misma foto: si el cobro entra entre una y otra, diría que hay dinero atorado. Si no se pudo leer, se cuida igual.
-        val (cobros, subiendo) = leer(0 to true) {
-            cobrosPorSubir() to (tieneConQueSubir() && quedaPorSubir())
+        val (cobros, conSaldo, subiendo) = leer(Triple(0, 0, true)) {
+            Triple(cobrosPorSubir(), cobrosConSaldoSinConfirmar(secureStorage), tieneConQueSubir() && quedaPorSubir())
         }
         val cuantos = enTexto(cobros)
         return "Esta terminal fue retirada. " + when {
             // Lo que ya no puede subir solo (un cierre detrás de un cobro rechazado, la caja de otro negocio) se queda aquí: lo destraba Avoqado.
             subiendo && cobros > 0 -> "Está subiendo $cuantos: déjala prendida y con internet. $SI_NO_AVANZA"
             subiendo -> "Está subiendo lo que tenía guardado: déjala prendida y con internet. $SI_NO_AVANZA"
+            // hz:ece191fe:D2: el cobro con saldo no sube solo; se comprueba en su folio cuando la terminal vuelve a su sucursal.
+            conSaldo > 0 -> "Tiene ${enTexto(cobros + conSaldo)} sin registrar o sin revisar: no la borres y avisa a Avoqado."
             cobros > 0 -> "Tiene $cuantos por subir: no la borres y avisa a Avoqado."
             else -> "Para volver a usarla, pide a Avoqado que la active."
         }

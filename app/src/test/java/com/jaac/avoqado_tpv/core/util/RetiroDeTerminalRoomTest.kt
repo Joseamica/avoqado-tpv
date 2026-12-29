@@ -24,6 +24,8 @@ import com.jaac.avoqado_tpv.core.data.network.ApiService
 import com.jaac.avoqado_tpv.core.data.network.dto.ActivationResponse
 import com.jaac.avoqado_tpv.core.data.network.dto.ActivationStatusResponse
 import com.jaac.avoqado_tpv.core.data.repository.ActivationRepositoryImpl
+import com.jaac.avoqado_tpv.core.domain.models.ActivationResult
+import com.jaac.avoqado_tpv.core.domain.models.Result
 import com.jaac.avoqado_tpv.features.cobropropio.DuenoDelLector
 import com.jaac.avoqado_tpv.features.cobropropio.LectorDelProceso
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
@@ -551,15 +553,107 @@ class RetiroDeTerminalRoomTest {
         assertThat(storage.getToken()).isEqualTo("token")
     }
 
-    @Test fun `si la reactivan en otro negocio no se queda con la sesion del anterior`() = runBlocking {
+    /** Hasta hz:ece191fe:D2 se quedaba con el otro negocio al momento, sin decir que guardaba un cobro del anterior. */
+    @Test fun `si la reactivan en otro negocio, primero dice lo que guarda, y al pasarse no se queda con la sesion del anterior`() = runBlocking {
         cobroDeMesa()
         aparato.checkActivationStatusWithBackend()
-        respuesta = estado("ACTIVE", activada = true, venueId = "otro-negocio")
+        respuesta = enElNorte
         aparato.checkActivationStatusWithBackend()
-        assertThat(storage.getVenueId()).isEqualTo("otro-negocio")
+        assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
+        assertThat(aparato.activadaEnOtraSucursal(enElNorte)).isTrue()
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).contains("Tiene 1 cobro de la sucursal anterior")
+
+        db.syncIntentDao().resolve("cobro-1", SyncIntentEntity.STATUS_ACKED, null, null, null)
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isNull()
+        reabre()
+        assertThat(storage.getVenueId()).isEqualTo("negocio-2")
         assertThat(storage.getToken()).isNull()
         assertThat(aparato.isDeviceActivated()).isTrue()
-        assertThat(db.syncIntentDao().hasPendingForVenue(NEGOCIO)).isTrue() // el cobro sigue guardado, a nombre de su negocio
+    }
+
+    // ── hz:ece191fe:D2: moverla con código, o borrarla, tampoco olvida un cobro sin decirlo ──
+
+    private suspend fun metenElCodigo(venueId: String): ActivationResult {
+        val api = mockk<ApiService> {
+            coEvery { activateTerminal(any()) } returns Response.success(ActivationResponse(venueId, "terminal-2", "Fonda Norte", "norte", "2026-12-29"))
+        }
+        return (ActivationRepositoryImpl(api, storage).activateTerminal("AVQD-1", "QA7391") as Result.Success).data
+    }
+
+    private fun cobroConSaldo(venueId: String = NEGOCIO) = storage.putStringDurably(
+        "tienda_hibrida_cobros_con_saldo", """[{"llave":"k-$venueId","venueId":"$venueId","orderId":"o","cuerpo":"{}","creadaEn":1}]""",
+    )
+
+    @Test fun `el codigo de otra sucursal no la cambia antes de decir que guarda, y de todas formas si`() = runBlocking {
+        cobroDeMesa()
+        val activada = metenElCodigo("negocio-2")
+        assertThat(activada.esOtraSucursal).isTrue()
+        assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
+        assertThat(retiro.pasarConCodigo("negocio-2", "Fonda Norte", aunqueGuardeAlgo = false)).isEqualTo(
+            "Esta terminal ahora es de «Fonda Norte». Tiene 1 cobro de la sucursal anterior sin registrar o sin revisar: no la borres y avisa a Avoqado.",
+        )
+        reabre()
+        assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
+
+        assertThat(retiro.pasarConCodigo("negocio-2", "Fonda Norte", aunqueGuardeAlgo = true)).isNull()
+        reabre()
+        assertThat(storage.getVenueId()).isEqualTo("negocio-2")
+        assertThat(storage.getToken()).isNull()
+        assertThat(db.syncIntentDao().hasPendingForVenue(NEGOCIO)).isTrue() // sigue guardado, a nombre de su sucursal
+    }
+
+    @Test fun `el codigo de otra sucursal, sin nada guardado, empieza sin los ajustes de la anterior`() = runBlocking {
+        storage.setRestaurantModePendingSync(true)
+        storage.saveVenueCity("la ciudad de la anterior")
+        metenElCodigo("negocio-2")
+        assertThat(retiro.pasarConCodigo("negocio-2", "Fonda Norte", aunqueGuardeAlgo = false)).isNull()
+        reabre()
+        assertThat(storage.getVenueId()).isEqualTo("negocio-2")
+        assertThat(storage.getRestaurantModePendingSync()).isFalse()
+        assertThat(storage.getVenueCity()).isNull()
+    }
+
+    @Test fun `el codigo de la misma sucursal, o en una recien instalada, la guarda al momento`() = runBlocking {
+        cobroDeMesa()
+        assertThat(metenElCodigo(NEGOCIO).esOtraSucursal).isFalse()
+        assertThat(storage.getToken()).isEqualTo("token")
+        context.getSharedPreferences("retiro", Context.MODE_PRIVATE).edit().clear().commit()
+        assertThat(metenElCodigo("negocio-2").esOtraSucursal).isFalse()
+        assertThat(storage.getVenueId()).isEqualTo("negocio-2")
+    }
+
+    /** Es la salida que D18 dejó para la que no pudo borrar lo de la anterior al abrir. */
+    @Test fun `si al abrir no pudo borrar lo de la anterior, el codigo la pasa igual`() = runBlocking {
+        storage.terminarLaMudanza(mockk { every { getString(any(), any()) } returns "negocio-2"; every { edit() } throws SecurityException("ilegible") })
+        storage.setRestaurantModePendingSync(true)
+        assertThat(retiro.pasarConCodigo("negocio-2", "Fonda Norte", aunqueGuardeAlgo = false)).isNull()
+        assertThat(storage.getVenueId()).isEqualTo("negocio-2")
+        assertThat(storage.abreEnInicio()).isFalse()
+        assertThat(storage.getRestaurantModePendingSync()).isFalse() // el cambio de A sin enviar no se le aplica a B
+    }
+
+    @Test fun `retirarla no borra el cobro con saldo sin confirmar, y lo dice`() = runBlocking {
+        cobroConSaldo()
+        aparato.checkActivationStatusWithBackend()
+        quedoBorrada()
+        assertThat(retiro.avisoAlAbrir()).isEqualTo("Esta terminal fue retirada. Tiene 1 cobro sin registrar o sin revisar: no la borres y avisa a Avoqado.")
+
+        respuesta = estado("ACTIVE", activada = true)
+        aparato.checkActivationStatusWithBackend()
+        assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
+        assertThat(storage.getString("tienda_hibrida_cobros_con_saldo")).contains("k-$NEGOCIO") // la cajera lo comprueba en su folio
+    }
+
+    /** Al moverla ya no se pierde: contar el de otra sucursal la dejaría sin poder volver a ella para comprobarlo. */
+    @Test fun `el cobro con saldo de otra sucursal se conserva y no la detiene`() = runBlocking {
+        cobroConSaldo("negocio-2")
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isNull()
+        reabre()
+        assertThat(storage.getVenueId()).isEqualTo("negocio-2")
+        assertThat(retiro.pasarA(NEGOCIO, "Fonda")).contains("Tiene 1 cobro de la sucursal anterior")
+        assertThat(retiro.pasarConCodigo(NEGOCIO, "Fonda", aunqueGuardeAlgo = true)).isNull()
+        reabre()
+        assertThat(storage.getString("tienda_hibrida_cobros_con_saldo")).contains("k-negocio-2")
     }
 
     /** El código, el QR y la activación a distancia guardan la sucursal directo, sin pasar por la pregunta al SERVIDOR. */

@@ -11,6 +11,7 @@ import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.core.util.RetiroDeTerminal
 import com.jaac.avoqado_tpv.features.payment.domain.repository.MerchantRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -131,6 +132,10 @@ class ActivationViewModel @Inject constructor(
             when (val result = activateTerminalUseCase(serialNumber, activationCode)) {
                 is Result.Success -> {
                     Timber.i("✅ Terminal activated successfully: venueId=${result.data.venueId}")
+                    if (result.data.esOtraSucursal) {
+                        pasarse(result.data.venueId, result.data.venueName, aunqueGuardeAlgo = false)
+                        return@launch
+                    }
 
                     // CRITICAL: Fetch terminal config BEFORE allowing navigation to login
                     // This loads merchant accounts with proper CUIDs for payment recording
@@ -174,6 +179,28 @@ class ActivationViewModel @Inject constructor(
      */
     fun resetState() {
         _state.value = ActivationState.Idle
+    }
+
+    /** «Activar de todas formas», en el aviso de lo que guarda de la sucursal anterior. */
+    fun activarDeTodasFormas() {
+        val otra = _state.value as? ActivationState.OtraSucursal ?: return
+        _state.value = ActivationState.Loading
+        viewModelScope.launch { pasarse(otra.venueId, otra.venueName, aunqueGuardeAlgo = true) }
+    }
+
+    /** hz:ece191fe:D2: el código es de otra sucursal: se pasa y la app se vuelve a abrir, o antes dice qué guarda de la que recuerda. */
+    private suspend fun pasarse(venueId: String, venueName: String, aunqueGuardeAlgo: Boolean) {
+        hayQueReabrir = true
+        _state.value = try {
+            val aviso = retiroDeTerminal.pasarConCodigo(venueId, venueName, aunqueGuardeAlgo)
+            _avisoDeRetirada.value = aviso // con «Ahora no» se queda dicho en la pantalla
+            if (aviso == null) ActivationState.Success(venueId, venueName) else ActivationState.OtraSucursal(venueId, venueName, aviso)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.e(e, "❌ [Activation] No se pudo pasar a la otra sucursal")
+            ActivationState.Error("No se pudo cambiar de sucursal. Intenta otra vez.")
+        }
     }
 
     /**
@@ -335,7 +362,8 @@ class ActivationViewModel @Inject constructor(
                     // Si no está retirada, se queda el que hubiera: sin internet sigue guardando lo de la otra sucursal (hz:4c6cc82a:D18).
                     // Lo que ya se supo antes de perder la red (la portada, por ejemplo) también se dice.
                     val enOtra = deviceInfoManager.ultimoEstado?.takeIf { deviceInfoManager.activadaEnOtraSucursal(it) }
-                    (retiroDeTerminal.avisoAlAbrir() ?: enOtra?.let { retiroDeTerminal.avisoDeLaAnterior(it.venueName) })
+                    // Primero la otra sucursal (hz:ece191fe:D2): la retirada que ya reactivaron allá sigue marcada como retirada hasta que se pasa.
+                    (enOtra?.let { retiroDeTerminal.avisoDeLaAnterior(it.venueName) } ?: retiroDeTerminal.avisoAlAbrir())
                         ?.let { _avisoDeRetirada.value = it }
                     false
                 }
@@ -522,6 +550,13 @@ sealed class ActivationState {
         val venueId: String,
         val venueName: String
     ) : ActivationState()
+
+    /**
+     * hz:ece191fe:D2: el código es de otra sucursal y la terminal guarda algo de la que recuerda sin registrar o sin revisar. Todavía no se pasa.
+     *
+     * @param aviso Qué guarda, para quien la tiene en la mano
+     */
+    data class OtraSucursal(val venueId: String, val venueName: String, val aviso: String) : ActivationState()
 
     /**
      * Config error state - Terminal activated but config fetch failed

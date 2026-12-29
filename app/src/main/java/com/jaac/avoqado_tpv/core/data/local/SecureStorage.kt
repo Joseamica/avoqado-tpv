@@ -13,6 +13,7 @@ import com.jaac.avoqado_tpv.core.printer.TextosDelPie
 import com.jaac.avoqado_tpv.features.authentication.domain.models.StaffRole
 import com.jaac.avoqado_tpv.features.modules.data.dto.VenueModuleDto
 import com.jaac.avoqado_tpv.features.authentication.domain.models.VenueStatus
+import com.jaac.avoqado_tpv.features.giftcards.data.LLAVE_DEL_ALMACEN
 import com.jaac.avoqado_tpv.features.ordering.domain.ProductDisplayMode
 import com.jaac.avoqado_tpv.features.payment.domain.model.CellularFailoverMode
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentLedgerMode
@@ -455,7 +456,10 @@ class SecureStorage @Inject constructor(
         if (estaRetirada() && venueId != getVenueId()) clearAll()
         val cambia = venueId != getVenueId()
         encryptedPrefs.edit().putString(KEY_VENUE_ID, venueId).remove(KEY_RETIRADA).remove(KEY_SE_MUDA_A)
-            .apply { if (cambia) putBoolean(KEY_PIDE_PIN, true) } // hz:4c6cc82a:D18: con la sesión de otra sucursal nadie abre en Inicio
+            .apply {
+                if (cambia) putBoolean(KEY_PIDE_PIN, true) // hz:4c6cc82a:D18: con la sesión de otra sucursal nadie abre en Inicio
+                    .remove(KEY_TPV_RESTAURANT_MODE_PENDING_SYNC) // hz:ece191fe:D2: el cambio que la anterior no alcanzó a mandar no es de ésta
+            }
             .commit() // al reactivarla el proceso muere enseguida
     }
 
@@ -1152,12 +1156,15 @@ class SecureStorage @Inject constructor(
         val enrolled = prefs.getString("tpv_command_enrolled", null)
         val commandToken = prefs.getString("tpv_command_token", null)
         val commandInbox = prefs.getString("tpv_command_inbox", null)
+        // hz:ece191fe:D2: el cobro con saldo sin confirmar tampoco se va: cada uno trae su sucursal, y sólo en ella se ve y se comprueba.
+        val cobrosConSaldo = prefs.getString(LLAVE_DEL_ALMACEN, null)
         check(prefs.edit().clear()
             .putString(KEY_SERIAL_NUMBER, serial)
             .putString(KEY_VENUE_ID, venueId)
             .putString("tpv_command_enrolled", enrolled)
             .putString("tpv_command_token", commandToken)
-            .putString("tpv_command_inbox", commandInbox).commit()) { "Could not clear terminal data" }
+            .putString("tpv_command_inbox", commandInbox)
+            .putString(LLAVE_DEL_ALMACEN, cobrosConSaldo).commit()) { "Could not clear terminal data" }
         Timber.w("All secure storage data cleared")
     }
 

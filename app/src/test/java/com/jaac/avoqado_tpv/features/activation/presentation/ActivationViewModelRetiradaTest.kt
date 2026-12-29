@@ -191,6 +191,66 @@ class ActivationViewModelRetiradaTest {
         assertThat(guardaAlgo.avisoDeRetirada.value).isEqualTo("Tiene 1 cobro de la sucursal anterior")
     }
 
+    private fun conCodigoDeOtra(): ActivationViewModel {
+        every { retiro.estaRetirada() } returns false
+        coEvery { retiro.avisoAlAbrir() } returns null
+        val activar = mockk<ActivateTerminalUseCase> {
+            coEvery { this@mockk.invoke(any(), any()) } returns
+                Result.Success(ActivationResult("negocio-2", "terminal-1", "Fonda Norte", "norte", "2026-12-29", esOtraSucursal = true))
+        }
+        // Sin configuración ni cuentas simuladas: con la app por reabrirse no se piden.
+        return ActivationViewModel(activar, aparato, mockk(), mockk(), retiro, conexion)
+    }
+
+    /** hz:ece191fe:D2: con código se iba a la otra sucursal sin decir que guardaba cobros de la anterior. */
+    @Test fun `el codigo de otra sucursal con algo guardado pregunta antes de pasarse`() = runBlocking {
+        coEvery { retiro.pasarConCodigo("negocio-2", "Fonda Norte", false) } returns "Tiene 1 cobro de la sucursal anterior"
+        coEvery { retiro.pasarConCodigo("negocio-2", "Fonda Norte", true) } returns null
+
+        val ahoraNo = conCodigoDeOtra()
+        ahoraNo.activate("QA7391")
+        assertThat(ahoraNo.state.value).isEqualTo(ActivationState.OtraSucursal("negocio-2", "Fonda Norte", "Tiene 1 cobro de la sucursal anterior"))
+        ahoraNo.resetState()
+        assertThat(ahoraNo.state.value).isEqualTo(ActivationState.Idle)
+        assertThat(ahoraNo.avisoDeRetirada.value).isEqualTo("Tiene 1 cobro de la sucursal anterior") // se queda dicho en la pantalla
+        coVerify(exactly = 0) { retiro.pasarConCodigo(any(), any(), true) }
+
+        val deTodasFormas = conCodigoDeOtra()
+        deTodasFormas.activate("QA7391")
+        deTodasFormas.activarDeTodasFormas()
+        deTodasFormas.activarDeTodasFormas() // segundo toque
+        assertThat(deTodasFormas.state.value).isEqualTo(ActivationState.Success("negocio-2", "Fonda Norte"))
+        assertThat(deTodasFormas.hayQueReabrir).isTrue()
+        coVerify(exactly = 1) { retiro.pasarConCodigo(any(), any(), true) }
+    }
+
+    @Test fun `el codigo de otra sucursal sin nada guardado se pasa y vuelve a abrir la app`() = runBlocking {
+        coEvery { retiro.pasarConCodigo("negocio-2", "Fonda Norte", false) } returns null
+        val pantalla = conCodigoDeOtra()
+        pantalla.activate("QA7391")
+        assertThat(pantalla.state.value).isEqualTo(ActivationState.Success("negocio-2", "Fonda Norte"))
+        assertThat(pantalla.hayQueReabrir).isTrue()
+    }
+
+    @Test fun `si no se pudo pasar con codigo lo dice y se puede volver a intentar`() = runBlocking {
+        coEvery { retiro.pasarConCodigo(any(), any(), any()) } throws IllegalStateException("disco")
+        val pantalla = conCodigoDeOtra()
+        pantalla.activate("QA7391")
+        assertThat(pantalla.state.value).isInstanceOf(ActivationState.Error::class.java)
+    }
+
+    /** La retirada que reactivan en otra: sin red manda lo último que dijo el SERVIDOR, no «fue retirada». */
+    @Test fun `la retirada que ya es de otra sucursal dice eso aunque se vaya la red`() = runBlocking {
+        every { aparato.activadaEnOtraSucursal(any()) } returns true
+        every { aparato.ultimoEstado } returns ActivationStatusResponse(true, "ACTIVE", "negocio-1", "Fonda", "fonda", null, null)
+        coEvery { aparato.checkActivationStatusWithBackend() } returns Result.Error(ApiException.NetworkError(java.io.IOException("sin red")))
+        coEvery { retiro.avisoDeLaAnterior("Fonda") } returns "Tiene 1 cobro de la sucursal anterior"
+        val pantalla = pantalla(retirada = true)
+        coEvery { retiro.avisoAlAbrir() } returns "Esta terminal fue retirada."
+        pantalla.checkAlreadyActivatedOnBackend()
+        assertThat(pantalla.avisoDeRetirada.value).isEqualTo("Tiene 1 cobro de la sucursal anterior")
+    }
+
     /** Codex r4 #5: la que borraron de Avoqado contesta 404, nunca «RETIRED», y el aviso se quedaba en el del principio. */
     @Test fun `el aviso se pone al dia aunque el SERVIDOR conteste un error`() = runBlocking<Unit> {
         val borrada = pantalla(retirada = true)

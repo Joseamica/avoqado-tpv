@@ -71,7 +71,7 @@ class ActivationViewModel @Inject constructor(
     private val _state = MutableStateFlow<ActivationState>(ActivationState.Idle)
     val state: StateFlow<ActivationState> = _state.asStateFlow()
 
-    /** hz:4c6cc82a:D12: qué pasa con esta terminal si Avoqado la retiró; null si no. */
+    /** hz:4c6cc82a:D12 y D18: qué pasa con esta terminal si Avoqado la retiró, o la activó en otra sucursal y no se puede pasar; null si no. */
     private val _avisoDeRetirada = MutableStateFlow<String?>(null)
     val avisoDeRetirada: StateFlow<String?> = _avisoDeRetirada.asStateFlow()
 
@@ -288,22 +288,31 @@ class ActivationViewModel @Inject constructor(
         // Don't check if we're already in Loading or Success state
         val currentState = _state.value
         if (currentState is ActivationState.Loading || currentState is ActivationState.Success) return false
-        // Falta su configuración: sólo sale de aquí con «Reintentar», o si la retiraron (hz:44e1b3e6:D1).
+        // Falta su configuración: sólo sale de aquí con «Reintentar», si la retiraron (hz:44e1b3e6:D1) o si ya es de otra sucursal (hz:4c6cc82a:D18).
         val sinConfiguracion = currentState is ActivationState.ConfigError
 
         return try {
             val result = deviceInfoManager.checkActivationStatusWithBackend()
+            if (_state.value != currentState) return false // metieron el código mientras contestaba: lo decide eso, o el siguiente intento
             when (result) {
                 is Result.Success -> {
                     val status = result.data
                     // Aquí no hay latido: esta respuesta es la que quita la banda «Sin internet».
                     connectionStateManager.updateState(hasInternet = true, hasServer = true)
-                    if (status.status == "RETIRED") {
-                        hayQueReabrir = true
+                    // hz:4c6cc82a:D18: recuerda otra sucursal y ningún PIN entraría; se pasa a ésta, o dice qué guarda todavía de la anterior.
+                    val seMudo = deviceInfoManager.activadaEnOtraSucursal(status)
+                    if (status.status == "RETIRED" || seMudo) {
+                        hayQueReabrir = true // antes de borrar: si el disco falla a la mitad, el siguiente intento también la vuelve a abrir
                         if (sinConfiguracion) _state.compareAndSet(currentState, ActivationState.Idle) // quita el diálogo que tapa el aviso
                     }
-                    _avisoDeRetirada.value = if (status.status == "RETIRED") retiroDeTerminal.aviso() else null
-                    if (status.isActivated && !sinConfiguracion) {
+                    val aviso = when {
+                        status.status == "RETIRED" -> retiroDeTerminal.aviso()
+                        seMudo -> retiroDeTerminal.pasarA(requireNotNull(status.venueId), status.venueName)
+                        else -> null
+                    }
+                    _avisoDeRetirada.value = aviso
+                    if (seMudo && aviso != null) return false
+                    if (status.isActivated && (seMudo || !sinConfiguracion)) {
                         Timber.i("🔄 [Activation] Auto-retry detected terminal is already activated!")
                         Timber.d("   → venueId: ${status.venueId}")
                         Timber.d("   → venueName: ${status.venueName}")
@@ -323,7 +332,11 @@ class ActivationViewModel @Inject constructor(
                     // Server still unreachable - silently ignore (we're already on this screen)
                     Timber.d("🔄 [Activation] Auto-retry: server unreachable (${result.exception?.message})")
                     // La que borraron de Avoqado contesta 404: ya subió sus cobros y seguiría diciendo «Está subiendo 1 cobro».
-                    _avisoDeRetirada.value = retiroDeTerminal.avisoAlAbrir()
+                    // Si no está retirada, se queda el que hubiera: sin internet sigue guardando lo de la otra sucursal (hz:4c6cc82a:D18).
+                    // Lo que ya se supo antes de perder la red (la portada, por ejemplo) también se dice.
+                    val enOtra = deviceInfoManager.ultimoEstado?.takeIf { deviceInfoManager.activadaEnOtraSucursal(it) }
+                    (retiroDeTerminal.avisoAlAbrir() ?: enOtra?.let { retiroDeTerminal.avisoDeLaAnterior(it.venueName) })
+                        ?.let { _avisoDeRetirada.value = it }
                     false
                 }
             }

@@ -148,7 +148,16 @@ data class TerminalDto(
 
     @SerializedName("venue")
     val venue: VenueDto?
-)
+) {
+    /**
+     * hz:4c6cc82a:D18: el SERVIDOR ya la tiene en otra sucursal y aquí todavía se trabaja con [aqui] (la portada no alcanzó a saberlo, o la mudaron
+     * con la app abierta). Nada de esta configuración le toca: con sus cuentas de cobro, sus llaves o sus ajustes, una venta de la anterior se
+     * cobraría en la otra o sin su caja. Lo pregunta todo el que la descarga.
+     */
+    fun esDeOtraSucursal(aqui: String?): Boolean = !aqui.isNullOrBlank() && aqui != venueId
+}
+
+const val TERMINAL_DE_OTRA_SUCURSAL = "Esta terminal ahora es de otra sucursal. Cierra la app y vuelve a abrirla con internet."
 
 /**
  * Venue information DTO (minimal fields for terminal config)

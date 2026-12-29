@@ -11,6 +11,7 @@ import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.core.util.RetiroDeTerminal
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
@@ -26,7 +27,11 @@ import org.junit.Test
 /** hz:44e1b3e6:D1: qué hace «Activar Terminal» con una terminal que Avoqado retiró y luego vuelve a activar. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ActivationViewModelRetiradaTest {
-    private val aparato = mockk<DeviceInfoManager> { every { getSerialNumber() } returns "AVQD-1" }
+    private val aparato = mockk<DeviceInfoManager> {
+        every { getSerialNumber() } returns "AVQD-1"
+        every { activadaEnOtraSucursal(any()) } returns false
+        every { ultimoEstado } returns null
+    }
     private val retiro = mockk<RetiroDeTerminal> { coEvery { aviso() } returns "Esta terminal fue retirada." }
     private val conexion = ConnectionStateManager()
 
@@ -67,6 +72,59 @@ class ActivationViewModelRetiradaTest {
         assertThat(nueva.hayQueReabrir).isFalse()
     }
 
+    /** hz:4c6cc82a:D18: recordaba otra sucursal y el PIN contestaba «Terminal no encontrado para esta sucursal» para siempre. */
+    @Test fun `activada en otra sucursal se pasa a ella y vuelve a abrir la app`() = runBlocking {
+        every { aparato.activadaEnOtraSucursal(any()) } returns true
+        coEvery { retiro.pasarA("negocio-1", "Fonda") } returns null
+        contesta("ACTIVE", activada = true)
+        val pantalla = pantalla(retirada = false)
+        assertThat(pantalla.checkAlreadyActivatedOnBackend()).isTrue()
+        assertThat(pantalla.state.value).isInstanceOf(ActivationState.AlreadyActivated::class.java)
+        assertThat(pantalla.hayQueReabrir).isTrue()
+    }
+
+    @Test fun `activada en otra sucursal con algo por subir se queda en la pantalla y lo dice`() = runBlocking {
+        every { aparato.activadaEnOtraSucursal(any()) } returns true
+        coEvery { retiro.pasarA(any(), any()) } returnsMany listOf("Tiene 1 cobro de la sucursal anterior", null)
+        contesta("ACTIVE", activada = true)
+        val pantalla = pantalla(retirada = false)
+        assertThat(pantalla.checkAlreadyActivatedOnBackend()).isFalse()
+        assertThat(pantalla.state.value).isEqualTo(ActivationState.Idle)
+        assertThat(pantalla.avisoDeRetirada.value).isEqualTo("Tiene 1 cobro de la sucursal anterior")
+
+        coEvery { aparato.checkActivationStatusWithBackend() } returns Result.Error(ApiException.NetworkError(java.io.IOException("sin red")))
+        assertThat(pantalla.checkAlreadyActivatedOnBackend()).isFalse()
+        assertThat(pantalla.avisoDeRetirada.value).isEqualTo("Tiene 1 cobro de la sucursal anterior") // se fue el internet: no se borra
+
+        contesta("ACTIVE", activada = true)
+        assertThat(pantalla.checkAlreadyActivatedOnBackend()).isTrue() // ya no queda nada
+        assertThat(pantalla.avisoDeRetirada.value).isNull()
+        assertThat(pantalla.hayQueReabrir).isTrue()
+    }
+
+    /** Codex r1 #7 de D18: la portada ya sabía que es de otra; si aquí la red falla, sólo decía «Ingresa el código de activación». */
+    @Test fun `si la portada ya lo supo y aqui no hay red, dice lo que guarda y no se pasa`() = runBlocking {
+        every { aparato.activadaEnOtraSucursal(any()) } returns true
+        every { aparato.ultimoEstado } returns ActivationStatusResponse(true, "ACTIVE", "negocio-1", "Fonda", "fonda", null, null)
+        coEvery { aparato.checkActivationStatusWithBackend() } returns Result.Error(ApiException.NetworkError(java.io.IOException("sin red")))
+        coEvery { retiro.avisoDeLaAnterior("Fonda") } returns "Tiene 1 cobro de la sucursal anterior"
+        val pantalla = pantalla(retirada = false)
+        assertThat(pantalla.checkAlreadyActivatedOnBackend()).isFalse()
+        assertThat(pantalla.avisoDeRetirada.value).isEqualTo("Tiene 1 cobro de la sucursal anterior")
+        coVerify(exactly = 0) { retiro.pasarA(any(), any()) } // sin el SERVIDOR no cambia de sucursal
+    }
+
+    /** Codex r2 #3 de D18: si el disco falla a media mudanza, este proceso sigue con las cuentas de cobro de la anterior. */
+    @Test fun `si la mudanza falla a la mitad, el siguiente intento tambien vuelve a abrir la app`() = runBlocking {
+        every { aparato.activadaEnOtraSucursal(any()) } returnsMany listOf(true, false) // el borrado ya vació la memoria: parece recién instalada
+        coEvery { retiro.pasarA(any(), any()) } throws IllegalStateException("Could not clear terminal data")
+        contesta("ACTIVE", activada = true)
+        val pantalla = pantalla(retirada = false)
+        assertThat(pantalla.checkAlreadyActivatedOnBackend()).isFalse()
+        assertThat(pantalla.checkAlreadyActivatedOnBackend()).isTrue()
+        assertThat(pantalla.hayQueReabrir).isTrue()
+    }
+
     /** Codex r2 #6: el diálogo «Configuración Pendiente» no se puede cerrar y tapaba para siempre el aviso de retirada. */
     @Test fun `con la configuracion pendiente sigue ahi, salvo que la retiren`() = runBlocking {
         every { retiro.estaRetirada() } returns false
@@ -87,6 +145,50 @@ class ActivationViewModelRetiradaTest {
         assertThat(pantalla.checkAlreadyActivatedOnBackend()).isFalse()
         assertThat(pantalla.state.value).isEqualTo(ActivationState.Idle)
         assertThat(pantalla.avisoDeRetirada.value).isEqualTo("Esta terminal fue retirada.")
+    }
+
+    /** Codex r3 #4 de D18: la consulta que ya iba en camino cerraba «Configuración Pendiente» y mandaba al PIN sin cuentas de cobro. */
+    @Test fun `la consulta que contesta despues de meter el codigo no decide`() = runBlocking {
+        val activar = mockk<ActivateTerminalUseCase> {
+            coEvery { this@mockk.invoke(any(), any()) } returns Result.Success(ActivationResult("negocio-1", "terminal-1", "Fonda", "fonda", "2026-12-28"))
+        }
+        val configuracion = mockk<TerminalConfigRepository> { coEvery { fetchConfig(any()) } returns kotlin.Result.failure(java.io.IOException("sin red")) }
+        every { retiro.estaRetirada() } returns false
+        coEvery { retiro.avisoAlAbrir() } returns null
+        val pantalla = ActivationViewModel(activar, aparato, configuracion, mockk(), retiro, conexion)
+        coEvery { aparato.checkActivationStatusWithBackend() } coAnswers {
+            pantalla.activate("QA7391")
+            Result.Success(ActivationStatusResponse(true, "ACTIVE", "negocio-1", "Fonda", "fonda", null, null))
+        }
+        assertThat(pantalla.checkAlreadyActivatedOnBackend()).isFalse()
+        assertThat(pantalla.state.value).isInstanceOf(ActivationState.ConfigError::class.java)
+    }
+
+    /** Codex r2 #4 de D18: la mudan con «Configuración Pendiente» a la vista; «Reintentar» pedía la configuración de otra sucursal, para siempre. */
+    @Test fun `con la configuracion pendiente, si la activan en otra sucursal se pasa, o dice que guarda`() = runBlocking {
+        every { retiro.estaRetirada() } returns false
+        coEvery { retiro.avisoAlAbrir() } returns null
+        val activar = mockk<ActivateTerminalUseCase> {
+            coEvery { this@mockk.invoke(any(), any()) } returns Result.Success(ActivationResult("negocio-0", "terminal-1", "Otra", "otra", "2026-12-28"))
+        }
+        val configuracion = mockk<TerminalConfigRepository> { coEvery { fetchConfig(any()) } returns kotlin.Result.failure(java.io.IOException("sin red")) }
+        every { aparato.activadaEnOtraSucursal(any()) } returns true
+        contesta("ACTIVE", activada = true)
+
+        coEvery { retiro.pasarA("negocio-1", "Fonda") } returns null
+        val sePasa = ActivationViewModel(activar, aparato, configuracion, mockk(), retiro, conexion)
+        sePasa.activate("QA7391")
+        assertThat(sePasa.state.value).isInstanceOf(ActivationState.ConfigError::class.java)
+        assertThat(sePasa.checkAlreadyActivatedOnBackend()).isTrue()
+        assertThat(sePasa.state.value).isInstanceOf(ActivationState.AlreadyActivated::class.java)
+        assertThat(sePasa.hayQueReabrir).isTrue()
+
+        coEvery { retiro.pasarA("negocio-1", "Fonda") } returns "Tiene 1 cobro de la sucursal anterior"
+        val guardaAlgo = ActivationViewModel(activar, aparato, configuracion, mockk(), retiro, conexion)
+        guardaAlgo.activate("QA7391")
+        assertThat(guardaAlgo.checkAlreadyActivatedOnBackend()).isFalse()
+        assertThat(guardaAlgo.state.value).isEqualTo(ActivationState.Idle) // el diálogo tapaba el aviso
+        assertThat(guardaAlgo.avisoDeRetirada.value).isEqualTo("Tiene 1 cobro de la sucursal anterior")
     }
 
     /** Codex r4 #5: la que borraron de Avoqado contesta 404, nunca «RETIRED», y el aviso se quedaba en el del principio. */

@@ -849,13 +849,13 @@ fun AppNavigation(
                             Timber.w("🚪 [AppNavigation] D20: sesión expirada con un cobro en pantalla - el PIN espera a que salga")
                             salidaAlPinVence = android.os.SystemClock.elapsedRealtime() + SalidaAlPin.TOPE_MS
                             salidaAlPinPendiente = retencion.vecesSoltada
-                        } else if (currentRoute != NavRoute.Login.route) {
+                        } else if (SalidaAlPin.saltaAhora(currentRoute)) {
                             Timber.w("🚪 [AppNavigation] Session expired - navigating to Login")
                             navController.navigate(NavRoute.Login.route) {
                                 popUpTo(0) { inclusive = true } // Clear entire back stack
                             }
                         } else {
-                            Timber.d("🔐 [AppNavigation] Already on Login screen - ignoring SessionEvent.Expired")
+                            Timber.d("🔐 [AppNavigation] Already on Login or Activation screen - ignoring SessionEvent.Expired")
                         }
                     }
                     // Reset the expiring state after navigation completes
@@ -3618,9 +3618,11 @@ private fun SplashScreen(
             is com.jaac.avoqado_tpv.core.domain.models.Result.Success -> {
                 val status = backendStatusResult.data
 
-                if (!status.isActivated) {
+                // hz:4c6cc82a:D18: si la activaron en otra sucursal mientras estaba apagada, «Activar Terminal» la pasa a ella. Seguir abriría el
+                // Inicio con la sesión de la anterior y las cuentas de cobro de la nueva.
+                if (!status.isActivated || deviceInfoManager.activadaEnOtraSucursal(status)) {
                     // Backend says not activated → force re-activation
-                    Timber.w("🔐 Backend reports not activated - navigating to activation")
+                    Timber.w("🔐 Backend reports not activated, or activated in another venue - navigating to activation")
                     onNavigateToActivation()
                 } else {
                     // ✅ Backend confirms activation → fetch modules BEFORE navigating

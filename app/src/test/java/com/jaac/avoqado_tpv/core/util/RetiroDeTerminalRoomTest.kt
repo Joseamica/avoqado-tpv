@@ -15,13 +15,17 @@ import com.avoqado.cobropropio.libreta.EstadoDelIntento
 import com.avoqado.cobropropio.libreta.EstadoDelRegistro
 import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity
+import com.jaac.avoqado_tpv.core.data.local.entity.PendingRefundEntity
 import com.jaac.avoqado_tpv.core.data.network.ApiService
 import com.jaac.avoqado_tpv.core.data.network.dto.ActivationResponse
 import com.jaac.avoqado_tpv.core.data.network.dto.ActivationStatusResponse
 import com.jaac.avoqado_tpv.core.data.repository.ActivationRepositoryImpl
+import com.jaac.avoqado_tpv.features.cobropropio.DuenoDelLector
+import com.jaac.avoqado_tpv.features.cobropropio.LectorDelProceso
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerShadowSweepWorker
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerSweepScheduler
@@ -311,16 +315,209 @@ class RetiroDeTerminalRoomTest {
         assertThat(storage.getSerialNumber()).isEqualTo(aparato.getSerialNumber())
     }
 
+    // ── hz:4c6cc82a:D18: nadie la retiró, pero el SERVIDOR la tiene activada en una sucursal que no es la que recuerda ──
+
+    private val enElNorte = estado("ACTIVE", activada = true, venueId = "negocio-2").copy(venueName = "Fonda Norte")
+
+    @Test fun `sólo cuenta como otra sucursal si está activada y la que recuerda es distinta`() = runBlocking<Unit> {
+        assertThat(aparato.activadaEnOtraSucursal(enElNorte)).isTrue()
+        assertThat(aparato.activadaEnOtraSucursal(enElNorte.copy(venueId = NEGOCIO))).isFalse()
+        assertThat(aparato.activadaEnOtraSucursal(enElNorte.copy(isActivated = false))).isFalse()
+        assertThat(aparato.activadaEnOtraSucursal(enElNorte.copy(venueId = null))).isFalse()
+
+        // Recién instalada: la pregunta misma guarda la del SERVIDOR.
+        context.getSharedPreferences("retiro", Context.MODE_PRIVATE).edit().clear().commit()
+        assertThat(aparato.activadaEnOtraSucursal(enElNorte)).isFalse()
+    }
+
+    @Test fun `sin nada por subir se pasa a la otra sucursal sin la sesion de la anterior`() = runBlocking {
+        respuesta = enElNorte
+        aparato.checkActivationStatusWithBackend()
+        assertThat(storage.getVenueId()).isEqualTo(NEGOCIO) // preguntar no la cambia: la portada puede tener una sesión viva
+
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isNull()
+        // Codex r3 #2, r4 #2 y r5 #2: lo que este proceso pidió con la anterior y contesta ya tarde.
+        storage.saveVenueCity("la ciudad de la anterior")
+        storage.setShiftSystemEnabled(false)
+        reabre()
+        assertThat(storage.getVenueCity()).isNull()
+        assertThat(storage.isShiftSystemEnabled()).isTrue()
+        assertThat(storage.getVenueId()).isEqualTo("negocio-2")
+        assertThat(storage.getToken()).isNull()
+        assertThat(storage.getStaffId()).isNull()
+        assertThat(storage.abreEnInicio()).isFalse()
+        assertThat(storage.getSerialNumber()).isEqualTo(aparato.getSerialNumber()) // sin su serie, el PIN no deja entrar
+        assertThat(aparato.isDeviceActivated()).isTrue()
+
+        storage.saveSessionTokens("de-la-nueva", "refresh", null)
+        reabre() // las siguientes veces que abre no borra nada
+        assertThat(storage.getToken()).isEqualTo("de-la-nueva")
+    }
+
+    /** Lo que hace el almacén al abrirse en un proceso nuevo. */
+    private fun reabre() = storage.terminarLaMudanza(context.getSharedPreferences("retiro", Context.MODE_PRIVATE))
+
+    @Test fun `con un cobro de la anterior por subir no se pasa, no lo sube y lo dice`() = runBlocking {
+        cobroDeMesa()
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isEqualTo(
+            "Esta terminal ahora es de «Fonda Norte». Tiene 1 cobro de la sucursal anterior sin registrar o sin revisar: no la borres y avisa a Avoqado.",
+        )
+        reabre()
+        assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
+        assertThat(storage.getToken()).isEqualTo("token")
+        // Con la terminal ya en la otra, el SERVIDOR rechazaría para siempre ese efectivo.
+        verify(exactly = 0) { PaymentSyncScheduler.runNow(any()) }
+
+        db.syncIntentDao().resolve("cobro-1", SyncIntentEntity.STATUS_ACKED, null, null, null)
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isNull()
+        reabre()
+        assertThat(storage.getVenueId()).isEqualTo("negocio-2")
+    }
+
+    @Test fun `lo que no es un cobro tambien la detiene, y una mesa rechazada no`() = runBlocking {
+        db.syncIntentDao().insert(SyncIntentEntity(id = "mesa-1", venueId = NEGOCIO, seq = 1, type = "OPEN_TABLE", payloadJson = "{}", status = SyncIntentEntity.STATUS_PENDING))
+        assertThat(retiro.pasarA("negocio-2", null)).isEqualTo(
+            "Esta terminal ahora es de otra sucursal. Tiene ventas, devoluciones o cortes de la sucursal anterior sin registrar o sin revisar: no la borres y avisa a Avoqado.",
+        )
+        db.syncIntentDao().resolve("mesa-1", SyncIntentEntity.STATUS_REJECTED, null, null, null)
+        assertThat(retiro.pasarA("negocio-2", null)).isNull()
+    }
+
+    /** Al abrir la app, la cola de Mesas sale sola y el SERVIDOR rechaza ese efectivo: ya no «está por subir», pero sólo existe aquí. */
+    @Test fun `un cobro que el SERVIDOR rechazo y nadie ha resuelto tambien la detiene`() = runBlocking {
+        cobroDeMesa(estado = SyncIntentEntity.STATUS_REJECTED)
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).contains("Tiene 1 cobro de la sucursal anterior sin registrar")
+        venta("FAILED", permanente = true)
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).contains("Tiene 2 cobros de la sucursal anterior sin registrar")
+        assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
+
+        db.syncIntentDao().dismiss("cobro-1", NEGOCIO)
+        db.openHelper.writableDatabase.execSQL("UPDATE pending_payments SET acknowledged = 1")
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isNull()
+    }
+
+    /** Codex r5 #1 de D18: el SERVIDOR sí la registró, pero por otro importe: la gerente la marca «Revisado» en la terminal, y sólo ahí la ve. */
+    @Test fun `la venta que quedo por otro importe y nadie ha revisado tambien la detiene`() = runBlocking {
+        venta("SUCCESS")
+        assertThat(retiro.avisoDeLaAnterior(null)).isNull()
+        db.openHelper.writableDatabase.execSQL("UPDATE pending_payments SET requiere_revision = 1")
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).contains("Tiene 1 cobro de la sucursal anterior sin registrar o sin revisar")
+        db.openHelper.writableDatabase.execSQL("UPDATE pending_payments SET sync_status = 'PENDING'")
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).contains("Tiene 1 cobro") // por subir y con diferencia: es el mismo, no dos
+        db.openHelper.writableDatabase.execSQL("UPDATE pending_payments SET sync_status = 'SUCCESS', acknowledged = 1")
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isNull()
+    }
+
+    /** Codex r6 #1 de D18: vive en el almacén que se borra, no en las colas; es la única que sabe con qué llave preguntar si se cobró. */
+    @Test fun `el cobro con saldo sin confirmar tambien la detiene`() = runBlocking {
+        storage.putStringDurably("tienda_hibrida_cobros_con_saldo", """[{"llave":"k","venueId":"$NEGOCIO","orderId":"o","cuerpo":"{}","creada":1}]""")
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).contains("Tiene 1 cobro de la sucursal anterior sin registrar o sin revisar")
+        storage.putStringDurably("tienda_hibrida_cobros_con_saldo", "no se entiende")
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).contains("no la borres y avisa a Avoqado")
+        storage.putStringDurably("tienda_hibrida_cobros_con_saldo", "[]") // así queda al resolverse
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isNull()
+    }
+
+    /** Codex r6 #2 de D18: con un dato que no se deja leer el borrado falla siempre, y la app se volvía a abrir una y otra vez. */
+    @Test fun `si al abrir no pudo borrar lo de la anterior, no se vuelve a reiniciar`() {
+        storage.terminarLaMudanza(mockk { every { getString(any(), any()) } returns "negocio-2"; every { edit() } throws SecurityException("ilegible") })
+        val seReinicia = runCatching { runBlocking { retiro.pasarA("negocio-2", "Fonda Norte") } }.isSuccess
+        assertThat(seReinicia).isFalse()
+        assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
+        storage.saveVenueId("negocio-2") // con código sí
+        assertThat(storage.getVenueId()).isEqualTo("negocio-2")
+    }
+
+    /** Codex r7 #2 de D18: si no se pudo borrar, sigue vendiendo en la de antes; pasarse después sin volver a preguntar dejaría sin aviso lo que cobró. */
+    @Test fun `si no pudo borrar lo de la anterior, la siguiente vez que abre no se pasa sin volver a revisar`() = runBlocking {
+        val disco = context.getSharedPreferences("retiro", Context.MODE_PRIVATE)
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isNull()
+        disco.edit().putInt("tpv_command_inbox", 1).commit() // no se deja leer como texto
+        reabre()
+        assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
+
+        cobroDeMesa()
+        disco.edit().remove("tpv_command_inbox").commit()
+        reabre()
+        assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).contains("Tiene 1 cobro de la sucursal anterior")
+    }
+
+    /** Codex r6 #3 de D18: se apagó al activarla, con la sucursal guardada y la serie no; sin ella ningún PIN entra, ni aquí ni en la nueva. */
+    @Test fun `la que se quedo sin su serie la recupera al preguntar`() = runBlocking {
+        context.getSharedPreferences("retiro", Context.MODE_PRIVATE).edit().remove("serial_number").commit()
+        respuesta = enElNorte
+        aparato.checkActivationStatusWithBackend()
+        assertThat(storage.getSerialNumber()).isEqualTo(aparato.getSerialNumber())
+        assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
+    }
+
+    /** Codex r2 #1 de D18: la que salió al procesador y no se supo si se aplicó («NO lo repitas») sólo se resuelve desde el pago original. */
+    @Test fun `la devolucion que no se sabe si se hizo tambien la detiene`() = runBlocking {
+        for (estado in listOf(PaymentAttemptEntity.STATE_KERNEL_ACTIVO, PaymentAttemptEntity.STATE_AUTORIZANDO, PaymentAttemptEntity.STATE_INDETERMINADO)) {
+            db.paymentAttemptDao().insert(
+                PaymentAttemptEntity(
+                    attemptId = "dev-$estado", venueId = NEGOCIO, processor = "ANGELPAY", kind = PaymentAttemptEntity.KIND_REFUND, amountCents = 1_000,
+                    tipCents = 0, state = estado, recordingRoute = "REFUND", paymentContextJson = "{}", createdAt = 1, updatedAt = 1,
+                ),
+            )
+            assertWithMessage(estado).that(retiro.pasarA("negocio-2", null)).contains("de la sucursal anterior sin registrar")
+            db.openHelper.writableDatabase.execSQL("DELETE FROM payment_attempts")
+        }
+        assertThat(retiro.pasarA("negocio-2", null)).isNull()
+    }
+
+    /** Codex r1 #2 y #3: con la terminal ya en otra sucursal, la caja de allá no la puede revisar y el pago original no se encuentra. */
+    @Test fun `la devolucion rechazada sin revisar, o aprobada que no entro a la cola, tambien la detiene`() = runBlocking {
+        db.pendingRefundDao().insertIgnore(devolucion("dev-1", PendingRefundEntity.SYNC_STATUS_FAILED))
+        val aviso = "Tiene ventas, devoluciones o cortes de la sucursal anterior sin registrar o sin revisar: no la borres y avisa a Avoqado."
+        assertThat(retiro.pasarA("negocio-2", null)).endsWith(aviso)
+        db.openHelper.writableDatabase.execSQL("UPDATE pending_refunds SET acknowledged = 1")
+
+        db.paymentAttemptDao().insert(
+            PaymentAttemptEntity(
+                attemptId = "dev-2", venueId = NEGOCIO, processor = "ANGELPAY", kind = PaymentAttemptEntity.KIND_REFUND, amountCents = 1_000, tipCents = 0,
+                state = PaymentAttemptEntity.STATE_HOST_RESPONDIO, recordingRoute = "REFUND", paymentContextJson = "{}", createdAt = 1, updatedAt = 1,
+            ),
+        )
+        assertThat(retiro.pasarA("negocio-2", null)).endsWith(aviso)
+        assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
+
+        db.pendingRefundDao().insertIgnore(devolucion("dev-2", PendingRefundEntity.SYNC_STATUS_SUCCESS)) // ya entró, y se registró
+        assertThat(retiro.pasarA("negocio-2", null)).isNull()
+    }
+
+    private fun devolucion(llave: String, estado: String) = PendingRefundEntity(
+        idempotencyKey = llave, venueId = NEGOCIO, staffId = "mesera", processor = "ANGELPAY", originalPaymentId = "pago-1", amount = "10.00",
+        originalTotalAmount = "10.00", isPartialRefund = false, refundReason = "OTHER", merchantAccountId = "m-1", blumonSerialNumber = "",
+        originalOperationNumber = 0, authorizationNumber = "ANGELPAY_SDK", referenceNumber = "ref-1", entryMode = "OTHER", createdAt = 1, syncStatus = estado,
+    )
+
+    /** Codex r1 #6: la marca del lector vive fuera de [SecureStorage]; la sucursal nueva puede no usar el motor propio. */
+    @Test fun `al pasarse, quien usa el lector lo decide la configuracion de la nueva`() = runBlocking {
+        LectorDelProceso(context).anotarParaElSiguiente(DuenoDelLector.MOTOR)
+        assertThat(retiro.pasarA("negocio-2", null)).isNull()
+        assertThat(LectorDelProceso(context).dueno).isEqualTo(DuenoDelLector.SDK)
+    }
+
+    @Test fun `si no puede leer lo guardado no se pasa`() = runBlocking {
+        val conFalla = RetiroDeTerminal(context, storage) { throw android.database.sqlite.SQLiteDiskIOException("disco") }
+        assertThat(conFalla.pasarA("negocio-2", "Fonda Norte")).contains("no la borres y avisa a Avoqado")
+        assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
+    }
+
     /** Codex r2 #4: al reactivarla la app se vuelve a abrir enseguida. Sólo lo que bajó con `commit` sigue ahí; con `apply` puede perderse. */
     @Test fun `activarla con codigo deja la serie en disco antes de volver a abrir la app`() = runBlocking<Unit> {
         val (memoria, disco) = mutableMapOf<String, String?>() to mutableMapOf<String, String?>()
         val editor = mockk<SharedPreferences.Editor> { every { apply() } returns Unit }
         every { editor.putString(any(), any()) } answers { memoria[firstArg()] = secondArg(); editor }
         every { editor.remove(any()) } returns editor
+        every { editor.putBoolean(any(), any()) } returns editor
         every { editor.commit() } answers { disco.putAll(memoria); true }
         val prefs = mockk<SharedPreferences> {
             every { edit() } returns editor
             every { getBoolean(any(), any()) } returns false
+            every { getString(any(), any()) } returns null
         }
         val nuevo = SecureStorage(context).also {
             SecureStorage::class.java.getDeclaredField("encryptedPrefs\$delegate").apply { isAccessible = true }.set(it, lazyOf(prefs))
@@ -373,6 +570,22 @@ class RetiroDeTerminalRoomTest {
         assertThat(storage.getVenueId()).isEqualTo("otro-negocio")
         assertThat(storage.getToken()).isNull()
         assertThat(aparato.isDeviceActivated()).isTrue()
+    }
+
+    /** Codex r4 #1 de D18: con algo sin registrar de la anterior no se pasa sola; la activan con código y abría en Inicio con la persona de la otra. */
+    @Test fun `activarla con codigo en otra sucursal pide el PIN aunque no estuviera retirada`() {
+        assertThat(storage.abreEnInicio()).isTrue()
+        storage.saveVenueId(NEGOCIO)
+        assertThat(storage.abreEnInicio()).isTrue() // la misma sucursal: cada PIN la vuelve a guardar
+        storage.saveVenueId("otro-negocio")
+        assertThat(storage.abreEnInicio()).isFalse()
+        storage.saveSessionTokens("de-la-nueva", "refresh", null)
+        assertThat(storage.abreEnInicio()).isTrue()
+
+        storage.mudarAlReabrir("negocio-2")
+        storage.saveVenueId("negocio-3") // metieron un código antes de que se volviera a abrir: manda el código
+        reabre()
+        assertThat(storage.getVenueId()).isEqualTo("negocio-3")
     }
 
     private companion object { const val NEGOCIO = "negocio-1" }

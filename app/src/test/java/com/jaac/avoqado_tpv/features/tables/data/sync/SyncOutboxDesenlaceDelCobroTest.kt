@@ -12,6 +12,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.features.tables.data.api.TablesApiService
@@ -172,6 +173,17 @@ class SyncOutboxDesenlaceDelCobroTest {
 
         assertThat(enviados.flatMap { it.intents }.first().payload.keySet()).containsExactly("orderId")
         assertThat(outbox.rejectedIntents(VENUE).map { it.descripcion }).containsExactly("Mesa 5 · 2 × Café", null)
+    }
+
+    /** hz:2eb4740a:D13: la terminal se actualizó con una ronda de la versión anterior todavía sin subir. */
+    @Test
+    fun `D13 una ronda guardada por la version anterior sube igual`() = runTest {
+        val items = """[{"productId":"cafe","quantity":2,"externalId":"sync:r1:0","displayedUnitPrice":5000,"catalogAt":"2026-12-24T18:00:00.000Z"}]"""
+        servidor { request -> request.intents.map { acepta(it.id) } }
+        outbox.enqueue(VENUE, SyncIntentTypes.ADD_ITEMS, JsonParser.parseString("""{"orderId":"orden-1","items":$items,"valorLocal":100.00}""").asJsonObject)
+        outbox.replayNow(VENUE)
+
+        assertThat(enviados.single().intents.single().payload.toString()).isEqualTo("""{"orderId":"orden-1","items":$items}""")
     }
 
     /** N86, 23-dic: «Cortesía de cuenta» rechazada no decía de qué mesa, ni un cobro en efectivo de cuánto. */

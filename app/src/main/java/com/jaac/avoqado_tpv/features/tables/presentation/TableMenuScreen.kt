@@ -68,6 +68,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.jaac.avoqado_tpv.core.domain.automaticos.AutomaticoDelRenglon
 import com.jaac.avoqado_tpv.core.domain.variantes.AccionAlElegir
 import com.jaac.avoqado_tpv.core.domain.variantes.DatosDeFamilia
 import com.jaac.avoqado_tpv.core.domain.variantes.EntradaDeCatalogo
@@ -78,6 +79,7 @@ import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoButton
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoFullScreenLoading
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoSecondaryButton
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTopBar
+import com.jaac.avoqado_tpv.core.presentation.components.LineaDeRebaja
 import com.jaac.avoqado_tpv.core.presentation.components.variantes.HojaDeVariantes
 import com.jaac.avoqado_tpv.core.presentation.components.variantes.textoDePrecio
 import com.jaac.avoqado_tpv.core.presentation.systemui.TecladoSinEmpujarEffect
@@ -234,6 +236,8 @@ fun TableMenuScreen(
     }
 
     productoConExtras?.let { tocado ->
+        // Se decide al ABRIR la hoja: entra el que enseñó, aunque llegue otro menú o pase su hora antes de «Agregar».
+        val automatico = remember(tocado.id) { viewModel.automaticoDe(tocado) }
         // El menú del SERVIDOR puede llegar con la hoja abierta: se sigue con el producto de AHORA y, si ya no está, se cierra y se dice.
         val product = uiState.products.firstOrNull { it.id == tocado.id }
         if (product == null) {
@@ -246,9 +250,10 @@ fun TableMenuScreen(
                 product = product,
                 onDismiss = { productoConExtras = null },
                 onConfirm = { quantity, selected ->
-                    viewModel.addWithModifiers(product, quantity, selected)
+                    viewModel.addWithModifiers(product, quantity, selected, automatico)
                     productoConExtras = null
                 },
+                automatico = automatico,
             )
         }
     }
@@ -447,18 +452,21 @@ internal fun ProductTile(
 // EXTRAS — hoja propia de Mesas (no reusa nada de checkout/ordering)
 // ══════════════════════════════════════════════════════════════════════
 
-/** «Agregar · $59.00», «Agregar 2 · $118.00» o lo que falta («Selecciona Salsas»). */
-internal fun textoParaAgregar(product: MenuProduct, cantidad: Int, elegidos: List<ExtraElegido>): String {
-    if (product.modifierGroups.any { faltaElegir(it, elegidos) }) return textoDelBoton(product.modifierGroups, elegidos)
-    // La misma cuenta que hará la ronda.
-    val renglon = PendingRoundCart.Line(
+/** La misma cuenta que hará la ronda. */
+private fun renglonPorAgregar(product: MenuProduct, cantidad: Int, elegidos: List<ExtraElegido>, automatico: AutomaticoDelRenglon?) =
+    PendingRoundCart.Line(
         productId = product.id,
         name = product.name,
         unitPrice = product.price,
         quantity = cantidad,
         modifiers = alCarrito(product.modifierGroups, elegidos),
+        automatico = automatico,
     )
-    return "Agregar${if (cantidad > 1) " $cantidad" else ""} · ${pesos(renglon.lineTotal)}"
+
+/** «Agregar · $59.00», «Agregar 2 · $118.00» o lo que falta («Selecciona Salsas»). */
+internal fun textoParaAgregar(product: MenuProduct, cantidad: Int, elegidos: List<ExtraElegido>, automatico: AutomaticoDelRenglon? = null): String {
+    if (product.modifierGroups.any { faltaElegir(it, elegidos) }) return textoDelBoton(product.modifierGroups, elegidos)
+    return "Agregar${if (cantidad > 1) " $cantidad" else ""} · ${pesos(renglonPorAgregar(product, cantidad, elegidos, automatico).lineTotal)}"
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -467,6 +475,8 @@ internal fun HojaDeExtras(
     product: MenuProduct,
     onDismiss: () -> Unit,
     onConfirm: (quantity: Int, selected: List<PendingRoundCart.Modifier>) -> Unit,
+    /** El que se le puso solo al abrir la hoja: el mismo que entra al tocar «Agregar». */
+    automatico: AutomaticoDelRenglon? = null,
 ) {
     var cantidad by rememberSaveable(product.id) { mutableIntStateOf(1) }
     // hz:5fad4f26:D12: una entrada por VEZ que se elige (la misma regla que «Cobrar» y ANDROID): «Verde ×2» son dos entradas.
@@ -482,7 +492,9 @@ internal fun HojaDeExtras(
         explicacion = product.priceDisplay,
         onDismiss = onDismiss,
         boton = {
-            val texto = textoParaAgregar(product, cantidad, elegidos)
+            val texto = textoParaAgregar(product, cantidad, elegidos, automatico)
+            val rebaja = renglonPorAgregar(product, cantidad, elegidos, automatico).rebajaDelAutomatico
+            if (automatico != null && rebaja > 0) LineaDeRebaja(automatico, rebaja, Modifier.padding(bottom = Spacing.Space2))
             if (pendiente == null || minimoInalcanzable(pendiente)) {
                 AvoqadoButton(
                     text = texto,

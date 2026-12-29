@@ -13,6 +13,13 @@ data class AutomaticoDelRenglon(val id: String, val nombre: String, val porcenta
 
     /** «20», «12.5»: sin decimales de sobra y siempre con punto. */
     val porcentajeLeido: String get() = BigDecimal.valueOf(porcentaje).stripTrailingZeros().toPlainString()
+
+    /** «Hora feliz (20 %)». Si el nombre ya dice su porcentaje («20% café»), no se repite. */
+    val etiqueta: String
+        get() {
+            val yaLoDice = Regex("(?<![\\d.,])${porcentajeLeido.replace(".", "[.,]")}\\s*%").containsMatchIn(nombre)
+            return if (yaLoDice) nombre else "$nombre ($porcentajeLeido %)"
+        }
 }
 
 /** La misma rebaja para juntar renglones: regla, % y nombre. Dos renglones sin descuento también son iguales. */

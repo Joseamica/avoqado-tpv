@@ -4,17 +4,25 @@ import android.app.Application
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import com.google.common.truth.Truth.assertThat
+import com.jaac.avoqado_tpv.core.domain.automaticos.AutomaticoDelRenglon
+import com.jaac.avoqado_tpv.core.domain.automaticos.PonAutomaticos
+import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
+import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.domain.ExtraElegido
 import com.jaac.avoqado_tpv.features.tables.domain.alternarExtra
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuModifier
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuModifierGroup
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuProduct
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.math.BigDecimal
 
 /** hz:9a3fa1e1:D4 (22-dic): el menú de Mesas y «Por enviar», pintados de verdad: qué se lee y qué responde al dedo. */
@@ -144,5 +152,107 @@ class MenuDeMesasTest {
 
         assertThat(fila.textos()).containsExactly("2× Tacos", "$118.00")
         assertThat(fila.queSeTocan()).isEmpty()
+    }
+
+    // hz:2eb4740a:D13: el descuento que se pone solo
+
+    private val feliz = AutomaticoDelRenglon("r1", "Hora feliz", 20.0, "firma-1", "2026-12-29T18:59:00Z")
+    private val cafe = PendingRoundCart.Line(productId = "p", name = "Café", unitPrice = BigDecimal("50.00"), automatico = feliz)
+
+    @Test
+    fun D13_debajo_del_producto_se_lee_su_descuento_y_su_quitar_no_se_confunde_con_el_del_producto() {
+        val pedidos = mutableListOf<Any>()
+
+        val fila = nodos { PendingLineRow(cafe, seEdita = true, onCantidad = { pedidos += it }, onQuitarAutomatico = { pedidos += it }) }
+
+        assertThat(fila.textos()).containsExactly("Café", "$50.00", "Hora feliz (20 %)", "−$10.00", "Quitar", "1", "Quitar producto").inOrder()
+        fila.queSeTocan().single { it.seLlama("Quitar Hora feliz de Café") }.tocar()
+        fila.queSeTocan().single { it.seLlama("Quitar Café") }.tocar()
+        assertThat(pedidos).containsExactly(true, 0).inOrder()
+    }
+
+    @Test
+    fun D13_quitado_se_ofrece_volver_a_ponerlo_sin_decir_que_rebaja() {
+        val pedidos = mutableListOf<Boolean>()
+
+        val fila = nodos { PendingLineRow(cafe.copy(automaticoQuitado = true), seEdita = true, onCantidad = {}, onQuitarAutomatico = { pedidos += it }) }
+
+        assertThat(fila.textos()).containsExactly("Café", "$50.00", "Hora feliz (20 %)", "Volver a poner", "1", "Quitar producto").inOrder()
+        fila.queSeTocan().single { it.seLlama("Volver a poner Hora feliz de Café") }.tocar()
+        assertThat(pedidos).containsExactly(false)
+    }
+
+    @Test
+    fun D13_lo_que_ya_va_en_camino_ensena_su_descuento_sin_boton_y_lo_quitado_ya_no_se_nombra() {
+        val fila = nodos { PendingLineRow(cafe, seEdita = false, onCantidad = {}) }
+        assertThat(fila.textos()).containsExactly("1× Café", "$50.00", "Hora feliz (20 %)", "−$10.00").inOrder()
+        assertThat(fila.queSeTocan()).isEmpty()
+
+        assertThat(nodos { PendingLineRow(cafe.copy(automaticoQuitado = true), seEdita = false, onCantidad = {}) }.textos()).containsExactly("1× Café", "$50.00")
+    }
+
+    @Test
+    fun D13_un_descuento_que_no_rebaja_ni_un_centavo_no_se_ensena() {
+        val fila = nodos { PendingLineRow(cafe.copy(automatico = feliz.copy(porcentaje = 0.001)), seEdita = true, onCantidad = {}) }
+
+        assertThat(fila.textos()).containsExactly("Café", "$50.00", "1", "Quitar")
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun D13_con_un_nombre_largo_y_la_letra_grande_el_importe_y_los_botones_se_leen_completos() {
+        conLetraGrande()
+        val larga = feliz.copy(nombre = "Promoción de aniversario para bebidas calientes y postres de temporada")
+        listOf(false, true).forEach { quitado ->
+            val fila = nodos { PendingLineRow(cafe.copy(automatico = larga, automaticoQuitado = quitado), seEdita = true, onCantidad = {}) }
+
+            val boton = if (quitado) "Volver a poner" else "Quitar"
+            val renglones = textosPintados().associate { (nodo, medida) -> listOf(nodo).textos().single() to medida.lineCount }
+            listOfNotNull("$50.00", "−$10.00".takeUnless { quitado }, boton, "Quitar producto").forEach { assertThat(renglones[it]).isEqualTo(1) }
+            assertThat(textosCortados().filterNot { it.startsWith("Promoción") }).isEmpty()
+            assertThat(textosPintados().maxOf { it.first.boundsInRoot.right }).isAtMost(720f)
+            // 48 dp en una pantalla de 2 pixeles por dp.
+            assertThat(fila.queSeTocan().single { it.seLlama("$boton ${larga.nombre} de Café") }.size.height).isAtLeast(96)
+        }
+    }
+
+    @Test
+    fun D13_la_hoja_de_extras_ensena_el_descuento_y_el_boton_ya_lo_trae() {
+        val tacos = MenuProduct(id = "p", name = "Tacos", price = BigDecimal("50.00"), modifierGroups = listOf(salsas()))
+
+        val hoja = nodos(enVentana = true) { HojaDeExtras(tacos, onDismiss = {}, onConfirm = { _, _ -> }, automatico = feliz) }
+        assertThat(hoja.textos()).containsAtLeast("$50.00", "Hora feliz (20 %)", "−$10.00", "Agregar · $40.00")
+
+        hoja.queSeTocan().single { it.seLlama("Uno más") }.tocar()
+        hoja.queSeTocan().single { it.dice("Roja") }.tocar()
+        // 20 % de 2 × ($50 + $5)
+        assertThat(laVentanaAhora().textos()).containsAtLeast("−$22.00", "Agregar 2 · $88.00")
+    }
+
+    /** La hoja se abre a las 18:59; llega el menú del SERVIDOR, dan las 19:01 y entonces se toca «Agregar». */
+    @Test
+    fun D13_la_hoja_conserva_el_descuento_con_que_se_abrio_y_al_abrirla_otra_vez_mira_la_hora() {
+        val tacos = MenuProduct(id = "p", name = "Tacos", price = BigDecimal("50.00"), modifierGroups = listOf(salsas()))
+        var delServidor = tacos
+        val pon = mockk<PonAutomaticos> { every { para(any(), any(), any()) } returns feliz }
+        val carrito = PendingRoundCart()
+        val vm = TableMenuViewModel(
+            repository = mockk { coEvery { getProducts(any()) } answers { Result.success(listOf(delServidor)) }; coEvery { getCategories(any()) } returns Result.success(emptyList()) },
+            tableSession = TableSession(), pendingCart = carrito, deviceInfoManager = mockk { every { getVenueId() } returns "v" },
+            catalogoGuardado = mockk { coEvery { disponibles(any()) } returns emptyList(); coEvery { refrescar(any()) } returns Result.success(emptyList()) },
+            conexion = ConnectionStateManager(), ponAutomaticos = pon,
+        )
+        nodos { TableMenuScreen(onNavigateBack = {}, onEnviarRonda = {}, viewModel = vm) }
+        laPantallaAhora().queSeTocan().single { it.dice("Tacos") }.tocar()
+        assertThat(laVentanaAhora().textos()).contains("Agregar · $40.00")
+
+        every { pon.para(any(), any(), any()) } returns null
+        delServidor = tacos.copy(price = BigDecimal("40.00"))
+        vm.load()
+        laVentanaAhora().queSeTocan().single { it.dice("Agregar · $32.00") }.tocar()
+        assertThat(carrito.lines.value.map { it.automatico to it.lineTotal }).containsExactly(feliz to BigDecimal("32.00"))
+
+        laPantallaAhora().queSeTocan().single { it.dice("Tacos") }.tocar()
+        assertThat(laVentanaAhora().textos()).contains("Agregar · $40.00")
     }
 }

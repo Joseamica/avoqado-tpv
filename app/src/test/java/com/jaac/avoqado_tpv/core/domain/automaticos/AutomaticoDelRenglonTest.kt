@@ -48,6 +48,17 @@ class AutomaticoDelRenglonTest {
     }
 
     @Test
+    fun `la etiqueta dice el porcentaje una sola vez`() {
+        fun etiqueta(nombre: String, porcentaje: Double = 20.0) = auto(porcentaje, nombre = nombre).etiqueta
+        assertEquals("Hora feliz (20 %)", etiqueta("Hora feliz"))
+        assertEquals("Hora feliz (12.5 %)", etiqueta("Hora feliz", 12.5))
+        listOf("20% café", "Café al 20 %").forEach { assertEquals(it, etiqueta(it)) }
+        assertEquals("12,5 % café", etiqueta("12,5 % café", 12.5))
+        // Otro número que sólo termina igual sí necesita el suyo.
+        listOf("120% café", "2.20 % café", "20 cafés").forEach { assertEquals("$it (20 %)", etiqueta(it)) }
+    }
+
+    @Test
     fun `es el mismo si coinciden regla, porcentaje y nombre, aunque cambien la firma y la hora`() {
         val uno: AutomaticoDelRenglon? = auto()
         val nada: AutomaticoDelRenglon? = null

@@ -35,6 +35,7 @@ import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
+import com.jaac.avoqado_tpv.core.domain.automaticos.AutomaticoDelRenglon
 import com.jaac.avoqado_tpv.core.domain.variantes.EntradaDeCatalogo
 import com.jaac.avoqado_tpv.core.printer.QrDelRecibo
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPayAuthState
@@ -1132,6 +1133,32 @@ class MesasEnPantallaTest {
         esperar()
         tocarConElDedo(quitar)
         assertThat(porEnviar.value.map { it.name }).containsExactly("Té")
+    }
+
+    /** hz:2eb4740a:D13: «Quitar» se vuelve «Volver a poner» debajo del dedo; un doble toque lo dejaba como estaba. */
+    @Test
+    fun D13_un_doble_toque_en_quitar_el_descuento_no_lo_vuelve_a_poner() {
+        val regla = AutomaticoDelRenglon("r1", "Hora feliz", 20.0, "firma-1", "2026-12-29T18:59:00Z")
+        val porEnviar = mutableStateOf(listOf("Café", "Pan").map { PendingRoundCart.Line(productId = it, name = it, unitPrice = BigDecimal("50.00"), automatico = regla) })
+        val cuenta = nodos {
+            TableOrderScreenContent(
+                session = TableSession.Active(tableId = "m10", tableNumber = "M10", areaName = "Salón", orderId = "orden-1"),
+                check = debe90.check, isLoadingCheck = false, checkLoadFailed = false, isSending = false, sendTakingLong = false,
+                pendingLines = porEnviar.value, queuedLines = emptyList(),
+                readOnly = false, readOnlyForPayment = false, lockOwnerName = null, snackbarHostState = SnackbarHostState(),
+                onNavigateBack = {}, onAddProducts = {}, onSendRound = {}, onRetryLoad = {}, onNavigateToCheckout = {},
+                onQuitarAutomatico = { id, quitar -> porEnviar.value = porEnviar.value.map { if (it.lineId == id) it.copy(automaticoQuitado = quitar) else it } },
+            )
+        }
+        val quitar = cuenta.queSeTocan().single { it.seLlama("Quitar Hora feliz de Café") }.boundsInRoot.center
+        yaTeniaRato()
+        tocarConElDedo(quitar)
+        tocarConElDedo(quitar)
+        assertThat(porEnviar.value.map { it.automaticoQuitado }).containsExactly(true, false).inOrder()
+
+        esperar()
+        tocarConElDedo(quitar)
+        assertThat(porEnviar.value.map { it.automaticoQuitado }).containsExactly(false, false)
     }
 
     /** N86, 23-dic: dos toques en «Listo» del recibo cobraban en efectivo la parte que faltaba. */

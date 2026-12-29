@@ -73,7 +73,7 @@ data class CartState(
     /** Los centavos van en un Int: arriba de ~$21 millones la suma da la vuelta y la venta saldría en $0. */
     val cabeEnLaTerminal: Boolean
         get() = items.sumOf { i ->
-            (i.effectiveUnitPriceCents.toLong() + i.selectedModifiers.sumOf { it.priceInCents }) * i.quantity
+            (i.effectiveUnitPriceCents.toLong() + i.selectedModifiers.sumOf { it.priceInCents.toLong() }) * i.quantity
         } <= Int.MAX_VALUE
 
     val taxableSubtotalCents: Int

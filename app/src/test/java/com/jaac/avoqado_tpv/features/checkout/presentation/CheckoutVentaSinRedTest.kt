@@ -17,6 +17,7 @@ import com.jaac.avoqado_tpv.features.checkout.VentaSinRedEnMemoria
 import com.jaac.avoqado_tpv.features.checkout.data.ActiveCartState
 import com.jaac.avoqado_tpv.features.checkout.data.ImpresoraDeVentaGuardada
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
+import com.jaac.avoqado_tpv.features.checkout.domain.model.SelectedModifier
 import com.jaac.avoqado_tpv.features.checkout.domain.model.PaymentNavigationPayload
 import com.jaac.avoqado_tpv.features.checkout.domain.model.VentaLocal
 import com.jaac.avoqado_tpv.features.checkout.domain.repository.MosaicRepository
@@ -1486,15 +1487,16 @@ class CheckoutVentaSinRedTest {
         vm.viewModelScope.cancel()
     }
 
-    /** Codex r2: la suma va en un Int. Arriba de ~$21 millones daba la vuelta, salía «Cobrar $0.00» y sin red se guardaba regalada. */
-    @Test fun `D1 una venta que no cabe en la terminal no se cobra ni se guarda, con internet o sin el`() = runTest {
+    /** Codex r2 y r3: la suma va en un Int. Arriba de ~$21 millones daba la vuelta, salía «Cobrar $0.00» y sin red se guardaba regalada. */
+    private fun noCabeEnLaTerminal(llenar: (CheckoutViewModel) -> Unit) = runTest {
         coEvery { permissions.hasPermission("orders:comp") } returns false
         for (conInternet in listOf(true, false)) {
             connectionStateManager.setInternetConnected(true)
             val vm = viewModel()
             vm.addProduct(producto(centavos = 4900))
             vm.applyManualPercentDiscount(10, null)
-            repeat(3) { vm.addCustomAmount("Otro importe", 750_000_000) }
+            llenar(vm)
+            val antes = vm.cartState.value
             connectionStateManager.setInternetConnected(conInternet)
 
             assertEquals(
@@ -1502,9 +1504,16 @@ class CheckoutVentaSinRedTest {
                 vm.prepareForPayment().exceptionOrNull()?.message,
             )
             assertTrue(aparato.filas.isEmpty())
-            assertEquals("El carrito se queda como estaba", 4, vm.cartState.value.itemCount)
+            assertEquals("El carrito se queda como estaba", antes, vm.cartState.value)
             vm.viewModelScope.cancel()
         }
+    }
+
+    @Test fun `D1 una venta de importes que no cabe en la terminal no se cobra ni se guarda`() =
+        noCabeEnLaTerminal { vm -> repeat(3) { vm.addCustomAmount("Otro importe", 750_000_000) } }
+
+    @Test fun `D1 una venta de extras que no cabe en la terminal no se cobra ni se guarda`() = noCabeEnLaTerminal { vm ->
+        vm.addProduct(producto("p-2", centavos = 100), modifiers = List(3) { SelectedModifier("g", "Extras", "m$it", "Extra $it", 750_000_000) })
     }
 
     @Test fun `D1 sin permiso y sin red el porcentaje tampoco se pone`() = runTest {

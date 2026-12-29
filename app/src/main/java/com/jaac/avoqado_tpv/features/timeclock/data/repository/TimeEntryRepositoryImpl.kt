@@ -8,6 +8,7 @@ import com.jaac.avoqado_tpv.features.timeclock.data.dto.toDomain
 import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntry
 import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntryStatus
 import com.jaac.avoqado_tpv.features.timeclock.domain.repository.TimeEntryRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import timber.log.Timber
@@ -221,7 +222,8 @@ class TimeEntryRepositoryImpl @Inject constructor(
 
     override suspend fun findActiveEntryForStaff(
         venueId: String,
-        staffId: String
+        staffId: String,
+        deFondo: Boolean,
     ): Result<TimeEntry?> = withContext(Dispatchers.IO) {
         try {
             Timber.d("⏱ Finding active entry for staff: $staffId")
@@ -230,7 +232,8 @@ class TimeEntryRepositoryImpl @Inject constructor(
             val response = apiService.getMyTimeEntries(
                 venueId = venueId,
                 staffId = staffId,
-                limit = 10 // Get recent entries to find active one
+                limit = 10, // Get recent entries to find active one
+                segundoPlano = if (deFondo) "1" else null,
             )
 
             if (response.isSuccessful) {
@@ -239,17 +242,16 @@ class TimeEntryRepositoryImpl @Inject constructor(
                 Timber.i("✅ Active entry for staff: ${activeEntry?.id ?: "none"}")
                 Result.success(activeEntry)
             } else {
-                // If no entries found, that's OK - just return null
-                if (response.code() == 404) {
-                    Result.success(null)
-                } else {
-                    val errorMsg = parseErrorMessage(response.errorBody()?.string(), response.code())
-                    Timber.e("❌ Find active entry failed: $errorMsg")
-                    // Con su código: 502-504 y 520-527 = el servidor no contestó (ApiException.servidorNoContesto);
-                    // un 4xx sí es una respuesta. HomeViewModel decide con eso si usa la entrada guardada.
-                    Result.failure(ApiException.HttpError(response.code(), errorMsg))
-                }
+                val errorMsg = parseErrorMessage(response.errorBody()?.string(), response.code())
+                // En `w`: el Inicio la lee cada 15 s y cada `e` es un reporte de Crashlytics.
+                Timber.w("⚠️ Find active entry failed (${response.code()}): $errorMsg")
+                // Con su código: 502-504 y 520-527 = el servidor no contestó (ApiException.servidorNoContesto);
+                // un 4xx sí es una respuesta. HomeViewModel decide con eso si usa la entrada guardada.
+                // Un 404 tampoco es «no tiene entrada»: el SERVIDOR contesta 200 con la lista vacía.
+                Result.failure(ApiException.HttpError(response.code(), errorMsg))
             }
+        } catch (e: CancellationException) {
+            throw e // la soltaron (salió del Inicio, o hay otra más nueva): no es una falla
         } catch (e: IOException) {
             // Sin red, host que no resuelve, conexión rechazada o tiempo agotado.
             Timber.w(e, "⚠️ Find active entry: sin red")

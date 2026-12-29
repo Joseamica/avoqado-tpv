@@ -1,5 +1,12 @@
 package com.jaac.avoqado_tpv.core.presentation.screens
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.jaac.avoqado_tpv.core.presentation.navigation.NavRoute
 import com.jaac.avoqado_tpv.features.giftcards.data.SolicitudDeSaldo
 import com.jaac.avoqado_tpv.features.giftcards.data.TextosDeSaldo
@@ -8,7 +15,11 @@ import com.jaac.avoqado_tpv.features.onlineorders.domain.EstadoDeFolios
 import com.jaac.avoqado_tpv.features.onlineorders.domain.hayAlLlegar
 import com.jaac.avoqado_tpv.features.onlineorders.domain.tarjetasQueAvisan
 import com.jaac.avoqado_tpv.features.onlineorders.presentation.TextosPorPagar
+import com.jaac.avoqado_tpv.features.remote_command.presentation.LocalPantallaTapada
 import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntryStatus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /**
  * Por qué la asistencia tiene apagados los botones de venta del Inicio; null = puede vender. En descanso tampoco se vende, pero su entrada
@@ -19,6 +30,30 @@ fun motivoDeAsistencia(entrada: TimeEntryStatus?, laPide: Boolean, leyendo: Bool
     entrada == TimeEntryStatus.ON_BREAK -> "Estás en descanso"
     leyendo -> "Cargando…"
     else -> "Registra tu entrada"
+}
+
+/**
+ * hz:784afc7f:D3: la entrada y el descanso también se marcan en la tablet. Con el Inicio a la vista se vuelve a [leer] cada 15 s; antes los
+ * botones se quedaban con lo de antes hasta deslizar. Al salir, o si el bloqueo o el mantenimiento lo tapan, se suelta también la lectura en
+ * curso. La primera lectura y la de volver ya las hace el Inicio.
+ */
+@Composable
+internal fun AsistenciaAlDia(leer: suspend () -> Unit) {
+    val leerYa by rememberUpdatedState(leer)
+    val inicio = LocalLifecycleOwner.current
+    val tapada = LocalPantallaTapada.current
+    LaunchedEffect(tapada, inicio) {
+        if (tapada) return@LaunchedEffect
+        inicio.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            // En Main, el tiempo lo cuenta el Looper: así la prueba lo puede adelantar.
+            withContext(Dispatchers.Main) {
+                while (true) {
+                    delay(15_000)
+                    leerYa()
+                }
+            }
+        }
+    }
 }
 
 /** Lo que el recuadro «Pedidos por pagar» del inicio pinta. La pantalla sólo pinta; el latido lo decide el vigía. */

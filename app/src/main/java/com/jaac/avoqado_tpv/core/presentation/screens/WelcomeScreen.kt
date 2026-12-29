@@ -295,6 +295,7 @@ fun WelcomeScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
+    AsistenciaAlDia(viewModel::ponerAlDiaLaAsistencia)
 
     // Main content
     WelcomeScreenContent(

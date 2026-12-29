@@ -115,7 +115,7 @@ class CobradoSinRedAvisaRoomTest {
         val scope = CoroutineScope(coroutineContext + UnconfinedTestDispatcher(testScheduler) + SupervisorJob())
         val vigia = VigiaDeFolios(
             folios, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), storage, { hora }, { }, { }, { true },
-            ComandaDeApoyo(folios, mockk(relaxed = true), EmptyCoroutineContext) { 0L }, cola,
+            ComandaDeApoyo(folios, mockk(relaxed = true), EmptyCoroutineContext) { 0L }, cola, checadas = mockk(relaxed = true),
         )
         try {
             vigia.iniciar(scope)

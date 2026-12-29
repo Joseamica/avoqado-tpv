@@ -591,6 +591,9 @@ class TimeclockViewModel @Inject constructor(
         val staffId = currentStaffId ?: return
         val staffName = currentStaffName ?: return
 
+        if (_state.value !is TimeclockState.RequiresPhoto) return // segundo toque: se saltaría también la siguiente foto
+        _state.value = TimeclockState.Loading
+
         Timber.d("⏱️ Skipping $currentPhotoType photo verification (admin override)")
 
         viewModelScope.launch {
@@ -606,6 +609,9 @@ class TimeclockViewModel @Inject constructor(
     fun skipCheckoutWithReason(reason: CheckoutSkipReason) {
         val staffId = currentStaffId ?: return
         val staffName = currentStaffName ?: return
+
+        if (_state.value !is TimeclockState.RequiresPhoto) return // segundo toque: se saltaría la foto de salida, que es obligatoria
+        _state.value = TimeclockState.Loading
 
         Timber.d("⏱️ Skipping $currentPhotoType with reason: ${reason.name} | remaining queue=${photoQueue.size}")
 
@@ -874,9 +880,10 @@ class TimeclockViewModel @Inject constructor(
      * Retry loading after error
      */
     fun retry() {
+        if (_state.value !is TimeclockState.Error) return // segundo toque: ya va una
+        _state.value = TimeclockState.Loading
         val pregunta = preguntaPendiente ?: return verifyPinAndLoadStatus()
         preguntaPendiente = null
-        _state.value = TimeclockState.Loading
         viewModelScope.launch { pregunta() }
     }
 

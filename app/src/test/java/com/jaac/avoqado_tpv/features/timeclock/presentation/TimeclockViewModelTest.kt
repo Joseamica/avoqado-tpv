@@ -16,6 +16,7 @@ import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntry
 import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntryStatus
 import com.jaac.avoqado_tpv.features.timeclock.domain.repository.TimeEntryRepository
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -234,6 +235,20 @@ class TimeclockViewModelTest {
         assertThat(currentTime - antes).isAtMost(5_000)
     }
 
+    @Test
+    fun `P1 dos toques en Reintentar hacen una sola pregunta — el segundo no convierte la duda en «no se registró»`() = prueba {
+        reloj.lecturas(listOf(ok(dentro), Result.failure(sinRed)))
+        reloj.salida = { Result.failure(sinRed) }
+        val vm = abrir(autoAction = "clockOut")
+        reloj.leer = { delay(100); Result.failure(sinRed) }
+        vm.retry()
+        vm.retry()
+        advanceUntilIdle()
+
+        assertThat((vm.state.value as TimeclockState.Error).message).startsWith("No se pudo confirmar tu salida.")
+        coVerify(exactly = 1) { auth.verifyPinOnly(any(), any()) }
+    }
+
     // ───────────── La entrada ─────────────
 
     @Test
@@ -381,6 +396,21 @@ class TimeclockViewModelTest {
 
         avance(0.5f)
         assertThat(vm.state.value).isInstanceOf(TimeclockState.RequiresPhoto::class.java)
+    }
+
+    @Test
+    fun `P1 dos toques en el motivo para omitir el comprobante — sigue pidiendo la foto de salida`() = prueba {
+        ajustes = ajustes.copy(requireDepositPhoto = true, requireClockOutPhoto = true)
+        reloj.lecturas(listOf(ok(dentro)))
+        val vm = abrir()
+        vm.clockOut()
+        advanceUntilIdle()
+        vm.skipCheckoutWithReason(CheckoutSkipReason.entries.first())
+        vm.skipCheckoutWithReason(CheckoutSkipReason.entries.first())
+        advanceUntilIdle()
+
+        assertThat((vm.state.value as TimeclockState.RequiresPhoto).photoType).isEqualTo(PhotoType.CLOCK_OUT_SELFIE)
+        assertThat(reloj.salidas).isEqualTo(0)
     }
 
     @Test

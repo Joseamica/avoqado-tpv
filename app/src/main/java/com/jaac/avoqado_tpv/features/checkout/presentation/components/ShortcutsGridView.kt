@@ -115,7 +115,7 @@ fun ShortcutsGridView(
     val descuentoSoloParaQuitar = sinRed && cartState.hayDescuentoDeCuenta && (!canApplyDiscount || manualDiscountPlanLocked)
 
     LaunchedEffect(sinRed, canCompItems, descuentoApagado) {
-        // «Pagar después» NO se cierra solo: su envío vive en esa vista y cerrarla lo cortaría a medias. Sin red, «Confirmar» lo dice.
+        // «Pagar después» NO se cierra solo: sin red también se guarda.
         if ((sinRed && screen == ShortcutsScreen.COUPON) ||
             (descuentoApagado && screen == ShortcutsScreen.DISCOUNT)) screen = ShortcutsScreen.MAIN
     }
@@ -126,6 +126,7 @@ fun ShortcutsGridView(
             ShortcutsMainGrid(
                 cartIsEmpty = cartState.isEmpty,
                 sinRed = sinRed,
+                hayCliente = selectedCustomer != null,
                 canCompItems = canCompItems,
                 descuentoApagado = descuentoApagado,
                 shortcuts = shortcuts,
@@ -192,6 +193,7 @@ enum class ShortcutsScreen { MAIN, CORTESIA, DISCOUNT, COUPON, VOID, PAY_LATER }
 private fun ShortcutsMainGrid(
     cartIsEmpty: Boolean,
     sinRed: Boolean,
+    hayCliente: Boolean,
     canCompItems: Boolean,
     descuentoApagado: Boolean,
     shortcuts: List<MosaicShortcut>,
@@ -290,7 +292,9 @@ private fun ShortcutsMainGrid(
 
         items(items = actionTiles, key = { "action_${it.label}" }) { tile ->
             val bloqueo = when {
-                sinRed && tile.screen in listOf(ShortcutsScreen.COUPON, ShortcutsScreen.PAY_LATER) -> "Necesita internet"
+                sinRed && tile.screen == ShortcutsScreen.COUPON -> "Necesita internet"
+                // hz:ec8ddb18:D3: sin red la cuenta se guarda en la terminal; lo que sí necesita internet es buscar al cliente.
+                sinRed && tile.screen == ShortcutsScreen.PAY_LATER && !hayCliente -> "Necesita internet"
                 // 4d: sin «Aplicar descuentos» se pone y lo autoriza un gerente con su PIN al cobrar; el PIN necesita red.
                 descuentoApagado && tile.screen == ShortcutsScreen.DISCOUNT -> "Necesita internet"
                 else -> null

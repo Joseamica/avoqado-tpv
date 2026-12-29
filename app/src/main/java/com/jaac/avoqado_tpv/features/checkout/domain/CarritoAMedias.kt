@@ -18,12 +18,19 @@ const val EDAD_MAXIMA_DEL_CARRITO_A_MEDIAS_MS: Long = 24L * 60 * 60 * 1000
 /**
  * Qué hacer al abrir Cobrar con un carrito en curso guardado.
  *  - Con fila de `pending_payments` con su llave ⇒ la venta ya quedó guardada: BORRAR (el aviso de esa venta es de otra pieza, C5).
+ *  - Si ya se había dejado en «Pagar después» ([vieneDeCuenta], hz:ec8ddb18:D3) ⇒ RESTAURAR sin importar la edad: sólo vive aquí.
  *  - Sin hora de guardado, o de [EDAD_MAXIMA_DEL_CARRITO_A_MEDIAS_MS] o más ⇒ BORRAR: las filas ya subidas se purgan a los 7 días y,
  *    sin tope, un carrito viejo revivía una venta ya registrada.
  *  - Si no ⇒ RESTAURAR. Una hora «en el futuro» (el reloj del aparato se corrigió hacia atrás) cuenta como reciente.
  */
-fun queHacerConElCarritoAMedias(guardadoEn: Long?, ahora: Long, hayFilaConSuLlave: Boolean): QueHacerConElCarritoAMedias = when {
+fun queHacerConElCarritoAMedias(
+    guardadoEn: Long?,
+    ahora: Long,
+    hayFilaConSuLlave: Boolean,
+    vieneDeCuenta: Boolean = false,
+): QueHacerConElCarritoAMedias = when {
     hayFilaConSuLlave -> QueHacerConElCarritoAMedias.BORRAR
+    vieneDeCuenta -> QueHacerConElCarritoAMedias.RESTAURAR
     guardadoEn == null -> QueHacerConElCarritoAMedias.BORRAR
     ahora - guardadoEn >= EDAD_MAXIMA_DEL_CARRITO_A_MEDIAS_MS -> QueHacerConElCarritoAMedias.BORRAR
     else -> QueHacerConElCarritoAMedias.RESTAURAR

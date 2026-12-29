@@ -6,6 +6,7 @@ import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
 import androidx.work.testing.TestListenableWorkerBuilder
 import com.google.common.truth.Truth.assertThat
+import com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler
 import com.jaac.avoqado_tpv.core.data.local.dao.PendingPaymentDao
 import com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
@@ -798,6 +799,24 @@ class PaymentSyncWorkerTest {
         assertThat(result).isEqualTo(ListenableWorker.Result.success())
     }
 
+    @Test
+    fun `D3 las cuentas de Pagar despues suben en la pasada normal y en la de caja, despues del dinero, y no en la de solo ventas`() = runTest {
+        for ((bandera, suben) in listOf(null to 1, PaymentSyncScheduler.SOLO_CAJA to 1, PaymentSyncScheduler.SOLO_VENTAS to 0)) {
+            val repo = mockk<PaymentQueueRepository>(relaxed = true)
+            val useCase = mockk<RecordPaymentUseCase>()
+            val payment = queuedPayment(reference = "ref-antes")
+            coEvery { repo.claimBatch(any()) } returns listOf(payment)
+            coEvery { useCase(any(), any(), any(), any(), true) } returns Result.success(mockk(relaxed = true))
+            val cuentas = mockk<com.jaac.avoqado_tpv.features.cuentas.data.CuentasPorSubir>(relaxed = true)
+            val datos = androidx.work.Data.Builder().apply { bandera?.let { putBoolean(it, true) } }.build()
+
+            assertThat(buildWorker(repo, useCase, inputData = datos, cuentasPorSubir = cuentas).doWork()).isEqualTo(ListenableWorker.Result.success())
+
+            coVerify(exactly = suben) { cuentas.subir() }
+            if (bandera == null) io.mockk.coVerifyOrder { useCase(any(), any(), any(), any(), true); cuentas.subir() }
+        }
+    }
+
     // ------------------------------------------------------------------
     // Helpers
     // ------------------------------------------------------------------
@@ -824,6 +843,7 @@ class PaymentSyncWorkerTest {
         ventaGuardada: com.jaac.avoqado_tpv.features.payment.domain.usecase.SubirVentaGuardadaUseCase = mockk(),
         inputData: androidx.work.Data = androidx.work.Data.EMPTY,
         secureStorage: com.jaac.avoqado_tpv.core.data.local.SecureStorage? = null,
+        cuentasPorSubir: com.jaac.avoqado_tpv.features.cuentas.data.CuentasPorSubir? = null,
     ): PaymentSyncWorker {
         val context = mockk<Context>(relaxed = true)
         return TestListenableWorkerBuilder<PaymentSyncWorker>(context)
@@ -833,7 +853,7 @@ class PaymentSyncWorkerTest {
                     appContext: Context,
                     workerClassName: String,
                     workerParameters: WorkerParameters,
-                ): ListenableWorker = PaymentSyncWorker(appContext, workerParameters, repo, useCase, stateManager, refundRepo, ledger, ventaGuardada, tableSyncCoordinator = com.jaac.avoqado_tpv.features.shift.data.emptyTableReplayFixture(), secureStorage = secureStorage)
+                ): ListenableWorker = PaymentSyncWorker(appContext, workerParameters, repo, useCase, stateManager, refundRepo, ledger, ventaGuardada, tableSyncCoordinator = com.jaac.avoqado_tpv.features.shift.data.emptyTableReplayFixture(), secureStorage = secureStorage, cuentasPorSubir = cuentasPorSubir)
             })
             .build()
     }

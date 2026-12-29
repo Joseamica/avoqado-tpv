@@ -24,7 +24,9 @@ data class ActivationResult(
     val terminalId: String,
     val venueName: String,
     val venueSlug: String,
-    val activatedAt: String
+    val activatedAt: String,
+    /** hz:ece191fe:D2: la terminal recuerda otra sucursal, así que ésta todavía no se guardó: antes hay que ver qué queda de aquélla. */
+    val esOtraSucursal: Boolean = false,
 )
 
 /**

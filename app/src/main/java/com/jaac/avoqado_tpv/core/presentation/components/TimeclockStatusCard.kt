@@ -33,7 +33,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
 import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntry
-import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntryStatus
 import kotlinx.coroutines.delay
 import java.time.Duration
 import java.time.LocalDateTime
@@ -48,7 +47,7 @@ import java.time.format.DateTimeFormatter
  *
  * States:
  * A) Not clocked in — tappable to navigate to TimeclockScreen for clock-in
- * B) Clocked in (CLOCKED_IN) — shows real-time elapsed timer, expandable detail panel
+ * B) Clocked in (CLOCKED_IN or ON_BREAK) — shows real-time elapsed timer, expandable detail panel
  * C) Loading — shimmer placeholder
  *
  * @param currentEntry Current active time entry (null = not clocked in)
@@ -100,7 +99,7 @@ fun TimeclockStatusCard(
         return
     }
 
-    val isClockedIn = currentEntry?.status == TimeEntryStatus.CLOCKED_IN
+    val isClockedIn = currentEntry?.isClockedIn == true // también en descanso: sigue dentro y lo que le toca es la salida
 
     Card(
         modifier = modifier
@@ -140,7 +139,7 @@ fun TimeclockStatusCard(
 
                     // Status label
                     Text(
-                        text = "TRABAJANDO",
+                        text = if (currentEntry?.isOnBreak == true) "EN DESCANSO" else "TRABAJANDO",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.avoqadoColors.statusSuccess,

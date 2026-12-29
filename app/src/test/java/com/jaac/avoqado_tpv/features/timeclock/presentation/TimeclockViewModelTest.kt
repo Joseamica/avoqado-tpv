@@ -6,6 +6,8 @@ import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.MainDispatcherRule
 import com.jaac.avoqado_tpv.core.data.firebase.VerificationUploadManager
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
+import com.jaac.avoqado_tpv.core.data.local.dao.CachedTimeEntryDao
+import com.jaac.avoqado_tpv.core.data.local.entities.CachedTimeEntryEntity
 import com.jaac.avoqado_tpv.core.domain.models.ApiException
 import com.jaac.avoqado_tpv.features.authentication.data.repository.AuthRepository
 import com.jaac.avoqado_tpv.features.payment.data.repository.TpvSettingsRepository
@@ -83,7 +85,7 @@ class TimeclockViewModelTest {
     }
 
     @Test
-    fun `salida sin respuesta y la relectura la ve abierta — se dice que no se registró`() = prueba {
+    fun `P1 sin respuesta y la relectura la ve abierta — puede estar guardándose todavía, no se afirma que no quedó`() = prueba {
         reloj.lecturas(listOf(ok(dentro), ok(dentro)))
         reloj.salida = { Result.failure(ApiException.HttpError(503, "x")) }
         val vm = abrir()
@@ -91,8 +93,49 @@ class TimeclockViewModelTest {
         advanceUntilIdle()
 
         val aviso = (vm.state.value as TimeclockState.Ready).aviso
-        assertThat(aviso?.titulo).isEqualTo("No se registró tu salida")
+        assertThat(aviso?.titulo).isEqualTo("No se pudo confirmar tu salida")
         assertThat(aviso?.detalle).startsWith("Avoqado no contestó.")
+    }
+
+    @Test
+    fun `P1 la terminal reenvió sola y contestaron 400 — sin poder releer no se afirma que no quedó`() = prueba {
+        reloj.lecturas(listOf(ok(dentro), Result.failure(sinRed)))
+        reloj.salida = { Result.failure(ApiException.HttpError(400, "x", "El empleado no tiene entrada registrada")) }
+        val vm = abrir()
+        vm.clockOut()
+        advanceUntilIdle()
+
+        val aviso = (vm.state.value as TimeclockState.Ready).aviso
+        assertThat(aviso?.titulo).isEqualTo("No se pudo confirmar tu salida")
+        assertThat(aviso?.detalle).startsWith("El empleado no tiene entrada registrada")
+    }
+
+    @Test
+    fun `P1 salió desde otro aparato mientras subía su foto — esta foto no quedó y se dice`() = prueba {
+        ajustes = ajustes.copy(requireDepositPhoto = true)
+        coEvery { fotos.uploadDepositPhoto(any(), any(), any(), any(), any()) } returns Result.success("https://foto/mia")
+        reloj.lecturas(listOf(ok(dentro), ok(fuera)))
+        reloj.salida = { Result.failure(ApiException.HttpError(400, "x", "El empleado no tiene entrada registrada")) }
+        val vm = conFotoDeSalida()
+        vm.confirmPhoto()
+        advanceUntilIdle()
+
+        assertThat((vm.state.value as TimeclockState.Ready).aviso?.titulo).isEqualTo("No se registró tu salida")
+        assertThat(eventos).isEmpty()
+    }
+
+    @Test
+    fun `respuesta perdida con foto — la checada trae esta misma foto y se trata como registrada`() = prueba {
+        ajustes = ajustes.copy(requireDepositPhoto = true)
+        coEvery { fotos.uploadDepositPhoto(any(), any(), any(), any(), any()) } returns Result.success("https://foto/mia")
+        val conMiFoto = fuera.copy(depositPhotoUrl = "https://foto/mia")
+        reloj.lecturas(listOf(ok(dentro), ok(conMiFoto)))
+        reloj.salida = { Result.failure(sinRed) }
+        val vm = conFotoDeSalida()
+        vm.confirmPhoto()
+        advanceUntilIdle()
+
+        assertThat(eventos).containsExactly(TimeclockEvent.ClockOutSuccess(conMiFoto, conMiFoto.totalHours))
     }
 
     @Test
@@ -187,6 +230,19 @@ class TimeclockViewModelTest {
         val listo = vm.state.value as TimeclockState.Ready
         assertThat(listo.currentEntry).isEqualTo(dentro)
         assertThat(listo.aviso).isNull()
+        assertThat(guardada?.entryId).isEqualTo("t1") // Inicio, si tampoco puede leer, enseña ésta y no «Sin registro de entrada»
+    }
+
+    @Test
+    fun `P1 salida buena y se cae el internet — Inicio ya no encuentra guardado el turno viejo`() = prueba {
+        reloj.lecturas(listOf(ok(dentro), Result.failure(sinRed)))
+        reloj.salida = { Result.success(fuera) }
+        val vm = abrir()
+        assertThat(guardada?.status).isEqualTo("CLOCKED_IN")
+        vm.clockOut()
+        advanceUntilIdle()
+
+        assertThat(guardada).isNull()
     }
 
     @Test
@@ -298,7 +354,30 @@ class TimeclockViewModelTest {
         assertThat(vm.state.value).isInstanceOf(TimeclockState.RequiresPhoto::class.java)
     }
 
+    @Test
+    fun `P1 Cancelar con la foto en pantalla — ya no se puede confirmar esa foto mientras se relee`() = prueba {
+        ajustes = ajustes.copy(requireFacadePhoto = true)
+        coEvery { fotos.uploadClockInPhoto(any(), any(), any(), any(), any()) } returns Result.success("https://foto/selfie")
+        val vm = conFotoTomada()
+        reloj.leer = { delay(3_000); ok() }
+        vm.cancelPhotoCapture()
+        vm.confirmPhoto()
+        advanceUntilIdle()
+
+        assertThat(reloj.entradas).isEqualTo(0)
+        assertThat(vm.state.value).isInstanceOf(TimeclockState.Ready::class.java)
+    }
+
     // ───────────── ayudas ─────────────
+
+    private fun TestScope.conFotoDeSalida(): TimeclockViewModel {
+        val vm = abrir()
+        vm.clockOut()
+        advanceUntilIdle()
+        vm.startPhotoCapture()
+        vm.onPhotoCaptured("/no/existe.jpg")
+        return vm
+    }
 
     private fun TestScope.conFotoTomada(): TimeclockViewModel {
         ajustes = ajustes.copy(requireClockInPhoto = true)
@@ -317,6 +396,14 @@ class TimeclockViewModelTest {
 
     private var creado: TimeclockViewModel? = null
 
+    /** La checada que lee Inicio cuando no hay internet. */
+    private var guardada: CachedTimeEntryEntity? = null
+    private val libreta = object : CachedTimeEntryDao {
+        override suspend fun guardar(e: CachedTimeEntryEntity) { guardada = e }
+        override suspend fun leer(venueId: String, staffId: String) = guardada
+        override suspend fun borrar(venueId: String, staffId: String) { guardada = null }
+    }
+
     /** El PIN tarda 1 ms (virtual) para que la prueba ya esté escuchando los eventos cuando arranque lo automático. */
     private fun TestScope.abrir(autoAction: String = "", pinListo: Boolean = true): TimeclockViewModel {
         if (pinListo) coEvery { auth.verifyPinOnly(any(), any()) } coAnswers { delay(1); Result.success(StaffInfo("s1", "Ana")) }
@@ -326,7 +413,7 @@ class TimeclockViewModelTest {
         val config = mockk<TpvSettingsRepository>(relaxed = true)
         every { config.getCurrentSettings() } answers { ajustes }
         val vm = TimeclockViewModel(
-            timeEntryRepository = reloj, authRepository = auth, secureStorage = guardado, verificationUploadManager = fotos,
+            timeEntryRepository = reloj, cachedTimeEntryDao = libreta, authRepository = auth, secureStorage = guardado, verificationUploadManager = fotos,
             locationService = mockk(relaxed = true), tpvSettingsRepository = config,
             savedStateHandle = SavedStateHandle(mapOf("venueId" to "v1", "pin" to "1234", "autoAction" to autoAction)),
         )

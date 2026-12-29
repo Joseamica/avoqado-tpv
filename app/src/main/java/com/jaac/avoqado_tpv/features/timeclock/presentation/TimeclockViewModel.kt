@@ -5,6 +5,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.jaac.avoqado_tpv.core.data.firebase.VerificationUploadManager
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
+import com.jaac.avoqado_tpv.core.data.local.dao.CachedTimeEntryDao
+import com.jaac.avoqado_tpv.core.data.local.dao.recordar
 import com.jaac.avoqado_tpv.core.domain.models.ApiException
 import com.jaac.avoqado_tpv.core.location.LocationResult
 import com.jaac.avoqado_tpv.core.location.LocationService
@@ -36,6 +38,7 @@ import javax.inject.Inject
 @HiltViewModel
 class TimeclockViewModel @Inject constructor(
     private val timeEntryRepository: TimeEntryRepository,
+    private val cachedTimeEntryDao: CachedTimeEntryDao,
     private val authRepository: AuthRepository,
     private val secureStorage: SecureStorage,
     private val verificationUploadManager: VerificationUploadManager,
@@ -175,7 +178,10 @@ class TimeclockViewModel @Inject constructor(
                     recentEntries = entries,
                     totalHoursToday = totalHours,
                     requireClockInToLogin = requireClockInToLogin
-                ).also { ultimaLectura = it }
+                ).also {
+                    ultimaLectura = it
+                    cachedTimeEntryDao.recordar(venueId, staffId, it.currentEntry)
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -185,14 +191,19 @@ class TimeclockViewModel @Inject constructor(
         }
     }
 
-    /** El SERVIDOR ya contestó que sí: es lo que se enseña si falla la lectura que sigue. */
-    private fun recordar(entry: TimeEntry) {
-        ultimaLectura = ultimaLectura?.copy(currentEntry = entry.takeIf { it.isClockedIn })
+    /** El SERVIDOR ya contestó que sí: es lo que se enseña, aquí y en Inicio, si falla la lectura que sigue. */
+    private suspend fun recordar(entry: TimeEntry) {
+        val abierta = entry.takeIf { it.isClockedIn }
+        ultimaLectura = ultimaLectura?.copy(currentEntry = abierta)
+        cachedTimeEntryDao.recordar(venueId, entry.staffId, abierta)
     }
 
     /**
      * No quedó, o no se sabe. Se relee: si sí quedó (se perdió la respuesta, o un reenvío contestó «ya tiene entrada») sigue como un
      * registro normal; si no, la persona lo lee en la pantalla y ve su estado de verdad.
+     *
+     * «No se registró» sólo con dos pruebas: el SERVIDOR dijo que no Y la relectura lo confirma. El «no» solo puede ser del reenvío de una
+     * que sí quedó, y sin respuesta la primera puede estar guardándose todavía aunque la relectura no la vea.
      */
     private suspend fun trasUnFallo(
         staffId: String,
@@ -204,11 +215,10 @@ class TimeclockViewModel @Inject constructor(
         val antes = ultimaLectura ?: return // sólo se checa después de leer
         val ahora = withTimeoutOrNull(TOPE_RELECTURA_MS) { leer(staffId, staffName, antes.currentEntry).getOrNull() }
         val evento = ahora?.let(siQuedo)
-        val sigueIgual = ahora != null && ahora.currentEntry?.id == antes.currentEntry?.id
         _state.value = (ahora ?: antes).copy(
             aviso = when {
                 evento != null -> null
-                sigueIgual || rechazo(error) != null -> AvisoDelChecador("No se registró $que", motivo(error))
+                ahora != null && rechazo(error) != null -> AvisoDelChecador("No se registró $que", motivo(error))
                 else -> AvisoDelChecador(
                     "No se pudo confirmar $que",
                     "${motivo(error)} Si ya quedó, no se repite. Si te tienes que ir, avísale a tu gerente."
@@ -618,6 +628,7 @@ class TimeclockViewModel @Inject constructor(
         pendingClockOutSelfieUrl = null
         pendingSkipReason = null
         isClockOutFlow = false
+        _state.value = TimeclockState.Loading // mientras se relee, la foto cancelada ya no se puede confirmar
 
         viewModelScope.launch {
             loadTimeclockStatus(staffId, staffName)
@@ -690,7 +701,12 @@ class TimeclockViewModel @Inject constructor(
             onFailure = { error ->
                 Timber.e(error, "❌ Clock in failed")
                 clearPhotoState()
-                trasUnFallo(staffId, staffName, "tu entrada", error) { it.currentEntry?.let(TimeclockEvent::ClockInSuccess) }
+                // Con otra foto es la entrada de otro aparato: la evidencia de ésta no quedó.
+                trasUnFallo(staffId, staffName, "tu entrada", error) { ahora ->
+                    ahora.currentEntry
+                        ?.takeIf { (photoUrl == null || it.checkInPhotoUrl == photoUrl) && (facadePhotoUrl == null || it.facadePhotoUrl == facadePhotoUrl) }
+                        ?.let(TimeclockEvent::ClockInSuccess)
+                }
             }
         )
     }
@@ -736,11 +752,12 @@ class TimeclockViewModel @Inject constructor(
         }
 
         val turno = ultimaLectura?.currentEntry?.id
+        val selfie = pendingClockOutSelfieUrl
         val result = timeEntryRepository.clockOut(
             venueId = venueId,
             staffId = staffId,
             pin = pin,
-            checkOutPhotoUrl = pendingClockOutSelfieUrl,
+            checkOutPhotoUrl = selfie,
             clockOutLatitude = location?.latitude,
             clockOutLongitude = location?.longitude,
             clockOutAccuracy = location?.accuracy,
@@ -759,9 +776,10 @@ class TimeclockViewModel @Inject constructor(
             onFailure = { error ->
                 Timber.e(error, "❌ Clock out failed")
                 clearPhotoState()
-                // La que cerró el sistema («salida olvidada») no es esta salida: el SERVIDOR explica qué pasó.
+                // La que cerró el sistema («salida olvidada») u otro aparato (otra foto) no es esta salida: el SERVIDOR explica qué pasó.
                 trasUnFallo(staffId, staffName, "tu salida", error) { ahora ->
                     ahora.recentEntries.firstOrNull { it.id == turno && it.status == TimeEntryStatus.CLOCKED_OUT && !it.autoClockOut }
+                        ?.takeIf { (depositPhotoUrl == null || it.depositPhotoUrl == depositPhotoUrl) && (selfie == null || it.checkOutPhotoUrl == selfie) }
                         ?.let { TimeclockEvent.ClockOutSuccess(it, it.totalHours) }
                 }
             }

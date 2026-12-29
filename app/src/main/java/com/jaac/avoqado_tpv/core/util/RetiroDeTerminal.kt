@@ -38,8 +38,8 @@ class RetiroDeTerminal @Inject constructor(
         return yaSubio()
     }
 
-    /** true si ya no queda nada que la sesión de su sucursal pueda subir. Si queda, pide la subida. */
-    private suspend fun yaSubio(): Boolean {
+    /** true si ya no queda nada que la sesión de su sucursal pueda subir. Si queda, pide la subida. También lo espera el borrado de fábrica. */
+    suspend fun yaSubio(): Boolean {
         if (!tieneConQueSubir()) return true
         val guarda = leer {
             pendingPaymentDao().resetAllFailed() // las que agotaron sus intentos por la red también suben; las rechazadas, no

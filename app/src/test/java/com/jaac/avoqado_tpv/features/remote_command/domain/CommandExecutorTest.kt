@@ -60,6 +60,7 @@ class CommandExecutorTest {
 
     // System under test
     private val mockDatabase = mockk<com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase>(relaxed = true)
+    private val retiroDeTerminal = mockk<com.jaac.avoqado_tpv.core.util.RetiroDeTerminal>()
     private lateinit var commandExecutor: CommandExecutor
 
     // Test terminal ID
@@ -78,6 +79,7 @@ class CommandExecutorTest {
         mockAngelPayAuthRepository = mockk(relaxed = true)
         mockHeartbeatRepository = mockk(relaxed = true)
 
+        coEvery { retiroDeTerminal.yaSubio() } returns true
         coEvery { mockHeartbeatRepository.permitCommand(any(), any()) } returns com.jaac.avoqado_tpv.core.domain.models.Result.Success(true)
         // Setup secure storage to return test terminal ID
         every { mockSecureStorage.getSerialNumber() } returns testTerminalId
@@ -121,6 +123,7 @@ class CommandExecutorTest {
             angelPayAuthRepositoryProvider = Provider { mockAngelPayAuthRepository },
             heartbeatRepositoryProvider = Provider { mockHeartbeatRepository },
             motorDelProceso = Provider { motorDelProceso },
+            retiroDeTerminal = retiroDeTerminal,
         )
     }
 
@@ -196,6 +199,26 @@ class CommandExecutorTest {
         coEvery { mockDatabase.pendingPaymentDao().getPendingCount() } returns 1
         assertThat(commandExecutor.execute(createCommand(TpvCommandType.FACTORY_RESET)).status).isEqualTo(TpvCommandResultStatus.DEFERRED)
         verify(exactly = 0) { mockSecureStorage.clearAll() }
+    }
+
+    /**
+     * hz:f41aa8e2:D1: pasar la terminal a otra sucursal desde el panel le manda un borrado de fábrica. El efectivo de Mesas y la caja hechos sin internet
+     * suben con la sesión que ese borrado quita: primero suben. Ni siquiera pide el permiso, porque al darlo el SERVIDOR ya la cambia de sucursal.
+     */
+    @Test fun `el borrado y la activacion esperan a que suba lo de Mesas y la caja, reiniciar no`() = runTest {
+        coEvery { retiroDeTerminal.yaSubio() } returns false
+        for (tipo in listOf(TpvCommandType.FACTORY_RESET, TpvCommandType.REMOTE_ACTIVATE)) {
+            val espera = commandExecutor.execute(createCommand(tipo).copy(commandId = "d1-$tipo"))
+            assertThat(espera.status).isEqualTo(TpvCommandResultStatus.DEFERRED)
+            assertThat(espera.message).isEqualTo(MOTIVO_PENDIENTES)
+        }
+        coVerify(exactly = 0) { mockHeartbeatRepository.permitCommand(any(), any()) }
+        verify(exactly = 0) { mockSecureStorage.clearAll() }
+        assertThat(commandExecutor.execute(createCommand(TpvCommandType.RESTART).copy(commandId = "d1-restart")).message).isNotEqualTo(MOTIVO_PENDIENTES)
+
+        coEvery { retiroDeTerminal.yaSubio() } returns true
+        commandExecutor.execute(createCommand(TpvCommandType.FACTORY_RESET).copy(commandId = "d1-FACTORY_RESET"))
+        verify(exactly = 1) { mockSecureStorage.clearAll() }
     }
 
     /**

@@ -255,8 +255,8 @@ private fun AvisoEnRojo(aviso: AvisoDelChecador) {
             .fillMaxWidth()
             .semantics { liveRegion = LiveRegionMode.Assertive },
         shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.error,
-        contentColor = MaterialTheme.colorScheme.onError
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),

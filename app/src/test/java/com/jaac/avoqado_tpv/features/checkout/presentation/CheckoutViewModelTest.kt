@@ -141,7 +141,9 @@ class CheckoutViewModelTest {
         CheckoutViewModel.despachadorDelCatalogo = Dispatchers.Default
     }
 
-    private fun createViewModel() = CheckoutViewModel(
+    private fun createViewModel(
+        ventaSinRed: com.jaac.avoqado_tpv.features.checkout.VentaSinRedEnMemoria = com.jaac.avoqado_tpv.features.checkout.VentaSinRedEnMemoria(),
+    ) = CheckoutViewModel(
         productRepository = productRepository,
         customerRepository = customerRepository,
         orderRepository = orderRepository,
@@ -155,7 +157,7 @@ class CheckoutViewModelTest {
         productCategoryDao = productCategoryDao,
         catalogoGuardado = catalogoGuardado,
         connectionStateManager = connectionStateManager,
-        ventaSinRed = com.jaac.avoqado_tpv.features.checkout.VentaSinRedEnMemoria(),
+        ventaSinRed = ventaSinRed,
         impresoraDeVentaGuardada = mockk(relaxed = true),
         pendingPaymentDao = mockk(relaxed = true) {
             io.mockk.every { contarVentasGuardadas(any()) } returns kotlinx.coroutines.flow.MutableStateFlow(0)
@@ -755,8 +757,8 @@ class CheckoutViewModelTest {
 
     private val LECHE = com.jaac.avoqado_tpv.features.checkout.domain.model.SelectedModifier("g-leches", "Leches", "m-avena", "Avena", 1000)
     private fun cafeDelMenu(priceCents: Int) = fakeProduct(id = "p-1", priceCents = priceCents).copy(catalogAt = "2026-12-29T10:00:00.000Z")
-    private fun cambio(extra: String?, visto: Long, hoy: Long) =
-        com.jaac.avoqado_tpv.features.tables.domain.model.CambioDePrecio("p-1", "Café", extra, visto, hoy)
+    private fun cambio(extra: String?, visto: Long, hoy: Long, catalogAt: String = "2026-12-29T10:00:00.000Z") =
+        com.jaac.avoqado_tpv.features.tables.domain.model.CambioDePrecio("p-1", "Café", extra, visto, hoy, catalogAt)
 
     @Test
     fun `cada producto viaja con el precio que vio el cliente y la hora de su menu, y un importe tecleado no`() = runTest {
@@ -783,7 +785,7 @@ class CheckoutViewModelTest {
     }
 
     @Test
-    fun `si el precio bajo, la cuenta queda con el nuevo, se dice cual fue y el siguiente Cobrar es otra venta`() = runTest {
+    fun `si el precio bajo, la cuenta queda con el nuevo, se dice cual fue y el siguiente Cobrar es la misma venta`() = runTest {
         val pedidos = mutableListOf<com.jaac.avoqado_tpv.features.ordering.domain.TpvCreateOrderWithItemsRequest>()
         coEvery { orderRepository.createOrderWithItems(any(), capture(pedidos)) } returnsMany listOf(
             Result.failure(PreciosCambiaronException(listOf(cambio(null, 6900, 5000), cambio("m-avena", 1000, 800)))),
@@ -806,8 +808,48 @@ class CheckoutViewModelTest {
         assertEquals(5000, pedidos[1].items[0].displayedUnitPrice)
         assertEquals(mapOf("m-avena" to 800), pedidos[1].items[0].displayedModifierPrices)
         assertEquals(0, pedidos[1].total.compareTo(BigDecimal("185.00")))
-        assertNotEquals(pedidos[0].externalId, pedidos[1].externalId)
+        // Codex r1 #2: con la misma llave, si el primer envío todavía andaba por ahí, el SERVIDOR devuelve ésa y no nace otra cuenta.
+        assertEquals(pedidos[0].externalId, pedidos[1].externalId)
         vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `solo cambia el renglon del menu que dijo el SERVIDOR, aunque otro muestre el mismo precio`() = runTest {
+        val DE_HACE_4_DIAS = "2026-12-25T10:00:00.000Z"
+        coEvery { orderRepository.createOrderWithItems(any(), any()) } returns Result.failure(
+            PreciosCambiaronException(listOf(cambio(null, 5000, 6000, DE_HACE_4_DIAS), cambio("m-avena", 1000, 1200, DE_HACE_4_DIAS))),
+        )
+        val vm = createViewModel()
+        vm.addProduct(cafeDelMenu(5000).copy(catalogAt = DE_HACE_4_DIAS), modifiers = listOf(LECHE))
+        vm.addProduct(cafeDelMenu(5000), modifiers = listOf(LECHE))
+
+        assertTrue(vm.prepareForPayment().isFailure)
+
+        val precios = vm.cartState.value.items.map { it.unitPriceCents to it.selectedModifiers.single().priceInCents }
+        assertEquals(listOf(6000 to 1200, 5000 to 1000), precios)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `la cuenta corregida queda en el aparato - si se apaga antes del segundo toque, vuelve con el precio de hoy y su llave`() = runTest {
+        val pedidos = mutableListOf<com.jaac.avoqado_tpv.features.ordering.domain.TpvCreateOrderWithItemsRequest>()
+        coEvery { orderRepository.createOrderWithItems(any(), capture(pedidos)) } returnsMany listOf(
+            Result.failure(PreciosCambiaronException(listOf(cambio(null, 8000, 5000)))),
+            Result.success(fakeOrder(id = "ord-1", orderNumber = "T-001", version = 1)),
+        )
+        val aparato = com.jaac.avoqado_tpv.features.checkout.VentaSinRedEnMemoria()
+        val antes = createViewModel(aparato)
+        antes.addProduct(cafeDelMenu(8000))
+        assertTrue(antes.prepareForPayment().isFailure)
+        antes.viewModelScope.cancel()
+
+        activeCartState = ActiveCartState()
+        val reabierta = createViewModel(aparato)
+
+        assertEquals(5000, reabierta.cartState.first { !it.isEmpty }.totalCents)
+        assertTrue(reabierta.prepareForPayment().isSuccess)
+        assertEquals(pedidos[0].externalId, pedidos[1].externalId)
+        reabierta.viewModelScope.cancel()
     }
 
     @Test

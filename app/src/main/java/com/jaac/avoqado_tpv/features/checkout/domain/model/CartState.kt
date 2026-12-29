@@ -149,12 +149,13 @@ data class CartState(
     val totalDisplay: String get() = formatCents(totalCents)
 }
 
-/** hz:2790c379:D3 · La misma cuenta con los precios que dijo el SERVIDOR. Sólo los renglones que mostraban el precio que cambió. */
+/** hz:2790c379:D3 · La misma cuenta con los precios que dijo el SERVIDOR. Sólo los renglones que mostraban el precio que cambió, de ese menú. */
 fun CartState.conPreciosDeHoy(cambios: List<CambioDePrecio>): CartState = copy(
     items = items.map { renglon ->
         val productId = (renglon.type as? CartItemType.ProductItem)?.productId ?: return@map renglon
         fun deHoy(extra: String?, visto: Int) = cambios.firstOrNull {
-            it.productId == productId && it.modifierId == extra && it.displayedUnitPriceCents == visto.toLong()
+            it.productId == productId && it.modifierId == extra && it.displayedUnitPriceCents == visto.toLong() &&
+                it.catalogAt == renglon.catalogAt
         }?.unitPriceCents?.toInt() ?: visto
         renglon.copy(
             unitPriceCents = deHoy(null, renglon.unitPriceCents),

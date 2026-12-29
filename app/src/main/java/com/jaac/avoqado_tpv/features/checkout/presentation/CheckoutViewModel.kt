@@ -96,6 +96,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -1716,7 +1717,8 @@ class CheckoutViewModel @Inject constructor(
      * es IDÉNTICO al del intento anterior (la respuesta se perdió y el cajero volvió a picar, o el carrito volvió tras morir el proceso),
      * se reusa la misma llave y el backend devuelve la orden original en vez de crear otra — que en free-cart ($0) significaba segunda
      * deducción de stock. Si el carrito CAMBIÓ, la huella difiere y nace llave nueva: jamás se puede recibir de vuelta una orden con los
-     * items viejos. Al CREARSE la orden (o guardarse la venta) la llave se olvida — reusarla entre dos ventas devolvería la anterior.
+     * items viejos (sólo el precio que corrige el SERVIDOR conserva la llave: [crearOrdenEnLinea]). Al CREARSE la orden (o guardarse la
+     * venta) la llave se olvida — reusarla entre dos ventas devolvería la anterior.
      */
     private fun llaveDelIntento(pedido: TpvCreateOrderWithItemsRequest): String {
         val huella = huellaDe(pedido)
@@ -1823,7 +1825,11 @@ class CheckoutViewModel @Inject constructor(
         // hz:2790c379:D3: el dueño cambió un precio con el producto ya en la cuenta. No se creó nada: la cuenta queda con los de hoy, el
         // menú se pone al día y la cajera ve el total nuevo antes de volver a tocar.
         (resultado.exceptionOrNull() as? PreciosCambiaronException)?.let {
-            _cartState.update { cuenta -> cuenta.conPreciosDeHoy(it.cambios) }
+            val corregida = _cartState.updateAndGet { cuenta -> cuenta.conPreciosDeHoy(it.cambios) }
+            // Codex D3 r1 #2 y #4: sigue siendo la MISMA venta, con su llave (si el primer envío todavía andaba por ahí, el segundo toque
+            // encuentra ésa y no nace otra cuenta), y así queda en el aparato (si se apaga antes, no vuelve con el precio de antes).
+            orderAttemptFingerprint = huellaDe(pedidoEnLinea(corregida, pedido.staffId, pedido.customerId))
+            ventaSinRed.guardarCarrito(venueId, llave, corregida, _selectedCustomer.value)
             refreshProducts()
             val boton = if (pagarDespues) "Pagar después" else "Cobrar"
             val aviso = listOfNotNull(avisoDeCambioDePrecio(it.cambios), "Revisa el total y toca «$boton» otra vez.").joinToString("\n")

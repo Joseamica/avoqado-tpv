@@ -86,12 +86,14 @@ jobs:
       # gradle.properties del repo pide 4g sólo para Gradle; el daemon de
       # Kotlin arranca aparte. Se acota desde GRADLE_USER_HOME (gana sobre el
       # del proyecto) para no tocar lo que usa el founder en su Mac.
+      # Desde que el repo es público la máquina trae 4 núcleos y 16 GB: el 29-dic Kotlin se quedó corto con 3g compilando las
+      # pruebas («GC overhead limit exceeded», dos veces el mismo día) y pasó a 5g. Si vuelve a ser privado, 3g + 5g no caben.
       - name: Acotar memoria al tamaño del runner
         run: |
           mkdir -p ~/.gradle
           cat >> ~/.gradle/gradle.properties <<'EOF'
           org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8
-          kotlin.daemon.jvmargs=-Xmx3g
+          kotlin.daemon.jvmargs=-Xmx5g
           org.gradle.workers.max=2
           org.gradle.daemon=false
           org.gradle.parallel=false

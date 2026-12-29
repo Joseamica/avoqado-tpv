@@ -22,12 +22,15 @@ import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
 import com.jaac.avoqado_tpv.core.util.CurrencyFormatter
 import java.math.BigDecimal
 
-/** hz:2eb4740a:D13: «Hora feliz (20 %) −$10.00», bajo su producto. Si no caben juntos, el importe baja completo al siguiente renglón. */
+/**
+ * hz:2eb4740a:D13: «Hora feliz (20 %) −$10.00», bajo su producto (ya enviado, sin el %). Si no caben juntos, el importe baja completo al
+ * siguiente renglón.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun LineaDeRebaja(automatico: AutomaticoDelRenglon, rebajaCents: Long, modifier: Modifier = Modifier) {
+fun LineaDeRebaja(etiqueta: String, rebajaCents: Long, modifier: Modifier = Modifier) {
     FlowRow(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(Spacing.Space1)) {
-        Text(automatico.etiqueta, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(etiqueta, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(
             text = "−${CurrencyFormatter.format(BigDecimal.valueOf(rebajaCents, 2))}",
             style = MaterialTheme.typography.bodySmall,
@@ -60,7 +63,7 @@ fun DescuentoDelRenglon(
                 modifier = Modifier.weight(1f),
             )
         } else {
-            LineaDeRebaja(automatico, rebajaCents, Modifier.weight(1f))
+            LineaDeRebaja(automatico.etiqueta, rebajaCents, Modifier.weight(1f))
         }
         if (onCambiar != null) {
             val boton = if (quitado) "Volver a poner" else "Quitar"

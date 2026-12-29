@@ -21,6 +21,7 @@ import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
+import com.jaac.avoqado_tpv.features.tables.domain.model.loQueSeCobra
 import com.jaac.avoqado_tpv.features.tables.domain.model.pesos
 import kotlinx.coroutines.launch
 import java.math.BigDecimal
@@ -114,7 +115,7 @@ fun CompOrderSheet(
                 items(seCobran, key = { it.id }) { item ->
                     SelectableItemRow(
                         item = item,
-                        precio = item.total,
+                        precio = item.loQueSeCobra,
                         selected = item.id in elegidos,
                         onToggle = { if (!isComping) elegidos = if (item.id in elegidos) elegidos - item.id else elegidos + item.id },
                     )

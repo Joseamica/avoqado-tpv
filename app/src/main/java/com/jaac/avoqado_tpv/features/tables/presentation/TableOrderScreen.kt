@@ -80,6 +80,7 @@ import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoFullScreenLoadin
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoSecondaryButton
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTopBar
 import com.jaac.avoqado_tpv.core.presentation.components.DescuentoDelRenglon
+import com.jaac.avoqado_tpv.core.presentation.components.LineaDeRebaja
 import com.jaac.avoqado_tpv.core.presentation.systemui.ImmersiveSystemUiEffect
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
@@ -90,10 +91,12 @@ import com.jaac.avoqado_tpv.features.tables.data.SEPARAR_CON_COBRO
 import com.jaac.avoqado_tpv.features.tables.data.SaldoSinRed
 import com.jaac.avoqado_tpv.features.tables.data.SepararCuenta
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
+import com.jaac.avoqado_tpv.features.tables.domain.enCentavos
 import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeExtras
 import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeExtrasEnviados
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
+import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDiscountLine
 import com.jaac.avoqado_tpv.features.tables.domain.model.nombre
 import com.jaac.avoqado_tpv.features.tables.domain.model.personas
 import com.jaac.avoqado_tpv.features.tables.domain.model.pesos
@@ -789,7 +792,7 @@ internal fun TableOrderScreenContent(
                                 SectionHeader(roundLabel(round.sentAt, rounds.size - index, zonaDelNegocio))
                             }
                             items(round.items, key = { "sent-${it.id}" }) { orderItem ->
-                                SentItemRow(item = orderItem)
+                                SentItemRow(orderItem, check?.orderDiscounts.orEmpty().filter { it.itemId == orderItem.id })
                             }
                         }
                     }
@@ -938,7 +941,7 @@ private fun CantidadPorEnviar(
 }
 
 @Composable
-private fun SentItemRow(item: OrderDetailItem) {
+private fun SentItemRow(item: OrderDetailItem, descuentos: List<OrderDiscountLine>) {
     LineRowCard(
         name = item.nombre,
         quantity = item.quantity,
@@ -947,6 +950,10 @@ private fun SentItemRow(item: OrderDetailItem) {
         modifiersLabel = listOfNotNull(etiquetaDeExtrasEnviados(item.modifiers), item.notes?.trim()?.ifBlank { null }?.let { "Nota: $it" })
             .joinToString("\n").ifBlank { null },
         trailingBadge = if (item.isCortesia) "Cortesía" to MaterialTheme.avoqadoColors.statusInfo else null,
+        // Sólo se lee: se quita en el resumen de «Cobrar».
+        descuento = if (descuentos.isEmpty()) null else {
+            { Column { descuentos.forEach { LineaDeRebaja(it.name.ifBlank { "Descuento" }, it.amount.enCentavos().toLong()) } } }
+        },
     )
 }
 
@@ -1558,8 +1565,8 @@ private fun TableOrderScreenConDescuentosPreview() {
                     OrderDetailItem(id = "i2", productName = "Agua de jamaica", quantity = 1, unitPrice = BigDecimal("30.00"), total = BigDecimal("30.00"), sentToKitchenAt = "2026-12-12T09:22:00Z"),
                 ),
                 orderDiscounts = listOf(
-                    com.jaac.avoqado_tpv.features.tables.domain.model.OrderDiscountLine(id = "d1", name = "Mesero PIN", amount = BigDecimal("5.00")),
-                    com.jaac.avoqado_tpv.features.tables.domain.model.OrderDiscountLine(id = "d2", name = "10 % de la casa", amount = BigDecimal("8.50")),
+                    OrderDiscountLine(id = "d1", name = "Hora feliz", amount = BigDecimal("5.00"), itemId = "i1"),
+                    OrderDiscountLine(id = "d2", name = "10 % de la casa", amount = BigDecimal("8.50")),
                 ),
             ),
             isLoadingCheck = false,

@@ -494,7 +494,7 @@ internal fun HojaDeExtras(
         boton = {
             val texto = textoParaAgregar(product, cantidad, elegidos, automatico)
             val rebaja = renglonPorAgregar(product, cantidad, elegidos, automatico).rebajaDelAutomatico
-            if (automatico != null && rebaja > 0) LineaDeRebaja(automatico, rebaja, Modifier.padding(bottom = Spacing.Space2))
+            if (automatico != null && rebaja > 0) LineaDeRebaja(automatico.etiqueta, rebaja, Modifier.padding(bottom = Spacing.Space2))
             if (pendiente == null || minimoInalcanzable(pendiente)) {
                 AvoqadoButton(
                     text = texto,

@@ -58,8 +58,10 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDiscountLine
+import com.jaac.avoqado_tpv.features.tables.domain.model.RenglonDeLaTarjeta
 import com.jaac.avoqado_tpv.features.tables.domain.model.SIN_MESA
 import com.jaac.avoqado_tpv.features.tables.domain.model.SaldoDeLaCuenta
+import com.jaac.avoqado_tpv.features.tables.domain.model.TarjetaDeLaCuenta
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -621,6 +623,55 @@ class MesasEnPantallaTest {
         assertThat(quitar(conRebaja.copy(lecturasALaVista = 1)).apagado()).isTrue()
     }
 
+    /** hz:2eb4740a:D13: $75.00 de productos; el café trae su descuento de $10.00 y [otros] son de toda la cuenta. */
+    private fun conHoraFeliz(itemId: String?, vararg otros: OrderDiscountLine) = deTres.copy(
+        items = listOf(cafe.copy(chargedTotal = BigDecimal("35.00")), pan.copy(chargedTotal = BigDecimal("30.00"))),
+        subtotal = BigDecimal("75.00"), discountAmount = BigDecimal("10.00"), total = BigDecimal("65.00"),
+        orderDiscounts = listOf(OrderDiscountLine("d1", "Hora feliz", BigDecimal("10.00"), itemId = itemId), *otros),
+    )
+
+    private fun conTarjeta(cuenta: OrderDetail) = cuenta.copy(
+        tarjeta = TarjetaDeLaCuenta(
+            total = cuenta.total, restante = cuenta.total,
+            renglones = cuenta.orderDiscounts.map { RenglonDeLaTarjeta("DESCUENTO", it.id, it.name, -it.amount) },
+        ),
+    )
+
+    @Test
+    fun D13_bajo_el_producto_enviado_sale_su_descuento_y_su_importe_sigue_completo() {
+        val textos = cuentaDe(conHoraFeliz(itemId = "cafe")).textos()
+
+        assertThat(textos).containsAtLeast("1× Café", "$45.00", "Hora feliz", "−$10.00", "1× Pan").inOrder()
+        assertThat(textos.count { it == "Hora feliz" }).isEqualTo(1) // bajo el Pan, nada
+        // El de toda la cuenta sólo sale en el resumen; el de un SERVIDOR de antes, igual.
+        assertThat(cuentaDe(conHoraFeliz(itemId = null)).textos()).doesNotContain("−$10.00")
+    }
+
+    @Test
+    fun D13_el_resumen_dice_de_que_producto_es_cada_descuento_y_conserva_su_quitar() {
+        fun renglon(cuenta: OrderDetail): List<String> {
+            val nodos = cobrar(TableCheckoutState(isLoading = false, remaining = cuenta.total, check = cuenta))
+            assertThat(nodos.queSeTocan().count { it.dice("Quitar") }).isEqualTo(cuenta.orderDiscounts.size)
+            return nodos.textos().filter { "Hora feliz" in it || it.startsWith("Cliente") }
+        }
+        val deLaCuenta = OrderDiscountLine("d2", "Cliente frecuente", BigDecimal("5.00"))
+
+        for (forma in listOf<(OrderDetail) -> OrderDetail>({ it }, ::conTarjeta)) {
+            assertThat(renglon(forma(conHoraFeliz(itemId = "cafe", deLaCuenta)))).containsExactly("Hora feliz · Café", "Cliente frecuente").inOrder()
+            assertThat(renglon(forma(conHoraFeliz(itemId = null)))).containsExactly("Hora feliz")
+            assertThat(renglon(forma(conHoraFeliz(itemId = "ya-no-esta")))).containsExactly("Hora feliz")
+        }
+    }
+
+    /** Con varios «Hora feliz» en la cuenta, la pregunta dice cuál se va a quitar. */
+    @Test
+    fun D13_la_pregunta_de_quitar_dice_de_que_producto_es() {
+        fun pregunta(itemId: String?) = preguntaDeQuitar(PorQuitar("d1", esCargo = false), conHoraFeliz(itemId))?.renglon
+
+        assertThat(pregunta("cafe")).isEqualTo("Hora feliz · Café · -$10.00")
+        assertThat(pregunta(null)).isEqualTo("Hora feliz · -$10.00")
+    }
+
     /** hz:14c40593:D17: el pie ya dice que falta subir el cobro; un cambio de la cuenta le ganaría. */
     @Test
     fun D17_con_un_cobro_por_subir_no_se_ofrece_ni_descuento_ni_cargo_ni_quitar() {
@@ -675,6 +726,21 @@ class MesasEnPantallaTest {
         laVentanaAhora().queSeTocan().single { it.dice("Aplicar cortesía · $45.00") }.tocar()
 
         assertThat(regalados).containsExactly("cafe")
+    }
+
+    /** hz:2eb4740a:D13: se regala lo que el cliente iba a pagar, no el precio de lista. */
+    @Test
+    fun D13_la_cortesia_dice_lo_que_se_cobraba_por_cada_producto() {
+        val hoja = nodos(enVentana = true) {
+            CompOrderSheet(
+                conHoraFeliz(itemId = "cafe"), isComping = false, isOnline = true, onDismiss = {}, onConfirmWhole = {}, onConfirmItems = { _, _ -> },
+            )
+        }
+        assertThat(hoja.textos()).containsAtLeast("$35.00", "$30.00")
+        assertThat(hoja.textos()).doesNotContain("$45.00")
+        hoja.queSeTocan().filter { it.dice("1× Café") || it.dice("1× Pan") || it.dice("Error de entrada") }.forEach { it.tocar() }
+
+        assertThat(laVentanaAhora().textos()).contains("Aplicar cortesía · $65.00")
     }
 
     /** Con muchos productos los motivos quedan abajo de la lista, fuera de la vista: «Elige el motivo» lleva ahí en vez de salir en gris. */

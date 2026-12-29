@@ -160,6 +160,9 @@ data class OrderDiscountLine(
      * Mesas enseña su «Quitar» en gris con la razón. Un SERVIDOR viejo no lo manda y Gson lo deja en `false` (la fila queda como hoy).
      */
     val congeladoPorVales: Boolean = false,
+    /** hz:2eb4740a:D13: el renglón rebajado, si es de UNO solo; `null` si es de la cuenta, de varios o con un SERVIDOR que no lo manda. */
+    @SerializedName("itemId")
+    val itemId: String? = null,
 )
 
 /** Espejo del modelo Prisma `OrderServiceCharge` completo (`include: true`, ver schema.prisma:6351). */
@@ -228,6 +231,14 @@ internal val OrderDetail.rondasQueTrae: Set<String>
 internal val OrderDetailItem.nombre: String
     get() = (productName ?: "Producto") +
         weightQuantity?.let { " · ${BigDecimal.valueOf(it).stripTrailingZeros().toPlainString()} kg" }.orEmpty()
+
+/** Lo que se cobra por el renglón, ya con sus descuentos; su precio si el SERVIDOR no lo manda. */
+internal val OrderDetailItem.loQueSeCobra: BigDecimal
+    get() = chargedTotal ?: total
+
+/** hz:2eb4740a:D13: «Hora feliz · Café americano» si [descuento] es de un solo producto de esta cuenta; si no, [etiqueta] a secas. */
+internal fun OrderDetail.conSuProducto(etiqueta: String, descuento: OrderDiscountLine): String =
+    items.firstOrNull { it.id == descuento.itemId }?.let { "$etiqueta · ${it.nombre}" } ?: etiqueta
 
 data class OrderDetailModifier(
     /**

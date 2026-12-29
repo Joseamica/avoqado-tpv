@@ -324,21 +324,7 @@ fun CheckoutScreen(
                         onValidateCoupon = viewModel::validateAndApplyCoupon,
                         onRemoveItem = viewModel::removeItem,
                         onSelectCustomer = { if (!sinRed) showCustomerSheet = true },
-                        onConfirmPayLater = {
-                            viewModel.createPayLaterOrder().fold(
-                                onSuccess = { order ->
-                                    viewModel.clearCart()
-                                    viewModel.selectCustomer(null)
-                                    scope.launch {
-                                        snackbarHostState.showSnackbar(
-                                            "Cuenta ${order.orderNumber} guardada como Pagar después",
-                                        )
-                                    }
-                                    Result.success(Unit)
-                                },
-                                onFailure = { Result.failure(it) },
-                            )
-                        },
+                        onConfirmPayLater = viewModel::createPayLaterOrder,
                         snackbarHostState = snackbarHostState,
                         manualDiscountPlanLocked = manualDiscountPlanLocked,
                         sinRed = sinRed,
@@ -482,15 +468,7 @@ fun CheckoutScreen(
                                 // D5 (QA N86): libre antes de avisar, como «Cobrar».
                                 isPayLaterInFlight = false
                                 resultado.fold(
-                                    onSuccess = { order ->
-                                        viewModel.clearCart()
-                                        viewModel.selectCustomer(null)
-                                        showCartDetailsSheet = false
-                                        snackbarHostState.showSnackbar(
-                                            message = "Cuenta ${order.orderNumber} guardada para cobrar después",
-                                            duration = SnackbarDuration.Long,
-                                        )
-                                    },
+                                    onSuccess = { showCartDetailsSheet = false },
                                     onFailure = { error ->
                                         Timber.e(error, "🛒 createPayLaterOrder failed")
                                         // D5 (QA N86): debajo de la hoja no se ve; se cierra antes del aviso. El carrito se queda.

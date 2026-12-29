@@ -20,7 +20,9 @@ import com.jaac.avoqado_tpv.features.checkout.domain.QueHacerConElCarritoAMedias
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
 import com.jaac.avoqado_tpv.features.checkout.domain.model.VentaLocal
 import com.jaac.avoqado_tpv.features.checkout.domain.queHacerConElCarritoAMedias
+import com.jaac.avoqado_tpv.features.checkout.domain.repository.CuentasDelAparato
 import com.jaac.avoqado_tpv.features.checkout.domain.repository.VentaSinRedRepository
+import com.jaac.avoqado_tpv.features.cuentas.data.CuentasPorSubir
 import com.jaac.avoqado_tpv.features.ordering.domain.Customer
 import com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -57,7 +59,8 @@ class VentaSinRedRepositoryImpl @Inject constructor(
     private val shiftRepository: ShiftRepository,
     private val secureStorage: SecureStorage,
     @ApplicationContext private val context: Context,
-) : VentaSinRedRepository {
+    cuentas: CuentasPorSubir,
+) : VentaSinRedRepository, CuentasDelAparato by cuentas {
 
     override suspend fun guardarCarrito(venueId: String, llave: String, cart: CartState, cliente: Customer?): Boolean =
         carritoEnCurso.guardar(venueId, llave, cart, cliente = cliente)

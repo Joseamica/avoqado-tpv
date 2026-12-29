@@ -6,6 +6,7 @@ import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.features.cobropropio.DuenoDelLector
 import com.jaac.avoqado_tpv.features.cobropropio.LectorDelProceso
+import com.jaac.avoqado_tpv.features.cuentas.data.CuentasPorSubir
 import com.jaac.avoqado_tpv.features.giftcards.data.cobrosConSaldoSinConfirmar
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerSweepScheduler
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
@@ -78,7 +79,7 @@ class RetiroDeTerminal @Inject constructor(
             val anterior = secureStorage.getVenueId().orEmpty()
             val sinRevisar = cobrosSinRevisar(anterior) + cobrosConSaldoSinConfirmar(secureStorage)
             val devoluciones = pendingRefundDao().blockingForVenue(anterior).size + paymentAttemptDao().contarDevolucionesSinCola(anterior)
-            (sinRevisar + devoluciones > 0 || quedaPorSubir()) to cobrosPorSubir() + sinRevisar
+            (sinRevisar + devoluciones + CuentasPorSubir.sinRegistrar(context) > 0 || quedaPorSubir()) to cobrosPorSubir() + sinRevisar
         }
         if (!queda) return null
         Timber.w("⚠️ [Retiro] Activada en otra sucursal con algo de la anterior sin registrar: no se pasa")
@@ -104,6 +105,7 @@ class RetiroDeTerminal @Inject constructor(
             subiendo && cobros > 0 -> "Está subiendo $cuantos: déjala prendida y con internet. $SI_NO_AVANZA"
             subiendo -> "Está subiendo lo que tenía guardado: déjala prendida y con internet. $SI_NO_AVANZA"
             cobros > 0 -> "Tiene $cuantos por subir: no la borres y avisa a Avoqado."
+            CuentasPorSubir.sinRegistrar(context) > 0 -> "Tiene cuentas de «Pagar después» sin registrar: no la borres y avisa a Avoqado."
             else -> "Para volver a usarla, pide a Avoqado que la active."
         }
     }
@@ -126,7 +128,8 @@ class RetiroDeTerminal @Inject constructor(
         val venueId = secureStorage.getVenueId().orEmpty()
         return syncIntentDao().hasPendingForVenue(venueId) || pendingPaymentDao().contarPorSubir() > 0 ||
             pendingRefundDao().getPendingCount() > 0 || localShiftSessionDao().porReproducir(venueId).isNotEmpty() ||
-            tarjetasSinResolver() > 0 || libretaDao().candidatosAlRegistro(venueId, Long.MAX_VALUE).isNotEmpty()
+            tarjetasSinResolver() > 0 || libretaDao().candidatosAlRegistro(venueId, Long.MAX_VALUE).isNotEmpty() ||
+            CuentasPorSubir.porSubir(context, venueId) > 0
     }
 
     /** Cobros con tarjeta aprobados sin registrar o en duda, de los dos motores: los mismos que espera el borrado de fábrica (`CommandExecutor`). */

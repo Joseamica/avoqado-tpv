@@ -6,8 +6,13 @@ import com.jaac.avoqado_tpv.core.data.local.dao.PendingPaymentDao
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.features.cuentas.data.CuentaPorCobrar
+import com.jaac.avoqado_tpv.features.checkout.data.CarritoDto
+import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
+import com.jaac.avoqado_tpv.features.cuentas.data.CuentaPorSubir
 import com.jaac.avoqado_tpv.features.cuentas.data.CuentasPorCobrarRepository
+import com.jaac.avoqado_tpv.features.cuentas.data.CuentasPorSubir
 import com.jaac.avoqado_tpv.features.cuentas.data.PaginaDeCuentas
+import com.jaac.avoqado_tpv.features.cuentas.data.Regreso
 import com.jaac.avoqado_tpv.features.cuentas.presentation.CuentasPorCobrarViewModel
 import com.jaac.avoqado_tpv.features.cuentas.presentation.TextosDeCuentas
 import com.jaac.avoqado_tpv.features.cuentas.presentation.detalleDeCuenta
@@ -20,6 +25,7 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -64,7 +70,75 @@ class CuentasPorCobrarViewModelTest {
     @After fun despues() = soltarMain()
 
     private val conexion = ConnectionStateManager()
-    private fun vm() = CuentasPorCobrarViewModel(repo, storage, cola, enCurso, libreta, conexion)
+
+    // hz:ec8ddb18:D3: las de «Pagar después» que siguen en la terminal.
+    private val guardadas = MutableStateFlow<List<CuentaPorSubir>>(emptyList())
+    private val aparato = mockk<CuentasPorSubir>(relaxed = true) {
+        every { cuentasPorSubir } returns guardadas
+        every { deEstaSucursal } returns guardadas
+    }
+    private fun vm() = CuentasPorCobrarViewModel(repo, storage, cola, enCurso, libreta, conexion, aparato)
+
+    private val creada = Instant.parse("2026-12-25T18:00:00Z")
+    private fun guardada(estado: CuentaPorSubir.Estado = CuentaPorSubir.Estado.POR_SUBIR, motivo: String? = null, subeSola: Boolean = true) =
+        CuentaPorSubir("v1", CarritoDto.desde("k1", CartState()).copy(guardadoEn = creada.toEpochMilli()), 5000, subeSola, estado, motivo)
+
+    @Test fun `D3 las que siguen en la terminal se ven aunque la lista no cargue`() = runTest(dispatcher) {
+        coEvery { repo.listar("v1", any()) } returns Result.failure(IOException("sin red"))
+        guardadas.value = listOf(guardada())
+        val vm = vm()
+        vm.cargar()
+        assertThat(vm.ui.value.falla).isEqualTo(TextosDeCuentas.SIN_CONEXION)
+        assertThat(vm.ui.value.delAparato).containsExactly(guardada())
+    }
+
+    @Test fun `D3 mientras se ve las sube, y si una salió lee la lista otra vez`() = runTest(dispatcher) {
+        guardadas.value = listOf(guardada())
+        coEvery { aparato.subir() } coAnswers { guardadas.value = emptyList() }
+        val vm = vm()
+        val viendo = launch { vm.mantenerAlDia() }
+        coVerify(exactly = 1) { aparato.subir() }
+        coVerify(exactly = 2) { repo.listar("v1", any()) }
+        assertThat(vm.ui.value.delAparato).isEmpty()
+        viendo.cancel()
+
+        // Sin conexión no se espera otro tiempo límite antes de volver a leer.
+        coEvery { repo.listar("v1", any()) } returns Result.failure(IOException("sin red"))
+        val sinRed = launch { vm.mantenerAlDia() }
+        coVerify(exactly = 1) { aparato.subir() }
+        sinRed.cancel()
+    }
+
+    @Test fun `D3 P1 Regresar a Cobrar sólo abre Cobrar si la venta de verdad regresó`() = runTest(dispatcher) {
+        val vm = vm()
+        val casos = mapOf(
+            Regreso.LISTO to null, Regreso.HAY_VENTA_A_MEDIAS to TextosDeCuentas.VENTA_A_MEDIAS, Regreso.YA_ESTABA to TextosDeCuentas.YA_ESTABA,
+            Regreso.SIN_RED to TextosDeCuentas.SIN_RED_PARA_REGRESAR, Regreso.NO_SE_PUDO to TextosDeCuentas.NO_SE_PUDO_REGRESAR,
+        )
+        for ((regreso, aviso) in casos) {
+            coEvery { aparato.regresarACobrar("k1") } returns regreso
+            var abrio = false
+            vm.regresarACobrar(guardada(CuentaPorSubir.Estado.RECHAZADA)) { abrio = true }
+            assertThat(abrio).isEqualTo(regreso == Regreso.LISTO)
+            assertThat(vm.ui.value.aviso).isEqualTo(aviso)
+            assertThat(vm.ui.value.abriendo).isNull()
+            vm.cerrarAviso()
+        }
+        vm.entendida(guardada(CuentaPorSubir.Estado.REVISAR))
+        coVerify(exactly = 1) { aparato.terminarCuenta("k1") }
+    }
+
+    @Test fun `D3 cada cuenta dice qué le pasa, y el Inicio avisa primero lo que espera a alguien`() {
+        val ahora = creada.plusSeconds(3600)
+        assertThat(TextosDeCuentas.delAparato(guardada(), ahora)).isEqualTo("Por subir: se sube sola al volver la conexión.")
+        assertThat(TextosDeCuentas.delAparato(guardada(subeSola = false), ahora)).isEqualTo("Sin confirmar: la terminal revisa sola si se guardó.")
+        assertThat(TextosDeCuentas.delAparato(guardada(), creada.plusSeconds(25 * 3600))).contains("más de un día")
+        val rechazada = guardada(CuentaPorSubir.Estado.RECHAZADA, "Un producto de esta venta ya no existe.")
+        assertThat(TextosDeCuentas.delAparato(rechazada, ahora)).isEqualTo("No se pudo guardar. Un producto de esta venta ya no existe.")
+        assertThat(TextosDeCuentas.enElInicio(emptyList())).isNull()
+        assertThat(TextosDeCuentas.enElInicio(listOf(guardada(), guardada()))).isEqualTo("2 por subir")
+        assertThat(TextosDeCuentas.enElInicio(listOf(guardada(), rechazada))).isEqualTo("1 por revisar")
+    }
 
     @Test fun `al verse lee las cuentas de la sucursal`() = runTest(dispatcher) {
         val vm = vm()

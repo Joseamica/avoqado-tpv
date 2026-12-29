@@ -24,6 +24,10 @@ import com.jaac.avoqado_tpv.core.data.network.ApiService
 import com.jaac.avoqado_tpv.core.data.network.dto.ActivationResponse
 import com.jaac.avoqado_tpv.core.data.network.dto.ActivationStatusResponse
 import com.jaac.avoqado_tpv.core.data.repository.ActivationRepositoryImpl
+import com.jaac.avoqado_tpv.features.checkout.data.CarritoDto
+import com.jaac.avoqado_tpv.features.checkout.data.CarritoEnCurso
+import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
+import com.jaac.avoqado_tpv.features.cuentas.data.CuentaPorSubir
 import com.jaac.avoqado_tpv.features.cobropropio.DuenoDelLector
 import com.jaac.avoqado_tpv.features.cobropropio.LectorDelProceso
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
@@ -381,6 +385,31 @@ class RetiroDeTerminalRoomTest {
         )
         db.syncIntentDao().resolve("mesa-1", SyncIntentEntity.STATUS_REJECTED, null, null, null)
         assertThat(retiro.pasarA("negocio-2", null)).isNull()
+    }
+
+    /** hz:ec8ddb18:D3: un «Pagar después» sin respuesta vive fuera de la base. La que todavía sube se espera; la que espera a alguien se avisa. */
+    @Test fun `D3 una cuenta de Pagar despues que solo vive aqui detiene el retiro y el cambio de sucursal`() = runBlocking {
+        val disco = context.getSharedPreferences(CarritoEnCurso.PREFS_NAME, Context.MODE_PRIVATE)
+        fun cuenta(estado: CuentaPorSubir.Estado) = disco.edit().putString("cuenta_k1", com.google.gson.Gson().toJson(
+            CuentaPorSubir(NEGOCIO, CarritoDto.desde("k1", CartState()), 5000, subeSola = true, estado = estado),
+        )).commit()
+        try {
+            cuenta(CuentaPorSubir.Estado.POR_SUBIR)
+            assertThat(retiro.pasarA("negocio-2", null)).contains("Tiene ventas, devoluciones o cortes de la sucursal anterior sin registrar")
+            assertThat(retiro.borrarSiYaSubio()).isFalse()
+            verify(exactly = 1) { PaymentSyncScheduler.runNow(any()) }
+
+            // Ya no sube sola: esperarla sería esperar para siempre. Se borra la sesión, no la cuenta, y lo dice.
+            cuenta(CuentaPorSubir.Estado.RECHAZADA)
+            assertThat(retiro.pasarA("negocio-2", null)).isNotNull()
+            assertThat(retiro.borrarSiYaSubio()).isTrue()
+            assertThat(disco.contains("cuenta_k1")).isTrue()
+            assertThat(retiro.avisoAlAbrir()).isEqualTo(
+                "Esta terminal fue retirada. Tiene cuentas de «Pagar después» sin registrar: no la borres y avisa a Avoqado.",
+            )
+        } finally {
+            disco.edit().clear().commit()
+        }
     }
 
     /** Al abrir la app, la cola de Mesas sale sola y el SERVIDOR rechaza ese efectivo: ya no «está por subir», pero sólo existe aquí. */

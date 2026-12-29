@@ -20,7 +20,9 @@ import com.jaac.avoqado_tpv.core.data.local.mappers.toCategoryEntities
 import com.jaac.avoqado_tpv.core.data.local.mappers.toDomain
 import com.jaac.avoqado_tpv.core.domain.variantes.EntradaDeCatalogo
 import com.jaac.avoqado_tpv.core.domain.variantes.Familia
+import com.jaac.avoqado_tpv.core.domain.models.ApiException
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
+import com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler
 import com.jaac.avoqado_tpv.core.util.VenueTimeZone
 import com.jaac.avoqado_tpv.core.util.cosaQueSeReserva
 import com.jaac.avoqado_tpv.features.checkout.data.ActiveCartState
@@ -47,7 +49,9 @@ import com.jaac.avoqado_tpv.features.checkout.domain.model.VentaLocal
 import com.jaac.avoqado_tpv.features.checkout.domain.model.hasProductItems
 import com.jaac.avoqado_tpv.features.checkout.domain.repository.MosaicRepository
 import com.jaac.avoqado_tpv.features.checkout.domain.repository.SavedCartsRepository
+import com.jaac.avoqado_tpv.features.checkout.domain.repository.CuentasDelAparato
 import com.jaac.avoqado_tpv.features.checkout.domain.repository.VentaSinRedRepository
+import com.jaac.avoqado_tpv.features.cuentas.data.CuentaPorSubir
 import com.jaac.avoqado_tpv.features.ordering.data.dto.AnticipoSinUsarDto
 import com.jaac.avoqado_tpv.features.ordering.data.dto.CuentaDeCitaDto
 import com.jaac.avoqado_tpv.features.ordering.domain.Customer
@@ -111,7 +115,7 @@ import javax.inject.Inject
  * cart. Customer + staff selection arrive in Phase 4. Order creation and
  * `PaymentFlowOrigin` routing arrive in Phase 5.
  */
-data class AvisoSinConexion(val sinRed: Boolean, val guardadas: Int, val conProblema: Int) {
+data class AvisoSinConexion(val sinRed: Boolean, val guardadas: Int, val conProblema: Int, val cuentasPorRevisar: Int = 0) {
     val texto: String get() {
         val ventas = if (guardadas == 1) "1 venta guardada" else "$guardadas ventas guardadas"
         val principal = when {
@@ -119,7 +123,12 @@ data class AvisoSinConexion(val sinRed: Boolean, val guardadas: Int, val conProb
             guardadas > 0 -> "Subiendo $ventas"
             else -> null
         }
-        return listOfNotNull(principal, "$conProblema con problema".takeIf { conProblema > 0 }).joinToString(" · ")
+        val cuentas = if (cuentasPorRevisar == 1) "1 cuenta" else "$cuentasPorRevisar cuentas"
+        return listOfNotNull(
+            principal,
+            "$conProblema con problema".takeIf { conProblema > 0 },
+            "Revisa $cuentas en «Cuentas por cobrar»".takeIf { cuentasPorRevisar > 0 },
+        ).joinToString(" · ")
     }
 }
 
@@ -882,7 +891,7 @@ class CheckoutViewModel @Inject constructor(
 
     // Llave de idempotencia del intento de creación de orden EN CURSO (retry-safety).
     // Vive de un intento fallido a su reintento IDÉNTICO; se limpia al crear la
-    // orden y al limpiar el carrito. Ver createOrderWithCurrentItems.
+    // orden y al limpiar el carrito. Ver [llaveDelIntento].
     private var orderAttemptExternalId: String? = null
     private var orderAttemptFingerprint: String? = null
 
@@ -1476,7 +1485,7 @@ class CheckoutViewModel @Inject constructor(
         if (!ventaSinRed.guardarCarrito(venueId, llave, current, cliente)) {
             return Result.failure(IllegalStateException(TEXTO_NO_SE_GUARDO_LA_VENTA))
         }
-        val creada = crearOrdenEnLinea(venueId, pedido, llave, pagarDespues = false)
+        val creada = crearOrdenEnLinea(venueId, pedido, llave, pagarDespues = null)
         val fallo = creada.exceptionOrNull()
         if (fallo != null) {
             if (!pasaALaVentaLocal(fallo)) return Result.failure(fallo) // 4xx, 500…: como hoy (el carrito y su llave se quedan)
@@ -1576,71 +1585,114 @@ class CheckoutViewModel @Inject constructor(
     }
 
     /**
-     * Creates an order with the current cart items linked to the selected
-     * customer, leaving it `paymentStatus = PENDING`. The order shows up in
-     * the dashboard's "Cuentas por Cobrar" view and in the operator's
-     * pay-later list. No PaymentScreen navigation — operator goes back to a
-     * fresh cart after creation.
+     * «Pagar después»: la venta queda como cuenta abierta a nombre del cliente elegido. Si sale bien, la venta se vacía aquí mismo y lo que lee
+     * la cajera sale por [aviso] (también si volvió a la pantalla después).
      *
-     * Requires `_selectedCustomer != null` (the whole point is binding the
-     * debt to a customer). Cart must have items (no $0 free-cart in this path).
-     * Mientras corre, el carrito no cambia ([ventaEnPreparacion]).
+     * 🔒 hz:ec8ddb18:D3 (DINERO). Confirmada, ya no es un carrito que se pueda cambiar: pasa a [CuentasDelAparato] ANTES de salir a la red y,
+     * si nadie contesta (o no hay servidor), se queda ahí, sube sola con su misma llave y la cajera sigue vendiendo. Antes volvía al
+     * carrito, y cualquier cambio hacía una segunda cuenta. Sólo un «no» del SERVIDOR la regresa al carrito.
      *
-     * **Known drift**: when the dashboard later settles this order via the
-     * existing `settleOrder` endpoint, inventory is NOT deducted (the
-     * inventory hook only fires on the regular fully-paid path). Operations
-     * accepts this until `settleOrder` is fixed in a separate ticket. The
-     * order itself is faithful — items, discounts, cortesía all persisted as
-     * with regular Cobrar orders.
+     * Corre en el ViewModel: un cobro de la tablet que tape la pantalla no lo corta. Mientras, el carrito no cambia ([ventaEnPreparacion]).
      */
-    suspend fun createPayLaterOrder(): Result<Order> = candado.mientras {
-        soltarDescuentosEnCamino()
-        val current = _cartState.value
-        val error = if (!connectionStateManager.hasInternet()) {
-            if (current.couponCode != null) TEXTO_CUPON_SIN_RED else "Necesita internet"
-        } else {
-            errorParaCobrar(current)
-        }
-        when {
-            error != null -> Result.failure(IllegalStateException(error))
-            current.isEmpty -> Result.failure(IllegalStateException("El carrito está vacío"))
-            _selectedCustomer.value == null -> Result.failure(IllegalStateException("Selecciona un cliente para Pagar después"))
-            current.totalCents == 0 -> Result.failure(
-                IllegalStateException("El total es \$0 — usa cortesía/cobrar normal en lugar de Pagar después"),
-            )
-            // The backend createOrderWithItems endpoint already accepts customerId
-            // and leaves the order in PENDING + PENDING when total > 0. That's
-            // exactly the pay-later shape. No separate "leave open" flag needed.
-            // D5 (Codex r2 #4): si el servidor no contestó con un cupón, se dice lo del cupón, como en Cobrar.
-            else -> createOrderWithCurrentItems().recoverCatching { fallo ->
-                if (fallo.message == TEXTO_NO_CONFIRMADA_COBRAR) throw Exception("No pudimos confirmar la venta. Inténtalo otra vez")
-                throw if (current.couponCode != null && pasaALaVentaLocal(fallo)) IllegalStateException(TEXTO_CUPON_SIN_RED, fallo) else fallo
+    suspend fun createPayLaterOrder(): Result<Unit> = viewModelScope.async(start = CoroutineStart.UNDISPATCHED) {
+        candado.mientras {
+            soltarDescuentosEnCamino()
+            borradoDelCarrito?.join()
+            val current = _cartState.value
+            val cliente = _selectedCustomer.value
+            val error = errorParaCobrar(current)
+            when {
+                error != null -> Result.failure(IllegalStateException(error))
+                current.isEmpty -> Result.failure(IllegalStateException("El carrito está vacío"))
+                cliente == null -> Result.failure(IllegalStateException("Selecciona un cliente para Pagar después"))
+                current.totalCents == 0 -> Result.failure(
+                    IllegalStateException("El total es \$0 — usa cortesía/cobrar normal en lugar de Pagar después"),
+                )
+                else -> dejarAPagarDespues(current, cliente)
             }
         }
-    }
+    }.await()
 
-    /**
-     * Creates the full order in one backend call. This is intentionally only
-     * used by the new Cobrar flow; legacy order screens keep their existing
-     * create-order + add-items path.
-     */
-    private suspend fun createOrderWithCurrentItems(): Result<Order> {
-        val venueId = secureStorage.getVenueId() ?: return Result.failure(
-            IllegalStateException("No venueId in secure storage"),
-        )
-        val current = _cartState.value
+    private suspend fun dejarAPagarDespues(current: CartState, cliente: Customer): Result<Unit> {
+        val venueId = secureStorage.getVenueId() ?: return Result.failure(IllegalStateException("No venueId in secure storage"))
         val staffId = staffDe(current) ?: return Result.failure(IllegalStateException("No staffId in secure storage"))
-        val cliente = _selectedCustomer.value
-        val pedido = pedidoEnLinea(current, staffId, cliente?.id)
+        // Lo que la terminal no puede volver a mandar sola: sin servidor no se guarda (la cajera lo quita o espera).
+        val pideInternet = when {
+            current.couponCode != null -> TEXTO_CUPON_SIN_RED
+            current.descuentoEsDelCliente -> textoDescuentoSinRed()
+            descuentoAManoSinPermiso(current) -> TEXTO_DESCUENTO_SIN_RED
+            llevaCortesia(current) && !permissionsRepository.hasPermission("orders:comp") ->
+                "Sin conexión: el PIN del gerente necesita internet. Quita la cortesía o espera a que vuelva la red"
+            else -> null
+        }
+        val hayServidor = connectionStateManager.isFullyConnected()
+        if (!hayServidor && pideInternet != null) return Result.failure(IllegalStateException(pideInternet))
+        val pedido = pedidoEnLinea(current, staffId, cliente.id)
         val llave = llaveDelIntento(pedido)
-        // 4d (Codex r1 #4): como en Cobrar, ANTES del POST. Si el proceso muere esperando la respuesta (con el PIN del gerente ya gastado
-        // por la cuenta creada), al reabrir vuelve este carrito con ESTA llave y «Pagar después» otra vez encuentra la misma cuenta.
-        // Al crearla, la pantalla vacía el carrito y eso lo borra del aparato.
+        // 4d (Codex r1 #4): antes del PIN y del POST, como en Cobrar.
         if (!ventaSinRed.guardarCarrito(venueId, llave, current, cliente)) {
             return Result.failure(IllegalStateException(TEXTO_NO_SE_GUARDO_LA_VENTA))
         }
-        // Sólo lo usa «Pagar después» (createPayLaterOrder): la cuenta queda abierta A PROPÓSITO.
-        return crearOrdenEnLinea(venueId, pedido, llave, pagarDespues = true)
+        // A nombre de quien vendió, aunque suba con la sesión de otra persona.
+        val cuenta = CuentaAMandar(current.copy(selectedStaffId = staffId), cliente, subeSola = pideInternet == null)
+        ventaSinRed.reservarCuenta(llave)
+        val resultado = try {
+            when {
+                hayServidor -> crearOrdenEnLinea(venueId, pedido, llave, pagarDespues = cuenta)
+                ventaSinRed.guardarCuenta(venueId, llave, cuenta.cart, cliente, subeSola = true) -> Result.failure(CuentaSinRespuesta(subeSola = true))
+                else -> Result.failure(IllegalStateException(TEXTO_NO_SE_GUARDO_LA_VENTA))
+            }
+        } finally {
+            ventaSinRed.soltarCuenta(llave)
+        }
+        val fallo = resultado.exceptionOrNull()
+        if (fallo != null && fallo !is CuentaSinRespuesta) return Result.failure(fallo)
+        if (fallo != null) PaymentSyncScheduler.anotarSubidaSinRespuesta() // al contestar el SERVIDOR, la terminal la sube
+        _selectedCustomer.value = null
+        reiniciarCarrito()
+        _aviso.value = when ((fallo as? CuentaSinRespuesta)?.subeSola) {
+            null -> "Cuenta ${resultado.getOrThrow().orderNumber} guardada como Pagar después"
+            true -> "La cuenta de ${cliente.displayName} quedó guardada en la terminal. Se sube sola al volver la conexión."
+            false -> "No sabemos si la cuenta de ${cliente.displayName} se guardó. La terminal lo revisa sola: mírala en «Cuentas por cobrar»."
+        }
+        return Result.success(Unit)
+    }
+
+    /** La venta que se manda como «Pagar después». [subeSola]: sin cupón, sin el descuento del cliente y sin PIN de nadie. */
+    private data class CuentaAMandar(val cart: CartState, val cliente: Customer, val subeSola: Boolean)
+
+    /** La cuenta se quedó en el aparato: no sabemos si el SERVIDOR la tiene. */
+    private class CuentaSinRespuesta(val subeSola: Boolean) : Exception("La cuenta se quedó en la terminal")
+
+    /**
+     * Manda la cuenta con la venta ya guardada como tal. Un «no» del SERVIDOR la devuelve al carrito, con su llave; cualquier otra cosa, no.
+     * [conPinDeCortesia]: ese PIN se gasta al llegar, así que un 403 por la cortesía puede ser el reenvío de una petición que sí la creó.
+     */
+    private suspend fun mandarCuenta(
+        venueId: String,
+        llave: String,
+        cuenta: CuentaAMandar,
+        subeSola: Boolean,
+        conPinDeCortesia: Boolean,
+        mandar: suspend () -> Result<Order>,
+    ): Result<Order> {
+        if (!ventaSinRed.guardarCuenta(venueId, llave, cuenta.cart, cuenta.cliente, subeSola)) {
+            return Result.failure(IllegalStateException(TEXTO_NO_SE_GUARDO_LA_VENTA))
+        }
+        val resultado = mandar()
+        val fallo = resultado.exceptionOrNull()
+        if (fallo == null) {
+            ventaSinRed.terminarCuenta(llave)
+            return resultado
+        }
+        val dijoQueNo = when (fallo) {
+            is PermisoRequeridoException -> !conPinDeCortesia || fallo.required !in setOf(null, "orders:comp")
+            is ApiException.HttpError -> fallo.code in 400..499 && fallo.code != 408 && fallo.code != 429
+            else -> false
+        }
+        if (dijoQueNo && ventaSinRed.cuentaAlCarrito(llave)) return resultado
+        Timber.w(fallo, "🧾 «Pagar después» sin respuesta: la cuenta se queda en la terminal")
+        return Result.failure(CuentaSinRespuesta(subeSola))
     }
 
     private fun staffDe(current: CartState): String? =
@@ -1728,21 +1780,21 @@ class CheckoutViewModel @Inject constructor(
     private val TEXTO_VENTA_EN_DUDA = "No pudimos confirmar la venta. Revisa las órdenes antes de volver a cobrar"
 
     /**
-     * [pagarDespues] (D36): la intención de la venta, que el SERVIDOR guarda en `Order.payLater` — `false` al cobrar, `true` en
+     * [pagarDespues] (D36): la intención de la venta, que el SERVIDOR guarda en `Order.payLater` — `null` al cobrar, la cuenta en
      * «Pagar después». Va al MANDAR, como la llave: no entra en la huella de [llaveDelIntento] (Codex D36 r1 #3).
      */
     private suspend fun crearOrdenEnLinea(
         venueId: String,
         pedido: TpvCreateOrderWithItemsRequest,
         llave: String,
-        pagarDespues: Boolean,
+        pagarDespues: CuentaAMandar?,
     ): Result<Order> {
         // D1: la autorización del PIN para el descuento del cliente va en el CUERPO (el encabezado es de la cortesía), y sólo mientras
         // el descuento puesto sea el del cliente (tras «Quitar» u otro descuento se queda en el carrito, pero ya no viaja).
         val peticion = pedido.copy(
             externalId = llave,
             autorizacionDelDescuento = _cartState.value.let { c -> c.autorizacionDelDescuento.takeIf { c.descuentoEsDelCliente } },
-            payLater = pagarDespues,
+            payLater = pagarDespues != null,
         )
         var token: String? = null
         // 4d: el PIN del descuento a mano o del cupón viaja en el CUERPO, atado a ESTA llave y a ESTE importe; el servidor lo gasta al
@@ -1755,7 +1807,10 @@ class CheckoutViewModel @Inject constructor(
         suspend fun enviar(): Result<Order> {
             llaveMandada = llave // ANTES de la red
             val cuerpo = pinDelDescuento?.let { peticion.copy(autorizacionDelDescuento = it) } ?: peticion
-            return orderRepository.createOrderWithItems(venueId = venueId, request = cuerpo, overrideToken = token)
+            val mandar = suspend { orderRepository.createOrderWithItems(venueId = venueId, request = cuerpo, overrideToken = token) }
+            if (pagarDespues == null) return mandar()
+            val sinPin = token == null && pinDelDescuento == null
+            return mandarCuenta(venueId, llave, pagarDespues, pagarDespues.subeSola && sinPin, conPinDeCortesia = token != null, mandar)
         }
         suspend fun autorizarElDescuento(d: DescuentoConPin, forzar: Boolean): Result<String?> =
             when (val auth = pedirPinDelDescuento(venueId, llave, d, forzar)) {
@@ -2014,9 +2069,10 @@ class CheckoutViewModel @Inject constructor(
             if (venueId != null) contadoresJob = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
                 try {
                     combine(pendingPaymentDao.contarVentasGuardadas(venueId), pendingPaymentDao.contarConProblema(venueId),
-                        connectionStateManager.connectionState) { guardadas, problemas, conexion ->
-                        AvisoSinConexion(!conexion.hasInternet, guardadas, problemas)
-                            .takeIf { it.sinRed || it.guardadas > 0 || it.conProblema > 0 }
+                        connectionStateManager.connectionState, ventaSinRed.cuentasPorSubir) { guardadas, problemas, conexion, cuentas ->
+                        val (suben, revisar) = cuentas.filter { it.venueId == venueId }.partition { it.estado == CuentaPorSubir.Estado.POR_SUBIR }
+                        AvisoSinConexion(!conexion.hasInternet, guardadas + suben.size, problemas, revisar.size)
+                            .takeIf { it.sinRed || it.guardadas > 0 || it.conProblema > 0 || it.cuentasPorRevisar > 0 }
                     }.collect { if (secureStorage.getVenueId() == venueId) _avisoSinConexion.value = it }
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e

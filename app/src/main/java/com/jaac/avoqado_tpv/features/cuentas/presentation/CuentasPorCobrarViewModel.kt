@@ -9,7 +9,10 @@ import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.VenueTimeZone
 import com.jaac.avoqado_tpv.core.util.cosaQueSeReserva
 import com.jaac.avoqado_tpv.features.cuentas.data.CuentaPorCobrar
+import com.jaac.avoqado_tpv.features.cuentas.data.CuentaPorSubir
 import com.jaac.avoqado_tpv.features.cuentas.data.CuentasPorCobrarRepository
+import com.jaac.avoqado_tpv.features.cuentas.data.CuentasPorSubir
+import com.jaac.avoqado_tpv.features.cuentas.data.Regreso
 import com.jaac.avoqado_tpv.features.onlineorders.presentation.cuandoSale
 import com.jaac.avoqado_tpv.features.payment.data.DineroSinConfirmar
 import com.jaac.avoqado_tpv.features.payment.data.dineroSinConfirmar
@@ -53,6 +56,36 @@ object TextosDeCuentas {
     const val NO_SE_PUDO_CARGAR = "No se pudo cargar."
     const val SIN_PERMISO = "Tu puesto no puede ver las cuentas. Pídeselo a un gerente."
 
+    // hz:ec8ddb18:D3: las que se quedaron en la terminal.
+    const val REGRESAR = "Regresar a Cobrar"
+    const val REGRESANDO = "Regresando…"
+    const val ENTENDIDO = "Entendido"
+
+    /** Qué le pasa a una cuenta que sigue en la terminal. */
+    fun delAparato(c: CuentaPorSubir, ahora: Instant): String = when {
+        c.estado == CuentaPorSubir.Estado.RECHAZADA -> "No se pudo guardar. ${c.motivo.orEmpty()}".trim()
+        c.motivo != null -> c.motivo
+        ahora.toEpochMilli() - c.creadaEn > UN_DIA_MS -> "Lleva más de un día sin subir. Si hay internet, avisa a Avoqado."
+        c.subeSola -> "Por subir: se sube sola al volver la conexión."
+        else -> "Sin confirmar: la terminal revisa sola si se guardó."
+    }
+
+    /** El recuadro del Inicio: primero lo que espera a una persona. */
+    fun enElInicio(cuentas: List<CuentaPorSubir>): String? {
+        val porRevisar = cuentas.count { it.estado != CuentaPorSubir.Estado.POR_SUBIR }
+        return when {
+            porRevisar > 0 -> "$porRevisar por revisar"
+            cuentas.isNotEmpty() -> "${cuentas.size} por subir"
+            else -> null
+        }
+    }
+    private const val UN_DIA_MS = 24 * 60 * 60 * 1000L
+
+    val VENTA_A_MEDIAS = AvisoDeCuenta("En «Cobrar» hay una venta a medias", "Termínala o vacíala primero.")
+    val YA_ESTABA = AvisoDeCuenta("Esta cuenta sí se guardó", "Ya no hace falta regresarla: búscala en esta lista.")
+    val SIN_RED_PARA_REGRESAR = AvisoDeCuenta("No se pudo regresar a Cobrar", "Sin conexión: hazlo cuando vuelva la conexión.")
+    val NO_SE_PUDO_REGRESAR = AvisoDeCuenta("No se pudo regresar a Cobrar", "Inténtalo de nuevo.")
+
     val YA_NO_ESTA = AvisoDeCuenta("Esta cuenta ya no está por cobrar", "Ya se cobró o se cerró en otro aparato.")
     val SIN_RED_PARA_COBRAR = AvisoDeCuenta("No se pudo revisar la cuenta", "Sin conexión: se cobra cuando vuelva la conexión.")
     val NO_SE_PUDO_REVISAR = AvisoDeCuenta("No se pudo revisar la cuenta", "Inténtalo de nuevo.")
@@ -78,6 +111,8 @@ data class CuentasUi(
     /** La cuenta cuyo cobro se está abriendo: mientras, ningún otro «Cobrar». */
     val abriendo: String? = null,
     val aviso: AvisoDeCuenta? = null,
+    /** Las de «Pagar después» que siguen en la terminal (hz:ec8ddb18:D3). Se ven aunque la lista no cargue. */
+    val delAparato: List<CuentaPorSubir> = emptyList(),
 )
 
 /**
@@ -93,6 +128,7 @@ class CuentasPorCobrarViewModel @Inject constructor(
     private val cobroEnCurso: PaymentStateHolder,
     private val libreta: PaymentAttemptLedger,
     private val conexion: ConnectionStateManager,
+    private val aparato: CuentasPorSubir,
 ) : ViewModel() {
 
     private val _ui = MutableStateFlow(CuentasUi())
@@ -100,6 +136,10 @@ class CuentasPorCobrarViewModel @Inject constructor(
     val zona: ZoneId get() = VenueTimeZone.get(storage)
     val cosa: String get() = cosaQueSeReserva(storage.getVenueType())
     private var lectura: Job? = null
+
+    init {
+        viewModelScope.launch { aparato.deEstaSucursal.collect { suyas -> _ui.update { it.copy(delAparato = suyas) } } }
+    }
 
     /**
      * Mientras se ve: la lee al entrar, luego cada 30 s (una cita que acaba de llegar aparece sola) y cada 5 s sin conexión, para que
@@ -111,6 +151,15 @@ class CuentasPorCobrarViewModel @Inject constructor(
             val conectada = conexion.connectionState.value.isFullyConnected
             cargar()
             lectura?.join()
+            // Después de leer, para no detener la lista; si alguna salió de la terminal, se lee otra vez y ya aparece ahí.
+            if (_ui.value.falla != TextosDeCuentas.SIN_CONEXION) {
+                val antes = aparato.cuentasPorSubir.value
+                aparato.subir()
+                if (aparato.cuentasPorSubir.value != antes) {
+                    cargar()
+                    lectura?.join()
+                }
+            }
             withTimeoutOrNull(if (_ui.value.falla == TextosDeCuentas.SIN_CONEXION) SIN_CONEXION_MS else SE_LEE_CADA_MS) {
                 conexion.connectionState.first { it.isFullyConnected != conectada }
             }
@@ -162,6 +211,31 @@ class CuentasPorCobrarViewModel @Inject constructor(
         } finally {
             _ui.update { it.copy(abriendo = null) }
         }
+    }
+
+    /** «Regresar a Cobrar» una cuenta que no se guardó: con [abrirCobrar] la venta ya es la que restaura «Cobrar». */
+    suspend fun regresarACobrar(cuenta: CuentaPorSubir, abrirCobrar: () -> Unit) {
+        if (_ui.value.abriendo != null) return
+        _ui.update { it.copy(abriendo = cuenta.llave) }
+        try {
+            when (aparato.regresarACobrar(cuenta.llave)) {
+                Regreso.LISTO -> abrirCobrar()
+                Regreso.HAY_VENTA_A_MEDIAS -> avisar(TextosDeCuentas.VENTA_A_MEDIAS)
+                Regreso.SIN_RED -> avisar(TextosDeCuentas.SIN_RED_PARA_REGRESAR)
+                Regreso.NO_SE_PUDO -> avisar(TextosDeCuentas.NO_SE_PUDO_REGRESAR)
+                Regreso.YA_ESTABA -> {
+                    avisar(TextosDeCuentas.YA_ESTABA)
+                    cargar()
+                }
+            }
+        } finally {
+            _ui.update { it.copy(abriendo = null) }
+        }
+    }
+
+    /** «Entendido» en una que sí se guardó, con otro importe o a otro nombre: ya está en el SERVIDOR. */
+    fun entendida(cuenta: CuentaPorSubir) {
+        viewModelScope.launch { aparato.terminarCuenta(cuenta.llave) }
     }
 
     fun cerrarAviso() = _ui.update { it.copy(aviso = null) }

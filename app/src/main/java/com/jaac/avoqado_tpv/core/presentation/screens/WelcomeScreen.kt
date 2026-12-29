@@ -79,6 +79,8 @@ import com.jaac.avoqado_tpv.BuildConfig
 import com.jaac.avoqado_tpv.core.domain.events.VenueStatusEvent
 import com.jaac.avoqado_tpv.core.presentation.components.PosInfoDialog
 import com.jaac.avoqado_tpv.core.presentation.components.ActionButton
+import com.jaac.avoqado_tpv.features.cuentas.data.CuentaPorSubir
+import com.jaac.avoqado_tpv.features.cuentas.presentation.TextosDeCuentas
 import com.jaac.avoqado_tpv.features.onlineorders.domain.EstadoDeFolios
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoBrandLoader
 import com.jaac.avoqado_tpv.core.presentation.components.StaticActionButtonGrid
@@ -150,6 +152,7 @@ fun WelcomeScreen(
     onNavigateToCheckout: () -> Unit = {},  // 🆕 Unified Checkout (Cobrar) — additive rollout
     estadoDeFolios: EstadoDeFolios = EstadoDeFolios(),  // «Pedidos por pagar» (lo decide el vigía)
     onNavigateToFolios: () -> Unit = {},
+    cuentasPorSubir: List<CuentaPorSubir> = emptyList(),  // «Pagar después» que siguen en la terminal
     onNavigateToCuentas: () -> Unit = {},
     onNavigateToReports: () -> Unit = {},
     onNavigateToPayments: () -> Unit = {},  // ⭐ NEW: Navigate to Payments screen
@@ -320,6 +323,7 @@ fun WelcomeScreen(
         onNavigateToCheckout = onNavigateToCheckout,  // 🆕 Pass Checkout navigation
         estadoDeFolios = estadoDeFolios,
         onNavigateToFolios = onNavigateToFolios,
+        cuentasPorSubir = cuentasPorSubir,
         onNavigateToCuentas = onNavigateToCuentas,
         onNavigateToReports = onNavigateToReports,
         onNavigateToPayments = onNavigateToPayments,  // ⭐ NEW: Pass payments navigation
@@ -549,6 +553,7 @@ internal fun WelcomeScreenContent(
     onNavigateToCheckout: () -> Unit = {},  // 🆕 Unified Checkout (Cobrar)
     estadoDeFolios: EstadoDeFolios = EstadoDeFolios(),
     onNavigateToFolios: () -> Unit = {},
+    cuentasPorSubir: List<CuentaPorSubir> = emptyList(),
     onNavigateToCuentas: () -> Unit = {},
     onNavigateToReports: () -> Unit,
     onNavigateToPayments: () -> Unit,  // ⭐ NEW: Navigate to Payments screen
@@ -923,12 +928,15 @@ internal fun WelcomeScreenContent(
                 )
             )
             // hz:0e9fdf20:D11: siempre junto a «Cobrar» y sin número: sin tablet ni computadora, aquí se cobra la cita que ya llegó.
+            // hz:ec8ddb18:D3: sólo cuenta las de «Pagar después» que siguen en la terminal.
             allButtons.add(
                 ActionButton(
                     icon = Icons.AutoMirrored.Filled.ReceiptLong,
                     label = "Cuentas por cobrar",
                     enabled = checkoutEnabled,
                     badge = checkoutBadge,
+                    subtitle = TextosDeCuentas.enElInicio(cuentasPorSubir),
+                    subtitleIsWarning = cuentasPorSubir.any { it.estado != CuentaPorSubir.Estado.POR_SUBIR },
                     onClick = onNavigateToCuentas
                 )
             )

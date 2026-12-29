@@ -84,10 +84,10 @@ class CarritoEnCurso @Inject constructor(
         Unit
     }
 
-    private fun clave(venueId: String) = "carrito_$venueId"
-
-    private companion object {
-        const val PREFS_NAME = "avoqado_carrito_en_curso"
+    companion object {
+        /** También guarda las cuentas de «Pagar después» por subir ([com.jaac.avoqado_tpv.features.cuentas.data.CuentasPorSubir]). */
+        internal const val PREFS_NAME = "avoqado_carrito_en_curso"
+        internal fun clave(venueId: String) = "carrito_$venueId"
     }
 }
 
@@ -100,7 +100,7 @@ data class CarritoGuardado(
 )
 
 /** DTO propio del carrito durable: tipos simples, sin clases selladas. `version` deja leer formatos futuros sin adivinar. */
-internal data class CarritoDto(
+data class CarritoDto(
     val version: Int = 1,
     val llave: String,
     val items: List<ItemDto>,
@@ -167,7 +167,7 @@ internal data class CarritoDto(
     }
 }
 
-internal data class ItemDto(
+data class ItemDto(
     val id: String,
     /** null = importe tecleado ([CartItemType.CustomAmount]). */
     val productId: String?,
@@ -212,7 +212,7 @@ internal data class ItemDto(
  * El cliente seleccionado, lo mínimo para volver a mostrarlo SIN red (nombre y contacto). Puntos, visitas y grupo vienen del servidor:
  * al restaurar quedan en cero/vacíos hasta que se vuelva a buscar.
  */
-internal data class ClienteDto(
+data class ClienteDto(
     val id: String,
     val firstName: String?,
     val lastName: String?,
@@ -237,7 +237,7 @@ internal data class ClienteDto(
     }
 }
 
-internal data class DescuentoDelClienteGuardadoDto(
+data class DescuentoDelClienteGuardadoDto(
     val discountId: String,
     val nombre: String,
     val tipo: String,
@@ -246,7 +246,7 @@ internal data class DescuentoDelClienteGuardadoDto(
 )
 
 /** El descuento de cuenta, con los `BigDecimal` como texto plano para que Gson los vuelva a leer igual. */
-internal data class DescuentoDto(
+data class DescuentoDto(
     val id: String,
     val name: String,
     val type: String,

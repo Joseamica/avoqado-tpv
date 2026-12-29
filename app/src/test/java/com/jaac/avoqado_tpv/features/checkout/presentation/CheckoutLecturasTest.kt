@@ -94,7 +94,7 @@ class CheckoutLecturasTest {
         }
         turnos = ShiftRepository(mockk(relaxed = true), db, storage, cached, mockk(relaxed = true), appContext = androidx.test.core.app.ApplicationProvider.getApplicationContext())
         carritos = CarritoEnCurso(contexto)
-        ventas = VentaSinRedRepositoryImpl(carritos, db.pendingPaymentDao(), VentaLocalRepository(db.pendingPaymentDao(), shiftRepository = com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture()), turnos, storage, contexto)
+        ventas = VentaSinRedRepositoryImpl(carritos, db.pendingPaymentDao(), VentaLocalRepository(db.pendingPaymentDao(), shiftRepository = com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture()), turnos, storage, contexto, com.jaac.avoqado_tpv.features.cuentas.data.CuentasPorSubir(contexto, io.mockk.mockk(), storage))
         red = mockk()
         coEvery { red.getProducts(any(), any()) } returns Result.failure(IOException("Sin transporte"))
         coEvery { red.getCategories(any()) } returns Result.failure(IOException("Sin transporte"))

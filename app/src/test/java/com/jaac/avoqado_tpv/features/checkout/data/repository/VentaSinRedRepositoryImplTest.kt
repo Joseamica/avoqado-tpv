@@ -71,7 +71,7 @@ class VentaSinRedRepositoryImplTest {
         every { secureStorage.getSerialNumber() } returns "AVQD-1"
         mockkObject(TerminalConfig)
         every { TerminalConfig.serialNumber } returns "N86-9"
-        repo = VentaSinRedRepositoryImpl(carritos, db.pendingPaymentDao(), VentaLocalRepository(db.pendingPaymentDao(), shiftRepository = com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture()), turnos, secureStorage, contexto)
+        repo = VentaSinRedRepositoryImpl(carritos, db.pendingPaymentDao(), VentaLocalRepository(db.pendingPaymentDao(), shiftRepository = com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture()), turnos, secureStorage, contexto, io.mockk.mockk(relaxed = true))
     }
 
     @After fun tearDown() {
@@ -196,7 +196,7 @@ class VentaSinRedRepositoryImplTest {
         repo.guardarCarrito("venue-1", llave, carrito, cliente)
         val dao = io.mockk.spyk(db.pendingPaymentDao())
         coEvery { dao.existeFilaConLlave(llave) } throws java.io.IOException("No se pudo leer Room")
-        val conError = VentaSinRedRepositoryImpl(carritos, dao, VentaLocalRepository(dao, shiftRepository = com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture()), turnos, secureStorage, contexto)
+        val conError = VentaSinRedRepositoryImpl(carritos, dao, VentaLocalRepository(dao, shiftRepository = com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture()), turnos, secureStorage, contexto, io.mockk.mockk(relaxed = true))
         var fallo: Throwable? = null
         try { conError.carritoParaRestaurar("venue-1") } catch (e: Exception) { fallo = e }
         assertThat(fallo).isNotNull()

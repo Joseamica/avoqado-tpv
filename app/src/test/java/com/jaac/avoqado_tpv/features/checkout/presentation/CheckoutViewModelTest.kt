@@ -1161,7 +1161,7 @@ class CheckoutViewModelTest {
         val result = viewModel.createPayLaterOrder()
 
         assertTrue(result.isSuccess)
-        assertEquals("ord-pl", result.getOrThrow().id)
+        assertEquals("Cuenta T-PL guardada como Pagar después", viewModel.aviso.value)
         coVerify(exactly = 1) { orderRepository.createOrderWithItems(any(), any()) }
 
         viewModel.viewModelScope.cancel()
@@ -1183,7 +1183,7 @@ class CheckoutViewModelTest {
         val result = viewModel.createPayLaterOrder()
 
         assertTrue(result.isSuccess)
-        assertEquals("ord-99", result.getOrThrow().id)
+        assertEquals("Cuenta T-099 guardada como Pagar después", viewModel.aviso.value)
         coVerify(exactly = 1) {
             orderRepository.createOrderWithItems(
                 any(),

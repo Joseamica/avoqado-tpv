@@ -37,12 +37,14 @@ fun armarPedidoParaMobile(
     createdAtLocal: Long,
     productos: Map<String, Product>,
     customerId: String? = null,
+    pagarDespues: Boolean = false,
 ): String {
     val raiz = JsonObject()
     raiz.addProperty("staffId", staffId)
     raiz.addProperty("orderType", cart.tipoDelPedido.name) // igual que la venta con internet (`CheckoutViewModel.pedidoEnLinea`)
     raiz.addProperty("source", "TPV")
     raiz.addProperty("externalId", llave)
+    if (pagarDespues) raiz.addProperty("paymentMethod", "PAY_LATER") // como el POS de ANDROID: la cuenta queda como fiado
     customerId?.let { raiz.addProperty("customerId", it) }
     cart.referido?.let { raiz.addProperty("referralCode", it.codigo) }
     raiz.addProperty("subtotal", cart.items.sumOf { it.grossLineCents() })

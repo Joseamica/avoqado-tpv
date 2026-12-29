@@ -1026,6 +1026,16 @@ interface PaymentAttemptDao {
     fun observarCobrosPorReconocer(venueId: String): kotlinx.coroutines.flow.Flow<List<PaymentAttemptEntity>>
 
     /**
+     * hz:ece191fe:D2: de ésos, los que la terminal dio por NO cobrados; los INDETERMINADO ya los cuenta [countUnresolvedCharges]. null = de
+     * cualquier sucursal. Las contradicciones no: no tienen salida en el aparato (la terminal nunca podría mudarse sola) y las tiene el SERVIDOR.
+     */
+    @Query(
+        "SELECT COUNT(*) FROM payment_attempts WHERE (:venueId IS NULL OR venue_id = :venueId) AND state = 'DESCARTADA' AND " +
+            PaymentAttemptEntity.SQL_COBRO_POR_RECONOCER + " AND instr(payment_context_json, '\"cobradoPor\":\"MOTOR\"') = 0"
+    )
+    suspend fun contarPorReconocer(venueId: String?): Int
+
+    /**
      * «Entendido»: la fila pasa a REGISTRADO y deja quién y cuándo. Conserva `host_approved` y `last_error` (lo que dijo el
      * lector) y NO toca la evidencia del servidor. La regla entera va DENTRO del UPDATE: si algo cambió desde que el aviso la
      * mostró (un veto, otro ganador), no se confirma. `acknowledged_at IS NULL` en la regla: confirmar dos veces no re-fecha.

@@ -237,7 +237,7 @@ class DeviceInfoManager @Inject constructor(
      * [checkActivationStatusWithBackend], que ya guardó la del SERVIDOR si aquí no había ninguna o si la retirada volvió a la suya.
      */
     fun activadaEnOtraSucursal(status: ActivationStatusResponse): Boolean {
-        val aqui = secureStorage.getVenueId()
+        val aqui = secureStorage.sucursalQueRecuerda()
         return status.isActivated && status.venueId != null && aqui != null && status.venueId != aqui
     }
 
@@ -295,7 +295,7 @@ class DeviceInfoManager @Inject constructor(
                 } else {
                     // ✅ Square/Toast pattern: Restore local cache from backend if missing
                     // This handles: app reinstall, cache clear, data migration, variant switch
-                    val localVenueId = secureStorage.getVenueId()
+                    val localVenueId = secureStorage.sucursalQueRecuerda()
                     // hz:4c6cc82a:D12: también si la reactivan después de retirarla, haya acabado de subir o no. En otra sucursal, no
                     // (hz:ece191fe:D2): es [activadaEnOtraSucursal], y antes de pasarse dice lo que guarda de la anterior.
                     if (status.venueId != null && (localVenueId == null || (secureStorage.estaRetirada() && localVenueId == status.venueId))) {

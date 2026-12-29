@@ -61,7 +61,7 @@ class ActivationRepositoryImpl @Inject constructor(
 
                 // hz:ece191fe:D2: si recuerda otra sucursal no se le guarda ésta encima: quien llama ve antes qué queda de aquélla
                 // (`RetiroDeTerminal.pasarConCodigo`), y al volver a abrirse empieza en ésta sin nada suyo.
-                val esOtraSucursal = secureStorage.getVenueId().let { it != null && it != dto.venueId }
+                val esOtraSucursal = secureStorage.sucursalQueRecuerda().let { it != null && it != dto.venueId }
                 if (!esOtraSucursal) {
                     // Store venueId, venueSlug, serialNumber AND terminalId permanently in SecureStorage
                     secureStorage.saveVenueId(dto.venueId)

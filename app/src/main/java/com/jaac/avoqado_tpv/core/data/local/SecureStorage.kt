@@ -87,6 +87,7 @@ class SecureStorage @Inject constructor(
         private const val KEY_RETIRADA = "terminal_retirada"
         private const val KEY_PIDE_PIN = "terminal_pide_pin"
         private const val KEY_SE_MUDA_A = "terminal_se_muda_a"
+        private const val KEY_RETIRADA_DE = "terminal_retirada_de"
         private const val KEY_VENUE_SLUG = "venue_slug"  // 📸 For Firebase Storage path: venues/{venueSlug}/verifications/
         private const val KEY_STAFF_ID = "staff_id"
         private const val KEY_FIRMA_DE_AUTOR = "firma_de_autor"
@@ -474,6 +475,12 @@ class SecureStorage @Inject constructor(
     }
 
     fun estaRetirada(): Boolean = encryptedPrefs.getBoolean(KEY_RETIRADA, false)
+
+    /**
+     * hz:ece191fe:D2: la sucursal en la que está o, si ya se borró por retirada ([vaciarLaRetirada]), de la que era. Es sólo para saber si la que
+     * llega es otra y decir qué guarda de ésta: para trabajar, subir o preguntar es [getVenueId], que en la ya borrada sigue siendo null.
+     */
+    fun sucursalQueRecuerda(): String? = getVenueId() ?: encryptedPrefs.getString(KEY_RETIRADA_DE, null)
 
     /**
      * Get current venue ID
@@ -1152,12 +1159,15 @@ class SecureStorage @Inject constructor(
 
     /**
      * La que Avoqado retiró, ya sin nada por subir: como [clearAll], pero sigue diciendo que la retiraron ([marcarRetirada]) y de qué sucursal
-     * era. Sin eso, si la reactivan en otra, entraría sin decir lo que guarda de ésta (hz:ece191fe:D2).
+     * era ([sucursalQueRecuerda]). Sin eso, si la reactivan en otra, entraría sin decir lo que guarda de ésta (hz:ece191fe:D2).
      */
     @Synchronized
-    fun vaciarLaRetirada() = vaciar(encryptedPrefs, getVenueId(), retirada = true)
+    fun vaciarLaRetirada() {
+        val era = sucursalQueRecuerda()
+        vaciar(encryptedPrefs) { putBoolean(KEY_RETIRADA, true).putBoolean(KEY_PIDE_PIN, true).putString(KEY_RETIRADA_DE, era) }
+    }
 
-    private fun vaciar(prefs: SharedPreferences, venueId: String? = null, retirada: Boolean = false) {
+    private fun vaciar(prefs: SharedPreferences, venueId: String? = null, ademas: SharedPreferences.Editor.() -> Unit = {}) {
         // Device command identity and unacknowledged receipts survive the wipe;
         // neither grants staff, venue or payment access.
         val serial = prefs.getString(KEY_SERIAL_NUMBER, null)
@@ -1173,7 +1183,7 @@ class SecureStorage @Inject constructor(
             .putString("tpv_command_token", commandToken)
             .putString("tpv_command_inbox", commandInbox)
             .putString(LLAVE_DEL_ALMACEN, cobrosConSaldo)
-            .apply { if (retirada) putBoolean(KEY_RETIRADA, true).putBoolean(KEY_PIDE_PIN, true) }
+            .apply(ademas)
             .commit()) { "Could not clear terminal data" }
         Timber.w("All secure storage data cleared")
     }

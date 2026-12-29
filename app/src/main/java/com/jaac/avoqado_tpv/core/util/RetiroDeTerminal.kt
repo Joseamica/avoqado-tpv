@@ -75,7 +75,11 @@ class RetiroDeTerminal @Inject constructor(
             mudar(venueId)
         } catch (e: IllegalStateException) {
             Timber.e(e, "❌ [Retiro] No se puede borrar lo de la anterior: con el código se pasa sin borrarlo")
-            check(secureStorage.saveVenueId(venueId)) { "Could not save the new venue" }
+            val anterior = secureStorage.sucursalQueRecuerda()
+            if (!secureStorage.saveVenueId(venueId)) {
+                anterior?.let(secureStorage::saveVenueId) // el intento fallido ya dejó la nueva en memoria: la siguiente pregunta la daría por pasada
+                throw e
+            }
         }
         return null
     }
@@ -94,7 +98,7 @@ class RetiroDeTerminal @Inject constructor(
     suspend fun avisoDeLaAnterior(nombre: String?): String? {
         var otros = true
         val (queda, cobros) = leer(true to 0) {
-            val anterior = secureStorage.getVenueId().orEmpty()
+            val anterior = secureStorage.sucursalQueRecuerda().orEmpty()
             val cobros = cobrosPorSubir(anterior) + cobrosSinRevisar(anterior) + cobrosConSaldoSinConfirmar(secureStorage, anterior)
             otros = pendingRefundDao().blockingForVenue(anterior).isNotEmpty() || paymentAttemptDao().contarDevolucionesSinCola(anterior) > 0 ||
                 localShiftSessionDao().run { contarSinRevisar(anterior) > 0 || porReproducir(anterior).isNotEmpty() }
@@ -119,10 +123,14 @@ class RetiroDeTerminal @Inject constructor(
         var queda = true
         val (cobros, subiendo) = leer(0 to true) {
             // hz:ece191fe:D2: esto no sube solo. Se resuelve en su sucursal; cuentan todas, porque aquí ya nadie puede entrar a revisarlo.
-            sinRevisar = cobrosSinRevisar(null) + cobrosConSaldoSinConfirmar(secureStorage)
+            val todos = cobrosPorSubir(null)
             otros = pendingRefundDao().getFailedCount() + paymentAttemptDao().contarDevolucionesSinCola(null) + localShiftSessionDao().contarSinRevisar(null) > 0
             queda = quedaPorSubir()
-            cobrosPorSubir() to (tieneConQueSubir() && queda)
+            val sube = tieneConQueSubir() && queda
+            // Con esta sesión sólo salen los de su sucursal: los de otra van con lo que hay que revisar.
+            val porSubir = if (sube) cobrosPorSubir(secureStorage.getVenueId()) else todos
+            sinRevisar = cobrosSinRevisar(null) + cobrosConSaldoSinConfirmar(secureStorage) + todos - porSubir
+            porSubir to sube
         }
         val hayQueRevisar = sinRevisar > 0 || otros
         return "Esta terminal fue retirada. " + when {
@@ -130,7 +138,7 @@ class RetiroDeTerminal @Inject constructor(
             subiendo -> "Está subiendo ${if (cobros > 0) enTexto(cobros) else "lo que tenía guardado"}: déjala prendida y con internet. " +
                 if (hayQueRevisar) "También tiene ${loQueGuarda(sinRevisar, otros)} $SIN_REVISAR" else "Si en una hora dice lo mismo, avisa a Avoqado."
             hayQueRevisar -> "Tiene ${loQueGuarda(cobros + sinRevisar, otros)} $SIN_REVISAR"
-            queda -> "Tiene ${if (cobros > 0) enTexto(cobros) else "algo"} por subir: no la borres y avisa a Avoqado."
+            cobros > 0 || queda -> "Tiene ${if (cobros > 0) enTexto(cobros) else "algo"} por subir: no la borres y avisa a Avoqado."
             else -> "Para volver a usarla, pide a Avoqado que la active."
         }
     }
@@ -139,12 +147,12 @@ class RetiroDeTerminal @Inject constructor(
     private fun tieneConQueSubir(): Boolean =
         listOf(secureStorage.getVenueId(), secureStorage.getStaffId(), secureStorage.getToken()).none { it.isNullOrBlank() }
 
-    private suspend fun AvoqadoDatabase.cobrosPorSubir(venueId: String? = null): Int =
+    private suspend fun AvoqadoDatabase.cobrosPorSubir(venueId: String?): Int =
         syncIntentDao().contarCobrosPorSubir(venueId) + pendingPaymentDao().contarPorSubir(venueId) + tarjetasSinResolver(venueId)
 
-    /** Cobros de [venueId] (null = de cualquiera) que el SERVIDOR rechazó para siempre, o registró por otro importe, y nadie ha descartado ni revisado. */
+    /** Cobros de [venueId] (null = de cualquiera) que nadie ha revisado: el SERVIDOR los rechazó, los registró por otro importe, o sí los registró y aquí se dijo que no. */
     private suspend fun AvoqadoDatabase.cobrosSinRevisar(venueId: String?): Int =
-        syncIntentDao().contarCobrosRechazados(venueId) + pendingPaymentDao().contarSinRevisar(venueId)
+        syncIntentDao().contarCobrosRechazados(venueId) + pendingPaymentDao().contarSinRevisar(venueId) + paymentAttemptDao().contarPorReconocer(venueId)
 
     private fun enTexto(cobros: Int) = if (cobros == 1) "1 cobro" else "$cobros cobros"
 
@@ -156,7 +164,7 @@ class RetiroDeTerminal @Inject constructor(
 
     /** Algo en alguna cola. [soloDe]: sin él, los cobros y las devoluciones cuentan de cualquier sucursal. */
     private suspend fun AvoqadoDatabase.quedaPorSubir(soloDe: String? = null): Boolean {
-        val venueId = secureStorage.getVenueId().orEmpty()
+        val venueId = soloDe ?: secureStorage.getVenueId().orEmpty()
         return syncIntentDao().hasPendingForVenue(venueId) || pendingPaymentDao().contarPorSubir(soloDe) > 0 ||
             pendingRefundDao().getPendingCount(soloDe) > 0 || localShiftSessionDao().porReproducir(venueId).isNotEmpty() ||
             tarjetasSinResolver(soloDe) > 0 || libretaDao().candidatosAlRegistro(venueId, Long.MAX_VALUE).isNotEmpty()

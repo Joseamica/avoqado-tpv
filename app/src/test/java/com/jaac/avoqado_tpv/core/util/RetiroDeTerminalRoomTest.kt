@@ -115,7 +115,8 @@ class RetiroDeTerminalRoomTest {
     )
 
     private fun quedoBorrada() {
-        assertThat(storage.getVenueId()).isEqualTo(NEGOCIO) // hz:ece191fe:D2: recuerda de cuál era, para decirlo si la reactivan en otra
+        assertThat(storage.getVenueId()).isNull() // para todos los demás ya no tiene sucursal: nada de fondo trabaja con ella
+        assertThat(storage.sucursalQueRecuerda()).isEqualTo(NEGOCIO) // hz:ece191fe:D2: para decirlo si la reactivan en otra
         assertThat(storage.getToken()).isNull()
         assertThat(storage.estaRetirada()).isTrue() // para decirlo al volver a abrirla sin internet
         assertThat(aparato.isDeviceActivated()).isFalse()
@@ -752,17 +753,56 @@ class RetiroDeTerminalRoomTest {
 
     /** Codex r1 #3: si el disco no guarda, el proceso nuevo vuelve a leer la anterior: no se dice que ya se pasó. */
     @Test fun `si tampoco puede guardar la nueva no dice que ya se paso`() = runBlocking {
-        val editor = mockk<SharedPreferences.Editor>(relaxed = true) { every { commit() } returns false }
-        every { editor.putString(any(), any()) } returns editor
-        every { editor.putBoolean(any(), any()) } returns editor
-        every { editor.remove(any()) } returns editor
-        val sinDisco = SecureStorage(context).also {
-            SecureStorage::class.java.getDeclaredField("encryptedPrefs\$delegate").apply { isAccessible = true }.set(
-                it, lazyOf(mockk<SharedPreferences>(relaxed = true) { every { getString(any(), any()) } returns null; every { edit() } returns editor }),
-            )
+        val real = context.getSharedPreferences("lleno", Context.MODE_PRIVATE)
+        real.edit().putString("venue_id", NEGOCIO).commit()
+        // Así falla de verdad: cambia la memoria del proceso y contesta false.
+        val lleno = object : SharedPreferences by real {
+            override fun edit(): SharedPreferences.Editor {
+                val e = real.edit()
+                return object : SharedPreferences.Editor by e {
+                    override fun putString(key: String?, value: String?) = apply { e.putString(key, value) }
+                    override fun putBoolean(key: String?, value: Boolean) = apply { e.putBoolean(key, value) }
+                    override fun remove(key: String?) = apply { e.remove(key) }
+                    override fun commit() = e.commit().let { false }
+                }
+            }
         }
+        val sinDisco = SecureStorage(context).also {
+            SecureStorage::class.java.getDeclaredField("encryptedPrefs\$delegate").apply { isAccessible = true }.set(it, lazyOf<SharedPreferences>(lleno))
+        }
+        assertThat(sinDisco.getVenueId()).isEqualTo(NEGOCIO)
         val seReinicia = runCatching { RetiroDeTerminal(context, sinDisco) { db }.pasarConCodigo("negocio-2", "Fonda Norte", aunqueGuardeAlgo = true) }.isSuccess
         assertThat(seReinicia).isFalse()
+        assertThat(sinDisco.getVenueId()).isEqualTo(NEGOCIO) // Codex r2 #4: con la nueva en memoria, la siguiente pregunta la daba por pasada y reiniciaba
+    }
+
+    /** Codex r2 #1: contaba los cobros de todas y preguntaba «¿queda algo?» sólo de la suya: decía «pide a Avoqado que la active». */
+    @Test fun `la retirada de la segunda sucursal tambien dice lo que quedo de la primera`() = runBlocking {
+        cobroDeMesa()
+        assertThat(retiro.pasarConCodigo("negocio-2", "Fonda Norte", aunqueGuardeAlgo = true)).isNull()
+        reabre()
+        assertThat(retiro.aviso()).isEqualTo("Esta terminal fue retirada. Tiene 1 cobro por subir: no la borres y avisa a Avoqado.")
+
+        storage.saveSessionTokens("de-la-nueva", "refresh", null)
+        storage.saveStaffId("cajera")
+        db.syncIntentDao().insert(SyncIntentEntity(id = "de-b", venueId = "negocio-2", seq = 1, type = "PAY_CASH", payloadJson = "{}", status = SyncIntentEntity.STATUS_PENDING))
+        assertThat(retiro.aviso()).isEqualTo( // con la sesión de B sólo sube el de B
+            "Esta terminal fue retirada. Está subiendo 1 cobro: déjala prendida y con internet. También tiene 1 cobro sin registrar o sin revisar: no la borres y avisa a Avoqado.",
+        )
+    }
+
+    /** Codex r2 #2: la terminal dijo «no se cobró», el SERVIDOR sí lo registró y nadie ha tocado «Entendido»: al mudarse ese aviso ya no sale. */
+    @Test fun `el cobro que si paso y nadie ha dicho Entendido tambien la detiene`() = runBlocking {
+        db.paymentAttemptDao().insert(
+            PaymentAttemptEntity(
+                attemptId = "si-paso", venueId = NEGOCIO, processor = "ANGELPAY", state = "DESCARTADA", amountCents = 1_000, tipCents = 0, recordingRoute = "FAST",
+                paymentContextJson = "{}", createdAt = 1, updatedAt = 1, serverOutcome = "RECORDED", serverPaymentId = "pago-1", serverAmountCents = 1_000, serverTipCents = 0,
+            ),
+        )
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).contains("Tiene 1 cobro de la sucursal anterior sin registrar o sin revisar")
+        assertThat(retiro.aviso()).contains("Tiene 1 cobro sin registrar o sin revisar")
+        assertThat(db.paymentAttemptDao().reconocerCobroRegistrado("si-paso", NEGOCIO, "mesera", 2)).isEqualTo(1)
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isNull()
     }
 
     /** El código, el QR y la activación a distancia guardan la sucursal directo, sin pasar por la pregunta al SERVIDOR. */

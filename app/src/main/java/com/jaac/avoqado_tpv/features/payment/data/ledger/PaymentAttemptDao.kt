@@ -125,9 +125,13 @@ interface PaymentAttemptDao {
         AND state IN ('KERNEL_ACTIVO','AUTORIZANDO','INDETERMINADO','HOST_RESPONDIO','AUTORIZADO','REGISTRO_FALLIDO')""")
     suspend fun countUnresolvedCharges(): Int
 
-    /** hz:4c6cc82a:D18: devoluciones que el procesador ya aprobó y no alcanzaron a entrar a su cola: fuera de su sucursal ya nadie las registra. */
+    /**
+     * hz:4c6cc82a:D18: devoluciones sin resolver ([devolucionSinResolver]) que no entraron a su cola: las que el procesador aprobó y las que no se
+     * supo. Se resuelven desde el pago original, y fuera de su sucursal ya nadie lo encuentra.
+     */
     @Query("""SELECT COUNT(*) FROM payment_attempts
-        WHERE legacy_shadow = 0 AND kind = 'REFUND' AND venue_id = :venueId AND state IN ('HOST_RESPONDIO','AUTORIZADO','REGISTRO_FALLIDO')
+        WHERE legacy_shadow = 0 AND kind = 'REFUND' AND venue_id = :venueId
+        AND state IN ('KERNEL_ACTIVO','AUTORIZANDO','INDETERMINADO','HOST_RESPONDIO','AUTORIZADO','REGISTRO_FALLIDO')
         AND attempt_id NOT IN (SELECT idempotency_key FROM pending_refunds)""")
     suspend fun contarDevolucionesSinCola(venueId: String): Int
 

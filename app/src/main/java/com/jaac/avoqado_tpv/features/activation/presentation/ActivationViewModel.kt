@@ -288,7 +288,7 @@ class ActivationViewModel @Inject constructor(
         // Don't check if we're already in Loading or Success state
         val currentState = _state.value
         if (currentState is ActivationState.Loading || currentState is ActivationState.Success) return false
-        // Falta su configuración: sólo sale de aquí con «Reintentar», o si la retiraron (hz:44e1b3e6:D1).
+        // Falta su configuración: sólo sale de aquí con «Reintentar», si la retiraron (hz:44e1b3e6:D1) o si ya es de otra sucursal (hz:4c6cc82a:D18).
         val sinConfiguracion = currentState is ActivationState.ConfigError
 
         return try {
@@ -298,12 +298,12 @@ class ActivationViewModel @Inject constructor(
                     val status = result.data
                     // Aquí no hay latido: esta respuesta es la que quita la banda «Sin internet».
                     connectionStateManager.updateState(hasInternet = true, hasServer = true)
-                    if (status.status == "RETIRED") {
-                        hayQueReabrir = true
+                    // hz:4c6cc82a:D18: recuerda otra sucursal y ningún PIN entraría; se pasa a ésta, o dice qué guarda todavía de la anterior.
+                    val seMudo = deviceInfoManager.activadaEnOtraSucursal(status)
+                    if (status.status == "RETIRED" || seMudo) {
+                        hayQueReabrir = true // antes de borrar: si el disco falla a la mitad, el siguiente intento también la vuelve a abrir
                         if (sinConfiguracion) _state.compareAndSet(currentState, ActivationState.Idle) // quita el diálogo que tapa el aviso
                     }
-                    // hz:4c6cc82a:D18: recuerda otra sucursal y ningún PIN entraría; se pasa a ésta, o dice qué guarda todavía de la anterior.
-                    val seMudo = !sinConfiguracion && deviceInfoManager.activadaEnOtraSucursal(status)
                     val aviso = when {
                         status.status == "RETIRED" -> retiroDeTerminal.aviso()
                         seMudo -> retiroDeTerminal.pasarA(requireNotNull(status.venueId), status.venueName)
@@ -311,8 +311,7 @@ class ActivationViewModel @Inject constructor(
                     }
                     _avisoDeRetirada.value = aviso
                     if (seMudo && aviso != null) return false
-                    if (seMudo) hayQueReabrir = true
-                    if (status.isActivated && !sinConfiguracion) {
+                    if (status.isActivated && (seMudo || !sinConfiguracion)) {
                         Timber.i("🔄 [Activation] Auto-retry detected terminal is already activated!")
                         Timber.d("   → venueId: ${status.venueId}")
                         Timber.d("   → venueName: ${status.venueName}")

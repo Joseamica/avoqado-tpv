@@ -215,6 +215,10 @@ class BlumonAuthManager @Inject constructor(
             }
 
             val configData = response.body()!!.data
+            if (configData.terminal.esDeOtraSucursal(deviceInfoManager.getVenueId())) {
+                Timber.e("❌ Config of another venue: its payment keys are ignored")
+                return null
+            }
             val merchantAccounts = configData.merchantAccounts
 
             if (merchantAccounts.isEmpty()) {

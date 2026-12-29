@@ -5,6 +5,7 @@ import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.network.ApiService
 import com.jaac.avoqado_tpv.core.data.network.dto.AngelPayAuthDto
 import com.jaac.avoqado_tpv.core.data.network.dto.TerminalConfigData
+import com.jaac.avoqado_tpv.core.data.network.dto.TERMINAL_DE_OTRA_SUCURSAL
 import com.jaac.avoqado_tpv.core.data.network.dto.toDomain
 import com.jaac.avoqado_tpv.core.domain.repository.TerminalConfigRepository
 import com.jaac.avoqado_tpv.core.domain.repository.TerminalInfo
@@ -118,12 +119,9 @@ class TerminalConfigRepositoryImpl @Inject constructor(
             val terminal = data.terminal
             val venue = terminal.venue
 
-            // hz:4c6cc82a:D18: ya es de otra sucursal y aquí todavía no se pasa (la portada no alcanzó a saberlo, o la mudaron con la app abierta):
-            // con las cuentas de cobro de ésa, una venta de la anterior se cobraría en la otra.
-            val aqui = secureStorage.getVenueId()
-            if (!aqui.isNullOrBlank() && aqui != terminal.venueId) {
+            if (terminal.esDeOtraSucursal(secureStorage.getVenueId())) {
                 Timber.w("🔐 [TerminalConfig] Config of another venue: ignored")
-                return Result.failure(Exception("Esta terminal ahora es de otra sucursal. Cierra la app y vuelve a abrirla con internet."))
+                return Result.failure(Exception(TERMINAL_DE_OTRA_SUCURSAL))
             }
 
             // Cache `angelpayAuth` for AngelPayCredentialResolver (Task 25 — spec §6.5).

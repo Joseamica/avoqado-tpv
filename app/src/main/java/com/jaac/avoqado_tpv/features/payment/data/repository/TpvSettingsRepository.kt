@@ -2,6 +2,7 @@ package com.jaac.avoqado_tpv.features.payment.data.repository
 
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.network.ApiService
+import com.jaac.avoqado_tpv.core.data.network.dto.TERMINAL_DE_OTRA_SUCURSAL
 import com.jaac.avoqado_tpv.core.data.network.dto.toDomain
 import com.jaac.avoqado_tpv.core.data.network.dto.toDto
 import com.jaac.avoqado_tpv.features.payment.domain.model.TpvSettings
@@ -72,6 +73,10 @@ class TpvSettingsRepository @Inject constructor(
 
             if (response.isSuccessful) {
                 val configData = response.body()?.data
+                if (configData?.terminal?.esDeOtraSucursal(requestedVenueId) == true) {
+                    Timber.w("🔐 [TpvSettings] Settings of another venue: ignored")
+                    return Result.failure(Exception(TERMINAL_DE_OTRA_SUCURSAL))
+                }
                 val tpvSettingsDto = configData?.tpvSettings
 
                 // Retain the last complete snapshot and ignore responses for a previous venue.

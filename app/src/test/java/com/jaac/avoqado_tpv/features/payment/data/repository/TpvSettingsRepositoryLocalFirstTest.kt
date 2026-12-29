@@ -109,6 +109,23 @@ class TpvSettingsRepositoryLocalFirstTest {
         assertThat(repo.getCurrentSettings().cashReconciliationEnabled).isTrue()
     }
 
+    /** hz:4c6cc82a:D18 (Codex r2 #2): con la sesión de la sucursal anterior viva, los ajustes de la nueva quitaban «Debes abrir la caja». */
+    @Test
+    fun `refresh ignora los ajustes de otra sucursal`() = runTest {
+        every { secureStorage.getTpvSettings() } returns TpvSettings(enableShifts = true)
+        every { secureStorage.getVenueId() } returns "venue-anterior"
+        repo = TpvSettingsRepository(apiService, secureStorage, planManager)
+        coEvery { apiService.getTerminalConfig("SN-001") } returns
+            Response.success(terminalConfigResponse(TpvSettings(enableShifts = false)))
+
+        assertThat(repo.refreshFromTerminalConfig("SN-001").exceptionOrNull()).hasMessageThat().contains("otra sucursal")
+
+        assertThat(repo.getCurrentSettings().enableShifts).isTrue()
+        verify(exactly = 0) { secureStorage.saveTpvSettings(any()) }
+        verify(exactly = 0) { secureStorage.setShiftSystemEnabled(any()) }
+        verify(exactly = 0) { planManager.update(any(), "venue-anterior") }
+    }
+
     @Test
     fun `successful old-server refresh disables a stale cached capability`() = runTest {
         every { secureStorage.getTpvSettings() } returns

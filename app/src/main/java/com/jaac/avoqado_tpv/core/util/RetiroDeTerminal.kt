@@ -71,7 +71,7 @@ class RetiroDeTerminal @Inject constructor(
 
     /**
      * Qué guarda todavía de la sucursal que recuerda, ahora que el SERVIDOR la tiene en la de [nombre]; null si nada. Cuenta también lo que ya no
-     * sube solo: el cobro o la devolución rechazados que nadie ha revisado, y la devolución aprobada que no entró a la cola. Sólo existen aquí.
+     * sube solo: el cobro o la devolución rechazados que nadie ha revisado, y la devolución aprobada o en duda que no entró a la cola. Sólo existen aquí.
      */
     suspend fun avisoDeLaAnterior(nombre: String?): String? {
         val (queda, cobros) = leer(true to 0) {

@@ -15,6 +15,7 @@ import com.avoqado.cobropropio.libreta.EstadoDelIntento
 import com.avoqado.cobropropio.libreta.EstadoDelRegistro
 import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity
@@ -378,6 +379,21 @@ class RetiroDeTerminalRoomTest {
         db.syncIntentDao().dismiss("cobro-1", NEGOCIO)
         db.openHelper.writableDatabase.execSQL("UPDATE pending_payments SET acknowledged = 1")
         assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isNull()
+    }
+
+    /** Codex r2 #1 de D18: la que salió al procesador y no se supo si se aplicó («NO lo repitas») sólo se resuelve desde el pago original. */
+    @Test fun `la devolucion que no se sabe si se hizo tambien la detiene`() = runBlocking {
+        for (estado in listOf(PaymentAttemptEntity.STATE_KERNEL_ACTIVO, PaymentAttemptEntity.STATE_AUTORIZANDO, PaymentAttemptEntity.STATE_INDETERMINADO)) {
+            db.paymentAttemptDao().insert(
+                PaymentAttemptEntity(
+                    attemptId = "dev-$estado", venueId = NEGOCIO, processor = "ANGELPAY", kind = PaymentAttemptEntity.KIND_REFUND, amountCents = 1_000,
+                    tipCents = 0, state = estado, recordingRoute = "REFUND", paymentContextJson = "{}", createdAt = 1, updatedAt = 1,
+                ),
+            )
+            assertWithMessage(estado).that(retiro.pasarA("negocio-2", null)).contains("de la sucursal anterior sin registrar")
+            db.openHelper.writableDatabase.execSQL("DELETE FROM payment_attempts")
+        }
+        assertThat(retiro.pasarA("negocio-2", null)).isNull()
     }
 
     /** Codex r1 #2 y #3: con la terminal ya en otra sucursal, la caja de allá no la puede revisar y el pago original no se encuentra. */

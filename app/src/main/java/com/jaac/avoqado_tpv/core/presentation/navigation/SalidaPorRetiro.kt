@@ -20,7 +20,8 @@ internal object SalidaPorRetiro {
      *
      * En ésa ve su «Aprobado» y su recibo, y el reembolso de la NEXGO termina de registrarse: sale ella, con el tope de D20. También puede acabar de
      * cobrar ESA cuenta (el resto tras un abono, «Intentar de nuevo»): deja lo mismo que haberla cobrado un minuto antes del retiro, y frenarlo al
-     * guardar rechazaba el efectivo ya recibido (Codex r3 #1, r4 #1). En cuanto pasa a otra pantalla se cierra, aunque también sea de cobro: la
+     * guardar rechazaba el efectivo ya recibido (Codex r3 #1, r4 #1). Así lo eligió el founder (28-dic):
+     * docs/audit/2026-12-28-retirada-app-abierta/direccion.md. En cuanto pasa a otra pantalla se cierra, aunque también sea de cobro: la
      * cuenta original al deshacer una separación, un «Nuevo Pago», la mesa que quedó debajo de un cobro de la tablet (r5 #1 a #3).
      */
     fun toca(ruta: String?, kiosco: Boolean, suPantalla: Boolean, cobroEnCurso: Boolean, dineroEnCurso: Boolean, sinCobroMs: Long): Boolean = when {

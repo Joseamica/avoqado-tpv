@@ -863,7 +863,7 @@ class CheckoutViewModelTest {
 
         val fallo = vm.createPayLaterOrder().exceptionOrNull()!!
 
-        assertTrue(fallo.message!!.endsWith("Revisa el total y toca «Pagar después» otra vez."))
+        assertTrue(fallo.message!!.endsWith("Revisa el total y toca «Confirmar Pagar después» otra vez."))
         assertEquals(0, vm.products.first { it.isNotEmpty() }.single().price.compareTo(BigDecimal("50.00")))
         vm.viewModelScope.cancel()
     }

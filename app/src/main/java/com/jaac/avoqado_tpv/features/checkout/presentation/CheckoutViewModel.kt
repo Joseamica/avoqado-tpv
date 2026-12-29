@@ -1831,7 +1831,7 @@ class CheckoutViewModel @Inject constructor(
             orderAttemptFingerprint = huellaDe(pedidoEnLinea(corregida, pedido.staffId, pedido.customerId))
             ventaSinRed.guardarCarrito(venueId, llave, corregida, _selectedCustomer.value)
             refreshProducts()
-            val boton = if (pagarDespues) "Pagar después" else "Cobrar"
+            val boton = if (pagarDespues) "Confirmar Pagar después" else "Cobrar"
             val aviso = listOfNotNull(avisoDeCambioDePrecio(it.cambios), "Revisa el total y toca «$boton» otra vez.").joinToString("\n")
             return Result.failure(IllegalStateException(aviso))
         }

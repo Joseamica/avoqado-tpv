@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.core.di
 
+import android.content.Context
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.network.ApiService
 import com.jaac.avoqado_tpv.core.data.repository.ActivationRepositoryImpl
@@ -7,6 +8,7 @@ import com.jaac.avoqado_tpv.core.domain.repository.ActivationRepository
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
 
@@ -51,11 +53,13 @@ object ActivationModule {
     @Singleton
     fun provideActivationRepository(
         apiService: ApiService,
-        secureStorage: SecureStorage
+        secureStorage: SecureStorage,
+        @ApplicationContext context: Context,
     ): ActivationRepository {
         return ActivationRepositoryImpl(
             apiService = apiService,
-            secureStorage = secureStorage
+            secureStorage = secureStorage,
+            context = context,
         )
     }
 }

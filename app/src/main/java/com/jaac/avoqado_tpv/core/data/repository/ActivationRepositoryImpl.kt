@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.core.data.repository
 
+import android.content.Context
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.network.ApiService
 import com.jaac.avoqado_tpv.core.data.network.dto.ActivateTerminalRequest
@@ -8,6 +9,8 @@ import com.jaac.avoqado_tpv.core.domain.models.ActivationResult
 import com.jaac.avoqado_tpv.core.domain.models.ApiException
 import com.jaac.avoqado_tpv.core.domain.models.Result
 import com.jaac.avoqado_tpv.core.domain.repository.ActivationRepository
+import com.jaac.avoqado_tpv.features.cuentas.data.CuentasPorSubir
+import dagger.hilt.android.qualifiers.ApplicationContext
 import timber.log.Timber
 import javax.inject.Inject
 
@@ -31,7 +34,8 @@ import javax.inject.Inject
  */
 class ActivationRepositoryImpl @Inject constructor(
     private val apiService: ApiService,
-    private val secureStorage: SecureStorage
+    private val secureStorage: SecureStorage,
+    @ApplicationContext private val context: Context,
 ) : ActivationRepository {
 
     override suspend fun activateTerminal(
@@ -58,6 +62,16 @@ class ActivationRepositoryImpl @Inject constructor(
                     secureStorage.putStringDurably("tpv_command_enrolled", "true")
                 }
                 Timber.i("✅ Terminal activated successfully: venueId=${dto.venueId}")
+
+                // hz:ec8ddb18:D3: en la nueva sucursal nadie vería ni subiría las cuentas de la anterior.
+                if (CuentasPorSubir.deOtraSucursal(context, dto.venueId) > 0) {
+                    return Result.Error(
+                        ApiException.HttpError(
+                            400,
+                            "Esta terminal tiene cuentas de «Pagar después» de otra sucursal sin registrar: no la borres y avisa a Avoqado.",
+                        ),
+                    )
+                }
 
                 // Store venueId, venueSlug, serialNumber AND terminalId permanently in SecureStorage
                 secureStorage.saveVenueId(dto.venueId)

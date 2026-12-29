@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.checkout.data
 
 import android.content.Context
+import android.content.SharedPreferences
 import com.google.gson.Gson
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItem
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItemType
@@ -17,6 +18,8 @@ import com.jaac.avoqado_tpv.features.ordering.domain.DayOfWeek
 import com.jaac.avoqado_tpv.features.ordering.domain.OrderType
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.math.BigDecimal
@@ -55,11 +58,13 @@ class CarritoEnCurso @Inject constructor(
         cart: CartState,
         cliente: Customer? = null,
         guardadoEn: Long = System.currentTimeMillis(),
-    ): Boolean = withContext(Dispatchers.IO) {
-        val dto = CarritoDto.desde(llave, cart).copy(guardadoEn = guardadoEn, cliente = cliente?.let(ClienteDto::desde))
-        val ok = prefs.edit().putString(clave(venueId), gson.toJson(dto)).commit()
-        if (!ok) Timber.e("🛒 [CarritoEnCurso] No se pudo guardar el carrito en curso")
-        ok
+    ): Boolean = escribiendo {
+        val dto = CarritoDto.desde(llave, cart).copy(
+            guardadoEn = guardadoEn,
+            cliente = cliente?.let(ClienteDto::desde),
+            vieneDeCuenta = leerDto(venueId)?.vieneDeCuenta == true, // la misma venta, con otro intento
+        )
+        prefs.escribir(clave(venueId) to gson.toJson(dto))
     }
 
     /** La llave y el carrito guardados de [venueId], o null si no hay (un fallo de lectura se propaga sin borrar). */
@@ -71,7 +76,7 @@ class CarritoEnCurso @Inject constructor(
         try {
             val dto = gson.fromJson(crudo, CarritoDto::class.java)
             require(dto != null && !dto.llave.isNullOrBlank()) { "La venta a medias no se pudo leer" }
-            CarritoGuardado(dto.llave, dto.aCarrito(), dto.guardadoEn, dto.cliente?.aCliente())
+            CarritoGuardado(dto.llave, dto.aCarrito(), dto.guardadoEn, dto.cliente?.aCliente(), dto.vieneDeCuenta)
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             Timber.e(e, "🛒 [CarritoEnCurso] Carrito guardado ilegible; se conserva")
@@ -79,16 +84,41 @@ class CarritoEnCurso @Inject constructor(
         }
     }
 
-    suspend fun borrar(venueId: String) = withContext(Dispatchers.IO) {
-        prefs.edit().remove(clave(venueId)).commit()
+    /** Sólo si lo guardado sigue siendo la venta [llave] (o ya no se puede leer): nunca otra que haya llegado mientras tanto. */
+    suspend fun borrar(venueId: String, llave: String?) = escribiendo {
+        val guardado = leerDto(venueId)
+        if (guardado == null || guardado.llave == llave) prefs.escribir(clave(venueId) to null)
         Unit
     }
 
-    private fun clave(venueId: String) = "carrito_$venueId"
+    private fun leerDto(venueId: String): CarritoDto? =
+        runCatching { gson.fromJson(prefs.getString(clave(venueId), null), CarritoDto::class.java) }.getOrNull()
 
-    private companion object {
-        const val PREFS_NAME = "avoqado_carrito_en_curso"
+    private suspend fun <T> escribiendo(bloque: () -> T): T = candado.withLock { withContext(Dispatchers.IO) { bloque() } }
+
+    companion object {
+        /** También guarda las cuentas de «Pagar después» por subir ([com.jaac.avoqado_tpv.features.cuentas.data.CuentasPorSubir]). */
+        internal const val PREFS_NAME = "avoqado_carrito_en_curso"
+
+        /** 🔒 Uno para todo el archivo: el carrito y las cuentas se pasan la misma venta. */
+        internal val candado = Mutex()
+        internal fun clave(venueId: String) = "carrito_$venueId"
     }
+}
+
+/**
+ * 🔒 Todos los [cambios] en UNA escritura. SharedPreferences cambia la memoria antes de saber si el disco aceptó el `commit()`: si no lo aceptó,
+ * la memoria vuelve a lo que había y contesta false (como `PayLaterQueue` de ANDROID).
+ */
+internal fun SharedPreferences.escribir(vararg cambios: Pair<String, String?>): Boolean {
+    fun aplicar(cuales: List<Pair<String, String?>>) = edit().apply {
+        cuales.forEach { (clave, valor) -> if (valor == null) remove(clave) else putString(clave, valor) }
+    }.commit()
+    val antes = cambios.map { (clave, _) -> clave to getString(clave, null) }
+    if (aplicar(cambios.asList())) return true
+    Timber.e("🛒 [CarritoEnCurso] El disco no aceptó la escritura")
+    aplicar(antes)
+    return false
 }
 
 /** Lo que [CarritoEnCurso.leerGuardado] devuelve. [guardadoEn] es null en un carrito guardado sin hora (no se restaura). */
@@ -97,10 +127,11 @@ data class CarritoGuardado(
     val cart: CartState,
     val guardadoEn: Long?,
     val cliente: Customer?,
+    val vieneDeCuenta: Boolean = false,
 )
 
 /** DTO propio del carrito durable: tipos simples, sin clases selladas. `version` deja leer formatos futuros sin adivinar. */
-internal data class CarritoDto(
+data class CarritoDto(
     val version: Int = 1,
     val llave: String,
     val items: List<ItemDto>,
@@ -126,6 +157,8 @@ internal data class CarritoDto(
     val referido: ReferidoDeLaVenta? = null,
     /** hz:717fda70:D1. Nulo en lo guardado antes de este campo: vuelve como el monto que se veía, con su misma llave. */
     val manualDiscountPercent: Int? = null,
+    /** hz:ec8ddb18:D3: ya se había dejado en «Pagar después» y éste es el único lugar donde vive: no caduca. false en lo guardado antes. */
+    val vieneDeCuenta: Boolean = false,
 ) {
     fun aCarrito() = CartState(
         items = items.map { it.aRenglon() },
@@ -167,7 +200,7 @@ internal data class CarritoDto(
     }
 }
 
-internal data class ItemDto(
+data class ItemDto(
     val id: String,
     /** null = importe tecleado ([CartItemType.CustomAmount]). */
     val productId: String?,
@@ -212,7 +245,7 @@ internal data class ItemDto(
  * El cliente seleccionado, lo mínimo para volver a mostrarlo SIN red (nombre y contacto). Puntos, visitas y grupo vienen del servidor:
  * al restaurar quedan en cero/vacíos hasta que se vuelva a buscar.
  */
-internal data class ClienteDto(
+data class ClienteDto(
     val id: String,
     val firstName: String?,
     val lastName: String?,
@@ -221,6 +254,9 @@ internal data class ClienteDto(
     /** Nulo en lo guardado antes de este campo. */
     val descuento: DescuentoDelClienteGuardadoDto? = null,
 ) {
+    /** Lo que hace falta para decir de quién es: el teléfono o el correo sólo si no tiene nombre. */
+    fun sinContacto() = if (firstName.isNullOrBlank() && lastName.isNullOrBlank()) this else copy(email = null, phone = null)
+
     fun aCliente() = Customer(
         id = id, firstName = firstName, lastName = lastName, email = email, phone = phone,
         loyaltyPoints = 0, totalVisits = 0, totalSpent = BigDecimal.ZERO, customerGroup = null,
@@ -237,7 +273,7 @@ internal data class ClienteDto(
     }
 }
 
-internal data class DescuentoDelClienteGuardadoDto(
+data class DescuentoDelClienteGuardadoDto(
     val discountId: String,
     val nombre: String,
     val tipo: String,
@@ -246,7 +282,7 @@ internal data class DescuentoDelClienteGuardadoDto(
 )
 
 /** El descuento de cuenta, con los `BigDecimal` como texto plano para que Gson los vuelva a leer igual. */
-internal data class DescuentoDto(
+data class DescuentoDto(
     val id: String,
     val name: String,
     val type: String,

@@ -574,4 +574,9 @@ data class TpvCreateOrderWithItemsItem(
     val isCortesia: Boolean = false,
     val cortesiaReason: String? = null,
     val itemDiscountId: String? = null,
+    /** hz:2790c379:D3: el precio que vio el cliente (del producto y de cada extra, en centavos) y la hora del menú con que se agregó.
+     *  Viajan juntos o no viajan (`null`: un importe tecleado o un menú sin hora). */
+    val displayedUnitPrice: Int? = null,
+    val displayedModifierPrices: Map<String, Int>? = null,
+    val catalogAt: String? = null,
 )

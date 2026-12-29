@@ -296,4 +296,6 @@ data class CambioDePrecio(
     @SerializedName("modifierId") val modifierId: String? = null,
     @SerializedName("displayedUnitPriceCents") val displayedUnitPriceCents: Long? = null,
     @SerializedName("unitPriceCents") val unitPriceCents: Long? = null,
+    /** La hora del menú del renglón, tal como la mandó la terminal: el mismo producto puede venir dos veces, de menús distintos. */
+    @SerializedName("catalogAt") val catalogAt: String? = null,
 )

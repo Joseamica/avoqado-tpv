@@ -36,7 +36,7 @@ class CarritoEnCursoTest {
     private val llave = "ckx0000000000000000000001"
 
     @Before @After fun limpiar() {
-        CarritoEnCurso(contexto).let { kotlinx.coroutines.runBlocking { it.borrar("venue-1"); it.borrar("venue-2") } }
+        disco().edit().clear().commit()
     }
 
     private fun carritoCompleto() = CartState(
@@ -103,11 +103,32 @@ class CarritoEnCursoTest {
     @Test fun `borrar deja sin carrito`() = runTest {
         val carritos = CarritoEnCurso(contexto)
         carritos.guardar("venue-1", llave, carritoCompleto())
-        carritos.borrar("venue-1")
+        carritos.borrar("venue-1", llave)
 
         assertThat(carritos.leer("venue-1")).isNull()
         assertThat(CarritoEnCurso(contexto).leer("venue-1")).isNull()
     }
+
+    @Test fun `P1 borrar una venta no toca la que llegó mientras tanto`() = runTest {
+        val carritos = CarritoEnCurso(contexto)
+        carritos.guardar("venue-1", "otra", carritoCompleto())
+        carritos.borrar("venue-1", llave)
+        carritos.borrar("venue-1", null)
+        assertThat(carritos.leer("venue-1")?.first).isEqualTo("otra")
+
+        // La que no se puede leer no es de nadie: vaciar sigue quitándola, o Cobrar se quedaría cerrado.
+        disco().edit().putString("carrito_venue-1", "{").commit()
+        carritos.borrar("venue-1", null)
+        assertThat(disco().contains("carrito_venue-1")).isFalse()
+    }
+
+    @Test fun `P1 si el disco no acepta el carrito, en la memoria sigue el de antes`() = runTest {
+        CarritoEnCurso(contexto).guardar("venue-1", "antes", carritoCompleto())
+        assertThat(CarritoEnCurso(DiscoLleno(contexto)).guardar("venue-1", llave, carritoCompleto())).isFalse()
+        assertThat(CarritoEnCurso(contexto).leer("venue-1")?.first).isEqualTo("antes")
+    }
+
+    private fun disco() = contexto.getSharedPreferences(CarritoEnCurso.PREFS_NAME, android.content.Context.MODE_PRIVATE)
 
     @Test fun `guarda cuándo se guardó y lo mínimo del cliente para volver a mostrarlo`() = runTest {
         val cliente = com.jaac.avoqado_tpv.features.ordering.domain.Customer(

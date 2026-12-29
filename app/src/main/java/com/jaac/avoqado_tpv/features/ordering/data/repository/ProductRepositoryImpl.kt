@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.ordering.data.repository
 
 import com.google.gson.Gson
+import com.jaac.avoqado_tpv.core.data.local.ReglasDeCaja
 import com.jaac.avoqado_tpv.core.data.network.ApiService
 import com.jaac.avoqado_tpv.core.data.network.ApiErrorResponse
 import com.jaac.avoqado_tpv.features.ordering.data.mappers.toDomain
@@ -34,7 +35,8 @@ import javax.inject.Singleton
  */
 @Singleton
 class ProductRepositoryImpl @Inject constructor(
-    private val apiService: ApiService
+    private val apiService: ApiService,
+    private val reglasDeCaja: ReglasDeCaja,
 ) : ProductRepository {
 
     override suspend fun getProducts(
@@ -45,12 +47,15 @@ class ProductRepositoryImpl @Inject constructor(
             // 🔍 [DIAGNOSTIC] Log venueId used to fetch products
             Timber.i("🔍 [Products] Fetching for venueId=$venueId | category=${categoryId ?: "all"}")
 
+            val marca = reglasDeCaja.marcaDeSalida()
             val response = apiService.getProducts(venueId, categoryId)
 
             if (response.isSuccessful && response.body() != null) {
                 val productsResponse = response.body()!!
                 // La hora del catálogo viene UNA vez en la raíz (del servidor, no del aparato): cada producto se lleva la suya.
                 val products = productsResponse.data.map { it.toDomain(productsResponse.catalogAt) }
+                // Antes de devolverlos: ninguno se puede agregar sin que la terminal ya sepa su descuento.
+                reglasDeCaja.guardar(venueId, productsResponse.automaticos, productsResponse.catalogAt, marca)
 
                 Timber.i("✅ Loaded ${products.size} products from backend")
                 Timber.d("📦 Products: ${products.joinToString { it.name }}")

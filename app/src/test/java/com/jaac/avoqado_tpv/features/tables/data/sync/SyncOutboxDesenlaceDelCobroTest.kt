@@ -487,7 +487,7 @@ class SyncOutboxDesenlaceDelCobroTest {
     @Test
     fun `D6 la mesa se cierra justo al descartar una ronda rechazada - queda en acciones rechazadas`() = runTest {
         // hz:403fe421:D6 (Codex r3 #1): el descarte termina aunque la pantalla ya no exista, y nadie veía el rechazo.
-        val repo = TablesRepository(api, outbox, mockk(relaxed = true), mockk(relaxed = true))
+        val repo = TablesRepository(api, outbox, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
         coEvery { api.addItems(any(), any(), any()) } returns
             Response.error(400, """{"message":"Se vende por peso"}""".toResponseBody("application/json".toMediaTypeOrNull()))
         lateinit var envio: Job

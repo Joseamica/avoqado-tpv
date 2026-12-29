@@ -66,7 +66,7 @@ class SepararPorLaColaTest {
         .build()
     private val dao: SyncIntentDao = spyk(db.syncIntentDao())
     private val outbox = SyncOutbox(dao, api, secureStorage, shiftRepository = legacyShiftBoundaryFixture())
-    private val repo = TablesRepository(api, outbox, mockk<PermissionsRepository>(relaxed = true), mockk(relaxed = true))
+    private val repo = TablesRepository(api, outbox, mockk<PermissionsRepository>(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
 
     @After
     fun cerrar() = db.close()

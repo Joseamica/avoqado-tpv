@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.core.di
 
+import com.jaac.avoqado_tpv.core.data.local.ReglasDeCaja
 import com.jaac.avoqado_tpv.core.data.network.ApiService
 import com.jaac.avoqado_tpv.features.ordering.data.api.CustomerApiService
 import com.jaac.avoqado_tpv.features.ordering.data.api.DiscountApiService
@@ -106,9 +107,10 @@ object OrderingModule {
     @Provides
     @Singleton
     fun provideProductRepository(
-        apiService: ApiService
+        apiService: ApiService,
+        reglasDeCaja: ReglasDeCaja,
     ): ProductRepository {
-        return ProductRepositoryImpl(apiService)
+        return ProductRepositoryImpl(apiService, reglasDeCaja)
     }
 
     /**

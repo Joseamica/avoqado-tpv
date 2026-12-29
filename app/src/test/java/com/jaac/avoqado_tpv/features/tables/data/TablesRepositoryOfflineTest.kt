@@ -133,7 +133,7 @@ class TablesRepositoryOfflineTest {
         coEvery { outbox.leer(any(), any()) } returns null
         coEvery { outbox.discardPending(any()) } returns Unit
         coEvery { outbox.rechazar(any(), any(), any(), any()) } returns SyncIntentEntity.STATUS_REJECTED
-        repo = TablesRepository(api, outbox, permissions, mockk(relaxed = true))
+        repo = TablesRepository(api, outbox, permissions, mockk(relaxed = true), mockk(relaxed = true))
     }
 
     // region — write-ahead: el intent SIEMPRE se escribe ANTES del intento online

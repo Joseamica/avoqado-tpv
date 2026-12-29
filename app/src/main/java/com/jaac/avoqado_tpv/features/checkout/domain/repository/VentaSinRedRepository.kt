@@ -6,6 +6,7 @@ import com.jaac.avoqado_tpv.features.checkout.domain.model.VentaLocal
 import com.jaac.avoqado_tpv.features.cuentas.data.CuentaPorSubir
 import com.jaac.avoqado_tpv.features.ordering.domain.Customer
 import kotlinx.coroutines.flow.StateFlow
+import java.math.BigDecimal
 
 /**
  * hz:ec8ddb18:D3 · «Pagar después» en el aparato. La venta está en el carrito a medias O en una cuenta por subir, nunca en los dos: cada paso
@@ -22,7 +23,13 @@ interface CuentasDelAparato {
     /** El carrito a medias pasa a ser una cuenta. Va ANTES de cada envío: con `false` no se manda nada. */
     suspend fun guardarCuenta(venueId: String, llave: String, cart: CartState, cliente: Customer, subeSola: Boolean): Boolean
 
-    /** El SERVIDOR ya la tiene, o la persona ya leyó su aviso: sale del aparato. */
+    /**
+     * El SERVIDOR contestó que la tiene, por [total] pesos: sale del aparato. Si no es el importe que se confirmó, se queda en la lista para
+     * revisarse y devuelve lo que la cajera tiene que leer.
+     */
+    suspend fun confirmarCuenta(llave: String, total: BigDecimal): String?
+
+    /** La persona ya leyó su aviso, o ya está bien guardada: sale del aparato. */
     suspend fun terminarCuenta(llave: String): Boolean
 
     /** El SERVIDOR contestó que no: vuelve a ser el carrito a medias, con su misma llave. [corregida]: como quedó si cambió un precio. */

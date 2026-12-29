@@ -12,6 +12,7 @@ import com.jaac.avoqado_tpv.features.checkout.domain.repository.VentaSinRedRepos
 import com.jaac.avoqado_tpv.features.cuentas.data.CuentaPorSubir
 import com.jaac.avoqado_tpv.features.ordering.domain.Customer
 import kotlinx.coroutines.flow.MutableStateFlow
+import java.math.BigDecimal
 
 /**
  * El aparato de las pruebas de ViewModel de Cobrar: el carrito en curso y las filas de venta guardada en memoria. Un ViewModel NUEVO
@@ -29,14 +30,19 @@ class VentaSinRedEnMemoria(var ahora: () -> Long = { System.currentTimeMillis() 
     val llavesConFila = mutableSetOf<String>()
     val vistas = mutableListOf<String>()
     var guardarCarritoFalla = false
+    /** Con qué llave dijo que ya estaba guardada cada vez, y qué pasa entre que el disco la aceptó y quien llamó se entera. */
+    val anteriores = mutableListOf<String?>()
+    var alQuedarElCarrito: (suspend () -> Unit)? = null
     var turno: String? = "shift-1"
     var antesDeLeerCarrito: (suspend () -> Unit)? = null
     var antesDeLeerConfirmacion: (suspend (String) -> Unit)? = null
     var antesDeMarcarVista: (suspend (String) -> Unit)? = null
 
     override suspend fun guardarCarrito(venueId: String, llave: String, cart: CartState, cliente: Customer?, anterior: String?): Boolean {
+        anteriores += anterior
         if (guardarCarritoFalla) return false
         carritos[venueId] = Guardado(llave, cart, cliente, ahora())
+        alQuedarElCarrito?.invoke()
         return true
     }
 
@@ -71,6 +77,16 @@ class VentaSinRedEnMemoria(var ahora: () -> Long = { System.currentTimeMillis() 
         cuentasPorSubir.value = cuentasPorSubir.value.filter { it.llave != llave } + CuentaPorSubir(venueId, dto, cart.totalCents, subeSola)
         carritos.remove(venueId)
         return true
+    }
+
+    /** Lo que diría la cuenta si quedó por otro importe; compararlo de verdad se prueba en `CuentasPorSubirTest`. */
+    var otroImporte: String? = null
+    val confirmadas = mutableListOf<Pair<String, BigDecimal>>()
+
+    override suspend fun confirmarCuenta(llave: String, total: BigDecimal): String? {
+        confirmadas += llave to total
+        terminarCuenta(llave)
+        return otroImporte
     }
 
     override suspend fun terminarCuenta(llave: String): Boolean {

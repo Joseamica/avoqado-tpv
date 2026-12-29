@@ -902,6 +902,25 @@ class SoloEfectivoSinRedTest {
     }
 
     @Test
+    fun `D20 Nexgo la cripto que no confirma la caja no deja sin confirmar una venta que nacio con ella confirmada`() = runTest {
+        var preguntas = 0
+        val viewModel = nacidaSinRed(cajaConTurnos { preguntas++; Respuesta.Success(turno("t", sinConfirmar = preguntas > 1)) })
+        try {
+            repeat(2) { // la primera confirma la caja; la segunda pierde esa respuesta (Codex r4 #1)
+                viewModel.processCryptoPayment("100.00")
+                esperarQue("enseña el QR") { viewModel.state.value is AngelPayPaymentState.AwaitingCryptoPayment }
+                viewModel.cancelCryptoPayment()
+                esperarQue("regresa a «Forma de pago»") { viewModel.state.value is AngelPayPaymentState.SelectingMerchant }
+            }
+            viewModel.startCardPayment()
+            Thread.sleep(100)
+            assertThat(preguntas).isEqualTo(2) // la tarjeta no pregunta: la caja ya estaba confirmada
+        } finally {
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
+    @Test
     fun `D20 Nexgo el efectivo de una venta nacida sin red no pregunta por la caja ni cambia de caja`() = runTest {
         var preguntas = 0
         val contexto = slot<PaymentContext>()

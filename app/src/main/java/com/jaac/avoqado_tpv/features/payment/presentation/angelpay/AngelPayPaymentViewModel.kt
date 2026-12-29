@@ -5911,7 +5911,7 @@ class AngelPayPaymentViewModel @Inject constructor(
                         )
                         return@launch
                     }
-                    turnoSinConfirmar = shift.sinConfirmar // hz:4c6cc82a:D20: ya contestó por la caja; la tarjeta de esta venta no vuelve a preguntar
+                    if (!shift.sinConfirmar) turnoSinConfirmar = false // hz:4c6cc82a:D20: ya contestó por la caja; la tarjeta de esta venta no vuelve a preguntar
                 }
 
                 // Transition to GeneratingCryptoQR (loading)

@@ -495,6 +495,7 @@ private fun TotalsBreakdown(cartState: CartState, onQuitarDescuentoDelCliente: (
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         TotalsRow(label = "Subtotal", amount = cartState.subtotalDisplay)
+        cartState.rebajasQueSePusieronSolas.forEach { (nombre, monto) -> TotalsRow(label = nombre, amount = "−$monto", emphasize = true) }
         if (hasDiscount) {
             // Pick a friendly label: cortesía (100%) vs descuento parcial
             val isFullyComped = cartState.discountCents >= cartState.subtotalCents

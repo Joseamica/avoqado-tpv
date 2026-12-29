@@ -147,7 +147,13 @@ data class CartState(
         manualDiscountFixedCents = 0, manualDiscountPercent = null, manualDiscountReason = null, manualDiscountSource = null,
     )
 
-    val subtotalDisplay: String get() = formatCents(subtotalCents)
+    /** Completo, como los renglones de la hoja y como el papel: lo que se rebajó solo va aparte ([rebajasQueSePusieronSolas]). */
+    val subtotalDisplay: String get() = formatCents(subtotalCents + items.sumOf { it.rebajaAutomaticaCents })
+
+    /** hz:2eb4740a:D13: «Hora feliz» y su importe, juntos los que se llaman igual. */
+    val rebajasQueSePusieronSolas: Map<String, String>
+        get() = items.filter { it.rebajaAutomaticaCents > 0 }.groupBy { it.automaticoVigente?.nombre.orEmpty() }
+            .mapValues { (_, suyos) -> formatCents(suyos.sumOf { it.rebajaAutomaticaCents }) }
     val discountDisplay: String get() = formatCents(discountCents)
     val taxDisplay: String get() = formatCents(taxCents)
     val totalDisplay: String get() = formatCents(totalCents)

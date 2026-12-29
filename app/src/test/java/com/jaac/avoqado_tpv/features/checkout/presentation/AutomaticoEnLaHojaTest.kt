@@ -67,6 +67,19 @@ class AutomaticoEnLaHojaTest {
         assertThat(laPantallaAhora().textos()).contains("Cobrar $40.00")
     }
 
+    /** Visto en la PAX: los renglones sumaban $159.00 y abajo decía «Subtotal $137.00»; el papel sí decía $159.00. */
+    @Test
+    fun `el subtotal suma los renglones completos y cada descuento sale una vez con su nombre`() {
+        val pan = CartItem(type = CartItemType.ProductItem("p-2"), name = "Pan", unitPriceCents = 3000)
+        venta.value = CartState(items = listOf(latte, latte.copy(id = "otro"), pan), manualDiscountPercent = 10)
+        assertThat(venta.value.subtotalDisplay).isEqualTo("$130.00")
+        assertThat(venta.value.rebajasQueSePusieronSolas).containsExactly("Hora feliz", "$20.00")
+        assertThat(hoja().textos()).containsAtLeast("$130.00", "Hora feliz", "−$20.00", "−$11.00", "Cobrar $99.00")
+
+        venta.value = CartState(items = listOf(pan))
+        assertThat(venta.value.subtotalDisplay to venta.value.rebajasQueSePusieronSolas).isEqualTo("$30.00" to emptyMap<String, String>())
+    }
+
     @Test
     fun `con cortesia o si rebaja cero centavos no se nombra`() {
         for (item in listOf(latte.copy(isCortesia = true, cortesiaReason = "VIP"), latte.copy(automatico = horaFeliz.copy(porcentaje = 0.001)))) {

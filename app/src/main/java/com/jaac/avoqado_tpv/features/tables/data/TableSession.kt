@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import java.math.BigDecimal
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -43,6 +44,9 @@ import javax.inject.Singleton
 class TableSession @Inject constructor() {
 
     enum class Mode { ORDERING, PAYING }
+
+    /** Efectivo ya tocado y todavía sin guardar: mientras haya uno, una terminal retirada no cierra la pantalla (hz:44e1b3e6:D1). */
+    val efectivoSinGuardar = AtomicInteger()
 
     data class Active(
         val tableId: String,

@@ -161,6 +161,7 @@ interface AppNavigationEntryPoint {
     fun cobroConSaldo(): com.jaac.avoqado_tpv.features.giftcards.data.CobroConSaldoRepository
     fun recordAngelPayRefundUseCase(): com.jaac.avoqado_tpv.features.payment.domain.usecase.RecordAngelPayRefundUseCase
     fun paymentStateProvider(): com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.PaymentStateProvider
+    fun commandExecutor(): com.jaac.avoqado_tpv.features.remote_command.domain.CommandExecutor
     // D661 (ronda 4): el bloqueo y el mantenimiento de la app; bajo sus velos no sale la banda de pagados en línea.
     fun lockScreenManager(): com.jaac.avoqado_tpv.core.data.manager.LockScreenManager
     fun maintenanceManager(): com.jaac.avoqado_tpv.core.data.manager.MaintenanceManager
@@ -511,6 +512,14 @@ fun AppNavigation(
     var salidaAlPinPendiente by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Long?>(null) }
     // Codex r6 #1: el tope se guarda como hora límite (reloj desde el arranque), no se reinicia al recrear la actividad.
     var salidaAlPinVence by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0L) }
+    // Por qué no se abre un cobro del POS: Avoqado retiró la terminal (hz:44e1b3e6:D1) o su sesión ya se cerró (D20).
+    val motivoDeSalida: () -> String? = {
+        when {
+            secureStorage.estaRetirada() -> SalidaPorRetiro.MOTIVO
+            salidaAlPinPendiente != null -> SalidaAlPin.MOTIVO_SIN_SESION
+            else -> null
+        }
+    }
     val lockScreenManager = remember { kioskEntryPoint.lockScreenManager() }
     val maintenanceManager = remember { kioskEntryPoint.maintenanceManager() }
     val autorizacionDeGerente = remember { kioskEntryPoint.autorizacionDeGerente() }
@@ -569,7 +578,7 @@ fun AppNavigation(
                 // D669: bloqueada o en mantenimiento desde Avoqado, el cobro del POS no se reclama ni abre el lector.
                 motivoDelCandado = {
                     // D20: con la sesión ya cerrada y la cajera viendo su resultado, nada nuevo: ni un cobro del POS encima.
-                    (if (salidaAlPinPendiente != null) SalidaAlPin.MOTIVO_SIN_SESION else null) ?:
+                    motivoDeSalida() ?:
                     com.jaac.avoqado_tpv.features.payment.presentation.CobroRemotoDelPos.motivoDelCandado(
                         bloqueada = lockScreenManager.isCurrentlyLocked(),
                         enMantenimiento = maintenanceManager.isCurrentlyInMaintenance(),
@@ -609,11 +618,12 @@ fun AppNavigation(
             // D20 (Codex r4 #2, r5 #2): la sesión pudo morir durante la admisión (espera a la base y al lector): no se abre
             // encima del resultado que la cajera está viendo. Ya reclamada y sin SDK: se contesta.
             // También si ya está en el PIN (sin sesión): no se abre un cobro encima. Sólo la PAX (A1).
-            if (salidaAlPinPendiente != null || (com.jaac.avoqado_tpv.BuildConfig.ENABLE_PAX_SDK && !secureStorage.isAuthenticated())) {
+            val motivoSinAbrir = motivoDeSalida()
+            if (motivoSinAbrir != null || (com.jaac.avoqado_tpv.BuildConfig.ENABLE_PAX_SDK && !secureStorage.isAuthenticated())) {
                 rejectRemotePaymentBeforeAuthorization(
                     socketManager = socketManager,
                     requestId = durableRequestId,
-                    errorMessage = "En la terminal: ${SalidaAlPin.MOTIVO_SIN_SESION}",
+                    errorMessage = "En la terminal: ${motivoSinAbrir ?: SalidaAlPin.MOTIVO_SIN_SESION}",
                 )
                 return@collect
             }
@@ -781,6 +791,39 @@ fun AppNavigation(
             navController.navigate(NavRoute.Login.route) { popUpTo(0) { inclusive = true } }
         }
     }
+    // hz:44e1b3e6:D1: ¿Avoqado la retiró (la marca que deja el latido) o ya se borró su activación? Desde cualquier pantalla, a «Activar
+    // Terminal», cuando no hay nada en curso con el dinero.
+    LaunchedEffect(Unit) {
+        val commandExecutor = kioskEntryPoint.commandExecutor()
+        var sinCobroDesde: Long? = null
+        var suPantalla: String? = null
+        while (true) {
+            delay(SalidaPorRetiro.REVISION_MS)
+            if (deviceInfoManager.isDeviceActivated()) {
+                sinCobroDesde = null
+                suPantalla = null
+                continue
+            }
+            val dineroEnCurso = commandExecutor.dineroEnCurso() || cobroConSaldo.motivoParaNoCobrarRemoto(null) != null ||
+                kioskEntryPoint.tableSession().efectivoSinGuardar.get() > 0
+            val cobroEnCurso = dineroEnCurso || commandExecutor.cobroEnCurso()
+            val ahora = android.os.SystemClock.elapsedRealtime()
+            sinCobroDesde = if (cobroEnCurso) null else sinCobroDesde ?: ahora
+            val pantalla = navController.currentBackStackEntry
+            if (suPantalla == null || dineroEnCurso) suPantalla = pantalla?.id
+            if (SalidaPorRetiro.toca(
+                    ruta = pantalla?.destination?.route,
+                    kiosco = kioskModeManager.isKioskMode.value,
+                    suPantalla = pantalla?.id == suPantalla,
+                    cobroEnCurso = cobroEnCurso,
+                    dineroEnCurso = dineroEnCurso,
+                    sinCobroMs = ahora - (sinCobroDesde ?: ahora),
+                )
+            ) {
+                sessionManager.notifyTerminalDeactivated()
+            }
+        }
+    }
     LaunchedEffect(Unit) {
         sessionManager.sessionEvents.collect { event ->
             when (event) {
@@ -821,7 +864,7 @@ fun AppNavigation(
                     autorizacionDeGerente.cancelarTodo()
                 }
                 is SessionEvent.TerminalDeactivated -> {
-                    salidaAlPinPendiente = null // D20: la desactivación no espera a nadie
+                    salidaAlPinPendiente = null // D20: ya esperó al cobro y a su resultado en [SalidaPorRetiro]
 
                     // 🥝 If in kiosk mode, exit it first before navigating
                     // The navController in kiosk mode uses KioskNavigation's NavHost
@@ -1337,6 +1380,7 @@ fun AppNavigation(
         composable(NavRoute.Activation.route) {
             val viewModel: ActivationViewModel = hiltViewModel()
             val state by viewModel.state.collectAsStateWithLifecycle()
+            val avisoDeRetirada by viewModel.avisoDeRetirada.collectAsStateWithLifecycle()
 
             // 📱 QR Scanner state
             var showQrScanner by remember { mutableStateOf(false) }
@@ -1345,7 +1389,9 @@ fun AppNavigation(
             LaunchedEffect(state) {
                 when (state) {
                     is ActivationState.Success,
-                    is ActivationState.AlreadyActivated -> {
+                    is ActivationState.AlreadyActivated -> if (viewModel.hayQueReabrir) {
+                        com.jaac.avoqado_tpv.features.cobropropio.reiniciarLaApp(context)
+                    } else {
                         navController.navigate(NavRoute.Login.route) {
                             popUpTo(NavRoute.Activation.route) { inclusive = true }
                         }
@@ -1359,12 +1405,12 @@ fun AppNavigation(
             // but the terminal IS activated. When server comes back, auto-navigate to Login.
             LaunchedEffect(Unit) {
                 while (true) {
-                    delay(10_000) // 10 seconds
                     val isActivated = viewModel.checkAlreadyActivatedOnBackend()
                     if (isActivated) {
                         Timber.i("🔄 [Activation] Auto-retry detected activation - stopping loop")
                         break // Terminal activated, navigation will happen via state change
                     }
+                    delay(10_000) // 10 seconds
                 }
             }
 
@@ -1390,7 +1436,8 @@ fun AppNavigation(
                     errorMessage = (state as? ActivationState.Error)?.message,
                     configErrorMessage = (state as? ActivationState.ConfigError)?.message,
                     onRetryConfig = if (state is ActivationState.ConfigError) viewModel::retryConfigFetch else null,
-                    onOpenQrScanner = { showQrScanner = true }
+                    onOpenQrScanner = { showQrScanner = true },
+                    avisoDeRetirada = avisoDeRetirada
                 )
             }
         }
@@ -1400,22 +1447,6 @@ fun AppNavigation(
             val context = LocalContext.current
             // Get venueId from DeviceInfoManager (saved during activation)
             val venueId = deviceInfoManager.getVenueId() ?: ""
-
-            // 🚨 SECURITY: Monitor activation status (Square/Toast pattern)
-            // If terminal gets RETIRED by admin, HeartbeatWorker clears venueId
-            // This forces immediate navigation back to activation screen
-            LaunchedEffect(Unit) {
-                while (true) {
-                    delay(2000) // Check every 2 seconds
-                    if (deviceInfoManager.getVenueId() == null) {
-                        Timber.e("🚨 Terminal activation cleared - redirecting to activation")
-                        navController.navigate(NavRoute.Activation.route) {
-                            popUpTo(0) { inclusive = true } // Clear entire back stack
-                        }
-                        break
-                    }
-                }
-            }
 
             LoginScreen(
                 venueId = venueId,
@@ -1483,22 +1514,6 @@ fun AppNavigation(
                 entryPoint.initializationManager()
             }
             var isInitializingSdk by remember { mutableStateOf(false) }
-
-            // 🚨 SECURITY: Monitor activation status (Square/Toast pattern)
-            // If terminal gets RETIRED by admin, HeartbeatWorker clears venueId
-            // This forces immediate logout and navigation back to activation screen
-            LaunchedEffect(Unit) {
-                while (true) {
-                    delay(2000) // Check every 2 seconds
-                    if (deviceInfoManager.getVenueId() == null) {
-                        Timber.e("🚨 Terminal activation cleared - forcing logout and redirecting to activation")
-                        navController.navigate(NavRoute.Activation.route) {
-                            popUpTo(0) { inclusive = true } // Clear entire back stack
-                        }
-                        break
-                    }
-                }
-            }
 
             // 📨 Fetch message history when WelcomeScreen is shown
             LaunchedEffect(Unit) {
@@ -3615,7 +3630,7 @@ private fun SplashScreen(
                     }
 
                     // Now check session and navigate
-                    val hasValidSession = secureStorage.isAuthenticated()
+                    val hasValidSession = secureStorage.abreEnInicio()
                     if (hasValidSession) {
                         Timber.d("🔑 Valid session found - navigating to Home")
                         onNavigateToHome()
@@ -3640,7 +3655,7 @@ private fun SplashScreen(
                         modulesRepository.fetchAndCache { venueId -> apiDelArranque.getModules(venueId) }
                     }
 
-                    val hasValidSession = secureStorage.isAuthenticated()
+                    val hasValidSession = secureStorage.abreEnInicio()
                     if (hasValidSession) {
                         Timber.d("🔑 Valid session found - navigating to Home")
                         onNavigateToHome()

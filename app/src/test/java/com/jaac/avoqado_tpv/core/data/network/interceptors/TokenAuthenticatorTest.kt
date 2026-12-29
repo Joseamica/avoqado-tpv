@@ -498,6 +498,72 @@ class TokenAuthenticatorTest {
         verify(exactly = 0) { sessionManager.notifySessionExpired() }
     }
 
+    // hz:44e1b3e6:D1: el 401 «Terminal has been retired» del latido no es una sesión vencida.
+    private fun latido401(cuerpo: String) = Response.Builder()
+        .request(Request.Builder().url("https://api.avoqado.io/api/v1/tpv/heartbeat").header("Authorization", "Bearer $oldToken").build())
+        .protocol(Protocol.HTTP_1_1).code(401).message("Unauthorized")
+        .body(cuerpo.toResponseBody("application/json".toMediaTypeOrNull())).build()
+
+    @Test
+    fun `D1 el 401 de una terminal retirada no renueva la sesion ni la borra, y la deja marcada`() {
+        every { secureStorage.getToken() } returns oldToken
+        val respuesta = latido401(RETIRADA)
+
+        assertNull(authenticator.authenticate(null, respuesta))
+
+        coVerify(exactly = 0) { authRepository.refreshAccessToken(any()) }
+        verify(exactly = 0) { sessionManager.notifySessionVerifying() }
+        verify(exactly = 0) { sessionManager.notifySessionExpired() }
+        verify(exactly = 0) { secureStorage.clearSession() }
+        verify(exactly = 1) { secureStorage.marcarRetirada() }
+        assertEquals(RETIRADA, respuesta.body!!.string()) // HeartbeatWorker todavía lo lee
+    }
+
+    @Test
+    fun `D1 un 401 normal del latido si renueva la sesion y no la marca retirada`() {
+        coEvery { authRepository.refreshAccessToken(any()) } returns
+            Result.Success(RefreshTokenResponse(accessToken = newToken, expiresIn = 3600, tokenType = "Bearer"))
+        val normales = listOf(
+            "", """{"error":"Unauthorized","message":"Token has expired"}""",
+            // Se parece y no es: la sesión es de una versión anterior; con entrar otra vez se arregla.
+            """{"message":"Tu sesión es de una versión anterior y ya no se admite.","code":"LEGACY_TOKEN_RETIRED"}""",
+        )
+        for (cuerpo in normales) {
+            every { secureStorage.getToken() } returns oldToken
+            assertEquals(cuerpo, "Bearer $newToken", authenticator.authenticate(null, latido401(cuerpo))?.header("Authorization"))
+        }
+        coVerify(exactly = normales.size) { authRepository.refreshAccessToken(any()) }
+        verify(exactly = 0) { secureStorage.marcarRetirada() }
+    }
+
+    /** El problema medido en la N86: con la renovación en verde, el latido se repetía hasta que OkHttp se rendía como falla de red. */
+    @Test
+    fun `D1 con un SERVIDOR de mentiras el latido de una retirada sale una sola vez y su respuesta llega`() {
+        var token = oldToken
+        every { secureStorage.getToken() } answers { token }
+        coEvery { authRepository.refreshAccessToken(any()) } answers {
+            token += "n"
+            Result.Success(RefreshTokenResponse(accessToken = token, expiresIn = 3600, tokenType = "Bearer"))
+        }
+        okhttp3.mockwebserver.MockWebServer().use { servidor ->
+            servidor.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+                override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest) =
+                    okhttp3.mockwebserver.MockResponse().setResponseCode(401).setBody(RETIRADA)
+            }
+            servidor.start()
+            val cliente = okhttp3.OkHttpClient.Builder().authenticator(authenticator).build()
+            val peticion = Request.Builder().url(servidor.url("/api/v1/tpv/heartbeat")).header("Authorization", "Bearer $oldToken").build()
+
+            cliente.newCall(peticion).execute().use { r ->
+                assertEquals(401, r.code)
+                assertEquals(RETIRADA, r.body!!.string())
+            }
+            assertEquals(1, servidor.requestCount)
+        }
+    }
+
+    private val RETIRADA = """{"message":"Terminal has been retired and cannot be used"}"""
+
     private fun createRequest(token: String): Request {
         return Request.Builder()
             .url(testUrl)

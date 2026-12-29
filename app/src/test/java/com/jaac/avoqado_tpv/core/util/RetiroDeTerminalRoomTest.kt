@@ -1,0 +1,379 @@
+package com.jaac.avoqado_tpv.core.util
+
+import android.app.Application
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import androidx.work.WorkerFactory
+import androidx.work.WorkerParameters
+import androidx.work.testing.TestListenableWorkerBuilder
+import com.avoqado.cobropropio.dominio.Ambiente
+import com.avoqado.cobropropio.dominio.Operacion
+import com.avoqado.cobropropio.dominio.Origen
+import com.avoqado.cobropropio.libreta.EstadoDelIntento
+import com.avoqado.cobropropio.libreta.EstadoDelRegistro
+import com.avoqado.cobropropio.libreta.IntentoEntity
+import com.google.common.truth.Truth.assertThat
+import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
+import com.jaac.avoqado_tpv.core.data.local.SecureStorage
+import com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity
+import com.jaac.avoqado_tpv.core.data.network.ApiService
+import com.jaac.avoqado_tpv.core.data.network.dto.ActivationResponse
+import com.jaac.avoqado_tpv.core.data.network.dto.ActivationStatusResponse
+import com.jaac.avoqado_tpv.core.data.repository.ActivationRepositoryImpl
+import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
+import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerShadowSweepWorker
+import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerSweepScheduler
+import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity
+import com.jaac.avoqado_tpv.features.payment.domain.processor.ProcessorType
+import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
+import io.mockk.verify
+import kotlinx.coroutines.runBlocking
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.After
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import retrofit2.Response
+
+/**
+ * hz:4c6cc82a:D12: la terminal retirada sube lo guardado antes de borrar su memoria. El almacén es el real (sin su cifrado, que no existe en
+ * la JVM), la base es Room en memoria y la pregunta al SERVIDOR pasa por [DeviceInfoManager], como al abrir la app.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, application = Application::class, sdk = [28])
+class RetiroDeTerminalRoomTest {
+    private val context = ApplicationProvider.getApplicationContext<Application>()
+    private val storage = SecureStorage(context).also {
+        SecureStorage::class.java.getDeclaredField("encryptedPrefs\$delegate").apply { isAccessible = true }
+            .set(it, lazyOf(context.getSharedPreferences("retiro", Context.MODE_PRIVATE)))
+    }
+    private lateinit var db: AvoqadoDatabase
+    private lateinit var retiro: RetiroDeTerminal
+    private lateinit var aparato: DeviceInfoManager
+    private var respuesta = estado("RETIRED", activada = false)
+    private var laBorraron = false
+
+    @Before fun setUp() {
+        db = Room.inMemoryDatabaseBuilder(context, AvoqadoDatabase::class.java).allowMainThreadQueries().build()
+        mockkObject(PaymentSyncScheduler)
+        every { PaymentSyncScheduler.runNow(any()) } returns Unit
+        mockkObject(LedgerSweepScheduler)
+        every { LedgerSweepScheduler.runOnceNow(any()) } returns Unit
+        val api = mockk<ApiService> { coEvery { checkActivationStatus(any(), any()) } answers {
+            if (laBorraron) Response.error(404, "{}".toResponseBody()) else Response.success(respuesta)
+        } }
+        retiro = RetiroDeTerminal(context, storage) { db }
+        aparato = DeviceInfoManager(context, storage, api, retiro)
+        storage.saveSerialNumber(aparato.getSerialNumber())
+        storage.saveVenueId(NEGOCIO)
+        storage.saveSessionTokens("token", "refresh", null)
+        storage.saveStaffId("mesera")
+    }
+
+    @After fun tearDown() {
+        unmockkObject(PaymentSyncScheduler, LedgerSweepScheduler)
+        db.close()
+    }
+
+    private fun estado(status: String, activada: Boolean, venueId: String? = NEGOCIO) =
+        ActivationStatusResponse(activada, status, venueId, "Fonda", "fonda", null, null)
+
+    private suspend fun cobroDeMesa(id: String = "cobro-1", estado: String = SyncIntentEntity.STATUS_PENDING, seq: Long = 1) =
+        db.syncIntentDao().insert(SyncIntentEntity(id = id, venueId = NEGOCIO, seq = seq, type = "PAY_CASH", payloadJson = "{}", status = estado))
+
+    /** Una venta en efectivo de «Cobrar» en la fila; `intentos` = cuántas veces falló por la red (al décimo queda FAILED). */
+    private suspend fun venta(estado: String, permanente: Boolean = false, intentos: Int = 0) = db.pendingPaymentDao().insertRow(
+        PendingPaymentEntity(
+            referenceNumber = "CASH-1", venueId = NEGOCIO, staffId = "mesera", amount = "10.00", tip = "0.00", rating = null,
+            merchantAccountId = "m-1", blumonSerialNumber = "N1", maskedPan = "", cardBrand = "", entryMode = "CASH", isInternational = false,
+            authorizationNumber = "EFECTIVO-1", idempotencyKey = "llave-1", paymentProcessor = ProcessorType.BLUMON.name,
+            createdAt = System.currentTimeMillis(), syncStatus = estado, permanent = permanente, retryCount = intentos,
+        ),
+    )
+
+    private fun quedoBorrada() {
+        assertThat(storage.getVenueId()).isNull()
+        assertThat(storage.getToken()).isNull()
+        assertThat(storage.estaRetirada()).isTrue() // para decirlo al volver a abrirla sin internet
+    }
+
+    @Test fun `sin nada guardado se borra al momento, como siempre`() = runBlocking {
+        aparato.checkActivationStatusWithBackend()
+        quedoBorrada()
+        verify(exactly = 0) { PaymentSyncScheduler.runNow(any()) }
+        assertThat(retiro.aviso()).isEqualTo("Esta terminal fue retirada. Para volver a usarla, pide a Avoqado que la active.")
+    }
+
+    @Test fun `con un cobro de Mesas sin subir conserva la sesion, pide la subida y se borra al quedar arriba`() = runBlocking {
+        cobroDeMesa()
+        aparato.checkActivationStatusWithBackend()
+
+        assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
+        assertThat(storage.getToken()).isEqualTo("token")
+        verify(exactly = 1) { PaymentSyncScheduler.runNow(any()) }
+        assertThat(retiro.aviso()).isEqualTo("Esta terminal fue retirada. Está subiendo 1 cobro: déjala prendida y con internet. Si en una hora dice lo mismo, avisa a Avoqado.")
+        // Nadie trabaja en ella mientras sube, tampoco si la abren sin internet.
+        assertThat(aparato.isDeviceActivated()).isFalse()
+
+        db.syncIntentDao().resolve("cobro-1", SyncIntentEntity.STATUS_ACKED, null, null, null)
+        aparato.checkActivationStatusWithBackend()
+        quedoBorrada()
+    }
+
+    /** hz:44e1b3e6:D1: el latido de fondo sólo la cierra; con las colas vacías puede haber un cobro que todavía no llega a ninguna. */
+    @Test fun `cerrarla no borra nada, eso lo hace Activar Terminal`() = runBlocking {
+        assertThat(retiro.cerrar()).isTrue()
+        assertThat(storage.getToken()).isEqualTo("token")
+        assertThat(aparato.isDeviceActivated()).isFalse() // `SalidaPorRetiro` la saca de donde esté
+        assertThat(retiro.borrarSiYaSubio()).isTrue()
+        quedoBorrada()
+    }
+
+    /** Codex r1 #5: Android cerró la app a media subida y la reactivaron; abría directo en el Inicio de quien estaba antes. */
+    @Test fun `al reactivarla nadie entra sin su PIN, aunque conserve la sesion para subir`() = runBlocking {
+        assertThat(storage.abreEnInicio()).isTrue()
+        cobroDeMesa()
+        aparato.checkActivationStatusWithBackend()
+        respuesta = estado("ACTIVE", activada = true)
+        aparato.checkActivationStatusWithBackend()
+        assertThat(storage.getToken()).isEqualTo("token")
+        assertThat(storage.abreEnInicio()).isFalse()
+
+        storage.saveToken("renovado") // renovar la sesión no es entrar
+        assertThat(storage.abreEnInicio()).isFalse()
+        storage.saveSessionTokens("nuevo", "refresh", null) // el PIN
+        assertThat(storage.abreEnInicio()).isTrue()
+    }
+
+    /** Codex r3 #2: el PIN que el SERVIDOR aceptó justo antes de retirarla y que contestó después. */
+    @Test fun `un PIN que contesta despues del retiro no cuenta como entrada al reactivarla`() = runBlocking<Unit> {
+        storage.marcarRetirada()
+        storage.saveSessionTokens("tardio", "refresh", null)
+        respuesta = estado("ACTIVE", activada = true)
+        aparato.checkActivationStatusWithBackend()
+        assertThat(aparato.isDeviceActivated()).isTrue()
+        assertThat(storage.abreEnInicio()).isFalse()
+    }
+
+    /** Codex r3 #3: borrada de Avoqado contesta 404 para siempre, nunca «RETIRED». */
+    @Test fun `borrada de Avoqado tambien borra su memoria, cuando ya subio lo guardado`() = runBlocking<Unit> {
+        laBorraron = true
+        aparato.checkActivationStatusWithBackend()
+        assertThat(aparato.isDeviceActivated()).isTrue() // un 404 suelto no la cierra: eso lo decide el latido, al décimo
+
+        cobroDeMesa()
+        retiro.cerrar()
+        aparato.checkActivationStatusWithBackend()
+        assertThat(storage.getToken()).isEqualTo("token")
+
+        db.syncIntentDao().resolve("cobro-1", SyncIntentEntity.STATUS_ACKED, null, null, null)
+        aparato.checkActivationStatusWithBackend()
+        quedoBorrada()
+    }
+
+    /** hz:44e1b3e6:D1: con la app abierta el aviso llega en el latido. Cierra la terminal sin tirar la sesión ni el cobro que falta subir. */
+    @Test fun `el latido que dice retirada la cierra y conserva la sesion y el cobro sin subir`() = runBlocking {
+        cobroDeMesa()
+        val autenticador = com.jaac.avoqado_tpv.core.data.network.interceptors.TokenAuthenticator(
+            storage, { error("no se renueva la sesión de una retirada") }, com.jaac.avoqado_tpv.core.session.SessionManager(),
+        )
+        val latido = okhttp3.Response.Builder()
+            .request(okhttp3.Request.Builder().url("https://api.avoqado.io/api/v1/tpv/heartbeat").header("Authorization", "Bearer token").build())
+            .protocol(okhttp3.Protocol.HTTP_1_1).code(401).message("Unauthorized")
+            .body("""{"message":"Terminal has been retired and cannot be used"}""".toResponseBody(null)).build()
+
+        assertThat(autenticador.authenticate(null, latido)).isNull()
+
+        assertThat(aparato.isDeviceActivated()).isFalse()
+        assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
+        assertThat(storage.getToken()).isEqualTo("token")
+        assertThat(db.syncIntentDao().hasPendingForVenue(NEGOCIO)).isTrue()
+    }
+
+    @Test fun `espera tambien una venta guardada y la que agoto sus intentos por la red`() = runBlocking {
+        venta("FAILED", intentos = 10)
+        aparato.checkActivationStatusWithBackend()
+        assertThat(storage.getToken()).isEqualTo("token")
+        assertThat(db.pendingPaymentDao().getPendingCount()).isEqualTo(1) // vuelve a la fila
+    }
+
+    /** Entre dos vueltas el trabajador puede gastar su décimo intento: la venta sigue contando aunque nadie la haya regresado a la fila. */
+    @Test fun `la venta que agota sus intentos mientras se pregunta sigue contando en el aviso`() = runBlocking {
+        cobroDeMesa()
+        aparato.checkActivationStatusWithBackend()
+        db.syncIntentDao().resolve("cobro-1", SyncIntentEntity.STATUS_ACKED, null, null, null)
+        venta("FAILED", intentos = 10)
+        assertThat(retiro.aviso()).startsWith("Esta terminal fue retirada. Está subiendo 1 cobro:")
+    }
+
+    @Test fun `si no puede leer lo guardado no borra nada`() = runBlocking {
+        venta("PENDING")
+        val conFalla = RetiroDeTerminal(context, storage) { throw android.database.sqlite.SQLiteDiskIOException("disco") }
+        assertThat(conFalla.borrarSiYaSubio()).isFalse()
+        assertThat(storage.getToken()).isEqualTo("token")
+        assertThat(aparato.isDeviceActivated()).isFalse()
+        assertThat(conFalla.aviso()).startsWith("Esta terminal fue retirada. Está subiendo lo que tenía guardado:")
+        assertThat(db.pendingPaymentDao().getPendingCount()).isEqualTo(1)
+    }
+
+    /** El motor propio de la PAX: el aprobado sin registrar, y el que el SERVIDOR registró por su cuenta y todavía no trae su recibo. */
+    @Test fun `espera el registro que le falta al motor propio`() = runBlocking {
+        val aprobado = IntentoEntity(
+            attemptId = "1".padStart(32, '0'), operacion = Operacion.VENTA, venueId = NEGOCIO, importeCentavos = 10_000, vinculado = false,
+            posId = "4321", serieBlumon = "SERIE00099", ambiente = Ambiente.SANDBOX, versionSdk = "tpv-prueba",
+            origen = Origen.LOCAL_SIN_SOLICITUD, estado = EstadoDelIntento.APROBADO, registro = EstadoDelRegistro.PENDIENTE,
+        )
+        db.libretaDao().insertar(aprobado)
+        aparato.checkActivationStatusWithBackend()
+        assertThat(retiro.aviso()).startsWith("Esta terminal fue retirada. Está subiendo 1 cobro:")
+
+        db.openHelper.writableDatabase.execSQL("UPDATE intentos SET registro = 'REGISTRADO', servidorEvidencia = 'APROBADO'")
+        aparato.checkActivationStatusWithBackend()
+        assertThat(storage.getToken()).isEqualTo("token")
+        assertThat(retiro.aviso()).startsWith("Esta terminal fue retirada. Está subiendo lo que tenía guardado:")
+
+        db.openHelper.writableDatabase.execSQL("UPDATE intentos SET registroRecibo = 'recibo-1'")
+        aparato.checkActivationStatusWithBackend()
+        quedoBorrada()
+    }
+
+    @Test fun `espera la tarjeta aprobada que falta registrar y la que esta en duda, y pide su registro`() = runBlocking {
+        for (estado in listOf("AUTORIZADO", "REGISTRO_FALLIDO", "INDETERMINADO")) {
+            db.paymentAttemptDao().insert(
+                PaymentAttemptEntity(
+                    attemptId = estado, venueId = NEGOCIO, processor = "ANGELPAY", state = estado, amountCents = 1_000, tipCents = 0,
+                    recordingRoute = "FAST", paymentContextJson = "{}", createdAt = 1, updatedAt = 1,
+                ),
+            )
+        }
+        aparato.checkActivationStatusWithBackend()
+        assertThat(storage.getToken()).isEqualTo("token")
+        verify(exactly = 1) { LedgerSweepScheduler.runOnceNow(any()) }
+        assertThat(retiro.aviso()).isEqualTo("Esta terminal fue retirada. Está subiendo 3 cobros: déjala prendida y con internet. Si en una hora dice lo mismo, avisa a Avoqado.")
+
+        db.openHelper.writableDatabase.execSQL("UPDATE payment_attempts SET state = 'REGISTRADO'")
+        aparato.checkActivationStatusWithBackend()
+        quedoBorrada()
+    }
+
+    @Test fun `al abrirla otra vez sin internet dice que fue retirada`() = runBlocking {
+        assertThat(retiro.avisoAlAbrir()).isNull()
+        cobroDeMesa()
+        aparato.checkActivationStatusWithBackend()
+        assertThat(retiro.avisoAlAbrir()).isEqualTo("Esta terminal fue retirada. Está subiendo 1 cobro: déjala prendida y con internet. Si en una hora dice lo mismo, avisa a Avoqado.")
+    }
+
+    @Test fun `lo que el SERVIDOR ya rechazo no la detiene`() = runBlocking {
+        cobroDeMesa(estado = SyncIntentEntity.STATUS_REJECTED)
+        venta("FAILED", permanente = true)
+        aparato.checkActivationStatusWithBackend()
+        quedoBorrada()
+    }
+
+    @Test fun `sin sesion no hay con que subir, se borra y avisa cuantos cobros tiene`() = runBlocking {
+        cobroDeMesa("cobro-1", seq = 1)
+        cobroDeMesa("cobro-2", seq = 2)
+        venta("FAILED", intentos = 10)
+        storage.clearSession()
+        aparato.checkActivationStatusWithBackend()
+        quedoBorrada()
+        // La cajera llega a «Activar Terminal» y se va el internet: el aviso sale igual, sin esperar otra respuesta del SERVIDOR.
+        assertThat(retiro.avisoAlAbrir()).isEqualTo("Esta terminal fue retirada. Tiene 3 cobros por subir: no la borres y avisa a Avoqado.")
+    }
+
+    @Test fun `ya borrada, volver a activarla la deja como nueva`() = runBlocking {
+        aparato.checkActivationStatusWithBackend()
+        respuesta = estado("ACTIVE", activada = true)
+        aparato.checkActivationStatusWithBackend()
+        assertThat(aparato.isDeviceActivated()).isTrue()
+        assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
+        assertThat(storage.getSerialNumber()).isEqualTo(aparato.getSerialNumber())
+        assertThat(retiro.avisoAlAbrir()).isNull()
+    }
+
+    /** Sin la serie guardada, el PIN contesta «El dispositivo debe activarse primero» y el latido de fondo no arranca. */
+    @Test fun `recien reinstalada y reactivada desde Avoqado guarda tambien su serie`() = runBlocking {
+        context.getSharedPreferences("retiro", Context.MODE_PRIVATE).edit().clear().commit()
+        aparato.checkActivationStatusWithBackend()
+        respuesta = estado("ACTIVE", activada = true)
+        aparato.checkActivationStatusWithBackend()
+        assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
+        assertThat(storage.getSerialNumber()).isEqualTo(aparato.getSerialNumber())
+    }
+
+    /** Codex r2 #4: al reactivarla la app se vuelve a abrir enseguida. Sólo lo que bajó con `commit` sigue ahí; con `apply` puede perderse. */
+    @Test fun `activarla con codigo deja la serie en disco antes de volver a abrir la app`() = runBlocking<Unit> {
+        val (memoria, disco) = mutableMapOf<String, String?>() to mutableMapOf<String, String?>()
+        val editor = mockk<SharedPreferences.Editor> { every { apply() } returns Unit }
+        every { editor.putString(any(), any()) } answers { memoria[firstArg()] = secondArg(); editor }
+        every { editor.remove(any()) } returns editor
+        every { editor.commit() } answers { disco.putAll(memoria); true }
+        val prefs = mockk<SharedPreferences> {
+            every { edit() } returns editor
+            every { getBoolean(any(), any()) } returns false
+        }
+        val nuevo = SecureStorage(context).also {
+            SecureStorage::class.java.getDeclaredField("encryptedPrefs\$delegate").apply { isAccessible = true }.set(it, lazyOf(prefs))
+        }
+        val api = mockk<ApiService> {
+            coEvery { activateTerminal(any()) } returns Response.success(ActivationResponse(NEGOCIO, "terminal-1", "Fonda", "fonda", "2026-12-28"))
+        }
+        ActivationRepositoryImpl(api, nuevo).activateTerminal("AVQD-1", "QA7391")
+        assertThat(disco.values).containsAtLeast(NEGOCIO, "fonda", "AVQD-1", "terminal-1")
+    }
+
+    /** La vuelta del motor propio toma la sucursal del `/config`, que una retirada ya no pide: sin esto, esperaría para siempre. */
+    @Test fun `la pasada que pide la retirada registra tambien los aprobados del motor propio`() = runBlocking {
+        every { LedgerSweepScheduler.runServerRecoveryNow(any()) } returns Unit
+        val aprobados = mockk<LedgerApprovalRecovery>(relaxed = true)
+        val pasada = TestListenableWorkerBuilder<LedgerShadowSweepWorker>(context).setWorkerFactory(object : WorkerFactory() {
+            override fun createWorker(appContext: Context, workerClassName: String, workerParameters: WorkerParameters) = LedgerShadowSweepWorker(
+                appContext, workerParameters, db.paymentAttemptDao(), mockk(relaxed = true), storage, mockk(relaxed = true), aprobados, mockk(relaxed = true),
+            )
+        }).build()
+        pasada.doWork()
+        coVerify(exactly = 1) { aprobados.recoverDelMotor(NEGOCIO, any(), any(), any()) }
+    }
+
+    @Test fun `si la reactivan en el mismo negocio sigue con su memoria`() = runBlocking {
+        cobroDeMesa()
+        aparato.checkActivationStatusWithBackend()
+        respuesta = estado("ACTIVE", activada = true)
+        aparato.checkActivationStatusWithBackend()
+        assertThat(aparato.isDeviceActivated()).isTrue()
+        assertThat(storage.getToken()).isEqualTo("token")
+    }
+
+    @Test fun `si la reactivan en otro negocio no se queda con la sesion del anterior`() = runBlocking {
+        cobroDeMesa()
+        aparato.checkActivationStatusWithBackend()
+        respuesta = estado("ACTIVE", activada = true, venueId = "otro-negocio")
+        aparato.checkActivationStatusWithBackend()
+        assertThat(storage.getVenueId()).isEqualTo("otro-negocio")
+        assertThat(storage.getToken()).isNull()
+        assertThat(aparato.isDeviceActivated()).isTrue()
+        assertThat(db.syncIntentDao().hasPendingForVenue(NEGOCIO)).isTrue() // el cobro sigue guardado, a nombre de su negocio
+    }
+
+    /** El código, el QR y la activación a distancia guardan la sucursal directo, sin pasar por la pregunta al SERVIDOR. */
+    @Test fun `activarla con codigo en otro negocio tampoco se queda con la sesion del anterior`() = runBlocking {
+        cobroDeMesa()
+        aparato.checkActivationStatusWithBackend()
+        storage.saveVenueId("otro-negocio")
+        assertThat(storage.getVenueId()).isEqualTo("otro-negocio")
+        assertThat(storage.getToken()).isNull()
+        assertThat(aparato.isDeviceActivated()).isTrue()
+    }
+
+    private companion object { const val NEGOCIO = "negocio-1" }
+}

@@ -56,6 +56,7 @@ fun ActivationScreen(
     configErrorMessage: String? = null,
     onRetryConfig: (() -> Unit)? = null,
     onOpenQrScanner: (() -> Unit)? = null,
+    avisoDeRetirada: String? = null,
     modifier: Modifier = Modifier
 ) {
     var activationCode by remember { mutableStateOf("") }
@@ -126,9 +127,9 @@ fun ActivationScreen(
 
             // Subtitle
             Text(
-                text = "Ingresa el código de activación proporcionado por el administrador",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = avisoDeRetirada ?: "Ingresa el código de activación proporcionado por el administrador",
+                style = if (avisoDeRetirada != null) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
+                color = if (avisoDeRetirada != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(horizontal = 16.dp)
             )

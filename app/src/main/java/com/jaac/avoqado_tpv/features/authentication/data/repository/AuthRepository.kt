@@ -17,6 +17,7 @@ import com.jaac.avoqado_tpv.features.authentication.domain.models.RefreshTokenRe
 import com.jaac.avoqado_tpv.features.authentication.domain.models.StaffRole
 import com.jaac.avoqado_tpv.features.modules.domain.repository.ModulesRepository
 import com.jaac.avoqado_tpv.features.payment.data.repository.TpvSettingsRepository
+import com.jaac.avoqado_tpv.features.payment.domain.repository.MerchantRepository
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -67,6 +68,7 @@ class AuthRepository @Inject constructor(
     private val permissionsRepository: com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository,
     private val modulesRepository: ModulesRepository,
     private val terminalConfigRepository: TerminalConfigRepository,
+    private val merchantRepository: MerchantRepository,
     private val logoDelTicket: LogoDelTicket,
     // hz:41d22374:D2 · Codex r17: el ticket pedido en segundo plano va por su propio carril (CarrilDeFondo).
     @com.jaac.avoqado_tpv.core.di.TicketDeFondo private val apiDeFondo: ApiService = apiService,
@@ -237,9 +239,12 @@ class AuthRepository @Inject constructor(
         cargar("los permisos") { permissionsRepository.getPermissions(forceRefresh = true) } // los botones que ve esta persona
         // Salir las borra, y sin ellas la bienvenida sale con otros botones.
         cargar("las funciones") { modulesRepository.fetchAndCache() }
-        // Trae la cuenta de AngelPay, que sólo vive en memoria: sin ella, el primer cobro falla con
-        // «AngelPay requiere autenticación».
-        cargar("la configuración") { terminalConfigRepository.fetchConfig(serialNumber) }
+        // Trae la cuenta de AngelPay y guarda las cuentas de cobro (hz:4c6cc82a:D13), que sólo viven en memoria: sin la primera, el
+        // primer cobro falla con «AngelPay requiere autenticación»; sin las otras, «Tarjeta» sale apagada hasta abrir otra vez la app.
+        // Con la serie que el SERVIDOR acaba de aceptar, no con una lectura nueva del aparato.
+        cargar("la configuración") {
+            terminalConfigRepository.fetchConfig(serialNumber).onSuccess { (_, cuentas) -> merchantRepository.updateMerchants(cuentas) }
+        }
     }
 
     /**
@@ -260,7 +265,8 @@ class AuthRepository @Inject constructor(
         synchronized(sesionLock) { secureStorage.saveSessionTokens(authResponse.accessToken, authResponse.refreshToken, authResponse.firmaDeAutor?.let { authResponse.staffId to it }) }
 
         // Save auth context
-        secureStorage.saveVenueId(authResponse.venueId)
+        // hz:44e1b3e6:D1: si la retiraron mientras el SERVIDOR contestaba este PIN, sigue retirada; la sesión sólo sirve para subir lo guardado.
+        if (!secureStorage.estaRetirada()) secureStorage.saveVenueId(authResponse.venueId)
         secureStorage.saveStaffId(authResponse.staffId)
         secureStorage.saveStaffName(authResponse.staff.displayName)
         secureStorage.saveRole(authResponse.role) // 🔐 Save role for refund authorization

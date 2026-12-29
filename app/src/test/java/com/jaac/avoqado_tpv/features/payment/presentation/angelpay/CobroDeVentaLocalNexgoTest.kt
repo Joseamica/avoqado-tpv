@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.payment.presentation.angelpay
 
+import com.jaac.avoqado_tpv.esperarHilosDeFondo
 import com.jaac.avoqado_tpv.soltarMain
 import android.app.Application
 import android.content.Context
@@ -175,7 +176,14 @@ class CobroDeVentaLocalNexgoTest {
         while (System.nanoTime() < limite) { if (condicion()) return; Thread.sleep(10) }
         throw AssertionError("$mensaje; estado=${vm.state.value}")
     }
-    private fun fin() = esperar("Sin desenlace") { vm.state.value is AngelPayPaymentState.Success || vm.state.value is AngelPayPaymentState.Error }
+    /**
+     * hz:4c6cc82a:D21: el desenlace se pinta y, un instante DESPUÉS, el cobro suelta su seguro contra el doble toque. Una prueba que
+     * cobra otra vez entre los dos veía su toque ignorado y esperaba en vano. Por eso también se espera a que el cobro termine.
+     */
+    private fun fin() {
+        esperar("Sin desenlace") { vm.state.value is AngelPayPaymentState.Success || vm.state.value is AngelPayPaymentState.Error }
+        esperarHilosDeFondo()
+    }
     private suspend fun fila() = dao.findByReference(referenciaDeEfectivo(llave), "venue-1")
     private fun cobrar(v: VentaLocal = venta, tip: Long = 0L) { iniciar(v, tip); vm.startCashPayment(); fin() }
     private fun json(s: String) = JsonParser.parseString(s).asJsonObject

@@ -53,6 +53,8 @@ class LedgerShadowSweepWorker @AssistedInject constructor(
             secureStorage.getVenueId()?.let { venueId ->
                 unknownRecovery.recover(venueId, System.currentTimeMillis())
                 approvalRecovery.recover(venueId, System.currentTimeMillis())
+                // Los del motor propio también: su vuelta toma la sucursal del `/config`, que una terminal retirada ya no pide (hz:4c6cc82a:D12).
+                approvalRecovery.recoverDelMotor(venueId, System.currentTimeMillis())
                 // Codex r4–r5 (D3): lo que sigue pendiente (reciente, que envejeció durante la pasada o que no cupo en la página)
                 // se agenda para cuando se pueda tomar, en vez de esperar la reconexión o las 6 h.
                 runCatching {

@@ -87,6 +87,7 @@ fun ShortcutsGridView(
     onApplyCortesia: (itemId: String, reason: String) -> Unit,
     onRemoveCortesia: (itemId: String) -> Unit,
     onApplyManualDiscount: (amountCents: Int, reason: String?) -> Unit,
+    onApplyManualPercentDiscount: (percent: Int, reason: String?) -> Unit,
     onClearManualDiscount: () -> Unit,
     onValidateCoupon: suspend (code: String) -> Result<Unit>,
     onRemoveItem: (itemId: String) -> Unit,
@@ -108,10 +109,15 @@ fun ShortcutsGridView(
 ) {
     var screen by remember { mutableStateOf(ShortcutsScreen.MAIN) }
 
-    LaunchedEffect(sinRed, canCompItems, canApplyDiscount) {
+    // Sin red, «Cobrar» pide quitar el descuento que no puede autorizar o el cupón: lo que ya está se quita aunque la persona no tenga el
+    // permiso (no hay PIN que lo autorice) o el negocio no tenga el plan (hz:ec8ddb18:D2).
+    val descuentoApagado = sinRed && !canApplyDiscount && !cartState.hayDescuentoDeCuenta
+    val descuentoSoloParaQuitar = sinRed && cartState.hayDescuentoDeCuenta && (!canApplyDiscount || manualDiscountPlanLocked)
+
+    LaunchedEffect(sinRed, canCompItems, descuentoApagado) {
         // «Pagar después» NO se cierra solo: su envío vive en esa vista y cerrarla lo cortaría a medias. Sin red, «Confirmar» lo dice.
         if ((sinRed && screen == ShortcutsScreen.COUPON) ||
-            (sinRed && !canApplyDiscount && screen == ShortcutsScreen.DISCOUNT)) screen = ShortcutsScreen.MAIN
+            (descuentoApagado && screen == ShortcutsScreen.DISCOUNT)) screen = ShortcutsScreen.MAIN
     }
 
     when (screen) {
@@ -121,7 +127,7 @@ fun ShortcutsGridView(
                 cartIsEmpty = cartState.isEmpty,
                 sinRed = sinRed,
                 canCompItems = canCompItems,
-                canApplyDiscount = canApplyDiscount,
+                descuentoApagado = descuentoApagado,
                 shortcuts = shortcuts,
                 onShortcutTap = onShortcutTap,
                 onConfigureTap = onConfigureTap,
@@ -141,11 +147,13 @@ fun ShortcutsGridView(
         ShortcutsScreen.DISCOUNT -> ManualDiscountSubView(
             cartState = cartState,
             onApply = onApplyManualDiscount,
+            onApplyPercent = onApplyManualPercentDiscount,
             onClear = onClearManualDiscount,
             onBack = { screen = ShortcutsScreen.MAIN },
             modifier = modifier,
             planLocked = manualDiscountPlanLocked,
             loAutorizaUnGerente = !canApplyDiscount,
+            soloQuitar = descuentoSoloParaQuitar,
         )
         ShortcutsScreen.COUPON -> CouponSubView(
             cartState = cartState,
@@ -185,7 +193,7 @@ private fun ShortcutsMainGrid(
     cartIsEmpty: Boolean,
     sinRed: Boolean,
     canCompItems: Boolean,
-    canApplyDiscount: Boolean,
+    descuentoApagado: Boolean,
     shortcuts: List<MosaicShortcut>,
     onShortcutTap: (MosaicShortcut) -> Unit,
     onConfigureTap: () -> Unit,
@@ -284,7 +292,7 @@ private fun ShortcutsMainGrid(
             val bloqueo = when {
                 sinRed && tile.screen in listOf(ShortcutsScreen.COUPON, ShortcutsScreen.PAY_LATER) -> "Necesita internet"
                 // 4d: sin «Aplicar descuentos» se pone y lo autoriza un gerente con su PIN al cobrar; el PIN necesita red.
-                sinRed && !canApplyDiscount && tile.screen == ShortcutsScreen.DISCOUNT -> "Necesita internet"
+                descuentoApagado && tile.screen == ShortcutsScreen.DISCOUNT -> "Necesita internet"
                 else -> null
             }
             ActionTileView(
@@ -489,6 +497,7 @@ private fun ShortcutsMainPreview() {
             onApplyCortesia = { _, _ -> },
             onRemoveCortesia = {},
             onApplyManualDiscount = { _, _ -> },
+            onApplyManualPercentDiscount = { _, _ -> },
             onClearManualDiscount = {},
             onValidateCoupon = { Result.success(Unit) },
             onRemoveItem = {},
@@ -511,6 +520,7 @@ private fun ShortcutsEmptyPreview() {
             onApplyCortesia = { _, _ -> },
             onRemoveCortesia = {},
             onApplyManualDiscount = { _, _ -> },
+            onApplyManualPercentDiscount = { _, _ -> },
             onClearManualDiscount = {},
             onValidateCoupon = { Result.success(Unit) },
             onRemoveItem = {},

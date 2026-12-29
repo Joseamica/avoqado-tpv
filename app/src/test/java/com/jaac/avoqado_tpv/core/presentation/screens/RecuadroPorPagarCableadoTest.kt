@@ -15,11 +15,19 @@ class RecuadroPorPagarCableadoTest {
 
     @Test
     fun `el Inicio pasa el estado del vigia tal cual y lo pinta como Pedidos por pagar`() {
-        val llamada = inicio.substringAfter("recuadroPorPagar(estadoDeFolios, canOperate, canWork, motivoSinTurno)?.let", "")
+        val llamada = inicio.substringAfter("recuadroPorPagar(estadoDeFolios, canOperate, motivoSinEntrada, motivoSinTurno)?.let", "")
         assertThat(llamada).isNotEmpty()
         val boton = llamada.substringBefore("onClick = onNavigateToFolios")
         assertThat(boton).contains("label = \"Pedidos por pagar\"")
         assertThat(boton).contains("subtitle = r.subtitulo")
         assertThat(boton).contains("enabled = r.habilitado")
+    }
+
+    /** hz:784afc7f:D1: cada botón de venta dice el motivo de `motivoDeAsistencia`; con el texto escrito aquí, en descanso volvería a mentir. */
+    @Test
+    fun `ningun boton del Inicio escribe por su cuenta el motivo de la asistencia`() {
+        assertThat(inicio).contains("motivoDeAsistencia(currentTimeEntry?.status, requireClockInToLogin)")
+        assertThat(inicio).doesNotContain("\"Registra tu entrada\"")
+        assertThat(Regex("!canWork -> motivoSinEntrada|badge = motivoSinEntrada,").findAll(inicio).count()).isEqualTo(5)
     }
 }

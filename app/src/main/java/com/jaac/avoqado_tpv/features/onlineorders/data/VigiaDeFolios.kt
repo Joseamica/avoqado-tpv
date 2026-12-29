@@ -550,7 +550,8 @@ class VigiaDeFolios internal constructor(
         // sonando, anunciándose y diciendo por dónde se entra.
         val conTurno = turnoAbierto(venueId)
         // Ronda 4: la entrada se mira también sin turno: el Inicio la pide primero, y el aviso lo dice en ese orden.
-        val conEntrada = entradaCumplida(venueId)
+        val entrada = if (ajustes.getCurrentSettings().requireClockInToLogin) estadoDeLaEntrada(venueId) else TimeEntryStatus.CLOCKED_IN.name
+        val conEntrada = entrada == TimeEntryStatus.CLOCKED_IN.name
         val cobra = conTurno && conEntrada
         val pedidaEn = reloj()
         val pagina = folios.listar(venueId, cobra, avisaTarjetas = anunciaQueAvisa(rutaALaVista)).getOrElse { error ->
@@ -574,7 +575,8 @@ class VigiaDeFolios internal constructor(
         val visto = pagina.showTile || pagina.alLlegar.isNotEmpty() || pagina.conteo.alLlegar > 0 || pagina.tarjetasPorAbrir.isNotEmpty()
         if (storage.getRecuadroPorPagarVisto(venueId) != visto) storage.setRecuadroPorPagarVisto(venueId, visto)
         _estado.value = componer(
-            pagina.aEstado(ahora, pedidaEn, sinTurno = !conTurno, sinEntrada = !conEntrada).copy(errorAlCargarMas = _estado.value.errorAlCargarMas),
+            pagina.aEstado(ahora, pedidaEn, sinTurno = !conTurno, sinEntrada = !conEntrada)
+                .copy(enDescanso = entrada == TimeEntryStatus.ON_BREAK.name, errorAlCargarMas = _estado.value.errorAlCargarMas),
         )
         if (extras.values.any { it.isNotEmpty() }) releer.trySend(Unit)
         programarAlarma(pagina)
@@ -746,10 +748,6 @@ class VigiaDeFolios internal constructor(
     /** `turnoPermiteVender || !sistemaDeTurnos`, igual que «Cobrar». */
     private suspend fun turnoAbierto(venueId: String): Boolean = !storage.isShiftSystemEnabled() || hayTurnoParaVender(venueId)
 
-    /** `entradaRegistrada || !checadaObligatoria`, igual que «Cobrar» (con o sin turno). */
-    private suspend fun entradaCumplida(venueId: String): Boolean =
-        !ajustes.getCurrentSettings().requireClockInToLogin || entradaRegistrada(venueId)
-
     private suspend fun hayTurnoParaVender(venueId: String): Boolean =
         when (val r = shifts.getCurrentShift(venueId)) {
             is AppResult.Success -> turnoPermiteVender(r.data, sinConexion = false, ultimoConocido = null)
@@ -761,11 +759,12 @@ class VigiaDeFolios internal constructor(
             }
         }
 
-    private suspend fun entradaRegistrada(venueId: String): Boolean {
-        val staffId = storage.getStaffId() ?: return false
+    /** El de quien usa la terminal, el mismo que enseña el Inicio (con o sin turno); null = no tiene entrada, o no se sabe. */
+    private suspend fun estadoDeLaEntrada(venueId: String): String? {
+        val staffId = storage.getStaffId() ?: return null
         return asistencia.findActiveEntryForStaff(venueId, staffId).fold(
-            onSuccess = { checadas.recordar(venueId, staffId, it); it?.status == TimeEntryStatus.CLOCKED_IN },
-            onFailure = { it.dejaSinSaberLaAsistencia && runCatching { checadas.leer(venueId, staffId) }.getOrNull()?.status == TimeEntryStatus.CLOCKED_IN.name },
+            onSuccess = { checadas.recordar(venueId, staffId, it); it?.status?.name },
+            onFailure = { e -> if (e.dejaSinSaberLaAsistencia) runCatching { checadas.leer(venueId, staffId) }.getOrNull()?.status else null },
         )
     }
 

@@ -27,8 +27,8 @@ class RecuadroPorPagarTest {
         desactualizado = desactualizado,
     )
 
-    private fun recuadro(e: EstadoDeFolios, canOperate: Boolean = true, canWork: Boolean = true, motivo: String? = "Abre la caja primero") =
-        recuadroPorPagar(e, canOperate, canWork, motivo)
+    private fun recuadro(e: EstadoDeFolios, canOperate: Boolean = true, sinEntrada: String? = null, motivo: String? = "Abre la caja primero") =
+        recuadroPorPagar(e, canOperate, sinEntrada, motivo)
 
     @Test fun `sin showTile no hay recuadro`() {
         assertNull(recuadro(EstadoDeFolios(showTile = false)))
@@ -61,9 +61,19 @@ class RecuadroPorPagarTest {
     }
 
     @Test fun `sin entrada registrada el motivo es registrar la entrada`() {
-        val r = recuadro(estado(), canWork = false)!!
+        val r = recuadro(estado(), sinEntrada = motivoDeAsistencia(null, laPide = true))!!
         assertFalse(r.habilitado)
         assertEquals("Registra tu entrada", r.badge)
+    }
+
+    @Test fun `hz 784afc7f D1 en descanso sigue apagado y el motivo es el descanso, no la entrada que ya registro`() {
+        val r = recuadro(estado(), sinEntrada = motivoDeAsistencia(TimeEntryStatus.ON_BREAK, laPide = true))!!
+        assertFalse(r.habilitado)
+        assertEquals("Estás en descanso", r.badge)
+        assertEquals("Registra tu entrada", motivoDeAsistencia(TimeEntryStatus.CLOCKED_OUT, laPide = true))
+        assertNull(motivoDeAsistencia(TimeEntryStatus.CLOCKED_IN, laPide = true))
+        // Si el negocio no pide la entrada, nada se apaga: como antes, también en descanso.
+        for (e in listOf(null, TimeEntryStatus.ON_BREAK, TimeEntryStatus.CLOCKED_OUT)) assertNull(motivoDeAsistencia(e, laPide = false))
     }
 
     @Test fun `sin conexion conserva el ultimo numero y avisa abajo en naranja`() {
@@ -163,30 +173,30 @@ class RecuadroPorPagarTest {
         estado(porPagar = porPagar, porEntregar = porEntregar).copy(tarjetasPorAbrir = t.toList(), actualizadoEnMs = 1_000L)
 
     @Test fun `D661 con pagados en linea por abrir el recuadro los cuenta y lo dice abajo`() {
-        val r = recuadroPorPagar(conTarjetas(tarjeta("t1"), porPagar = 2, porEntregar = 1), true, true, null, ahoraMs = 2_000L)!!
+        val r = recuadroPorPagar(conTarjetas(tarjeta("t1"), porPagar = 2, porEntregar = 1), true, null, null, ahoraMs = 2_000L)!!
         assertTrue(r.habilitado)
         assertEquals("3", r.badge)
         assertEquals("1 pagado en línea", r.subtitulo)
         assertFalse(r.subtituloEsAviso)
 
         // Los que otra caja está cobrando no cuentan; dos que esperan sí.
-        val dos = recuadroPorPagar(conTarjetas(tarjeta("t1"), tarjeta("t2"), tarjeta("t3", cobrando = true)), true, true, null, 2_000L)!!
+        val dos = recuadroPorPagar(conTarjetas(tarjeta("t1"), tarjeta("t2"), tarjeta("t3", cobrando = true)), true, null, null, 2_000L)!!
         assertEquals("2", dos.badge)
         assertEquals("2 pagados en línea", dos.subtitulo)
 
         // La tienda se apagó (sin showTile) pero queda uno por abrir: el recuadro sigue.
-        assertNotNull(recuadroPorPagar(conTarjetas(tarjeta("t1")).copy(showTile = false), true, true, null, 2_000L))
+        assertNotNull(recuadroPorPagar(conTarjetas(tarjeta("t1")).copy(showTile = false), true, null, null, 2_000L))
     }
 
     @Test fun `D661 sin red o con la copia vieja el recuadro no los cuenta`() {
-        val sinRed = recuadroPorPagar(conTarjetas(tarjeta("t1"), porPagar = 2).copy(sinConexion = true), true, true, null, 2_000L)!!
+        val sinRed = recuadroPorPagar(conTarjetas(tarjeta("t1"), porPagar = 2).copy(sinConexion = true), true, null, null, 2_000L)!!
         assertEquals("2", sinRed.badge)
         assertEquals("Sin conexión", sinRed.subtitulo)
-        val vieja = recuadroPorPagar(conTarjetas(tarjeta("t1"), porPagar = 2), true, true, null, ahoraMs = 1_000L + 90_001L)!!
+        val vieja = recuadroPorPagar(conTarjetas(tarjeta("t1"), porPagar = 2), true, null, null, ahoraMs = 1_000L + 90_001L)!!
         assertEquals("2", vieja.badge)
         assertNull(vieja.subtitulo)
         // Sin showTile y sin uno en vivo: no hay recuadro.
-        assertNull(recuadroPorPagar(conTarjetas(tarjeta("t1")).copy(showTile = false, sinConexion = true), true, true, null, 2_000L))
+        assertNull(recuadroPorPagar(conTarjetas(tarjeta("t1")).copy(showTile = false, sinConexion = true), true, null, null, 2_000L))
     }
 
     @Test fun `D661 el aviso de pagados en linea sale con una lectura en vivo y se esconde sin red, tras un 4xx o con la copia vieja`() {
@@ -239,14 +249,14 @@ class RecuadroPorPagarTest {
     }
 
     @Test fun `Ruling 67 sin turno el recuadro sigue apagado y dice Abre la caja para abrir el pedido pagado`() {
-        val sinTurno = recuadroPorPagar(conTarjetas(tarjeta("t1")), false, true, "Abre la caja primero", 2_000L)!!
+        val sinTurno = recuadroPorPagar(conTarjetas(tarjeta("t1")), false, null, "Abre la caja primero", 2_000L)!!
         assertFalse(sinTurno.habilitado)
         assertEquals("Abre la caja primero", sinTurno.badge)
         assertEquals("Abre la caja para abrir el pedido pagado", sinTurno.subtitulo)
         assertTrue(sinTurno.subtituloEsAviso)
         assertEquals(
             "Abre la caja para abrir los 2 pedidos pagados",
-            recuadroPorPagar(conTarjetas(tarjeta("t1"), tarjeta("t2")), false, true, "Abre la caja primero", 2_000L)!!.subtitulo,
+            recuadroPorPagar(conTarjetas(tarjeta("t1"), tarjeta("t2")), false, null, "Abre la caja primero", 2_000L)!!.subtitulo,
         )
     }
 
@@ -257,6 +267,13 @@ class RecuadroPorPagarTest {
         val sinEntrada = avisoDePagadosEnLinea(conTarjetas(tarjeta("t1"), tarjeta("t2")).copy(sinEntrada = true), 2_000L, aLaVista = true)!!
         assertEquals("Registra tu entrada para abrir los 2 pedidos pagados", sinEntrada.texto)
         assertFalse(sinEntrada.llevaAPorPagar)
+        // hz:784afc7f:D1: en descanso ya tiene entrada; se le pide lo que sí le falta.
+        for ((n, texto) in listOf(1 to "Termina tu descanso para abrir el pedido pagado", 2 to "Termina tu descanso para abrir los 2 pedidos pagados")) {
+            val tarjetas = Array(n) { tarjeta("t$it") }
+            val enDescanso = avisoDePagadosEnLinea(conTarjetas(*tarjetas).copy(sinEntrada = true, enDescanso = true), 2_000L, aLaVista = true)!!
+            assertEquals(texto, enDescanso.texto)
+            assertFalse(enDescanso.llevaAPorPagar)
+        }
     }
 
     @Test fun `ronda 4 sin entrada ni turno la banda pide primero la entrada, en el orden del recuadro del Inicio`() {
@@ -265,11 +282,11 @@ class RecuadroPorPagarTest {
         assertEquals("Registra tu entrada para abrir el pedido pagado", banda.texto)
         assertFalse(banda.llevaAPorPagar)
         // El recuadro del Inicio, con lo mismo: lo primero que pide es la entrada.
-        assertEquals("Registra tu entrada", recuadroPorPagar(ninguna, false, false, "Abre la caja primero", 2_000L)!!.badge)
+        assertEquals("Registra tu entrada", recuadroPorPagar(ninguna, false, "Registra tu entrada", "Abre la caja primero", 2_000L)!!.badge)
         // Ya con la entrada, falta el turno: la banda lo pide, igual que el recuadro.
         val conEntrada = ninguna.copy(sinEntrada = false)
         assertEquals("Abre la caja para abrir el pedido pagado", avisoDePagadosEnLinea(conEntrada, 2_000L, aLaVista = true)!!.texto)
-        assertEquals("Abre la caja para abrir el pedido pagado", recuadroPorPagar(conEntrada, false, true, "Abre la caja primero", 2_000L)!!.subtitulo)
+        assertEquals("Abre la caja para abrir el pedido pagado", recuadroPorPagar(conEntrada, false, null, "Abre la caja primero", 2_000L)!!.subtitulo)
     }
 
     @Test fun `Ruling 69 una sola banda para todas las comandas que no salieron aqui`() {

@@ -267,6 +267,8 @@ object TextosPorPagar {
     fun abreTuTurno(n: Int) = if (n > 1) "Abre la caja para abrir los $n pedidos pagados" else "Abre la caja para abrir el pedido pagado"
     fun registraTuEntrada(n: Int) =
         if (n > 1) "Registra tu entrada para abrir los $n pedidos pagados" else "Registra tu entrada para abrir el pedido pagado"
+    fun terminaTuDescanso(n: Int) =
+        if (n > 1) "Termina tu descanso para abrir los $n pedidos pagados" else "Termina tu descanso para abrir el pedido pagado"
     /** Ruling 69 · hz:a5bfc2b4:D1: las comandas que no salieron ([EstadoDeFolios.comandasSinSalir]). */
     fun comandaNoSalio(folio: String) = "La comanda del pedido $folio no salió en esta terminal: avísale a cocina"
     /** Dice cuáles, para avisarle a cocina; con más de seis, las primeras cinco y cuántas más. */

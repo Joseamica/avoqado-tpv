@@ -302,6 +302,10 @@ data class EstadoDeFolios(
      * va antes que [sinTurno], como en el recuadro del Inicio.
      */
     val sinEntrada: Boolean = false,
+    /** Con [sinEntrada]: su entrada sí está, pero en descanso; la banda le pide terminarlo, no registrarla otra vez (hz:784afc7f:D1). */
+    val enDescanso: Boolean = false,
+    /** Entró otra persona y todavía no se lee su asistencia: [enDescanso] y [sinEntrada] son de la anterior, y la banda espera. */
+    val asistenciaDeOtro: Boolean = false,
     /**
      * D661 (Ruling 69): lo que ESTA terminal abrió y cuya comanda no salió aquí, mientras el SERVIDOR siga pidiendo su papel.
      * hz:a5bfc2b4:D1: y las de salida que no han salido, las haya cobrado quien las haya cobrado (también sin red). Uno

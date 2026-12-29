@@ -10,6 +10,7 @@ import com.jaac.avoqado_tpv.core.data.local.dao.ProductCategoryDao
 import com.jaac.avoqado_tpv.core.data.local.entities.CachedTimeEntryEntity
 import com.jaac.avoqado_tpv.core.data.network.ApiService
 import com.jaac.avoqado_tpv.core.domain.models.ApiException
+import com.jaac.avoqado_tpv.core.presentation.screens.motivoDeAsistencia
 import com.jaac.avoqado_tpv.core.session.SessionManager
 import com.jaac.avoqado_tpv.features.authentication.domain.models.VenueStatus
 import com.jaac.avoqado_tpv.features.payment.domain.model.TpvSettings
@@ -198,6 +199,7 @@ class AsistenciaSinRedTest {
         esperarAsistencia(sinRedVm)
         assertThat(sinRedVm.currentTimeEntry.value?.status).isEqualTo(TimeEntryStatus.ON_BREAK)
         assertThat(sinRedVm.clockInTime.value).isEqualTo("Desde las 08:05")
+        assertThat(listOf(motivo(vm), motivo(sinRedVm))).containsExactly("Estás en descanso", "Estás en descanso") // hz:784afc7f:D1
     }
 
     @Test
@@ -354,9 +356,9 @@ class AsistenciaSinRedTest {
         withTimeout(10_000) { vm.isAttendanceLoading.first { !it } }
     }
 
-    /** La misma cuenta de WelcomeScreen (`isClockedIn || !requireClockInToLogin`). */
-    private fun canWork(vm: HomeViewModel) =
-        vm.currentTimeEntry.value?.status == TimeEntryStatus.CLOCKED_IN || !vm.requireClockInToLogin.value
+    /** Lo que decide WelcomeScreen. */
+    private fun motivo(vm: HomeViewModel) = motivoDeAsistencia(vm.currentTimeEntry.value?.status, vm.requireClockInToLogin.value, vm.isAttendanceLoading.value)
+    private fun canWork(vm: HomeViewModel) = motivo(vm) == null
 
     private fun sinRed() = kotlin.Result.failure<TimeEntry?>(ApiException.NetworkError(IOException("sin red")))
 

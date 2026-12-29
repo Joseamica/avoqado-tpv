@@ -858,13 +858,26 @@ class SoloEfectivoSinRedTest {
                 viewModel.startCardPayment()
                 esperarQue("lo dice: $texto") { (viewModel.state.value as? AngelPayPaymentState.Error)?.message?.contains(texto) == true }
                 assertThat((viewModel.state.value as AngelPayPaymentState.Error).canRetry).isEqualTo(texto == sinRespuesta)
-                if (texto == sinRespuesta) { // «Intentar de nuevo» regresa a «Forma de pago», donde está el efectivo
+                if (texto == sinRespuesta) { // «Reintentar» regresa a «Forma de pago», donde está el efectivo
                     viewModel.retryAfterError()
                     esperarMetodoDePago(viewModel)
                 }
             } finally {
                 viewModel.viewModelScope.cancel()
             }
+        }
+    }
+
+    @Test
+    fun `D20 Nexgo la cripto de una venta nacida sin red pregunta por la caja una sola vez`() = runTest {
+        var preguntas = 0
+        val viewModel = nacidaSinRed(cajaConTurnos { preguntas++; Respuesta.Success(null) })
+        try {
+            viewModel.processCryptoPayment("100.00")
+            esperarQue("lo dice") { (viewModel.state.value as? AngelPayPaymentState.Error)?.message?.contains("Debes abrir la caja") == true }
+            assertThat(preguntas).isEqualTo(1)
+        } finally {
+            viewModel.viewModelScope.cancel()
         }
     }
 

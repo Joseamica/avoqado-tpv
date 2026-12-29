@@ -556,7 +556,7 @@ class AngelPayPaymentViewModel @Inject constructor(
     /**
      * El turno de este cobro sólo se conoce por la caché: el servidor no contestó en [initPayment].
      * El efectivo sigue (se encola); tarjeta y cripto NO se lanzan —igual que antes, que el gate
-     * leía el fallo de red como «sin turno»— hasta confirmarlo al tocarlas ([confirmarCajaY]).
+     * leía el fallo de red como «sin turno»— hasta preguntarle al tocarlas ([confirmarCajaYCobrarConTarjeta]).
      */
     private var turnoSinConfirmar: Boolean = false
     /** 💵 D2 «Cobrar sin red»: argumento de la pantalla — este cobro sólo puede ir en efectivo. */
@@ -587,23 +587,23 @@ class AngelPayPaymentViewModel @Inject constructor(
      * 💵 D2 «Cobrar sin red» (21-oct-2026): por qué «Método de pago» sale en sólo efectivo, o null si la
      * tarjeta puede cobrar ([decidirMotivoSinTarjeta]): con [soloEfectivo], sin INTERNET (AngelPay no necesita
      * el servidor de Avoqado: paridad con el toque de «Tarjeta», que no revisa la conexión) o, con el turno sin
-     * confirmar, sin SERVIDOR (al tocarlas se confirma: [confirmarCajaY]). Nunca en
+     * confirmar, sin SERVIDOR (al tocarlas se le pregunta: [confirmarCajaYCobrarConTarjeta]). Nunca en
      * un cobro que mandó el POS: no ofrece efectivo y conserva sus caminos de antes.
      */
     private fun motivoSinTarjeta(): String? = if (ventaEnCero) MOTIVO_MONTO_CERO else decidirMotivoSinTarjeta(
         soloEfectivo = soloEfectivo,
         ofreceEfectivo = CobroRemotoDelPos.permiteEfectivoYCripto(_paymentSource),
-        // Con la caja sin confirmar también hace falta el SERVIDOR: al tocar «Tarjeta» se le pregunta por ella ([confirmarCajaY]).
+        // Con la caja sin confirmar también hace falta el SERVIDOR: al tocar «Tarjeta» se le pregunta por ella.
         tarjetaSinRed = if (turnoSinConfirmar) !connectionStateManager.isFullyConnected() else !connectionStateManager.hasInternet(),
         cuentasDeRespaldo = false,
     )
 
     /**
      * hz:4c6cc82a:D20: el cobro empezó sin servidor, con la caja guardada en el aparato ([turnoSinConfirmar]), y la conexión volvió. Al tocar
-     * «Tarjeta» (o cripto) se le pregunta al SERVIDOR, como en la PAX (`resolveCurrentShiftForPayment`): con una caja abierta sigue el cobro; si
-     * no contesta en 12 s, o no hay, no se pide la tarjeta y se dice. Nadie pregunta antes: el efectivo no espera ni cambia de caja.
+     * «Tarjeta» se le pregunta al SERVIDOR, como en la PAX (`resolveCurrentShiftForPayment`): con una caja abierta sigue el cobro; si no contesta
+     * en 12 s, o no hay, no se pide la tarjeta y se dice. Nadie pregunta antes: el efectivo no espera ni cambia de caja.
      */
-    private fun confirmarCajaY(cobrar: () -> Unit) {
+    private fun confirmarCajaYCobrarConTarjeta() {
         val alTocar = _state.value as? AngelPayPaymentState.SelectingMerchant ?: return
         val venueId = cachedVenueId
         if (venueId == null || !connectionStateManager.isFullyConnected()) return bloquearPorTurnoSinConfirmar()
@@ -625,7 +625,7 @@ class AngelPayPaymentViewModel @Inject constructor(
                     cachedShiftId = caja.id
                     turnoSinConfirmar = false
                     _state.value = alTocar.copy(motivoSinTarjeta = motivoSinTarjeta())
-                    cobrar()
+                    startCardPayment()
                 }
             }
         }
@@ -2146,7 +2146,7 @@ class AngelPayPaymentViewModel @Inject constructor(
 
     /**
      * El turno sólo se conoce por la caché (el servidor no contestó en [initPayment], ni al tocar): tarjeta y
-     * cripto no se lanzan, se dice que es la conexión y «Intentar de nuevo» regresa a «Forma de pago», con el efectivo.
+     * cripto no se lanzan, se dice que es la conexión y «Reintentar» regresa a «Forma de pago», con el efectivo.
      */
     private fun bloquearPorTurnoSinConfirmar() {
         val mensaje = "Sin conexión con el servidor.\n\nPuedes cobrar en efectivo. Tarjeta y cripto vuelven cuando regrese la conexión."
@@ -2157,7 +2157,7 @@ class AngelPayPaymentViewModel @Inject constructor(
 
     fun startCardPayment() {
         seIntentoCobrar = true  // D36: cualquier entrada al dinero cuenta como intento, aunque luego no pase nada
-        if (turnoSinConfirmar) return confirmarCajaY { startCardPayment() }
+        if (turnoSinConfirmar) return confirmarCajaYCobrarConTarjeta()
         // 🧭 D3 (founder, 13-nov): nunca se cobra en una cuenta que la regla excluye. Red de seguridad por si «Tarjeta» llega
         // antes que el cambio automático (carrera, sesión moviéndose): no se toca el SDK, ni el candado, ni el cobro; la
         // pantalla sigue en «Método de pago» con el aviso y la permitida en la lista. [revisarCuentaPermitida] la cambia en
@@ -5862,7 +5862,7 @@ class AngelPayPaymentViewModel @Inject constructor(
      */
     fun processCryptoPayment(totalAmount: String) {
         seIntentoCobrar = true  // D36: cualquier entrada al dinero cuenta como intento, aunque luego no pase nada
-        if (turnoSinConfirmar) return confirmarCajaY { processCryptoPayment(totalAmount) }
+        if (turnoSinConfirmar && !connectionStateManager.isFullyConnected()) return bloquearPorTurnoSinConfirmar() // con red, abajo pregunta por la caja
         authorizationWasLaunched = true // Prevent stale card proof from crossing payment methods.
         confirmedNegativeOutcome = false
         confirmedNegativeEvidence = null

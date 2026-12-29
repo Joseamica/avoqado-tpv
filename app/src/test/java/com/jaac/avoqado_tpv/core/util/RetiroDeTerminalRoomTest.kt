@@ -408,6 +408,35 @@ class RetiroDeTerminalRoomTest {
         assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isNull()
     }
 
+    /** Codex r6 #1 de D18: vive en el almacén que se borra, no en las colas; es la única que sabe con qué llave preguntar si se cobró. */
+    @Test fun `el cobro con saldo sin confirmar tambien la detiene`() = runBlocking {
+        storage.putStringDurably("tienda_hibrida_cobros_con_saldo", """[{"llave":"k","venueId":"$NEGOCIO","orderId":"o","cuerpo":"{}","creada":1}]""")
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).contains("Tiene 1 cobro de la sucursal anterior sin registrar o sin revisar")
+        storage.putStringDurably("tienda_hibrida_cobros_con_saldo", "no se entiende")
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).contains("no la borres y avisa a Avoqado")
+        storage.putStringDurably("tienda_hibrida_cobros_con_saldo", "[]") // así queda al resolverse
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isNull()
+    }
+
+    /** Codex r6 #2 de D18: con un dato que no se deja leer el borrado falla siempre, y la app se volvía a abrir una y otra vez. */
+    @Test fun `si al abrir no pudo borrar lo de la anterior, no se vuelve a reiniciar`() {
+        storage.terminarLaMudanza(mockk { every { getString(any(), any()) } returns "negocio-2"; every { edit() } throws SecurityException("ilegible") })
+        val seReinicia = runCatching { runBlocking { retiro.pasarA("negocio-2", "Fonda Norte") } }.isSuccess
+        assertThat(seReinicia).isFalse()
+        assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
+        storage.saveVenueId("negocio-2") // con código sí
+        assertThat(storage.getVenueId()).isEqualTo("negocio-2")
+    }
+
+    /** Codex r6 #3 de D18: se apagó al activarla, con la sucursal guardada y la serie no; sin ella ningún PIN entra, ni aquí ni en la nueva. */
+    @Test fun `la que se quedo sin su serie la recupera al preguntar`() = runBlocking {
+        context.getSharedPreferences("retiro", Context.MODE_PRIVATE).edit().remove("serial_number").commit()
+        respuesta = enElNorte
+        aparato.checkActivationStatusWithBackend()
+        assertThat(storage.getSerialNumber()).isEqualTo(aparato.getSerialNumber())
+        assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
+    }
+
     /** Codex r2 #1 de D18: la que salió al procesador y no se supo si se aplicó («NO lo repitas») sólo se resuelve desde el pago original. */
     @Test fun `la devolucion que no se sabe si se hizo tambien la detiene`() = runBlocking {
         for (estado in listOf(PaymentAttemptEntity.STATE_KERNEL_ACTIVO, PaymentAttemptEntity.STATE_AUTORIZANDO, PaymentAttemptEntity.STATE_INDETERMINADO)) {

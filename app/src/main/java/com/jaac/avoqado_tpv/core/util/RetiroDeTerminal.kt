@@ -6,6 +6,7 @@ import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.features.cobropropio.DuenoDelLector
 import com.jaac.avoqado_tpv.features.cobropropio.LectorDelProceso
+import com.jaac.avoqado_tpv.features.giftcards.data.cobrosConSaldoSinConfirmar
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerSweepScheduler
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -75,7 +76,7 @@ class RetiroDeTerminal @Inject constructor(
     suspend fun avisoDeLaAnterior(nombre: String?): String? {
         val (queda, cobros) = leer(true to 0) {
             val anterior = secureStorage.getVenueId().orEmpty()
-            val sinRevisar = cobrosSinRevisar(anterior)
+            val sinRevisar = cobrosSinRevisar(anterior) + cobrosConSaldoSinConfirmar(secureStorage)
             val devoluciones = pendingRefundDao().blockingForVenue(anterior).size + paymentAttemptDao().contarDevolucionesSinCola(anterior)
             (sinRevisar + devoluciones > 0 || quedaPorSubir()) to cobrosPorSubir() + sinRevisar
         }

@@ -278,6 +278,8 @@ class DeviceInfoManager @Inject constructor(
                 val status = response.body()!!
                 ultimoEstado = status
                 Timber.d("✅ Backend activation check: isActivated=${status.isActivated}, status=${status.status}")
+                // hz:4c6cc82a:D18: se apagó a media activación, con la sucursal guardada y la serie no: sin ella ningún PIN entra.
+                if (secureStorage.getVenueId() != null && secureStorage.getSerialNumber() == null) secureStorage.saveSerialNumber(serialNumber)
 
                 // 🚨 SECURITY: Only clear local data if terminal is RETIRED (stolen/revoked)
                 // DO NOT clear on !isActivated - could be temporary server issue

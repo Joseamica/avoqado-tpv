@@ -341,12 +341,15 @@ class SecureStorage @Inject constructor(
      * anterior que conteste después volvería a guardar lo suyo.
      */
     fun mudarAlReabrir(venueId: String) =
-        check(encryptedPrefs.edit().putString(KEY_SE_MUDA_A, venueId).commit()) { "Could not save the new venue" }
+        check(!mudanzaFallida && encryptedPrefs.edit().putString(KEY_SE_MUDA_A, venueId).commit()) { "Could not save the new venue" }
 
-    /** El proceso nuevo borra lo de la anterior al abrir el almacén, antes de que nadie lo lea. Si el disco falla sigue en ella y se vuelve a intentar. */
+    /** El borrado falló al abrir la app: volver a abrirla sola daría lo mismo, una y otra vez. Se queda en «Activar Terminal», donde el código sí la pasa. */
+    @Volatile private var mudanzaFallida = false
+
+    /** El proceso nuevo borra lo de la anterior al abrir el almacén, antes de que nadie lo lea. */
     internal fun terminarLaMudanza(prefs: SharedPreferences) {
         runCatching { prefs.getString(KEY_SE_MUDA_A, null)?.let { vaciar(prefs, it) } }
-            .onFailure { Timber.e(it, "❌ [Retiro] No se pudo terminar la mudanza") }
+            .onFailure { mudanzaFallida = true; Timber.e(it, "❌ [Retiro] No se pudo terminar la mudanza") }
     }
 
     // ========== Session Management ==========

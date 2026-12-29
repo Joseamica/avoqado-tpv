@@ -1467,7 +1467,7 @@ fun AppNavigation(
                     PromoterLocationScheduler.start(context)
 
                     // hz:784afc7f:D1: la banda de pagados en línea habla de la asistencia de quien ACABA de entrar, no de quien estaba.
-                    vigiaDeFolios.sondearYa()
+                    vigiaDeFolios.entroAlguien()
 
                     // Lo que necesita Inicio (permisos, funciones, configuración…) ya se esperó en AuthRepository.loginWithPin.
                     navController.navigate(NavRoute.Home.route) {

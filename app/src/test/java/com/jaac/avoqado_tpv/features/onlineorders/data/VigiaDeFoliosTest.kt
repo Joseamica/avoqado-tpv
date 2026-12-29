@@ -1361,6 +1361,37 @@ class VigiaDeFoliosTest {
         }
     }
 
+    /** hz:784afc7f:D1 — Ana en descanso y entra Beto: la banda calla hasta leer lo de Beto, también si la lectura de Ana iba a medias. */
+    @Test
+    fun `al entrar otra persona la banda nunca le dice el descanso de la anterior`() = runTest {
+        checadaObligatoria = true
+        var persona = "st1"
+        val lecturaDeAna = CompletableDeferred<Unit>()
+        val lecturaDeBeto = CompletableDeferred<Unit>()
+        var compuerta: CompletableDeferred<Unit>? = null
+        respuesta = { Result.success(pagina(porPagar = emptyList(), tarjetas = listOf(tarjeta("t1")))) }
+        conVigia { vigia ->
+            every { storage.getStaffId() } answers { persona }
+            coEvery { asistencia.findActiveEntryForStaff("v1", "st1") } returns kotlin.Result.success(entrada(TimeEntryStatus.ON_BREAK))
+            coEvery { asistencia.findActiveEntryForStaff("v1", "st2") } returns kotlin.Result.success(null)
+            coEvery { folios.listar("v1", any(), any()) } coAnswers { compuerta?.await(); respuesta() }
+            fun banda() = avisoDePagadosEnLinea(vigia.estado.value, hora, aLaVista = true)?.texto
+            vigia.sondearYa()
+            assertThat(banda()).isEqualTo("Termina tu descanso para abrir el pedido pagado")
+
+            compuerta = lecturaDeAna
+            vigia.sondearYa() // la lectura con lo de Ana se queda en el aire
+            compuerta = lecturaDeBeto
+            persona = "st2"
+            vigia.entroAlguien()
+            assertThat(banda()).isNull()
+            lecturaDeAna.complete(Unit) // llega tarde: no se publica
+            assertThat(banda()).isNull()
+            lecturaDeBeto.complete(Unit)
+            assertThat(banda()).isEqualTo("Registra tu entrada para abrir el pedido pagado")
+        }
+    }
+
     /** hz:4c6cc82a:D17 — lo que contesta el SERVIDOR aquí también se guarda: si salió en otra terminal, un 503 después no revive su entrada. */
     @Test
     fun `el SERVIDOR dice que ya salió y luego no contesta — sigue sin entrada, y al revés`() = runTest {

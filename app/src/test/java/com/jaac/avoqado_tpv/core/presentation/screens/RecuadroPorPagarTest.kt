@@ -73,6 +73,10 @@ class RecuadroPorPagarTest {
         assertEquals("Estás en descanso", r.badge)
         assertEquals("Registra tu entrada", motivoDeAsistencia(TimeEntryStatus.CLOCKED_OUT, laPide = true))
         assertNull(motivoDeAsistencia(TimeEntryStatus.CLOCKED_IN, laPide = true))
+        // Todavía leyendo (red lenta): sigue apagado, pero no le pide una entrada que quizá ya tiene.
+        assertEquals("Cargando…", motivoDeAsistencia(null, laPide = true, leyendo = true))
+        assertEquals("Estás en descanso", motivoDeAsistencia(TimeEntryStatus.ON_BREAK, laPide = true, leyendo = true))
+        assertNull(motivoDeAsistencia(TimeEntryStatus.CLOCKED_IN, laPide = true, leyendo = true))
         // Si el negocio no pide la entrada, nada se apaga: como antes, también en descanso.
         for (e in listOf(null, TimeEntryStatus.ON_BREAK, TimeEntryStatus.CLOCKED_OUT)) assertNull(motivoDeAsistencia(e, laPide = false))
     }

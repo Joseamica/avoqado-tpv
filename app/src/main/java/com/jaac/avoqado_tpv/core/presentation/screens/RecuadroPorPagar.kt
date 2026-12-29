@@ -12,11 +12,12 @@ import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntryStatus
 
 /**
  * Por qué la asistencia tiene apagados los botones de venta del Inicio; null = puede vender. En descanso tampoco se vende, pero su entrada
- * ya está: pedirla otra vez la mandaba a registrar algo que no le falta (hz:784afc7f:D1).
+ * ya está: pedirla otra vez la mandaba a registrar algo que no le falta (hz:784afc7f:D1). Mientras se está [leyendo] no se sabe, y se dice así.
  */
-fun motivoDeAsistencia(entrada: TimeEntryStatus?, laPide: Boolean): String? = when {
+fun motivoDeAsistencia(entrada: TimeEntryStatus?, laPide: Boolean, leyendo: Boolean = false): String? = when {
     !laPide || entrada == TimeEntryStatus.CLOCKED_IN -> null
     entrada == TimeEntryStatus.ON_BREAK -> "Estás en descanso"
+    leyendo -> "Cargando…"
     else -> "Registra tu entrada"
 }
 

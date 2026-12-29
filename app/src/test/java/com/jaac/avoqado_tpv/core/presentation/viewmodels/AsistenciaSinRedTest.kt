@@ -357,7 +357,7 @@ class AsistenciaSinRedTest {
     }
 
     /** Lo que decide WelcomeScreen. */
-    private fun motivo(vm: HomeViewModel) = motivoDeAsistencia(vm.currentTimeEntry.value?.status, vm.requireClockInToLogin.value)
+    private fun motivo(vm: HomeViewModel) = motivoDeAsistencia(vm.currentTimeEntry.value?.status, vm.requireClockInToLogin.value, vm.isAttendanceLoading.value)
     private fun canWork(vm: HomeViewModel) = motivo(vm) == null
 
     private fun sinRed() = kotlin.Result.failure<TimeEntry?>(ApiException.NetworkError(IOException("sin red")))

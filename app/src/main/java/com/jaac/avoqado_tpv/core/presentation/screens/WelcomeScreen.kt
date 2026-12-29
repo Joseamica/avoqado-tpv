@@ -690,7 +690,7 @@ internal fun WelcomeScreenContent(
     val motivoSinTurno = if (isOffline) "Sin conexión" else "Abre la caja primero"
 
     // ⏱ Attendance gating: require clock-in before operational buttons
-    val motivoSinEntrada = motivoDeAsistencia(currentTimeEntry?.status, requireClockInToLogin)
+    val motivoSinEntrada = motivoDeAsistencia(currentTimeEntry?.status, requireClockInToLogin, leyendo = isAttendanceLoading)
     val canWork = motivoSinEntrada == null
 
     // 📱 Get module labels for simplified mode

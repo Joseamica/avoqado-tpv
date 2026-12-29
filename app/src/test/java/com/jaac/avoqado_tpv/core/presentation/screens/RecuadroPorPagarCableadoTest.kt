@@ -27,7 +27,7 @@ class RecuadroPorPagarCableadoTest {
     /** hz:784afc7f:D1: cada botón de venta dice el motivo de `motivoDeAsistencia`; con el texto escrito aquí, en descanso volvería a mentir. */
     @Test
     fun `ningun boton del Inicio escribe por su cuenta el motivo de la asistencia`() {
-        assertThat(inicio).contains("val motivoSinEntrada = motivoDeAsistencia(currentTimeEntry?.status, requireClockInToLogin)")
+        assertThat(inicio).contains("val motivoSinEntrada = motivoDeAsistencia(currentTimeEntry?.status, requireClockInToLogin, leyendo = isAttendanceLoading)")
         assertThat(inicio).contains("val canWork = motivoSinEntrada == null")
         assertThat(inicio).doesNotContain("\"Registra tu entrada\"")
         for ((boton, insignia) in mapOf(
@@ -47,6 +47,6 @@ class RecuadroPorPagarCableadoTest {
     fun `al entrar otra persona el vigia pregunta en ese momento`() {
         val navegacion = File("src/main/java/com/jaac/avoqado_tpv/core/presentation/navigation/AppNavigation.kt").readText()
         val alEntrar = navegacion.substringAfter("onLoginSuccess = {", "").substringBefore("navController.navigate(NavRoute.Home.route)")
-        assertThat(alEntrar).contains("vigiaDeFolios.sondearYa()")
+        assertThat(alEntrar).containsMatch("(?m)^\\s*vigiaDeFolios\\.entroAlguien\\(\\)")
     }
 }

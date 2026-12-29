@@ -77,6 +77,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -330,6 +332,7 @@ class CheckoutViewModel @Inject constructor(
     /** «Quitar»: vale para esta venta y este cliente; aunque la cajera lo vuelva a elegir, el suyo no se pone solo (el de otro sí). */
     fun quitarDescuentoDelCliente() {
         if (candado.rechaza("quitar el descuento del cliente")) return
+        elDelClienteEnCamino?.cancel()
         _cartState.update { c ->
             c.copy(
                 orderDiscount = c.orderDiscount.takeUnless { c.descuentoEsDelCliente },
@@ -343,10 +346,12 @@ class CheckoutViewModel @Inject constructor(
     /** «Usar el de <Nombre>»: reemplaza al otro descuento de cuenta (manual, cupón o referido), si el puesto puede. */
     fun usarDescuentoDelCliente() {
         if (candado.rechaza("usar el descuento del cliente") || necesitaInternet()) return
-        viewModelScope.launch { revisarDescuentoDelCliente(usar = true) }
+        soltarDescuentosEnCamino()
+        elDelClienteEnCamino = viewModelScope.launch { revisarDescuentoDelCliente(usar = true) }
     }
 
-    private var pinDelDescuento: Job? = null
+    /** «Usar el de <Nombre>» o su «Pedir autorización», mientras contestan el permiso o el gerente (ver [soltarDescuentosEnCamino]). */
+    private var elDelClienteEnCamino: Job? = null
 
     /**
      * «Pedir autorización»: el PIN de un gerente para `discounts:apply`, atado a ESTE cliente y a ESTE descuento (el servidor guarda la
@@ -358,11 +363,12 @@ class CheckoutViewModel @Inject constructor(
             _avisoDescuentoDelCliente.value = AvisoDescuentoDelCliente.SinRedParaPin
             return
         }
-        if (pinDelDescuento?.isActive == true) return
+        if (elDelClienteEnCamino?.isActive == true) return
         val cliente = _selectedCustomer.value ?: return
         val d = cliente.descuentoDelCliente ?: return
         val venueId = secureStorage.getVenueId() ?: return
-        pinDelDescuento = viewModelScope.launch {
+        soltarDescuentosEnCamino()
+        elDelClienteEnCamino = viewModelScope.launch {
             val auth = try {
                 autorizacionDeGerente.paraPermiso(
                     venueId, PERMISO_DESCUENTO, PERMISO_DESCUENTO, "Descuento de ${nombreParaElDescuento(cliente)}",
@@ -376,11 +382,13 @@ class CheckoutViewModel @Inject constructor(
                 null
             }
             // Llegó tarde: la autorización es de ese cliente y ese descuento, no del que esté elegido ahora.
-            val ahora = _selectedCustomer.value
-            if (ahora?.id != cliente.id || ahora.descuentoDelCliente?.discountId != d.discountId) return@launch
-            // Con token se pone; sin él (cancelado, PIN apagado, error) se vuelve a revisar: el aviso queda como deba (sin el botón si
-            // el PIN se apagó), o se pone si mientras tanto le dieron el permiso.
-            revisarDescuentoDelCliente(usar = true, autorizacion = (auth as? Autorizacion.ConPin)?.token)
+            if (yaNoEs(cliente)) return@launch
+            // Autorizado, se pone. Si no (cancelado, PIN apagado, error), la venta no se toca: sólo su aviso, sin el botón si el PIN se apagó.
+            if (auth is Autorizacion.ConPin || auth is Autorizacion.NoHaceFalta) {
+                revisarDescuentoDelCliente(usar = true, autorizacion = (auth as? Autorizacion.ConPin)?.token)
+            } else {
+                avisarSinPermiso(cliente, d, usar = true)
+            }
         }
     }
 
@@ -400,9 +408,10 @@ class CheckoutViewModel @Inject constructor(
         val valor = textoDelValor(d)
         val puede = autorizacion != null || _cartState.value.autorizacionDelDescuento != null ||
             permissionsRepository.hasPermission(PERMISO_DESCUENTO)
-        // Llegó tarde: otro cliente, le dieron «Quitar» mientras se revisaba el permiso (Codex r7 #2), o la venta ya se está
-        // preparando (lo que viaja no cambia).
-        if (_selectedCustomer.value?.id != cliente.id || quitadoMientras(cliente.id, usar) ||
+        currentCoroutineContext().ensureActive()
+        // Llegó tarde: otro cliente (o el mismo, ya con otro descuento), le dieron «Quitar» mientras se revisaba el permiso (Codex r7
+        // #2), o la venta ya se está preparando (lo que viaja no cambia).
+        if (yaNoEs(cliente) || quitadoMientras(cliente.id, usar) ||
             (!soloAviso && candado.rechaza("poner el descuento del cliente"))
         ) return
         val cart = _cartState.value
@@ -410,12 +419,7 @@ class CheckoutViewModel @Inject constructor(
             _avisoDescuentoDelCliente.value = AvisoDescuentoDelCliente.YaHayOtro(nombre, valor)
             return
         }
-        if (!puede) {
-            val pin = secureStorage.getVenueId()?.let { autorizacionDeGerente.pinPrendido(it) }
-            if (_selectedCustomer.value?.id != cliente.id || quitadoMientras(cliente.id, usar)) return
-            _avisoDescuentoDelCliente.value = AvisoDescuentoDelCliente.SinPermiso(nombre, valor, puedePedirPin = pin != false)
-            return
-        }
+        if (!puede) return avisarSinPermiso(cliente, d, usar)
         _avisoDescuentoDelCliente.value = null
         if (soloAviso) return
         _cartState.update {
@@ -429,6 +433,18 @@ class CheckoutViewModel @Inject constructor(
                 manualDiscountSource = null,
             )
         }
+    }
+
+    private suspend fun avisarSinPermiso(cliente: Customer, d: DescuentoDelCliente, usar: Boolean) {
+        val pin = secureStorage.getVenueId()?.let { autorizacionDeGerente.pinPrendido(it) }
+        currentCoroutineContext().ensureActive()
+        if (yaNoEs(cliente) || quitadoMientras(cliente.id, usar)) return
+        _avisoDescuentoDelCliente.value =
+            AvisoDescuentoDelCliente.SinPermiso(nombreParaElDescuento(cliente), textoDelValor(d), puedePedirPin = pin != false)
+    }
+
+    private fun yaNoEs(cliente: Customer) = _selectedCustomer.value.let {
+        it?.id != cliente.id || it.descuentoDelCliente?.discountId != cliente.descuentoDelCliente?.discountId
     }
 
     private fun quitadoMientras(clienteId: String, usar: Boolean) = !usar && clienteId in _cartState.value.descuentosDelClienteQuitados
@@ -453,11 +469,22 @@ class CheckoutViewModel @Inject constructor(
     val referralValidation: StateFlow<ReferralCaptureUiState> = _referralValidation.asStateFlow()
 
     private var validacionDelReferido: Job? = null
+    private var validacionDelCupon: Job? = null
 
     /**
-     * hz:0dc01bdd:D15 · La respuesta de «Validar» es de la venta y del cliente que la pidieron. En cuanto eso cambia (o la venta empieza
-     * a mandarse) se suelta: si llega tarde ya no pone ni quita nada, y no le cae a la venta del siguiente cliente.
+     * hz:0dc01bdd:D15 y D16 · La respuesta de «Validar» un referido, «Aplicar cupón» o «Usar el de <Nombre>» es de la venta y del cliente
+     * que la pidieron. Hay UNA en camino a la vez: pedir otro descuento suelta la anterior (manda lo último que la cajera tocó), y también se
+     * suelta si cambia la venta o el cliente, o si la venta empieza a mandarse. Suelta, ya no pone ni quita nada aunque conteste después.
+     * «Quitar» uno ya puesto sólo suelta el del cliente o el referido, según cuál quite; el cupón que se valida sigue.
      */
+    private fun soltarDescuentosEnCamino() {
+        elDelClienteEnCamino?.cancel()
+        elDelClienteEnCamino = null
+        validacionDelCupon?.cancel()
+        validacionDelCupon = null
+        soltarValidacionDelReferido()
+    }
+
     private fun soltarValidacionDelReferido() {
         validacionDelReferido?.cancel()
         validacionDelReferido = null
@@ -643,7 +670,9 @@ class CheckoutViewModel @Inject constructor(
 
     fun applyOrderDiscount(discount: Discount?) {
         if (candado.rechaza("cambiar el descuento")) return
+        if (discount != null) soltarDescuentosEnCamino()
         val quitaElDelCliente = discount == null && _cartState.value.descuentoEsDelCliente
+        if (quitaElDelCliente) elDelClienteEnCamino?.cancel()
         _cartState.update {
             it.copy(
                 orderDiscount = discount,
@@ -722,6 +751,7 @@ class CheckoutViewModel @Inject constructor(
      */
     fun applyManualOrderDiscount(amountCents: Int, reason: String?) {
         if (candado.rechaza("aplicar un descuento")) return
+        soltarDescuentosEnCamino()
         applyManualOrderDiscountInternal(amountCents, reason, source = null)
     }
 
@@ -769,7 +799,7 @@ class CheckoutViewModel @Inject constructor(
      * converted into a synthetic `Discount` and applied at order level so
      * the rest of the cart math + the `createOrderWithItems` request works
      * the same as for predefined discounts. Returns the validation outcome
-     * so UI can show an inline error.
+     * so UI can show an inline error; si la soltaron antes de que contestara, [TEXTO_CUPON_DE_OTRA_VENTA] (ver [soltarDescuentosEnCamino]).
      */
     suspend fun validateAndApplyCoupon(code: String): Result<Unit> {
         if (candado.rechaza("validar un cupón")) return Result.failure(VentaEnPreparacionException())
@@ -783,7 +813,23 @@ class CheckoutViewModel @Inject constructor(
         // 4d: sin «Canjear cupones» el cupón se pone igual y un gerente lo autoriza con su PIN al cobrar (`crearOrdenEnLinea`).
         // Contra lo que vale la venta sin el descuento de cuenta: la misma base que el monto. Y con su cliente: sin él no se mira su límite.
         val cartTotal = _cartState.value.subtotalCents / 100.0
-        return discountRepository.validateCoupon(venueId, trimmed, cartTotal, _selectedCustomer.value?.id).fold(
+        soltarDescuentosEnCamino()
+        return coroutineScope {
+            val validacion = async { validarYPonerCupon(venueId, trimmed, cartTotal) }
+            validacionDelCupon = validacion
+            try {
+                validacion.await()
+            } catch (e: CancellationException) {
+                ensureActive() // la pantalla del cupón se cerró: no hay a quién contestarle
+                Result.failure(IllegalStateException(TEXTO_CUPON_DE_OTRA_VENTA))
+            }
+        }
+    }
+
+    private suspend fun validarYPonerCupon(venueId: String, trimmed: String, cartTotal: Double): Result<Unit> {
+        val validacion = discountRepository.validateCoupon(venueId, trimmed, cartTotal, _selectedCustomer.value?.id)
+        currentCoroutineContext().ensureActive() // si la soltaron, aquí termina aunque la respuesta haya llegado completa
+        return validacion.fold(
             onSuccess = { coupon ->
                 if (necesitaInternet()) {
                     Result.failure(IllegalStateException(TEXTO_CUPON_SIN_RED_AL_VALIDAR))
@@ -858,6 +904,7 @@ class CheckoutViewModel @Inject constructor(
         // surface so anything tied to it (referral code, validation) must
         // go too. We do this in two steps so the cart collector emits its
         // empty state before the referral StateFlow flips.
+        soltarDescuentosEnCamino()
         olvidarReferido()
         // ActiveCartState is updated by the collector in init.
         // Venta nueva = llave nueva (la huella ya lo garantizaría; esto es higiene).
@@ -927,10 +974,14 @@ class CheckoutViewModel @Inject constructor(
         val otroCliente = previous?.id != customer?.id
         // Switching customer invalidates any cached referral validation
         // (the discount was computed for the previous customer's order).
-        if (otroCliente) clearReferral()
+        if (otroCliente) {
+            soltarDescuentosEnCamino()
+            clearReferral()
+        }
         // D1: el descuento y la autorización eran de ESE cliente y de ESE descuento (si el negocio le cambió el suyo, se decide de
         // nuevo: la autorización del PIN no vale para otro descuento); un descuento que puso la cajera se queda.
         if (otroCliente || previous?.descuentoDelCliente?.discountId != customer?.descuentoDelCliente?.discountId) {
+            elDelClienteEnCamino?.cancel()
             _cartState.update { c ->
                 c.copy(
                     orderDiscount = c.orderDiscount.takeUnless { c.descuentoEsDelCliente },
@@ -984,7 +1035,7 @@ class CheckoutViewModel @Inject constructor(
         if (code.isEmpty()) return
         if (candado.rechaza("validar el referido")) return
 
-        soltarValidacionDelReferido()
+        soltarDescuentosEnCamino()
         validacionDelReferido = viewModelScope.launch {
             _referralValidation.value = ReferralCaptureUiState.Validating
             val validacion = validateReferralUseCase(
@@ -1372,7 +1423,7 @@ class CheckoutViewModel @Inject constructor(
      * Mientras corre, el carrito no cambia ([ventaEnPreparacion]).
      */
     suspend fun prepareForPayment(): Result<PaymentNavigationPayload> = candado.mientras {
-        soltarValidacionDelReferido() // esta venta viaja sin él; el código escrito se queda por si la cajera regresa
+        soltarDescuentosEnCamino() // esta venta viaja sin él; el código escrito se queda por si la cajera regresa
         prepararCobro()
     }
 
@@ -1554,7 +1605,7 @@ class CheckoutViewModel @Inject constructor(
      * with regular Cobrar orders.
      */
     suspend fun createPayLaterOrder(): Result<Order> = candado.mientras {
-        soltarValidacionDelReferido()
+        soltarDescuentosEnCamino()
         val current = _cartState.value
         val error = if (!connectionStateManager.hasInternet()) {
             if (current.couponCode != null) TEXTO_CUPON_SIN_RED else "Necesita internet"
@@ -1865,6 +1916,7 @@ class CheckoutViewModel @Inject constructor(
             _cartState.value = CartState()
             _selectedCustomer.value = null
             _avisoDescuentoDelCliente.value = null
+            soltarDescuentosEnCamino()
             olvidarReferido()
             olvidarLlave()
         }
@@ -1963,6 +2015,7 @@ class CheckoutViewModel @Inject constructor(
                 _cartState.value = CartState(selectedStaffId = secureStorage.getStaffId().orEmpty(), selectedStaffName = secureStorage.getStaffName().orEmpty())
                 _selectedCustomer.value = null
                 _avisoDescuentoDelCliente.value = null
+                soltarDescuentosEnCamino()
                 olvidarReferido()
                 olvidarLlave()
             }
@@ -2081,6 +2134,9 @@ const val TEXTO_DESCUENTO_SIN_RED = "Necesitas conexión para pedir autorizació
 
 /** 🔴 El cupón es online a propósito: necesita validarse. Sin red se dice, y se reintenta o se quita. El mismo texto que **ANDROID**. */
 const val TEXTO_CUPON_SIN_RED = "Sin conexión: el cupón necesita internet. Reintenta cuando vuelva la conexión, o quita el cupón para cobrar sin él."
+
+/** hz:0dc01bdd:D16 · La venta, el cliente o el descuento cambiaron antes de que contestara el cupón: la cajera decide si lo vuelve a poner. */
+const val TEXTO_CUPON_DE_OTRA_VENTA = "El cupón no se aplicó: la venta cambió mientras se validaba."
 
 /**
  * hz:5fad4f26:D14 · Lo que se cobra de una orden recién creada SIN cupón: lo que el SERVIDOR dice que la orden debe, si está a un centavo o

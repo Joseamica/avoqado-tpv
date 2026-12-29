@@ -110,7 +110,8 @@ fun SplitOrderSheet(
             }
         }
         if (elegidos.size > seVan.size) Nota(SE_MOVIO_UN_PRODUCTO)
-        if (!hoja.cuenta.sinAjustes && renglones.all { it.parteCents != null }) Nota("Con descuentos y servicio incluidos.")
+        val algunoRebajado = leidos.values.any { !it.isCortesia && it.loQueSeCobra.compareTo(it.total) != 0 }
+        if ((algunoRebajado || !hoja.cuenta.sinAjustes) && renglones.all { it.parteCents != null }) Nota("Con descuentos y servicio incluidos.")
         if (hoja.sinRed) Nota(SEPARAR_SIN_RED)
         hoja.fallo?.let { Nota(it, MaterialTheme.colorScheme.error) }
     }

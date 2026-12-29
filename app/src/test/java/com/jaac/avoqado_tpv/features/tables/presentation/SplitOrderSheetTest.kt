@@ -108,6 +108,15 @@ class SplitOrderSheetTest {
         assertThat(laVentanaAhora().textos()).doesNotContain("Con descuentos y servicio incluidos.")
     }
 
+    /** hz:2eb4740a:D13: con sólo el descuento de un producto la cuenta es «sin ajustes», pero su importe ya no es el del menú: se explica. */
+    @Test
+    fun D13_si_un_producto_sale_rebajado_se_dice_por_que() {
+        hoja.value = HojaDeSeparar(mesa4.copy(sinAjustes = true))
+        val rebajado = OrderDetailItem("tacos", productName = "Tacos", total = BigDecimal("148.50"), chargedTotal = BigDecimal("118.80"))
+
+        assertThat(abrir(listOf(rebajado)).textos()).containsAtLeast("$118.80", "Con descuentos y servicio incluidos.")
+    }
+
     /** Un SERVIDOR de antes no reparte el total: se ven los precios de hoy y no se promete un importe. */
     @Test
     fun D5_si_no_se_sabe_la_parte_de_cada_uno_no_se_promete_el_importe() {

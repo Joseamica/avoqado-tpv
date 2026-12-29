@@ -1,6 +1,5 @@
 package com.jaac.avoqado_tpv.features.timeclock.data.dto
 
-import com.google.gson.annotations.SerializedName
 import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntry
 import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntryBreak
 import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntryStatus
@@ -46,11 +45,6 @@ data class TimeEntryBreakDto(
     val endTime: String?
 )
 
-data class TimeEntryResponseDto(
-    val success: Boolean,
-    val data: TimeEntryDto?
-)
-
 data class TimeEntriesListResponseDto(
     val success: Boolean,
     val data: List<TimeEntryDto>?,
@@ -64,38 +58,6 @@ data class PaginationMetaDto(
 )
 
 // ========== Request DTOs ==========
-
-data class ClockInRequestDto(
-    val staffId: String,
-    val pin: String,
-    val jobRole: String? = null,
-    val checkInPhotoUrl: String? = null, // Firebase Storage URL of clock-in photo (anti-fraud)
-    val facadePhotoUrl: String? = null, // Firebase URL: store front photo at clock-in
-    // GPS location verification fields
-    // Backend expects: latitude, longitude, accuracy (not clockInLatitude, etc.)
-    @SerializedName("latitude")
-    val clockInLatitude: Double? = null,
-    @SerializedName("longitude")
-    val clockInLongitude: Double? = null,
-    @SerializedName("accuracy")
-    val clockInAccuracy: Float? = null
-)
-
-data class ClockOutRequestDto(
-    val staffId: String,
-    val pin: String,
-    val checkOutPhotoUrl: String? = null, // Firebase Storage URL of clock-out photo (anti-fraud)
-    val depositPhotoUrl: String? = null, // Firebase URL: bank deposit voucher at clock-out
-    // GPS location verification fields
-    // Backend expects: latitude, longitude, accuracy (not clockOutLatitude, etc.)
-    @SerializedName("latitude")
-    val clockOutLatitude: Double? = null,
-    @SerializedName("longitude")
-    val clockOutLongitude: Double? = null,
-    @SerializedName("accuracy")
-    val clockOutAccuracy: Float? = null,
-    val skipReason: String? = null
-)
 
 data class PinVerificationRequestDto(
     val pin: String

@@ -45,13 +45,13 @@ class MigracionAlMotorTest {
         val db = DatabaseModule.provideDatabase(context)
         try {
             val sql = db.openHelper.readableDatabase
-            assertThat(sql.version).isEqualTo(52) // la cadena sigue hasta la v52 (v49 la cita de cada venta, v50 a v52 motor propio)
+            assertThat(sql.version).isEqualTo(53) // la cadena sigue hasta la v53 (v49 la cita de cada venta, v50 a v52 motor propio)
             assertThat(sql.query(FILA, arrayOf(folio)).use(::columnas)).isEqualTo(antes)
             for (tabla in listOf("intentos", "contadores")) {
                 assertThat(sql.query("SELECT COUNT(*) FROM $tabla").use { it.moveToFirst(); it.getInt(0) }).isEqualTo(0)
             }
             val identidad = sql.query("SELECT identity_hash FROM room_master_table").use { it.moveToFirst(); it.getString(0) }
-            assertThat(identidad).isEqualTo(esquema("52.json").getString("identityHash"))
+            assertThat(identidad).isEqualTo(esquema("53.json").getString("identityHash"))
         } finally { db.close() }
     }
 
@@ -128,7 +128,7 @@ class MigracionAlMotorTest {
         val db = DatabaseModule.provideDatabase(context)
         try {
             val sql = db.openHelper.readableDatabase
-            assertThat(sql.version).isEqualTo(52)
+            assertThat(sql.version).isEqualTo(53)
             assertThat(sql.query(INTENTO, arrayOf(folio)).use(::columnas))
                 .isEqualTo(antes + mapOf("entrada" to null, "cierreDelChip" to null, "meses" to null, "tipoDeTarjeta" to null))
             val fila = sql.query("SELECT COUNT(*) FROM intentos").use { it.moveToFirst(); it.getInt(0) }
@@ -183,7 +183,7 @@ class MigracionAlMotorTest {
         val db = DatabaseModule.provideDatabase(context)
         try {
             val sql = db.openHelper.readableDatabase
-            assertThat(sql.version).isEqualTo(52)
+            assertThat(sql.version).isEqualTo(53)
             assertThat(sql.query(COLA).use(::filas)).isEqualTo(ventas)
             assertThat(sql.query(INTENTOS).use(::filas))
                 .isEqualTo(intentos.map { it + mapOf("entrada" to null, "cierreDelChip" to null, "meses" to null, "tipoDeTarjeta" to null) })
@@ -202,7 +202,7 @@ class MigracionAlMotorTest {
         val db = DatabaseModule.provideDatabase(context)
         try {
             val sql = db.openHelper.writableDatabase
-            assertThat(sql.version).isEqualTo(52)
+            assertThat(sql.version).isEqualTo(53)
             assertThat(sql.query(INTENTO, arrayOf(folio)).use(::columnas)).isEqualTo(antes + mapOf("meses" to null, "tipoDeTarjeta" to null))
 
             sql.execSQL("UPDATE intentos SET meses = 3")
@@ -243,7 +243,7 @@ class MigracionAlMotorTest {
         val db = DatabaseModule.provideDatabase(context)
         try {
             val sql = db.openHelper.writableDatabase
-            assertThat(sql.version).isEqualTo(52)
+            assertThat(sql.version).isEqualTo(53)
             assertThat(sql.query(INTENTO, arrayOf(folio)).use(::columnas)).isEqualTo(antes + mapOf("tipoDeTarjeta" to null))
 
             sql.execSQL("UPDATE intentos SET tipoDeTarjeta = 'DEBITO'")

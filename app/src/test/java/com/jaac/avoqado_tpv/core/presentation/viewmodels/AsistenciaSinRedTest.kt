@@ -14,6 +14,7 @@ import com.jaac.avoqado_tpv.core.presentation.screens.motivoDeAsistencia
 import com.jaac.avoqado_tpv.core.session.SessionManager
 import com.jaac.avoqado_tpv.features.authentication.domain.models.VenueStatus
 import com.jaac.avoqado_tpv.features.payment.domain.model.TpvSettings
+import com.jaac.avoqado_tpv.features.timeclock.data.colaSinPendientes
 import com.jaac.avoqado_tpv.features.timeclock.data.dto.TimeEntriesListResponseDto
 import com.jaac.avoqado_tpv.features.timeclock.data.repository.TimeEntryRepositoryImpl
 import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntry
@@ -50,8 +51,8 @@ import java.time.LocalDateTime
 /**
  * «Cobrar sin red», D4: el reloj checador se recuerda sin red.
  *
- * Con `requireClockInToLogin` encendido, sin red no se podía leer la entrada activa, `HomeViewModel` dejaba
- * `currentTimeEntry = null` y TODOS los botones (Cobrar incluido) quedaban apagados con «Registra tu entrada».
+ * Con `requireClockInToLogin` encendido, sin red no se podía leer la entrada activa, `HomeViewModel` se quedaba
+ * sin turno y TODOS los botones (Cobrar incluido) quedaban apagados con «Registra tu entrada».
  * Ahora, si el servidor no contestó, se usa la última entrada que ESTE aparato confirmó para ESA persona en ESE negocio
  * (igual que el turno guardado); un 4xx sí es una respuesta y no se sustituye.
  *
@@ -66,6 +67,7 @@ class AsistenciaSinRedTest {
     private val sinContestar = mutableListOf<kotlinx.coroutines.CompletableDeferred<kotlin.Result<TimeEntry?>>>()
 
     private lateinit var secureStorage: SecureStorage
+    private val authRepository = mockk<com.jaac.avoqado_tpv.features.authentication.data.repository.AuthRepository>(relaxed = true)
     private lateinit var timeEntryRepository: TimeEntryRepository
     private lateinit var tpvSettingsRepository: com.jaac.avoqado_tpv.features.payment.data.repository.TpvSettingsRepository
     private lateinit var connectionStateManager: com.jaac.avoqado_tpv.core.util.ConnectionStateManager
@@ -75,6 +77,9 @@ class AsistenciaSinRedTest {
     private lateinit var updateCheckManager: com.jaac.avoqado_tpv.core.util.UpdateCheckManager
     private lateinit var actionableSales: com.jaac.avoqado_tpv.features.verification.data.ActionableSalesRepository
     private val dao = DaoEnMemoria()
+
+    /** 21-oct-2026, 11:00 en México: el turno de las 9:30 sigue vigente. */
+    private val cola = colaSinPendientes(dao) { java.time.Instant.parse("2026-10-21T17:00:00Z").toEpochMilli() }
 
     /** Un DAO en memoria con la misma llave (negocio + persona) que el real: así «otra persona» se prueba de verdad. */
     private class DaoEnMemoria : CachedTimeEntryDao {
@@ -140,9 +145,9 @@ class AsistenciaSinRedTest {
         val vm = crearVm()
         esperarAsistencia(vm)
 
-        assertThat(vm.currentTimeEntry.value?.status).isEqualTo(TimeEntryStatus.CLOCKED_IN)
-        assertThat(vm.currentTimeEntry.value?.id).isEqualTo("te-1")
-        assertThat(vm.currentTimeEntry.value?.clockInTime).isEqualTo(LocalDateTime.of(2026, 10, 21, 9, 30))
+        assertThat(vm.asistencia.value.turno?.status).isEqualTo(TimeEntryStatus.CLOCKED_IN)
+        assertThat(vm.asistencia.value.turno?.id).isEqualTo("te-1")
+        assertThat(vm.asistencia.value.turno?.clockInTime).isEqualTo(LocalDateTime.of(2026, 10, 21, 9, 30))
         assertThat(vm.clockInTime.value).isEqualTo("Desde las 09:30")
         assertThat(vm.requireClockInToLogin.value).isTrue()
         assertThat(canWork(vm)).isTrue() // la misma cuenta que hace WelcomeScreen para encender los botones
@@ -167,7 +172,7 @@ class AsistenciaSinRedTest {
         val vm = crearVm()
         esperarAsistencia(vm)
 
-        assertThat(vm.currentTimeEntry.value).isNull()
+        assertThat(vm.asistencia.value.turno).isNull()
         assertThat(vm.clockInTime.value).isNull()
         assertThat(canWork(vm)).isFalse() // «Registra tu entrada», como antes
     }
@@ -180,7 +185,7 @@ class AsistenciaSinRedTest {
         val vm = crearVm()
         esperarAsistencia(vm)
 
-        assertThat(vm.currentTimeEntry.value).isNull()
+        assertThat(vm.asistencia.value.turno).isNull()
         assertThat(dao.filas).isEmpty()
     }
 
@@ -201,7 +206,7 @@ class AsistenciaSinRedTest {
         coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF) } returns sinRed()
         val sinRedVm = crearVm()
         esperarAsistencia(sinRedVm)
-        assertThat(sinRedVm.currentTimeEntry.value?.status).isEqualTo(TimeEntryStatus.ON_BREAK)
+        assertThat(sinRedVm.asistencia.value.turno?.status).isEqualTo(TimeEntryStatus.ON_BREAK)
         assertThat(sinRedVm.clockInTime.value).isEqualTo("Desde las 08:05")
         assertThat(listOf(motivo(vm), motivo(sinRedVm))).containsExactly("Estás en descanso", "Estás en descanso") // hz:784afc7f:D1
     }
@@ -214,7 +219,7 @@ class AsistenciaSinRedTest {
         val vm = crearVm()
         esperarAsistencia(vm)
 
-        assertThat(vm.currentTimeEntry.value).isNull()
+        assertThat(vm.asistencia.value.turno).isNull()
         assertThat(canWork(vm)).isFalse()
     }
 
@@ -226,7 +231,7 @@ class AsistenciaSinRedTest {
         val vm = crearVm()
         esperarAsistencia(vm)
 
-        assertThat(vm.currentTimeEntry.value).isNull()
+        assertThat(vm.asistencia.value.turno).isNull()
     }
 
     @Test
@@ -243,7 +248,7 @@ class AsistenciaSinRedTest {
         vieja.complete(kotlin.Result.success(entrada(id = "te-1", status = TimeEntryStatus.CLOCKED_IN, clockIn = LocalDateTime.of(2026, 10, 21, 9, 30))))
         Thread.sleep(300) // corre en Dispatchers.IO de verdad: se le da tiempo de llegar
 
-        assertThat(vm.currentTimeEntry.value).isNull()
+        assertThat(vm.asistencia.value.turno).isNull()
         assertThat(dao.filas).isEmpty()
     }
 
@@ -270,16 +275,12 @@ class AsistenciaSinRedTest {
         val guardado = dao.filas.toMap()
         assertThat(guardado).isNotEmpty()
 
-        // La segunda vuelta, sin copia guardada: tampoco así se apagan los botones.
-        for (enElAparato in listOf(guardado, emptyMap())) {
-            dao.filas.clear()
-            dao.filas.putAll(enElAparato)
-            for (falla in listOf(sinRed()) + listOf(401, 403, 404, 429, 500, 503).map { kotlin.Result.failure(ApiException.HttpError(it, "falla")) }) {
-                leerDeFondo(vm, falla)
-                assertThat(canWork(vm)).isTrue()
-                assertThat(vm.clockInTime.value).isEqualTo("Desde las 09:30")
-                assertThat(dao.filas).isEqualTo(enElAparato)
-            }
+        for ((falla, sinConexion) in listOf(sinRed() to true) + listOf(401, 403, 404, 429, 500, 503).map { kotlin.Result.failure<TimeEntry?>(ApiException.HttpError(it, "falla")) to (it >= 500) }) {
+            leerDeFondo(vm, falla)
+            assertThat(canWork(vm)).isTrue()
+            assertThat(vm.clockInTime.value).isEqualTo("Desde las 09:30")
+            assertThat(vm.asistencia.value.sinConexion).isEqualTo(sinConexion) // hz:47a60776:D2: y la tarjeta dice que es lo último que supo
+            assertThat(dao.filas).isEqualTo(guardado)
         }
     }
 
@@ -303,27 +304,52 @@ class AsistenciaSinRedTest {
         val (vieja, _) = leerDeFondoSinRespuesta(vm)
         coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF) } returns kotlin.Result.success(null)
         vm.refreshDashboard()
-        esperarA { vm.currentTimeEntry.value == null }
+        esperarA { vm.asistencia.value.turno == null }
         vieja.complete(kotlin.Result.success(trabajando))
         Thread.sleep(300)
         assertThat(motivo(vm)).isEqualTo("Registra tu entrada")
         assertThat(dao.filas).isEmpty()
     }
 
-    /** Codex r1 #1: el checador también guarda la asistencia. Una respuesta vieja del Inicio no puede volver a encender «Cobrar». */
+    /** Que una respuesta vieja no reviva una salida lo cuida la fila de checadas (`ColaDeChecadasTest`). */
     @Test
-    fun `P1 al salir del Inicio se suelta la lectura de fondo, y su respuesta vieja no resucita la entrada`() {
+    fun `al salir del Inicio se suelta la lectura de fondo`() {
         coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF) } returns kotlin.Result.success(trabajando)
         val vm = crearVm()
         esperarAsistencia(vm)
-
-        val (vieja, inicio) = leerDeFondoSinRespuesta(vm)
+        val (_, inicio) = leerDeFondoSinRespuesta(vm)
         val lectura = lecturaDe(vm)
-        runBlocking { inicio.cancelAndJoin() } // la persona toca «Registrar Salida»: el Inicio deja de verse
-        dao.filas.clear() // y el checador lee que ya no hay entrada abierta
-        vieja.complete(kotlin.Result.success(trabajando))
-        runBlocking { withTimeout(10_000) { lectura.join() } }
-        assertThat(dao.filas).isEmpty()
+        inicio.cancel()
+        esperarA { lectura.isCancelled }
+    }
+
+    /** hz:47a60776:D2 */
+    @Test
+    fun `lo que sube o se quita de fondo se ve en Inicio sin esperar los 15 segundos`() {
+        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } returns kotlin.Result.success(null)
+        val vm = crearVm()
+        esperarAsistencia(vm)
+        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } returns kotlin.Result.success(trabajando)
+        vm.entendido("k1")
+        esperarA { vm.asistencia.value.turno?.id == "te-1" }
+    }
+
+    /** hz:47a60776:D2: a quien ya estaba adentro al actualizarse la app le falta la firma. Se pide sola, y sólo donde se checa. */
+    @Test
+    fun `la firma del checador se pide sola al abrir Inicio si falta, y no en un negocio que no checa`() {
+        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } returns kotlin.Result.success(null)
+        every { secureStorage.getFirmaChecador() } returns null
+        pideLaEntrada(false)
+        esperarAsistencia(crearVm())
+        coVerify(exactly = 0) { authRepository.comprobarMiPin() }
+
+        pideLaEntrada(true)
+        crearVm()
+        coVerify(timeout = 10_000, exactly = 1) { authRepository.comprobarMiPin() }
+
+        every { secureStorage.getFirmaChecador() } returns "firma"
+        esperarAsistencia(crearVm())
+        coVerify(exactly = 1) { authRepository.comprobarMiPin() }
     }
 
     /** Codex r1 #4: el dueño lo cambia en Ajustes de la terminal o en el panel; el Inicio no vuelve a nacer. */
@@ -357,7 +383,7 @@ class AsistenciaSinRedTest {
         val vm = crearVm()
         esperarAsistencia(vm)
 
-        assertThat(vm.currentTimeEntry.value).isNull()
+        assertThat(vm.asistencia.value.turno).isNull()
         assertThat(dao.filas).hasSize(1)
     }
 
@@ -460,7 +486,7 @@ class AsistenciaSinRedTest {
     // ───────────────────────── ayudas ─────────────────────────
 
     private fun crearVm(): HomeViewModel = HomeViewModel(
-        authRepository = mockk(relaxed = true),
+        authRepository = authRepository,
         socketManager = socketManager,
         secureStorage = secureStorage,
         initializationManager = mockk(relaxed = true),
@@ -490,7 +516,7 @@ class AsistenciaSinRedTest {
         observabilityManager = mockk(relaxed = true),
         orderSyncCoordinator = mockk(relaxed = true),
         timeEntryRepository = timeEntryRepository,
-        cachedTimeEntryDao = dao,
+        colaDeChecadas = cola,
         tpvSettingsRepository = tpvSettingsRepository,
         actionableSales = actionableSales,
         modulesRepository = mockk(relaxed = true),
@@ -540,7 +566,7 @@ class AsistenciaSinRedTest {
     }
 
     /** Lo que decide WelcomeScreen. */
-    private fun motivo(vm: HomeViewModel) = motivoDeAsistencia(vm.currentTimeEntry.value?.status, vm.requireClockInToLogin.value, vm.isAttendanceLoading.value)
+    private fun motivo(vm: HomeViewModel) = motivoDeAsistencia(vm.asistencia.value.turno?.status, vm.requireClockInToLogin.value, vm.isAttendanceLoading.value)
     private fun canWork(vm: HomeViewModel) = motivo(vm) == null
 
     private fun sinRed() = kotlin.Result.failure<TimeEntry?>(ApiException.NetworkError(IOException("sin red")))

@@ -492,7 +492,7 @@ class CierreConElMotorTest {
             sembrar(old)
         }
         val db = DatabaseModule.provideDatabase(context)
-        assertThat(db.openHelper.readableDatabase.version).isEqualTo(52)
+        assertThat(db.openHelper.readableDatabase.version).isEqualTo(53)
         return db
     }
 

@@ -34,6 +34,7 @@ import com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizac
 import com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository
 import com.jaac.avoqado_tpv.features.shift.domain.Shift
 import com.jaac.avoqado_tpv.features.shift.domain.ShiftStatus
+import com.jaac.avoqado_tpv.features.timeclock.data.colaSinPendientes
 import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntry
 import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntryStatus
 import com.jaac.avoqado_tpv.features.timeclock.domain.repository.TimeEntryRepository
@@ -160,11 +161,11 @@ class VigiaDeFoliosTest {
         folios, shifts, asistencia, ajustes, storage, { hora }, { timbres++ }, { ponerAlarma(it) }, anuncia,
         ComandaDeApoyo(folios, impresora, EmptyCoroutineContext) { monotonico },
         cola = mockk(), // sin `prepararA` ni se consulta (ver CobradoSinRedAvisaRoomTest)
-        checadas = mockk {
-            coEvery { leer("v1", "st1") } answers { checadaGuardada?.let { CachedTimeEntryEntity("v1", "st1", "t1", it, null, 0L) } }
+        checadas = colaSinPendientes(mockk {
+            coEvery { leer("v1", "st1") } answers { checadaGuardada?.let { CachedTimeEntryEntity("v1", "st1", "t1", it, null, hora) } }
             coEvery { guardar(any()) } answers { checadaGuardada = firstArg<CachedTimeEntryEntity>().status }
             coEvery { borrar("v1", "st1") } answers { checadaGuardada = null }
-        },
+        }) { hora },
     )
 
     private var checadaGuardada: String? = null

@@ -1183,11 +1183,12 @@ class CheckoutVentaSinRedTest {
         val enElDisco = aparato.carritos["venue-1"]!!.llave
         pantalla.cancel()
         seguir.complete(Unit)
+        pantalla.join()
         aparato.alQuedarElCarrito = null
 
         vm.prepareForPayment()
 
-        assertEquals(enElDisco, aparato.anteriores.last())
+        assertEquals(listOf(null, enElDisco), aparato.anteriores)
         vm.viewModelScope.cancel()
     }
 

@@ -133,11 +133,14 @@ class CommandExecutor @Inject constructor(
     }
 
     /**
-     * D665: con el candado puesto nadie cambia de pantalla (el velo detiene el dedo) y fuera de Inicio no hay socket, así que
-     * los eventos que despiertan [recoverPending] no llegan. El latido la despierta mientras dure el candado; sin candado no
-     * hace nada (no agrega consultas al servidor).
+     * Lo que despierta [recoverPending] es cambiar de pantalla, reconectarse o el socket. Hay dos casos en que nada de eso llega y la despierta el latido:
+     * con el candado puesto (D665: el velo detiene el dedo y fuera de Inicio no hay socket), y con una orden aplazada y la terminal quieta en Inicio
+     * (hz:f41aa8e2:D1: el borrado que esperó a que subiera un cobro). Sin ninguno de los dos no hace nada: no agrega consultas al servidor.
      */
-    suspend fun recoverPendingWhileLocked() { if (lockScreenManager.isCurrentlyLocked()) recoverPending() }
+    suspend fun recoverPendingOnHeartbeat() {
+        // Una bandeja que no se deja leer no puede cerrar la app (D665 r2): cuenta como vacía.
+        if (lockScreenManager.isCurrentlyLocked() || runCatching { commandInbox.pending().isNotEmpty() }.getOrDefault(false)) recoverPending()
+    }
 
     /** El `versionCode` de INSTALL_VERSION o REQUEST_UPDATE, con el mismo parseo flexible que [executeInstallVersion]. */
     private fun versionCodeDelComando(command: TpvCommand): Int? = when (val raw = command.payload?.get("versionCode")) {
@@ -1179,7 +1182,8 @@ class CommandExecutor @Inject constructor(
             // Clear databases
             // Note: Some databases (like pax-database from Blumon SDK) may be locked
             // if they have active connections. This is OK - the app restart will clean them up.
-            context.databaseList().filter { it != com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase.DATABASE_NAME }.forEach { dbName ->
+            // hz:f41aa8e2:D1: la de los cobros se conserva con sus auxiliares; lo más reciente vive en `-wal`.
+            context.databaseList().filterNot { it.startsWith(com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase.DATABASE_NAME) }.forEach { dbName ->
                 try {
                     context.deleteDatabase(dbName)
                     Timber.d("✅ [$TAG] Deleted database: $dbName")

@@ -189,10 +189,33 @@ class CommandExecutorTest {
         CommandExecutionWindow.setRoute("home")
         assertThat(commandExecutor.execute(command).status).isEqualTo(TpvCommandResultStatus.SUCCESS)
     }
+    /**
+     * hz:f41aa8e2:D1: Android enlista también los archivos auxiliares, y lo último que se guardó vive en `-wal`. Borrarlo regresaba la base minutos atrás:
+     * se perdía el cobro sin subir (visto en la PAX) y las ventas siguientes repetían números que el SERVIDOR ya tenía.
+     */
     @Test fun `P1 factory reset preserves the financial database`() = runTest {
-        every { mockContext.databaseList() } returns arrayOf(com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase.DATABASE_NAME)
+        val cobros = com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase.DATABASE_NAME
+        every { mockContext.databaseList() } returns arrayOf(cobros, "$cobros-wal", "$cobros-shm", "$cobros-journal", "avoqado_auth_attempts_database")
         commandExecutor.execute(createCommand(TpvCommandType.FACTORY_RESET))
-        verify(exactly = 0) { mockContext.deleteDatabase(com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase.DATABASE_NAME) }
+        verify(exactly = 0) { mockContext.deleteDatabase(match { it.startsWith(cobros) }) }
+        verify(exactly = 1) { mockContext.deleteDatabase("avoqado_auth_attempts_database") }
+    }
+
+    /** hz:f41aa8e2:D1: con la terminal quieta en Inicio nada más la despierta. Sin nada aplazado ni candado, el latido no le pregunta nada al SERVIDOR. */
+    @Test fun `el latido retoma el borrado aplazado cuando ya subio lo que esperaba`() = runTest {
+        coEvery { mockHeartbeatRepository.commandsReady(any()) } returns com.jaac.avoqado_tpv.core.domain.models.Result.Success(emptyList())
+        coEvery { mockHeartbeatRepository.sendCommandAck(any(), any(), any()) } returns com.jaac.avoqado_tpv.core.domain.models.Result.Success(Unit)
+        commandExecutor.recoverPendingOnHeartbeat()
+        coVerify(exactly = 0) { mockHeartbeatRepository.commandsReady(any()) }
+
+        coEvery { retiroDeTerminal.yaSubio() } returns false
+        commandExecutor.execute(createCommand(TpvCommandType.FACTORY_RESET))
+        commandExecutor.recoverPendingOnHeartbeat()
+        verify(exactly = 0) { mockSecureStorage.clearAll() }
+
+        coEvery { retiroDeTerminal.yaSubio() } returns true
+        commandExecutor.recoverPendingOnHeartbeat()
+        verify(exactly = 1) { mockSecureStorage.clearAll() }
     }
 
     @Test fun `factory reset defers while a financial record is unresolved`() = runTest {

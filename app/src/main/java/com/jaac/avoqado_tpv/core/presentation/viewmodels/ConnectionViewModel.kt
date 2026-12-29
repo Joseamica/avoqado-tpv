@@ -484,9 +484,9 @@ class ConnectionViewModel @Inject constructor(
                         Timber.i("📥 [Connection] Received ${pendingCommands.size} pending command(s)")
                         processPendingCommands(pendingCommands)
                     } else {
-                        // D665: con el candado puesto nada más despierta la recuperación (ni toques ni, fuera de Inicio,
-                        // socket). Si el latido ya trajo comandos, `processPendingCommands` ya la corrió: no se repite.
-                        viewModelScope.launch { commandExecutor.recoverPendingWhileLocked() }
+                        // D665: con el candado puesto, o con una orden aplazada y la terminal quieta en Inicio (hz:f41aa8e2:D1), nada
+                        // más despierta la recuperación. Si el latido ya trajo comandos, `processPendingCommands` ya la corrió: no se repite.
+                        viewModelScope.launch { commandExecutor.recoverPendingOnHeartbeat() }
                     }
                 }
                 is Result.Error -> {

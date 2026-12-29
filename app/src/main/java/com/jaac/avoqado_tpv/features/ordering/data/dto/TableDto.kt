@@ -200,6 +200,10 @@ data class TpvCreateOrderWithItemsItemDto(
     @SerializedName("isCortesia") val isCortesia: Boolean = false,
     @SerializedName("cortesiaReason") val cortesiaReason: String? = null,
     @SerializedName("itemDiscountId") val itemDiscountId: String? = null,
+    // hz:2790c379:D3: el precio que vio el cliente (centavos). Gson omite el nulo: sin la hora del menú, el renglón es el de siempre.
+    @SerializedName("displayedUnitPrice") val displayedUnitPrice: Int? = null,
+    @SerializedName("displayedModifierPrices") val displayedModifierPrices: Map<String, Int>? = null,
+    @SerializedName("catalogAt") val catalogAt: String? = null,
 )
 
 /**

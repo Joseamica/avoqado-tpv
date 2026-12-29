@@ -136,6 +136,45 @@ class OrderRepositoryCreateOrderFallosTest {
         assertThat(servidor.takeRequest().body.readUtf8()).doesNotContain("referralCode")
     }
 
+    @Test fun `el precio que vio el cliente viaja en el renglon, y sin la hora del menu el renglon es el de siempre`() {
+        val visto = TpvCreateOrderWithItemsItem(
+            productId = "p-1", quantity = 1, modifierIds = listOf("m-1"), displayedUnitPrice = 6900,
+            displayedModifierPrices = mapOf("m-1" to 1000), catalogAt = "2026-12-29T10:00:00.000Z",
+        )
+        servidor.enqueue(MockResponse().setResponseCode(503))
+        runBlocking { repo.createOrderWithItems("venue-1", pedido.copy(items = listOf(visto) + pedido.items)) }
+        val renglones = com.google.gson.JsonParser.parseString(servidor.takeRequest().body.readUtf8()).asJsonObject["items"].asJsonArray
+        val conPrecio = renglones[0].asJsonObject
+        assertThat(conPrecio["displayedUnitPrice"].asInt).isEqualTo(6900)
+        assertThat(conPrecio["displayedModifierPrices"].asJsonObject["m-1"].asInt).isEqualTo(1000)
+        assertThat(conPrecio["catalogAt"].asString).isEqualTo("2026-12-29T10:00:00.000Z")
+        assertThat(renglones[1].asJsonObject.keySet()).containsNoneOf("displayedUnitPrice", "displayedModifierPrices", "catalogAt")
+    }
+
+    @Test fun `un 409 de precio cambiado sale con los precios de hoy, y otro 409 como siempre`() {
+        fun rechaza(cuerpo: String) = servidor.enqueue(MockResponse().setResponseCode(409).setBody(cuerpo))
+
+        rechaza(
+            """{"message":"x","code":"ORDER_PRICE_CHANGED","details":{"priceChanges":[{"externalId":null,"productId":"p-1",
+                "productName":"Café","catalogAt":"2026-12-29T10:00:00.000Z","displayedUnitPriceCents":6900,"unitPriceCents":5000}]}}""",
+        )
+        val cambio = (falla() as com.jaac.avoqado_tpv.features.tables.domain.PreciosCambiaronException).cambios.single()
+        assertThat(listOf(cambio.productId, cambio.displayedUnitPriceCents, cambio.unitPriceCents)).isEqualTo(listOf("p-1", 6900L, 5000L))
+
+        val otros = listOf(
+            """{"message":"x","code":"OTRO"}""", "",
+            // Sin saber qué cambió no se dice que cambió algo.
+            """{"code":"ORDER_PRICE_CHANGED"}""", """{"code":"ORDER_PRICE_CHANGED","details":{"priceChanges":[]}}""",
+            """{"code":"ORDER_PRICE_CHANGED","details":{"priceChanges":"nada"}}""", """{"code":"ORDER_PRICE_CHANGED","details":{"priceChanges":[null]}}""",
+        )
+        for (cuerpo in otros) {
+            rechaza(cuerpo)
+            val e = falla() as ApiException.HttpError
+            assertThat(e.userMessage).isEqualTo("Error al crear la cuenta: 409")
+            assertThat(e.servidorNoContesto).isFalse()
+        }
+    }
+
     private val conDescuentoDeCatalogo = pedido.copy(discount = BigDecimal("5.00"), orderDiscountId = "d-10", total = BigDecimal("45.00"))
     private val GENERICO_400 = "No se pudo crear la cuenta. Verifica descuentos, cortesías o totales."
 

@@ -42,19 +42,19 @@ class QuitarDescuentoSinRedTest {
         conditions = null, active = true, requiresAuthorization = false, couponCode = "VERANO",
     )
 
-    private fun atajosSinRed(planBloqueado: Boolean = false) = nodos {
+    private fun atajosSinRed(planBloqueado: Boolean = false, conPermiso: Boolean = false) = nodos {
         ShortcutsGridView(
             cartState = venta, shortcuts = emptyList(), selectedCustomer = null, onShortcutTap = {}, onConfigureTap = {},
             onApplyCortesia = { _, _ -> }, onRemoveCortesia = {}, onApplyManualDiscount = { _, _ -> }, onApplyManualPercentDiscount = { _, _ -> },
             onClearManualDiscount = { venta = venta.sinDescuentoAMano().copy(orderDiscount = null) },
             onValidateCoupon = { Result.success(Unit) }, onRemoveItem = {}, onSelectCustomer = {}, onConfirmPayLater = { Result.success(Unit) },
-            manualDiscountPlanLocked = planBloqueado, sinRed = true, canApplyDiscount = false,
+            manualDiscountPlanLocked = planBloqueado, sinRed = true, canApplyDiscount = conPermiso,
         )
     }
 
-    private fun seQuita(antes: CartState, seLee: String, planBloqueado: Boolean = false) {
+    private fun seQuita(antes: CartState, seLee: String, planBloqueado: Boolean = false, conPermiso: Boolean = false) {
         venta = antes
-        val atajos = atajosSinRed(planBloqueado)
+        val atajos = atajosSinRed(planBloqueado, conPermiso)
         assertThat(atajos.textos()).doesNotContain("Descuento\nNecesita internet")
         atajos.single { it.dice("Descuento") }.tocar()
 
@@ -64,7 +64,7 @@ class QuitarDescuentoSinRedTest {
         abierto.single { it.dice("Quitar descuento") }.tocar()
 
         assertThat(venta).isEqualTo(papas)
-        assertThat(laPantallaAhora().textos()).contains("Descuento\nNecesita internet")
+        assertThat(laPantallaAhora().textos()).contains(if (conPermiso) "Descuento" else "Descuento\nNecesita internet")
     }
 
     @Test fun `sin internet y sin permiso, el descuento a mano ya puesto se abre solo para quitarlo`() =
@@ -75,6 +75,9 @@ class QuitarDescuentoSinRedTest {
 
     @Test fun `sin el plan del descuento a mano tambien se puede quitar el que ya esta`() =
         seQuita(papas.copy(manualDiscountPercent = 15, manualDiscountSource = "REFERRAL_NEW_CUSTOMER"), "−$7.35", planBloqueado = true)
+
+    @Test fun `con permiso pero sin el plan, el cupon tambien se quita sin internet`() =
+        seQuita(papas.copy(orderDiscount = cupon), "Descuento actual: Verano (VERANO) (10%).", planBloqueado = true, conPermiso = true)
 
     @Test fun `sin internet y sin descuento puesto, el atajo sigue apagado`() {
         venta = papas

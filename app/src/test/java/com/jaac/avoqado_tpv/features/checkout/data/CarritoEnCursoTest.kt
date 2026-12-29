@@ -215,6 +215,7 @@ class CarritoEnCursoTest {
         assertThat(vuelto.manualDiscountPercent).isNull()
         assertThat(vuelto.discountCents).isEqualTo(735)
         assertThat(vuelto.totalCents).isEqualTo(4165)
+        assertThat(vuelto.copy(manualDiscountSource = "REFERRAL_NEW_CUSTOMER").descuentoDelReferidoPuesto).isFalse()
     }
 
     @Test fun `la marca booleana de quitar de una version de prueba se lee como null y el carrito vuelve`() = runTest {

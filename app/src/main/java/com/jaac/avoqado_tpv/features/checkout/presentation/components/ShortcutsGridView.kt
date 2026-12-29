@@ -109,9 +109,10 @@ fun ShortcutsGridView(
 ) {
     var screen by remember { mutableStateOf(ShortcutsScreen.MAIN) }
 
-    // Sin red y sin permiso no hay PIN que lo autorice, pero el que ya está sí se puede quitar: «Cobrar» lo pide (hz:ec8ddb18:D2).
-    val descuentoSoloParaQuitar = sinRed && !canApplyDiscount
-    val descuentoApagado = descuentoSoloParaQuitar && !cartState.hayDescuentoDeCuenta
+    // Sin red, «Cobrar» pide quitar el descuento que no puede autorizar o el cupón: lo que ya está se quita aunque la persona no tenga el
+    // permiso (no hay PIN que lo autorice) o el negocio no tenga el plan (hz:ec8ddb18:D2).
+    val descuentoApagado = sinRed && !canApplyDiscount && !cartState.hayDescuentoDeCuenta
+    val descuentoSoloParaQuitar = sinRed && cartState.hayDescuentoDeCuenta && (!canApplyDiscount || manualDiscountPlanLocked)
 
     LaunchedEffect(sinRed, canCompItems, descuentoApagado) {
         // «Pagar después» NO se cierra solo: su envío vive en esa vista y cerrarla lo cortaría a medias. Sin red, «Confirmar» lo dice.

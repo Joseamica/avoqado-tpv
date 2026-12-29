@@ -633,6 +633,22 @@ class CheckoutViewModelReferralTest {
     }
 
     @Test
+    fun `D2 otro porcentaje reemplaza al del referido y quitarlo deja solo quien la recomendo`() = runTest {
+        val viewModel = createViewModel()
+        conReferidoDe15(viewModel)
+        assertTrue(viewModel.cartState.value.descuentoDelReferidoPuesto)
+
+        viewModel.applyManualPercentDiscount(10, null)
+        assertFalse(viewModel.cartState.value.descuentoDelReferidoPuesto)
+
+        viewModel.clearManualOrderDiscount()
+        assertFalse(viewModel.cartState.value.descuentoDelReferidoPuesto)
+        assertTrue(viewModel.referralValidation.value is ReferralCaptureUiState.Valid)
+        assertEquals(0, viewModel.cartState.value.discountCents)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun `D1 un cupon reemplaza al referido completo - quitar el codigo no toca el cupon`() = runTest {
         val viewModel = createViewModel()
         conReferidoDe15(viewModel)

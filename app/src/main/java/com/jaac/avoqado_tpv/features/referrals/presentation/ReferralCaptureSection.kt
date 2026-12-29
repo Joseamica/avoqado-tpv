@@ -94,7 +94,7 @@ fun ReferralCaptureSection(
     planLocked: Boolean = false,
     necesitaInternet: Boolean = false,
     /** Con otro descuento encima, o ya quitado, sólo queda quién recomendó a la clienta: su % ya no se dice (hz:ec8ddb18:D2). */
-    descuentoPuesto: Boolean = true,
+    descuentoPuesto: Boolean,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
 
@@ -373,6 +373,7 @@ private fun PreviewIdle() {
                 onValidate = {},
                 onClear = {},
                 onForceOverride = {},
+                descuentoPuesto = true,
             )
         }
     }
@@ -394,6 +395,7 @@ private fun PreviewValid() {
                 onValidate = {},
                 onClear = {},
                 onForceOverride = {},
+                descuentoPuesto = true,
             )
         }
     }
@@ -414,6 +416,7 @@ private fun PreviewExistingCustomer() {
                 onValidate = {},
                 onClear = {},
                 onForceOverride = {},
+                descuentoPuesto = true,
             )
         }
     }
@@ -432,6 +435,7 @@ private fun PreviewNoCustomer() {
                 onValidate = {},
                 onClear = {},
                 onForceOverride = {},
+                descuentoPuesto = true,
             )
         }
     }

@@ -88,9 +88,9 @@ data class CartState(
     val hayDescuentoDeCuenta: Boolean
         get() = hayDescuentoAMano || orderDiscount != null
 
-    /** El referido puede seguir en la venta con su descuento ya cambiado por otro o quitado. */
+    /** El referido puede seguir en la venta con su descuento ya cambiado por otro o quitado. Lo guardado en pesos por la 2.25.x ya no es su %. */
     val descuentoDelReferidoPuesto: Boolean
-        get() = orderDiscount == null && manualDiscountSource != null
+        get() = orderDiscount == null && manualDiscountSource != null && manualDiscountPercent != null
 
     /**
      * Lo que rebaja AHORA el descuento a mano: el % sigue a la venta y el monto fijo nunca pasa de lo que vale. Travels as `discount` (no

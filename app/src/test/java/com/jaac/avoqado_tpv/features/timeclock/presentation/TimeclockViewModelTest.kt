@@ -278,7 +278,7 @@ class TimeclockViewModelTest {
     }
 
     @Test
-    fun `P1 salida buena y se cae el internet — Inicio ya no encuentra guardado el turno viejo`() = prueba {
+    fun `P1 salida buena y falla la lectura que sigue — queda fuera, sin aviso, y Inicio no encuentra el turno viejo`() = prueba {
         reloj.lecturas(listOf(ok(dentro), Result.failure(sinRed)))
         reloj.salida = { Result.success(fuera) }
         val vm = abrir()
@@ -286,6 +286,11 @@ class TimeclockViewModelTest {
         vm.clockOut()
         advanceUntilIdle()
 
+        assertThat(reloj.ventanas).hasSize(2) // sí volvió a leer, y falló
+        val listo = vm.state.value as TimeclockState.Ready
+        assertThat(listo.currentEntry).isNull()
+        assertThat(listo.aviso).isNull()
+        assertThat(eventos).containsExactly(TimeclockEvent.ClockOutSuccess(fuera, fuera.totalHours))
         assertThat(guardada).isNull()
     }
 
@@ -434,12 +439,12 @@ class TimeclockViewModelTest {
     fun `P1 Cancelar la foto y no poder releer — no enseña TRABAJANDO, que ya puede ser viejo`() = prueba {
         ajustes = ajustes.copy(requireClockOutPhoto = true)
         reloj.lecturas(listOf(ok(dentro), Result.failure(sinRed)))
-        val vm = abrir()
-        vm.clockOut()
+        val vm = abrir(autoAction = "clockOut") // como desde Inicio
         advanceUntilIdle()
         vm.cancelPhotoCapture()
         advanceUntilIdle()
 
+        // Ni «No se registró tu salida»: la canceló, y lo que se cancela puede ser una entrada.
         assertThat((vm.state.value as TimeclockState.Error).message).isEqualTo("No se pudo leer tu asistencia. No hubo conexión.")
     }
 
@@ -479,7 +484,8 @@ class TimeclockViewModelTest {
     @Test
     fun `P1 cierra la cámara mientras se guardaba la foto — esa foto tardía ya no regresa a pedir confirmación`() = prueba {
         val vm = conFotoTomada()
-        vm.startPhotoCapture()
+        vm.retakePhoto()
+        assertThat(vm.state.value).isInstanceOf(TimeclockState.CapturingPhoto::class.java)
         reloj.leer = { delay(3_000); ok() }
         vm.cancelPhotoCapture()
         vm.onPhotoCaptured("/no/existe-tardia.jpg")

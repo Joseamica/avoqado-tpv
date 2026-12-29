@@ -244,8 +244,8 @@ class TimeclockViewModel @Inject constructor(
     private fun motivo(error: Throwable?): String = rechazo(error)
         ?: if (error is ApiException.NetworkError) "No hubo conexión." else "Avoqado no contestó."
 
-    /** Todavía no se manda nada: ni la entrada ni la salida que se pidió desde Inicio. */
-    private fun noSePudoLeer(error: Throwable?): String = when (autoAction) {
+    /** Todavía no se manda nada: ni la entrada ni la salida que se pidió desde Inicio, si sigue pendiente. */
+    private fun noSePudoLeer(error: Throwable?): String = when (autoAction.takeUnless { autoActionTriggered }) {
         "clockIn" -> "No se registró tu entrada."
         "clockOut" -> "No se registró tu salida."
         else -> "No se pudo leer tu asistencia."

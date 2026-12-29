@@ -124,11 +124,14 @@ internal data class CarritoDto(
     val orderType: String? = null,
     /** hz:0dc01bdd:D17. Nulo en lo guardado antes de este campo. */
     val referido: ReferidoDeLaVenta? = null,
+    /** hz:717fda70:D1. Nulo en lo guardado antes de este campo: vuelve como el monto que se veía, con su misma llave. */
+    val manualDiscountPercent: Int? = null,
 ) {
     fun aCarrito() = CartState(
         items = items.map { it.aRenglon() },
         orderDiscount = orderDiscount?.aDescuento(),
-        manualDiscountCents = manualDiscountCents,
+        manualDiscountFixedCents = manualDiscountCents,
+        manualDiscountPercent = manualDiscountPercent,
         manualDiscountReason = manualDiscountReason,
         manualDiscountSource = manualDiscountSource,
         orderNote = orderNote,
@@ -147,7 +150,8 @@ internal data class CarritoDto(
             llave = llave,
             items = cart.items.map(ItemDto::desde),
             orderDiscount = cart.orderDiscount?.let(DescuentoDto::desde),
-            manualDiscountCents = cart.manualDiscountCents,
+            manualDiscountCents = cart.manualDiscountFixedCents,
+            manualDiscountPercent = cart.manualDiscountPercent,
             manualDiscountReason = cart.manualDiscountReason,
             manualDiscountSource = cart.manualDiscountSource,
             orderNote = cart.orderNote,

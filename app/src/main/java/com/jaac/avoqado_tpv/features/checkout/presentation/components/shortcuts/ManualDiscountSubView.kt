@@ -34,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
+import com.jaac.avoqado_tpv.features.checkout.domain.model.porcentajeEnCentavos
 import com.jaac.avoqado_tpv.features.plan.domain.model.PlanTier
 import com.jaac.avoqado_tpv.features.plan.presentation.PlanGate
 import com.jaac.avoqado_tpv.features.tables.domain.enCentavos
@@ -44,9 +45,10 @@ import java.math.BigDecimal
  *  - **Porcentaje**: 0-100 of the gross subtotal
  *  - **Monto fijo**: any value up to the subtotal
  *
- * Reason is optional but recommended for audit. The amount is stored locally
- * on the cart as `manualDiscountCents` and travels to the backend in the
- * `discount` field (no Discount entity backing it).
+ * Reason is optional but recommended for audit. El carrito guarda lo que se
+ * escribió (el % o el monto) y lo que rebaja en ese momento,
+ * `manualDiscountCents`, travels to the backend in the `discount` field (no
+ * Discount entity backing it).
  *
  * If a predefined discount is currently applied, this view replaces it on
  * apply (UI shows a banner explaining the swap).
@@ -61,18 +63,21 @@ import java.math.BigDecimal
 fun ManualDiscountSubView(
     cartState: CartState,
     onApply: (amountCents: Int, reason: String?) -> Unit,
+    onApplyPercent: (percent: Int, reason: String?) -> Unit,
     onClear: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     planLocked: Boolean = false,
     /** 4d: la sesión no tiene «Aplicar descuentos»: se pone igual y, al cobrar, un gerente lo autoriza con su PIN. */
     loAutorizaUnGerente: Boolean = false,
+    /** Sin red no hay PIN que lo autorice: sólo se puede quitar el que ya está. */
+    soloQuitar: Boolean = false,
 ) {
     Column(modifier = modifier.fillMaxSize()) {
         SubViewHeader(title = "Descuento", onBack = onBack)
         if (loAutorizaUnGerente) {
             Text(
-                text = "Al cobrar, un gerente lo autoriza con su PIN",
+                text = if (soloQuitar) "Sin internet sólo puedes quitarlo" else "Al cobrar, un gerente lo autoriza con su PIN",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -83,7 +88,7 @@ fun ManualDiscountSubView(
         // dimmed + non-interactive behind the upsell card. Back stays usable
         // (header is outside the gate). Entitlement decision unchanged.
         PlanGate(
-            locked = planLocked,
+            locked = planLocked && !soloQuitar,
             featureTitle = "Descuento manual",
             tier = PlanTier.PRO,
             modifier = Modifier.fillMaxSize(),
@@ -91,8 +96,10 @@ fun ManualDiscountSubView(
             ManualDiscountFormBody(
                 cartState = cartState,
                 onApply = onApply,
+                onApplyPercent = onApplyPercent,
                 onClear = onClear,
                 onBack = onBack,
+                soloQuitar = soloQuitar,
             )
         }
     }
@@ -106,8 +113,10 @@ fun ManualDiscountSubView(
 private fun ManualDiscountFormBody(
     cartState: CartState,
     onApply: (amountCents: Int, reason: String?) -> Unit,
+    onApplyPercent: (percent: Int, reason: String?) -> Unit,
     onClear: () -> Unit,
     onBack: () -> Unit,
+    soloQuitar: Boolean,
 ) {
     var mode by remember { mutableStateOf(DiscountMode.PERCENT) }
     var input by remember { mutableStateOf("") }
@@ -131,20 +140,26 @@ private fun ManualDiscountFormBody(
                 .fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Current state banner
-            cartState.manualDiscountCents.takeIf { it > 0 }?.let { current ->
+            // Current state banner. Sigue puesto aunque ahora rebaje $0.00 (todo en cortesía): vuelve con el siguiente producto.
+            if (cartState.hayDescuentoAMano) {
                 CurrentDiscountBanner(
-                    amountText = "−$${String.format(java.util.Locale.US, "%,.2f", current / 100.0)}",
-                    reason = cartState.manualDiscountReason,
+                    amountText = "−$${String.format(java.util.Locale.US, "%,.2f", cartState.manualDiscountCents / 100.0)}",
+                    reason = cartState.manualDiscountLabel,
                     onClear = onClear,
                 )
             }
             if (cartState.orderDiscount != null) {
                 Text(
-                    text = "Descuento actual: ${cartState.orderDiscount.name} (${cartState.orderDiscount.formattedValue}). Si aplicas uno manual, este será reemplazado.",
+                    text = "Descuento actual: ${cartState.orderDiscount.name} (${cartState.orderDiscount.formattedValue})." +
+                        if (soloQuitar) "" else " Si aplicas uno manual, este será reemplazado.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+
+            if (soloQuitar) {
+                BotonQuitarDescuento(onClear, onBack)
+                return@Column
             }
 
             // Mode selector
@@ -208,41 +223,43 @@ private fun ManualDiscountFormBody(
             Button(
                 onClick = {
                     if (computedCents > 0) {
-                        onApply(computedCents, reason.trim().takeIf { it.isNotEmpty() })
+                        val motivo = reason.trim().takeIf { it.isNotEmpty() }
+                        if (mode == DiscountMode.PERCENT) onApplyPercent(porcentajeEscrito(input), motivo) else onApply(computedCents, motivo)
                         onBack()
                     }
                 },
                 enabled = computedCents > 0,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(if (cartState.manualDiscountCents > 0) "Reemplazar descuento" else "Aplicar")
+                Text(if (cartState.hayDescuentoAMano) "Reemplazar descuento" else "Aplicar")
             }
 
-            if (cartState.manualDiscountCents > 0 || cartState.orderDiscount != null) {
-                OutlinedButton(
-                    onClick = {
-                        onClear()
-                        onBack()
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Quitar descuento")
-                }
-            }
+            if (cartState.hayDescuentoDeCuenta) BotonQuitarDescuento(onClear, onBack)
         }
+    }
+}
+
+@Composable
+private fun BotonQuitarDescuento(onClear: () -> Unit, onBack: () -> Unit) {
+    OutlinedButton(
+        onClick = {
+            onClear()
+            onBack()
+        },
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text("Quitar descuento")
     }
 }
 
 private enum class DiscountMode { PERCENT, AMOUNT }
 
+private fun porcentajeEscrito(input: String): Int = (input.toIntOrNull() ?: 0).coerceIn(0, 100)
+
 private fun computeManualDiscountCents(mode: DiscountMode, input: String, subtotalCents: Int): Int {
     if (subtotalCents <= 0 || input.isBlank()) return 0
     return when (mode) {
-        DiscountMode.PERCENT -> {
-            val pct = input.toIntOrNull() ?: return 0
-            val clamped = pct.coerceIn(0, 100)
-            (subtotalCents * clamped / 100).coerceAtMost(subtotalCents)
-        }
+        DiscountMode.PERCENT -> porcentajeEnCentavos(subtotalCents, porcentajeEscrito(input))
         DiscountMode.AMOUNT -> {
             montoFijoEnCentavos(input, subtotalCents)
         }

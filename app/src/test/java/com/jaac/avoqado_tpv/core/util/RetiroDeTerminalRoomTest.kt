@@ -18,10 +18,13 @@ import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity
+import com.jaac.avoqado_tpv.core.data.local.entity.PendingRefundEntity
 import com.jaac.avoqado_tpv.core.data.network.ApiService
 import com.jaac.avoqado_tpv.core.data.network.dto.ActivationResponse
 import com.jaac.avoqado_tpv.core.data.network.dto.ActivationStatusResponse
 import com.jaac.avoqado_tpv.core.data.repository.ActivationRepositoryImpl
+import com.jaac.avoqado_tpv.features.cobropropio.DuenoDelLector
+import com.jaac.avoqado_tpv.features.cobropropio.LectorDelProceso
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerShadowSweepWorker
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerSweepScheduler
@@ -358,7 +361,7 @@ class RetiroDeTerminalRoomTest {
     @Test fun `lo que no es un cobro tambien la detiene, y una mesa rechazada no`() = runBlocking {
         db.syncIntentDao().insert(SyncIntentEntity(id = "mesa-1", venueId = NEGOCIO, seq = 1, type = "OPEN_TABLE", payloadJson = "{}", status = SyncIntentEntity.STATUS_PENDING))
         assertThat(retiro.pasarA("negocio-2", null)).isEqualTo(
-            "Esta terminal ahora es de otra sucursal. Tiene ventas o cortes de la sucursal anterior sin registrar: no la borres y avisa a Avoqado.",
+            "Esta terminal ahora es de otra sucursal. Tiene ventas, devoluciones o cortes de la sucursal anterior sin registrar: no la borres y avisa a Avoqado.",
         )
         db.syncIntentDao().resolve("mesa-1", SyncIntentEntity.STATUS_REJECTED, null, null, null)
         assertThat(retiro.pasarA("negocio-2", null)).isNull()
@@ -375,6 +378,39 @@ class RetiroDeTerminalRoomTest {
         db.syncIntentDao().dismiss("cobro-1", NEGOCIO)
         db.openHelper.writableDatabase.execSQL("UPDATE pending_payments SET acknowledged = 1")
         assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isNull()
+    }
+
+    /** Codex r1 #2 y #3: con la terminal ya en otra sucursal, la caja de allá no la puede revisar y el pago original no se encuentra. */
+    @Test fun `la devolucion rechazada sin revisar, o aprobada que no entro a la cola, tambien la detiene`() = runBlocking {
+        db.pendingRefundDao().insertIgnore(devolucion("dev-1", PendingRefundEntity.SYNC_STATUS_FAILED))
+        val aviso = "Tiene ventas, devoluciones o cortes de la sucursal anterior sin registrar: no la borres y avisa a Avoqado."
+        assertThat(retiro.pasarA("negocio-2", null)).endsWith(aviso)
+        db.openHelper.writableDatabase.execSQL("UPDATE pending_refunds SET acknowledged = 1")
+
+        db.paymentAttemptDao().insert(
+            PaymentAttemptEntity(
+                attemptId = "dev-2", venueId = NEGOCIO, processor = "ANGELPAY", kind = PaymentAttemptEntity.KIND_REFUND, amountCents = 1_000, tipCents = 0,
+                state = PaymentAttemptEntity.STATE_HOST_RESPONDIO, recordingRoute = "REFUND", paymentContextJson = "{}", createdAt = 1, updatedAt = 1,
+            ),
+        )
+        assertThat(retiro.pasarA("negocio-2", null)).endsWith(aviso)
+        assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
+
+        db.pendingRefundDao().insertIgnore(devolucion("dev-2", PendingRefundEntity.SYNC_STATUS_SUCCESS)) // ya entró, y se registró
+        assertThat(retiro.pasarA("negocio-2", null)).isNull()
+    }
+
+    private fun devolucion(llave: String, estado: String) = PendingRefundEntity(
+        idempotencyKey = llave, venueId = NEGOCIO, staffId = "mesera", processor = "ANGELPAY", originalPaymentId = "pago-1", amount = "10.00",
+        originalTotalAmount = "10.00", isPartialRefund = false, refundReason = "OTHER", merchantAccountId = "m-1", blumonSerialNumber = "",
+        originalOperationNumber = 0, authorizationNumber = "ANGELPAY_SDK", referenceNumber = "ref-1", entryMode = "OTHER", createdAt = 1, syncStatus = estado,
+    )
+
+    /** Codex r1 #6: la marca del lector vive fuera de [SecureStorage]; la sucursal nueva puede no usar el motor propio. */
+    @Test fun `al pasarse, quien usa el lector lo decide la configuracion de la nueva`() = runBlocking {
+        LectorDelProceso(context).anotarParaElSiguiente(DuenoDelLector.MOTOR)
+        assertThat(retiro.pasarA("negocio-2", null)).isNull()
+        assertThat(LectorDelProceso(context).dueno).isEqualTo(DuenoDelLector.SDK)
     }
 
     @Test fun `si no puede leer lo guardado no se pasa`() = runBlocking {

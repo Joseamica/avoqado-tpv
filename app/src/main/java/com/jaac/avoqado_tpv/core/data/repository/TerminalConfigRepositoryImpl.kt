@@ -118,6 +118,14 @@ class TerminalConfigRepositoryImpl @Inject constructor(
             val terminal = data.terminal
             val venue = terminal.venue
 
+            // hz:4c6cc82a:D18: ya es de otra sucursal y aquí todavía no se pasa (la portada no alcanzó a saberlo, o la mudaron con la app abierta):
+            // con las cuentas de cobro de ésa, una venta de la anterior se cobraría en la otra.
+            val aqui = secureStorage.getVenueId()
+            if (!aqui.isNullOrBlank() && aqui != terminal.venueId) {
+                Timber.w("🔐 [TerminalConfig] Config of another venue: ignored")
+                return Result.failure(Exception("Esta terminal ahora es de otra sucursal. Cierra la app y vuelve a abrirla con internet."))
+            }
+
             // Cache `angelpayAuth` for AngelPayCredentialResolver (Task 25 — spec §6.5).
             // PIN is in-memory only — never persisted to SecureStorage or disk (§4.5b).
             cachedAngelPayAuth.set(data.angelpayAuth)

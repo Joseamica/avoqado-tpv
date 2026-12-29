@@ -6,6 +6,7 @@ import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.network.ApiService
 import com.jaac.avoqado_tpv.core.data.network.dto.TerminalConfigResponse
 import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.test.runTest
@@ -134,5 +135,23 @@ class TerminalConfigRepositoryImplTest {
         assertThat(TerminalConfigRepositoryImpl(apiService = api, secureStorage = guardado).fetchConfig("S1").isSuccess).isTrue()
 
         verify { guardado.saveVenueType("RESTAURANT") }
+    }
+
+    /** hz:4c6cc82a:D18 (Codex r1 #1): con internet lento la portada entra a Inicio con la sesión de A, y aquí llegaban las cuentas de cobro de B. */
+    @Test
+    fun `fetchConfig no mete la configuracion de otra sucursal`() = runTest {
+        val api = mockk<ApiService>()
+        val guardado = mockk<SecureStorage>(relaxed = true) { every { getVenueId() } returns "v-anterior" }
+        val config = """{"success":true,"data":{"terminal":{"id":"t1","serialNumber":"S1","venueId":"v1",
+            "venue":{"id":"v1","name":"Prueba","slug":"prueba","type":"RESTAURANT"}},"merchantAccounts":[]}}"""
+        coEvery { api.getTerminalConfig(any()) } returns Response.success(Gson().fromJson(config, TerminalConfigResponse::class.java))
+        val repo = TerminalConfigRepositoryImpl(apiService = api, secureStorage = guardado)
+
+        assertThat(repo.fetchConfig("S1").exceptionOrNull()).hasMessageThat().contains("otra sucursal")
+        assertThat(repo.getCachedConfig()).isNull()
+        verify(exactly = 0) { guardado.saveTerminalId(any()) }
+
+        every { guardado.getVenueId() } returns "v1"
+        assertThat(repo.fetchConfig("S1").isSuccess).isTrue()
     }
 }

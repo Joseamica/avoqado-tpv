@@ -227,6 +227,11 @@ class DeviceInfoManager @Inject constructor(
         return venueId != null && !secureStorage.estaRetirada()
     }
 
+    /** Lo último que contestó el SERVIDOR en este proceso: si ya la tenía en otra sucursal, perder la red después no lo cambia. */
+    @Volatile
+    var ultimoEstado: ActivationStatusResponse? = null
+        private set
+
     /**
      * hz:4c6cc82a:D18: ¿el SERVIDOR la tiene activada en una sucursal que no es la que recuerda? Se le pasa la respuesta de
      * [checkActivationStatusWithBackend], que ya guardó la del SERVIDOR si aquí no había ninguna o si estaba retirada.
@@ -271,6 +276,7 @@ class DeviceInfoManager @Inject constructor(
 
             if (response.isSuccessful && response.body() != null) {
                 val status = response.body()!!
+                ultimoEstado = status
                 Timber.d("✅ Backend activation check: isActivated=${status.isActivated}, status=${status.status}")
 
                 // 🚨 SECURITY: Only clear local data if terminal is RETIRED (stolen/revoked)

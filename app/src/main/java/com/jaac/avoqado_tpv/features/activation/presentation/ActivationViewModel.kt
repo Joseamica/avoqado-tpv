@@ -333,7 +333,10 @@ class ActivationViewModel @Inject constructor(
                     Timber.d("🔄 [Activation] Auto-retry: server unreachable (${result.exception?.message})")
                     // La que borraron de Avoqado contesta 404: ya subió sus cobros y seguiría diciendo «Está subiendo 1 cobro».
                     // Si no está retirada, se queda el que hubiera: sin internet sigue guardando lo de la otra sucursal (hz:4c6cc82a:D18).
-                    retiroDeTerminal.avisoAlAbrir()?.let { _avisoDeRetirada.value = it }
+                    // Lo que ya se supo antes de perder la red (la portada, por ejemplo) también se dice.
+                    val enOtra = deviceInfoManager.ultimoEstado?.takeIf { deviceInfoManager.activadaEnOtraSucursal(it) }
+                    (retiroDeTerminal.avisoAlAbrir() ?: enOtra?.let { retiroDeTerminal.avisoDeLaAnterior(it.venueName) })
+                        ?.let { _avisoDeRetirada.value = it }
                     false
                 }
             }

@@ -11,6 +11,7 @@ import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.core.util.RetiroDeTerminal
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +30,7 @@ class ActivationViewModelRetiradaTest {
     private val aparato = mockk<DeviceInfoManager> {
         every { getSerialNumber() } returns "AVQD-1"
         every { activadaEnOtraSucursal(any()) } returns false
+        every { ultimoEstado } returns null
     }
     private val retiro = mockk<RetiroDeTerminal> { coEvery { aviso() } returns "Esta terminal fue retirada." }
     private val conexion = ConnectionStateManager()
@@ -98,6 +100,18 @@ class ActivationViewModelRetiradaTest {
         assertThat(pantalla.checkAlreadyActivatedOnBackend()).isTrue() // ya no queda nada
         assertThat(pantalla.avisoDeRetirada.value).isNull()
         assertThat(pantalla.hayQueReabrir).isTrue()
+    }
+
+    /** Codex r1 #7 de D18: la portada ya sabía que es de otra; si aquí la red falla, sólo decía «Ingresa el código de activación». */
+    @Test fun `si la portada ya lo supo y aqui no hay red, dice lo que guarda y no se pasa`() = runBlocking {
+        every { aparato.activadaEnOtraSucursal(any()) } returns true
+        every { aparato.ultimoEstado } returns ActivationStatusResponse(true, "ACTIVE", "negocio-1", "Fonda", "fonda", null, null)
+        coEvery { aparato.checkActivationStatusWithBackend() } returns Result.Error(ApiException.NetworkError(java.io.IOException("sin red")))
+        coEvery { retiro.avisoDeLaAnterior("Fonda") } returns "Tiene 1 cobro de la sucursal anterior"
+        val pantalla = pantalla(retirada = false)
+        assertThat(pantalla.checkAlreadyActivatedOnBackend()).isFalse()
+        assertThat(pantalla.avisoDeRetirada.value).isEqualTo("Tiene 1 cobro de la sucursal anterior")
+        coVerify(exactly = 0) { retiro.pasarA(any(), any()) } // sin el SERVIDOR no cambia de sucursal
     }
 
     /** Codex r2 #6: el diálogo «Configuración Pendiente» no se puede cerrar y tapaba para siempre el aviso de retirada. */

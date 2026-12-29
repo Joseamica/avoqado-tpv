@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.withTransaction
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
+import com.jaac.avoqado_tpv.features.cobropropio.DuenoDelLector
+import com.jaac.avoqado_tpv.features.cobropropio.LectorDelProceso
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerSweepScheduler
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -56,23 +58,33 @@ class RetiroDeTerminal @Inject constructor(
      * ningún PIN entraba. Contesta null si ya quedó en la nueva, sin la sesión de la anterior; quien llama vuelve a abrir la app, porque el
      * lector y las cuentas de cobro de este proceso son los de la anterior. Si todavía guarda algo sin registrar no se pasa, y contesta lo que lee
      * quien la tiene en la mano. No lo manda a subir, a diferencia de [cerrar]: con la terminal ya en otra sucursal, el SERVIDOR rechaza para
-     * siempre el efectivo de Mesas que trae su turno. Por eso también la detiene el cobro rechazado que nadie ha resuelto: sólo existe aquí.
+     * siempre el efectivo de Mesas que trae su turno.
      */
     suspend fun pasarA(venueId: String, nombre: String?): String? {
-        val (queda, cobros) = leer(true to 0) {
-            val rechazados = cobrosRechazados()
-            (rechazados > 0 || quedaPorSubir()) to cobrosPorSubir() + rechazados
-        }
-        if (queda) {
-            Timber.w("⚠️ [Retiro] Activada en otra sucursal con algo de la anterior sin registrar: no se pasa")
-            val cuanto = if (cobros > 0) enTexto(cobros) else "ventas o cortes"
-            return "Esta terminal ahora es de ${nombre?.let { "«$it»" } ?: "otra sucursal"}. " +
-                "Tiene $cuanto de la sucursal anterior sin registrar: no la borres y avisa a Avoqado."
-        }
+        avisoDeLaAnterior(nombre)?.let { return it }
         secureStorage.clearAll()
         secureStorage.saveVenueId(venueId)
+        LectorDelProceso(context).anotarParaElSiguiente(DuenoDelLector.SDK) // como el borrado de fábrica: lo decide la configuración de la nueva
         Timber.w("🔄 [Retiro] Activada en otra sucursal: ya es la que recuerda")
         return null
+    }
+
+    /**
+     * Qué guarda todavía de la sucursal que recuerda, ahora que el SERVIDOR la tiene en la de [nombre]; null si nada. Cuenta también lo que ya no
+     * sube solo: el cobro o la devolución rechazados que nadie ha revisado, y la devolución aprobada que no entró a la cola. Sólo existen aquí.
+     */
+    suspend fun avisoDeLaAnterior(nombre: String?): String? {
+        val (queda, cobros) = leer(true to 0) {
+            val anterior = secureStorage.getVenueId().orEmpty()
+            val rechazados = cobrosRechazados(anterior)
+            val devoluciones = pendingRefundDao().blockingForVenue(anterior).size + paymentAttemptDao().contarDevolucionesSinCola(anterior)
+            (rechazados + devoluciones > 0 || quedaPorSubir()) to cobrosPorSubir() + rechazados
+        }
+        if (!queda) return null
+        Timber.w("⚠️ [Retiro] Activada en otra sucursal con algo de la anterior sin registrar: no se pasa")
+        val cuanto = if (cobros > 0) enTexto(cobros) else "ventas, devoluciones o cortes"
+        return "Esta terminal ahora es de ${nombre?.let { "«$it»" } ?: "otra sucursal"}. " +
+            "Tiene $cuanto de la sucursal anterior sin registrar: no la borres y avisa a Avoqado."
     }
 
     fun estaRetirada(): Boolean = secureStorage.estaRetirada()
@@ -103,11 +115,9 @@ class RetiroDeTerminal @Inject constructor(
     private suspend fun AvoqadoDatabase.cobrosPorSubir(): Int =
         syncIntentDao().contarCobrosPorSubir() + pendingPaymentDao().contarPorSubir() + tarjetasSinResolver()
 
-    /** Cobros de esta sucursal que el SERVIDOR rechazó para siempre y nadie ha descartado ni revisado. */
-    private suspend fun AvoqadoDatabase.cobrosRechazados(): Int {
-        val venueId = secureStorage.getVenueId().orEmpty()
-        return syncIntentDao().rejectedForVenue(venueId).count { it.type == SyncIntentTypes.PAY_CASH } + pendingPaymentDao().contarRechazados(venueId)
-    }
+    /** Cobros de [venueId] que el SERVIDOR rechazó para siempre y nadie ha descartado ni revisado. */
+    private suspend fun AvoqadoDatabase.cobrosRechazados(venueId: String): Int =
+        syncIntentDao().rejectedForVenue(venueId).count { it.type == SyncIntentTypes.PAY_CASH } + pendingPaymentDao().contarRechazados(venueId)
 
     private fun enTexto(cobros: Int) = if (cobros == 1) "1 cobro" else "$cobros cobros"
 

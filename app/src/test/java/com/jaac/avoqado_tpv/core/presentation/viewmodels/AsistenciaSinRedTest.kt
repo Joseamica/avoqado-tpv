@@ -146,7 +146,7 @@ class AsistenciaSinRedTest {
     @Test
     fun `sin red el servidor que responde 503 o 524 también cuenta como sin red`() {
         dao.filas[VENUE to STAFF] = guardada(status = "CLOCKED_IN")
-        for (codigo in listOf(502, 503, 504, 520, 524, 527)) {
+        for (codigo in listOf(500, 502, 503, 504, 520, 524, 527)) {
             coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF) } returns
                 kotlin.Result.failure(ApiException.HttpError(codigo, "borde"))
             val vm = crearVm()
@@ -221,6 +221,24 @@ class AsistenciaSinRedTest {
         esperarAsistencia(vm)
 
         assertThat(vm.currentTimeEntry.value).isNull()
+    }
+
+    @Test
+    fun `P1 una lectura vieja que llega al final no tapa la salida que se acaba de registrar`() {
+        val vieja = kotlinx.coroutines.CompletableDeferred<kotlin.Result<TimeEntry?>>()
+        val preguntada = kotlinx.coroutines.CompletableDeferred<Unit>()
+        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF) } coAnswers { preguntada.complete(Unit); vieja.await() }
+        val vm = crearVm()
+        runBlocking { withTimeout(10_000) { preguntada.await() } }
+
+        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF) } returns kotlin.Result.success(null) // ya salió
+        vm.refreshAttendance()
+        esperarAsistencia(vm)
+        vieja.complete(kotlin.Result.success(entrada(id = "te-1", status = TimeEntryStatus.CLOCKED_IN, clockIn = LocalDateTime.of(2026, 10, 21, 9, 30))))
+        Thread.sleep(300) // corre en Dispatchers.IO de verdad: se le da tiempo de llegar
+
+        assertThat(vm.currentTimeEntry.value).isNull()
+        assertThat(dao.filas).isEmpty()
     }
 
     @Test

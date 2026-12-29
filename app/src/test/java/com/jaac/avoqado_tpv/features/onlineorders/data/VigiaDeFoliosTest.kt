@@ -4,6 +4,7 @@ import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
+import com.jaac.avoqado_tpv.core.data.local.entities.CachedTimeEntryEntity
 import com.jaac.avoqado_tpv.core.domain.models.ApiException
 import com.jaac.avoqado_tpv.core.data.manager.LockScreenManager
 import com.jaac.avoqado_tpv.core.data.manager.MaintenanceManager
@@ -159,7 +160,14 @@ class VigiaDeFoliosTest {
         folios, shifts, asistencia, ajustes, storage, { hora }, { timbres++ }, { ponerAlarma(it) }, anuncia,
         ComandaDeApoyo(folios, impresora, EmptyCoroutineContext) { monotonico },
         cola = mockk(), // sin `prepararA` ni se consulta (ver CobradoSinRedAvisaRoomTest)
+        checadas = mockk {
+            coEvery { leer("v1", "st1") } answers { checadaGuardada?.let { CachedTimeEntryEntity("v1", "st1", "t1", it, null, 0L) } }
+            coEvery { guardar(any()) } answers { checadaGuardada = firstArg<CachedTimeEntryEntity>().status }
+            coEvery { borrar("v1", "st1") } answers { checadaGuardada = null }
+        },
     )
+
+    private var checadaGuardada: String? = null
 
     /** El vigía con el scope de la prueba; se cancela al final (memoria de la TPV, líneas 33-34). */
     private suspend fun kotlinx.coroutines.test.TestScope.conVigia(
@@ -1306,6 +1314,51 @@ class VigiaDeFoliosTest {
             entradaRegistrada = true
             vigia.sondearYa()
             assertThat(vigia.estado.value.sinEntrada).isFalse()
+        }
+    }
+
+    /** hz:4c6cc82a:D17 — si no se puede preguntar la entrada, vale la última que confirmó este aparato: la misma que enseña Inicio. */
+    @Test
+    fun `un 500 o sin red al preguntar la entrada — vale la guardada, y si acaba de salir en el checador ya no`() = runTest {
+        checadaObligatoria = true
+        entradaRegistrada = true
+        respuesta = { Result.success(pagina(porPagar = emptyList(), tarjetas = listOf(tarjeta("t1")))) }
+        conVigia { vigia ->
+            assertThat(vigia.estado.value.sinEntrada).isFalse()
+            for (falla in listOf(ApiException.HttpError(500, "tronó"), ApiException.NetworkError(IOException("sin red")))) {
+                coEvery { asistencia.findActiveEntryForStaff("v1", "st1") } returns kotlin.Result.failure(falla)
+                checadaGuardada = "CLOCKED_IN"
+                vigia.sondearYa()
+                assertThat(vigia.estado.value.sinEntrada).isFalse()
+
+                checadaGuardada = null // el checador registró su salida y la borró
+                vigia.sondearYa()
+                assertThat(vigia.estado.value.sinEntrada).isTrue()
+            }
+        }
+    }
+
+    /** hz:4c6cc82a:D17 — lo que contesta el SERVIDOR aquí también se guarda: si salió en otra terminal, un 503 después no revive su entrada. */
+    @Test
+    fun `el SERVIDOR dice que ya salió y luego no contesta — sigue sin entrada, y al revés`() = runTest {
+        checadaObligatoria = true
+        respuesta = { Result.success(pagina(porPagar = emptyList(), tarjetas = listOf(tarjeta("t1")))) }
+        var contesta = true
+        checadaGuardada = "CLOCKED_IN" // la entrada que guardó Inicio
+        entradaRegistrada = true
+        conVigia { vigia ->
+            coEvery { asistencia.findActiveEntryForStaff("v1", "st1") } answers { // aquí dentro: conVigia pone el suyo al empezar
+                if (contesta) kotlin.Result.success(if (entradaRegistrada) entrada() else null)
+                else kotlin.Result.failure(ApiException.HttpError(503, "Servicio no disponible"))
+            }
+            for (tieneEntrada in listOf(false, true)) {
+                entradaRegistrada = tieneEntrada
+                contesta = true
+                vigia.sondearYa()
+                contesta = false
+                vigia.sondearYa()
+                assertThat(vigia.estado.value.sinEntrada).isEqualTo(!tieneEntrada)
+            }
         }
     }
 

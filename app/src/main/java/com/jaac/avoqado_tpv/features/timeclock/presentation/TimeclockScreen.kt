@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.timeclock.presentation
 
 import android.content.res.Configuration
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
@@ -26,6 +27,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -64,6 +68,8 @@ fun TimeclockScreen(
         File(context.cacheDir, "clockin_photos").apply { mkdirs() }
     }
 
+    BackHandler(onBack = onNavigateBack) // como la flecha: sin esto Inicio regresaba sin volver a preguntar
+
     val hasAutoAction = viewModel.hasAutoAction
 
     LaunchedEffect(Unit) {
@@ -77,7 +83,8 @@ fun TimeclockScreen(
                     if (hasAutoAction) onAutoLogin()
                 }
                 is TimeclockEvent.AutoActionSkipped -> onAutoLogin()
-                else -> {}
+                // Sin `else`: un evento nuevo que nadie enseñe no compila (así se perdían los errores, hz:4c6cc82a:D17).
+                is TimeclockEvent.BreakStarted, is TimeclockEvent.BreakEnded -> {}
             }
         }
     }
@@ -120,16 +127,7 @@ fun TimeclockScreen(
                 is TimeclockState.Loading -> AvoqadoLoadingOverlay("Cargando...")
                 is TimeclockState.Processing -> {
                     // Show last known state with overlay
-                    PulseContent(
-                        state = TimeclockState.Ready(
-                            staffId = "",
-                            staffName = "",
-                            currentEntry = null,
-                            recentEntries = emptyList(),
-                            totalHoursToday = BigDecimal.ZERO
-                        ),
-                        onClockIn = {}, onClockOut = {}, onDone = {}
-                    )
+                    viewModel.ultimaLectura?.let { PulseContent(state = it, onClockIn = {}, onClockOut = {}, onDone = {}) }
                     AvoqadoLoadingOverlay(currentState.message)
                 }
                 is TimeclockState.Ready -> {
@@ -149,6 +147,7 @@ fun TimeclockScreen(
                         staffName = currentState.staffName,
                         canSkip = currentState.canSkip,
                         photoType = currentState.photoType,
+                        aviso = currentState.aviso,
                         onTakePhoto = viewModel::startPhotoCapture,
                         onSkip = viewModel::skipPhoto,
                         onCancel = viewModel::cancelPhotoCapture,
@@ -167,7 +166,7 @@ fun TimeclockScreen(
                     )
                 }
                 is TimeclockState.UploadingPhoto -> {
-                    PhotoUploadProgress(currentState.progress)
+                    AvoqadoLoadingOverlay("Subiendo foto...")
                 }
                 is TimeclockState.Error -> ErrorContent(currentState.message, viewModel::retry, onNavigateBack)
                 is TimeclockState.InvalidPin -> ErrorContent(currentState.message, null, onNavigateBack)
@@ -220,6 +219,8 @@ private fun PulseContent(
         // 1. Header Section (Staff Info)
         StaffHeader(state.staffName, state.totalHoursToday)
 
+        state.aviso?.let { AvisoEnRojo(it) }
+
         // Auto Clock-Out Notice - Show if last entry was auto-closed by system
         val lastAutoClosedEntry = state.recentEntries.firstOrNull { it.autoClockOut }
         if (lastAutoClosedEntry != null && state.currentEntry == null) {
@@ -246,6 +247,27 @@ private fun PulseContent(
             onClockOut = onClockOut,
             onDone = onDone
         )
+    }
+}
+
+/** Lo que no quedó. Se queda fijo hasta el siguiente intento: quien ya se iba lo alcanza a leer. */
+@Composable
+private fun AvisoEnRojo(aviso: AvisoDelChecador) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics { liveRegion = LiveRegionMode.Assertive },
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(aviso.titulo, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(aviso.detalle, style = MaterialTheme.typography.bodyMedium)
+        }
     }
 }
 
@@ -593,15 +615,12 @@ private fun PrimaryActionButton(
     }
 }
 
-// Reuse existing helper components for Photo and Error states...
-@Composable
-private fun PhotoUploadProgress(progress: Float) { /* ... keep existing ... */ }
-
 @Composable
 private fun ClockInPhotoPrompt(
     staffName: String,
     canSkip: Boolean,
     photoType: PhotoType = PhotoType.CLOCK_IN_SELFIE,
+    aviso: AvisoDelChecador? = null,
     onTakePhoto: () -> Unit,
     onSkip: () -> Unit,
     onCancel: () -> Unit,
@@ -618,7 +637,7 @@ private fun ClockInPhotoPrompt(
     val description = when (photoType) {
         PhotoType.CLOCK_IN_SELFIE -> "Se requiere una foto selfie para registrar tu entrada. También se guardará tu ubicación GPS."
         PhotoType.FACADE -> "Toma una foto del modulo de venta."
-        PhotoType.DEPOSIT_VOUCHER -> "Toma una foto del comprobante de deposito bancario."
+        PhotoType.DEPOSIT_VOUCHER -> "Toma una foto del comprobante de depósito bancario."
         PhotoType.CLOCK_OUT_SELFIE -> "Toma una selfie para confirmar tu registro de salida."
     }
     val icon = when (photoType) {
@@ -664,6 +683,8 @@ private fun ClockInPhotoPrompt(
                         )
                     }
                 }
+
+                aviso?.let { AvisoEnRojo(it) }
 
                 // Title
                 Text(
@@ -988,6 +1009,23 @@ private fun PulseWorkingPreview() {
                 ),
                 recentEntries = emptyList(),
                 totalHoursToday = BigDecimal.ZERO
+            ),
+            {}, {}, {}
+        )
+    }
+}
+
+@Preview(name = "Pulse - Salida sin confirmar", showBackground = true, widthDp = 360, heightDp = 640)
+@Composable
+private fun PulseConAvisoPreview() {
+    AvoqadoTheme {
+        PulseContent(
+            state = TimeclockState.Ready(
+                staffId = "1", staffName = "Fernando", currentEntry = null, recentEntries = emptyList(), totalHoursToday = BigDecimal.ZERO,
+                aviso = AvisoDelChecador(
+                    "No se pudo confirmar tu salida",
+                    "Sin conexión. Inténtalo otra vez. Si ya quedó, no se repite. Si te tienes que ir, avísale a tu gerente."
+                )
             ),
             {}, {}, {}
         )

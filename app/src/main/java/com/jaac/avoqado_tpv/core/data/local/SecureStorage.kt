@@ -85,6 +85,7 @@ class SecureStorage @Inject constructor(
         private const val KEY_VENUE_ID = "venue_id"
         private const val KEY_RETIRADA = "terminal_retirada"
         private const val KEY_PIDE_PIN = "terminal_pide_pin"
+        private const val KEY_SE_MUDA_A = "terminal_se_muda_a"
         private const val KEY_VENUE_SLUG = "venue_slug"  // 📸 For Firebase Storage path: venues/{venueSlug}/verifications/
         private const val KEY_STAFF_ID = "staff_id"
         private const val KEY_FIRMA_DE_AUTOR = "firma_de_autor"
@@ -332,7 +333,20 @@ class SecureStorage @Inject constructor(
             masterKey,
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-        )
+        ).also(::terminarLaMudanza)
+    }
+
+    /**
+     * hz:4c6cc82a:D18: la terminal pasa a [venueId] la próxima vez que se abra la app. No se borra aquí: en este proceso, una descarga de la
+     * anterior que conteste después volvería a guardar lo suyo.
+     */
+    fun mudarAlReabrir(venueId: String) =
+        check(encryptedPrefs.edit().putString(KEY_SE_MUDA_A, venueId).commit()) { "Could not save the new venue" }
+
+    /** El proceso nuevo borra lo de la anterior al abrir el almacén, antes de que nadie lo lea. Si el disco falla sigue en ella y se vuelve a intentar. */
+    internal fun terminarLaMudanza(prefs: SharedPreferences) {
+        runCatching { prefs.getString(KEY_SE_MUDA_A, null)?.let { vaciar(prefs, it) } }
+            .onFailure { Timber.e(it, "❌ [Retiro] No se pudo terminar la mudanza") }
     }
 
     // ========== Session Management ==========
@@ -432,7 +446,7 @@ class SecureStorage @Inject constructor(
         // hz:4c6cc82a:D12: si la reactivan en otro negocio antes de acabar de subir, la sesión del anterior no pasa al nuevo.
         if (estaRetirada() && venueId != getVenueId()) clearAll()
         val cambia = venueId != getVenueId()
-        encryptedPrefs.edit().putString(KEY_VENUE_ID, venueId).remove(KEY_RETIRADA)
+        encryptedPrefs.edit().putString(KEY_VENUE_ID, venueId).remove(KEY_RETIRADA).remove(KEY_SE_MUDA_A)
             .apply { if (cambia) putBoolean(KEY_PIDE_PIN, true) } // hz:4c6cc82a:D18: con la sesión de otra sucursal nadie abre en Inicio
             .commit() // al reactivarla el proceso muere enseguida
     }
@@ -1120,17 +1134,17 @@ class SecureStorage @Inject constructor(
     /**
      * Clear ALL data from secure storage
      * ⚠️ USE WITH CAUTION - This will delete everything
-     * @param venueId hz:4c6cc82a:D18: la sucursal que recuerda desde ahora, en la misma escritura: nunca hay un momento sin ninguna.
      */
-    @Synchronized // con quien compara la sucursal y guarda lo que bajó: o lo borra, o ese ya ve la nueva
-    fun clearAll(venueId: String? = null) {
+    fun clearAll() = vaciar(encryptedPrefs)
+
+    private fun vaciar(prefs: SharedPreferences, venueId: String? = null) {
         // Device command identity and unacknowledged receipts survive the wipe;
         // neither grants staff, venue or payment access.
-        val serial = getSerialNumber()
-        val enrolled = getString("tpv_command_enrolled")
-        val commandToken = getString("tpv_command_token")
-        val commandInbox = getString("tpv_command_inbox")
-        check(encryptedPrefs.edit().clear()
+        val serial = prefs.getString(KEY_SERIAL_NUMBER, null)
+        val enrolled = prefs.getString("tpv_command_enrolled", null)
+        val commandToken = prefs.getString("tpv_command_token", null)
+        val commandInbox = prefs.getString("tpv_command_inbox", null)
+        check(prefs.edit().clear()
             .putString(KEY_SERIAL_NUMBER, serial)
             .putString(KEY_VENUE_ID, venueId)
             .putString("tpv_command_enrolled", enrolled)

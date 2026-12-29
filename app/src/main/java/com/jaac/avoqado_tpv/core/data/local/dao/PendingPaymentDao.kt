@@ -266,9 +266,12 @@ interface PendingPaymentDao {
     @Query("SELECT COUNT(*) FROM pending_payments WHERE sync_status IN ('PENDING', 'SYNCING') OR (sync_status = 'FAILED' AND permanent = 0)")
     suspend fun contarPorSubir(): Int
 
-    /** hz:4c6cc82a:D18: los que el SERVIDOR rechazó para siempre y nadie ha revisado. Los que no son `permanent` ya los cuenta [contarPorSubir]. */
-    @Query("SELECT COUNT(*) FROM pending_payments WHERE venue_id = :venueId AND sync_status = 'FAILED' AND permanent = 1 AND acknowledged = 0")
-    suspend fun contarRechazados(venueId: String): Int
+    /** hz:4c6cc82a:D18: los que el SERVIDOR rechazó para siempre, o registró por otro importe, y nadie ha revisado. Los demás ya los cuenta [contarPorSubir]. */
+    @Query("""
+        SELECT COUNT(*) FROM pending_payments WHERE venue_id = :venueId AND acknowledged = 0
+        AND ((sync_status = 'FAILED' AND permanent = 1) OR (sync_status = 'SUCCESS' AND requiere_revision = 1))
+    """)
+    suspend fun contarSinRevisar(venueId: String): Int
 
     /** Efectivo nuevo y legacy del negocio, con la misma semántica de prefijos que QueuedPayment.isCash. */
     @Query("""

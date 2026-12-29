@@ -119,24 +119,9 @@ class TerminalConfigRepositoryImpl @Inject constructor(
             val terminal = data.terminal
             val venue = terminal.venue
 
-            // Con el candado de `clearAll` (hz:4c6cc82a:D18): entre comparar la sucursal y guardar lo suyo no cabe una mudanza.
-            synchronized(secureStorage) {
-                if (terminal.esDeOtraSucursal(secureStorage.getVenueId())) {
-                    Timber.w("🔐 [TerminalConfig] Config of another venue: ignored")
-                    return Result.failure(Exception(TERMINAL_DE_OTRA_SUCURSAL))
-                }
-
-                // Save venue timezone for date/time display throughout the app
-                venue?.timezone?.let {
-                    secureStorage.saveVenueTimezone(it)
-                    VenueTimeZone.invalidateCache()
-                }
-
-                // El giro decide cómo se dice («reserva» o «cita») y si hay mesas: se guarda aquí para que valga también al activar (hz:4088e050:D1).
-                secureStorage.saveVenueType(venue?.type)
-
-                // Save terminal ID (needed for messaging API and other terminal-specific endpoints)
-                secureStorage.saveTerminalId(terminal.id)
+            if (terminal.esDeOtraSucursal(secureStorage.getVenueId())) {
+                Timber.w("🔐 [TerminalConfig] Config of another venue: ignored")
+                return Result.failure(Exception(TERMINAL_DE_OTRA_SUCURSAL))
             }
 
             // Cache `angelpayAuth` for AngelPayCredentialResolver (Task 25 — spec §6.5).
@@ -151,6 +136,18 @@ class TerminalConfigRepositoryImpl @Inject constructor(
             // AngelPay login. Falls back to empty list when backend doesn't populate it
             // (old TPV / non-NEXGO / PAX flavors). PIN inside each entry is in-memory only.
             cachedAngelPayAccounts.set(data.angelpayAccounts ?: emptyList())
+
+            // Save venue timezone for date/time display throughout the app
+            venue?.timezone?.let {
+                secureStorage.saveVenueTimezone(it)
+                VenueTimeZone.invalidateCache()
+            }
+
+            // El giro decide cómo se dice («reserva» o «cita») y si hay mesas: se guarda aquí para que valga también al activar (hz:4088e050:D1).
+            secureStorage.saveVenueType(venue?.type)
+
+            // Save terminal ID (needed for messaging API and other terminal-specific endpoints)
+            secureStorage.saveTerminalId(terminal.id)
 
             // Map terminal DTO to TerminalInfo
             val terminalInfo = TerminalInfo(

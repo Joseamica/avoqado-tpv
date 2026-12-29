@@ -336,19 +336,33 @@ class RetiroDeTerminalRoomTest {
         assertThat(storage.getVenueId()).isEqualTo(NEGOCIO) // preguntar no la cambia: la portada puede tener una sesión viva
 
         assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isNull()
+        // Codex r3 #2, r4 #2 y r5 #2: lo que este proceso pidió con la anterior y contesta ya tarde.
+        storage.saveVenueCity("la ciudad de la anterior")
+        storage.setShiftSystemEnabled(false)
+        reabre()
+        assertThat(storage.getVenueCity()).isNull()
+        assertThat(storage.isShiftSystemEnabled()).isTrue()
         assertThat(storage.getVenueId()).isEqualTo("negocio-2")
         assertThat(storage.getToken()).isNull()
         assertThat(storage.getStaffId()).isNull()
         assertThat(storage.abreEnInicio()).isFalse()
         assertThat(storage.getSerialNumber()).isEqualTo(aparato.getSerialNumber()) // sin su serie, el PIN no deja entrar
         assertThat(aparato.isDeviceActivated()).isTrue()
+
+        storage.saveSessionTokens("de-la-nueva", "refresh", null)
+        reabre() // las siguientes veces que abre no borra nada
+        assertThat(storage.getToken()).isEqualTo("de-la-nueva")
     }
+
+    /** Lo que hace el almacén al abrirse en un proceso nuevo. */
+    private fun reabre() = storage.terminarLaMudanza(context.getSharedPreferences("retiro", Context.MODE_PRIVATE))
 
     @Test fun `con un cobro de la anterior por subir no se pasa, no lo sube y lo dice`() = runBlocking {
         cobroDeMesa()
         assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isEqualTo(
-            "Esta terminal ahora es de «Fonda Norte». Tiene 1 cobro de la sucursal anterior sin registrar: no la borres y avisa a Avoqado.",
+            "Esta terminal ahora es de «Fonda Norte». Tiene 1 cobro de la sucursal anterior sin registrar o sin revisar: no la borres y avisa a Avoqado.",
         )
+        reabre()
         assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
         assertThat(storage.getToken()).isEqualTo("token")
         // Con la terminal ya en la otra, el SERVIDOR rechazaría para siempre ese efectivo.
@@ -356,13 +370,14 @@ class RetiroDeTerminalRoomTest {
 
         db.syncIntentDao().resolve("cobro-1", SyncIntentEntity.STATUS_ACKED, null, null, null)
         assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isNull()
+        reabre()
         assertThat(storage.getVenueId()).isEqualTo("negocio-2")
     }
 
     @Test fun `lo que no es un cobro tambien la detiene, y una mesa rechazada no`() = runBlocking {
         db.syncIntentDao().insert(SyncIntentEntity(id = "mesa-1", venueId = NEGOCIO, seq = 1, type = "OPEN_TABLE", payloadJson = "{}", status = SyncIntentEntity.STATUS_PENDING))
         assertThat(retiro.pasarA("negocio-2", null)).isEqualTo(
-            "Esta terminal ahora es de otra sucursal. Tiene ventas, devoluciones o cortes de la sucursal anterior sin registrar: no la borres y avisa a Avoqado.",
+            "Esta terminal ahora es de otra sucursal. Tiene ventas, devoluciones o cortes de la sucursal anterior sin registrar o sin revisar: no la borres y avisa a Avoqado.",
         )
         db.syncIntentDao().resolve("mesa-1", SyncIntentEntity.STATUS_REJECTED, null, null, null)
         assertThat(retiro.pasarA("negocio-2", null)).isNull()
@@ -378,6 +393,18 @@ class RetiroDeTerminalRoomTest {
 
         db.syncIntentDao().dismiss("cobro-1", NEGOCIO)
         db.openHelper.writableDatabase.execSQL("UPDATE pending_payments SET acknowledged = 1")
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isNull()
+    }
+
+    /** Codex r5 #1 de D18: el SERVIDOR sí la registró, pero por otro importe: la gerente la marca «Revisado» en la terminal, y sólo ahí la ve. */
+    @Test fun `la venta que quedo por otro importe y nadie ha revisado tambien la detiene`() = runBlocking {
+        venta("SUCCESS")
+        assertThat(retiro.avisoDeLaAnterior(null)).isNull()
+        db.openHelper.writableDatabase.execSQL("UPDATE pending_payments SET requiere_revision = 1")
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).contains("Tiene 1 cobro de la sucursal anterior sin registrar o sin revisar")
+        db.openHelper.writableDatabase.execSQL("UPDATE pending_payments SET sync_status = 'PENDING'")
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).contains("Tiene 1 cobro") // por subir y con diferencia: es el mismo, no dos
+        db.openHelper.writableDatabase.execSQL("UPDATE pending_payments SET sync_status = 'SUCCESS', acknowledged = 1")
         assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isNull()
     }
 
@@ -399,7 +426,7 @@ class RetiroDeTerminalRoomTest {
     /** Codex r1 #2 y #3: con la terminal ya en otra sucursal, la caja de allá no la puede revisar y el pago original no se encuentra. */
     @Test fun `la devolucion rechazada sin revisar, o aprobada que no entro a la cola, tambien la detiene`() = runBlocking {
         db.pendingRefundDao().insertIgnore(devolucion("dev-1", PendingRefundEntity.SYNC_STATUS_FAILED))
-        val aviso = "Tiene ventas, devoluciones o cortes de la sucursal anterior sin registrar: no la borres y avisa a Avoqado."
+        val aviso = "Tiene ventas, devoluciones o cortes de la sucursal anterior sin registrar o sin revisar: no la borres y avisa a Avoqado."
         assertThat(retiro.pasarA("negocio-2", null)).endsWith(aviso)
         db.openHelper.writableDatabase.execSQL("UPDATE pending_refunds SET acknowledged = 1")
 
@@ -441,10 +468,12 @@ class RetiroDeTerminalRoomTest {
         val editor = mockk<SharedPreferences.Editor> { every { apply() } returns Unit }
         every { editor.putString(any(), any()) } answers { memoria[firstArg()] = secondArg(); editor }
         every { editor.remove(any()) } returns editor
+        every { editor.putBoolean(any(), any()) } returns editor
         every { editor.commit() } answers { disco.putAll(memoria); true }
         val prefs = mockk<SharedPreferences> {
             every { edit() } returns editor
             every { getBoolean(any(), any()) } returns false
+            every { getString(any(), any()) } returns null
         }
         val nuevo = SecureStorage(context).also {
             SecureStorage::class.java.getDeclaredField("encryptedPrefs\$delegate").apply { isAccessible = true }.set(it, lazyOf(prefs))
@@ -508,18 +537,11 @@ class RetiroDeTerminalRoomTest {
         assertThat(storage.abreEnInicio()).isFalse()
         storage.saveSessionTokens("de-la-nueva", "refresh", null)
         assertThat(storage.abreEnInicio()).isTrue()
-    }
 
-    /** Codex r4 #2 de D18: lo que llegó de la anterior compara y guarda con el mismo candado; el borrado espera a que termine y se lo lleva. */
-    @Test fun `el borrado espera al que esta guardando`() {
-        val borra = kotlin.concurrent.thread(start = false) { storage.clearAll("otro-negocio") }
-        synchronized(storage) {
-            borra.start()
-            borra.join(300)
-            assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
-        }
-        borra.join()
-        assertThat(storage.getVenueId()).isEqualTo("otro-negocio")
+        storage.mudarAlReabrir("negocio-2")
+        storage.saveVenueId("negocio-3") // metieron un código antes de que se volviera a abrir: manda el código
+        reabre()
+        assertThat(storage.getVenueId()).isEqualTo("negocio-3")
     }
 
     private companion object { const val NEGOCIO = "negocio-1" }

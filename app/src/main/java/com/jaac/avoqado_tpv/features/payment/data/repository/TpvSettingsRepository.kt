@@ -111,16 +111,12 @@ class TpvSettingsRepository @Inject constructor(
                 }
 
                 // Cache locally for offline access
-                // hz:4c6cc82a:D18: se vuelve a comparar con el candado de `clearAll`, por si la mudaron mientras se preparaban.
-                synchronized(secureStorage) {
-                    if (configData?.terminal?.esDeOtraSucursal(secureStorage.getVenueId()) == true) return Result.failure(Exception(TERMINAL_DE_OTRA_SUCURSAL))
-                    secureStorage.saveTpvSettings(settings)
-                    _settings.value = settings
+                secureStorage.saveTpvSettings(settings)
+                _settings.value = settings
 
-                    // Sync enableShifts from backend to SecureStorage
-                    // This allows ShiftRepository.isShiftSystemEnabled() to read the backend value
-                    secureStorage.setShiftSystemEnabled(settings.enableShifts)
-                }
+                // Sync enableShifts from backend to SecureStorage
+                // This allows ShiftRepository.isShiftSystemEnabled() to read the backend value
+                secureStorage.setShiftSystemEnabled(settings.enableShifts)
                 Timber.i("✅ Synced enableShifts from backend: ${settings.enableShifts}")
 
                 Timber.i("✅ TPV settings loaded: showReview=${settings.showReviewScreen}, showTip=${settings.showTipScreen}, showReceipt=${settings.showReceiptScreen}, enableShifts=${settings.enableShifts}, requireClockInPhoto=${settings.requireClockInPhoto}, requireClockOutPhoto=${settings.requireClockOutPhoto}")

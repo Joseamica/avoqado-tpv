@@ -93,7 +93,8 @@ class LoginViewModel @Inject constructor(
                     // Check for specific error types
                     when {
                         // Terminal activation errors
-                        containsAny("TERMINAL_NOT_ACTIVATED", "Serial number not found", "must be activated") -> {
+                        // «… para esta sucursal»: el SERVIDOR la tiene en otra; «Activar Terminal» la pasa a ella (hz:4c6cc82a:D18).
+                        containsAny("TERMINAL_NOT_ACTIVATED", "Serial number not found", "must be activated", "Terminal no encontrado para esta sucursal") -> {
                             Timber.w("⚠️ Terminal not activated - requires activation")
                             LoginState.TerminalNotActivated
                         }

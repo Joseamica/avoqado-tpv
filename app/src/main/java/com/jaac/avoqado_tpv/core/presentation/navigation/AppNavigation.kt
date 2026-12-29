@@ -3618,9 +3618,11 @@ private fun SplashScreen(
             is com.jaac.avoqado_tpv.core.domain.models.Result.Success -> {
                 val status = backendStatusResult.data
 
-                if (!status.isActivated) {
+                // hz:4c6cc82a:D18: si la activaron en otra sucursal mientras estaba apagada, «Activar Terminal» la pasa a ella. Seguir abriría el
+                // Inicio con la sesión de la anterior y las cuentas de cobro de la nueva.
+                if (!status.isActivated || deviceInfoManager.activadaEnOtraSucursal(status)) {
                     // Backend says not activated → force re-activation
-                    Timber.w("🔐 Backend reports not activated - navigating to activation")
+                    Timber.w("🔐 Backend reports not activated, or activated in another venue - navigating to activation")
                     onNavigateToActivation()
                 } else {
                     // ✅ Backend confirms activation → fetch modules BEFORE navigating

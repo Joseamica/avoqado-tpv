@@ -50,6 +50,27 @@ class RetiroDeTerminal @Inject constructor(
         return true
     }
 
+    /**
+     * hz:4c6cc82a:D18: nadie la retiró, pero el SERVIDOR la tiene activada en [venueId] y aquí recuerda otra ([DeviceInfoManager.activadaEnOtraSucursal]):
+     * ningún PIN entraba. Contesta null si ya quedó en la nueva, sin la sesión de la anterior; quien llama vuelve a abrir la app, porque el
+     * lector y las cuentas de cobro de este proceso son los de la anterior. Si todavía guarda algo por subir no se pasa, y contesta lo que lee
+     * quien la tiene en la mano. No lo manda a subir, a diferencia de [cerrar]: con la terminal ya en otra sucursal, el SERVIDOR rechaza para
+     * siempre el efectivo de Mesas que trae su turno.
+     */
+    suspend fun pasarA(venueId: String, nombre: String?): String? {
+        val (queda, cobros) = leer(true to 0) { quedaPorSubir() to cobrosPorSubir() }
+        if (queda) {
+            Timber.w("⚠️ [Retiro] Activada en otra sucursal con algo de la anterior por subir: no se pasa")
+            val cuanto = if (cobros > 0) enTexto(cobros) else "ventas o cortes"
+            return "Esta terminal ahora es de ${nombre?.let { "«$it»" } ?: "otra sucursal"}. " +
+                "Tiene $cuanto de la sucursal anterior por subir: no la borres y avisa a Avoqado."
+        }
+        secureStorage.clearAll()
+        secureStorage.saveVenueId(venueId)
+        Timber.w("🔄 [Retiro] Activada en otra sucursal: ya es la que recuerda")
+        return null
+    }
+
     fun estaRetirada(): Boolean = secureStorage.estaRetirada()
 
     /** El aviso al abrir «Activar Terminal», antes de que el SERVIDOR conteste (o sin internet); null si no está retirada. */
@@ -59,10 +80,9 @@ class RetiroDeTerminal @Inject constructor(
     suspend fun aviso(): String {
         // Las dos cosas en la misma foto: si el cobro entra entre una y otra, diría que hay dinero atorado. Si no se pudo leer, se cuida igual.
         val (cobros, subiendo) = leer(0 to true) {
-            syncIntentDao().contarCobrosPorSubir() + pendingPaymentDao().contarPorSubir() + tarjetasSinResolver() to
-                (tieneConQueSubir() && quedaPorSubir())
+            cobrosPorSubir() to (tieneConQueSubir() && quedaPorSubir())
         }
-        val cuantos = if (cobros == 1) "1 cobro" else "$cobros cobros"
+        val cuantos = enTexto(cobros)
         return "Esta terminal fue retirada. " + when {
             // Lo que ya no puede subir solo (un cierre detrás de un cobro rechazado, la caja de otro negocio) se queda aquí: lo destraba Avoqado.
             subiendo && cobros > 0 -> "Está subiendo $cuantos: déjala prendida y con internet. $SI_NO_AVANZA"
@@ -75,6 +95,11 @@ class RetiroDeTerminal @Inject constructor(
     /** Las mismas tres cosas que pide [com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox] para subir. */
     private fun tieneConQueSubir(): Boolean =
         listOf(secureStorage.getVenueId(), secureStorage.getStaffId(), secureStorage.getToken()).none { it.isNullOrBlank() }
+
+    private suspend fun AvoqadoDatabase.cobrosPorSubir(): Int =
+        syncIntentDao().contarCobrosPorSubir() + pendingPaymentDao().contarPorSubir() + tarjetasSinResolver()
+
+    private fun enTexto(cobros: Int) = if (cobros == 1) "1 cobro" else "$cobros cobros"
 
     /** Algo en alguna cola. */
     private suspend fun AvoqadoDatabase.quedaPorSubir(): Boolean {

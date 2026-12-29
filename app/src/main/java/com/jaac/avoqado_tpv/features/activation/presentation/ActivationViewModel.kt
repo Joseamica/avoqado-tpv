@@ -71,7 +71,7 @@ class ActivationViewModel @Inject constructor(
     private val _state = MutableStateFlow<ActivationState>(ActivationState.Idle)
     val state: StateFlow<ActivationState> = _state.asStateFlow()
 
-    /** hz:4c6cc82a:D12: qué pasa con esta terminal si Avoqado la retiró; null si no. */
+    /** hz:4c6cc82a:D12 y D18: qué pasa con esta terminal si Avoqado la retiró, o la activó en otra sucursal y no se puede pasar; null si no. */
     private val _avisoDeRetirada = MutableStateFlow<String?>(null)
     val avisoDeRetirada: StateFlow<String?> = _avisoDeRetirada.asStateFlow()
 
@@ -302,7 +302,16 @@ class ActivationViewModel @Inject constructor(
                         hayQueReabrir = true
                         if (sinConfiguracion) _state.compareAndSet(currentState, ActivationState.Idle) // quita el diálogo que tapa el aviso
                     }
-                    _avisoDeRetirada.value = if (status.status == "RETIRED") retiroDeTerminal.aviso() else null
+                    // hz:4c6cc82a:D18: recuerda otra sucursal y ningún PIN entraría; se pasa a ésta, o dice qué guarda todavía de la anterior.
+                    val seMudo = !sinConfiguracion && deviceInfoManager.activadaEnOtraSucursal(status)
+                    val aviso = when {
+                        status.status == "RETIRED" -> retiroDeTerminal.aviso()
+                        seMudo -> retiroDeTerminal.pasarA(requireNotNull(status.venueId), status.venueName)
+                        else -> null
+                    }
+                    _avisoDeRetirada.value = aviso
+                    if (seMudo && aviso != null) return false
+                    if (seMudo) hayQueReabrir = true
                     if (status.isActivated && !sinConfiguracion) {
                         Timber.i("🔄 [Activation] Auto-retry detected terminal is already activated!")
                         Timber.d("   → venueId: ${status.venueId}")
@@ -323,7 +332,8 @@ class ActivationViewModel @Inject constructor(
                     // Server still unreachable - silently ignore (we're already on this screen)
                     Timber.d("🔄 [Activation] Auto-retry: server unreachable (${result.exception?.message})")
                     // La que borraron de Avoqado contesta 404: ya subió sus cobros y seguiría diciendo «Está subiendo 1 cobro».
-                    _avisoDeRetirada.value = retiroDeTerminal.avisoAlAbrir()
+                    // Si no está retirada, se queda el que hubiera: sin internet sigue guardando lo de la otra sucursal (hz:4c6cc82a:D18).
+                    retiroDeTerminal.avisoAlAbrir()?.let { _avisoDeRetirada.value = it }
                     false
                 }
             }

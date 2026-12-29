@@ -311,6 +311,65 @@ class RetiroDeTerminalRoomTest {
         assertThat(storage.getSerialNumber()).isEqualTo(aparato.getSerialNumber())
     }
 
+    // ── hz:4c6cc82a:D18: nadie la retiró, pero el SERVIDOR la tiene activada en una sucursal que no es la que recuerda ──
+
+    private val enElNorte = estado("ACTIVE", activada = true, venueId = "negocio-2").copy(venueName = "Fonda Norte")
+
+    @Test fun `sólo cuenta como otra sucursal si está activada y la que recuerda es distinta`() = runBlocking<Unit> {
+        assertThat(aparato.activadaEnOtraSucursal(enElNorte)).isTrue()
+        assertThat(aparato.activadaEnOtraSucursal(enElNorte.copy(venueId = NEGOCIO))).isFalse()
+        assertThat(aparato.activadaEnOtraSucursal(enElNorte.copy(isActivated = false))).isFalse()
+        assertThat(aparato.activadaEnOtraSucursal(enElNorte.copy(venueId = null))).isFalse()
+
+        // Recién instalada: la pregunta misma guarda la del SERVIDOR.
+        context.getSharedPreferences("retiro", Context.MODE_PRIVATE).edit().clear().commit()
+        assertThat(aparato.activadaEnOtraSucursal(enElNorte)).isFalse()
+    }
+
+    @Test fun `sin nada por subir se pasa a la otra sucursal sin la sesion de la anterior`() = runBlocking {
+        respuesta = enElNorte
+        aparato.checkActivationStatusWithBackend()
+        assertThat(storage.getVenueId()).isEqualTo(NEGOCIO) // preguntar no la cambia: la portada puede tener una sesión viva
+
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isNull()
+        assertThat(storage.getVenueId()).isEqualTo("negocio-2")
+        assertThat(storage.getToken()).isNull()
+        assertThat(storage.getStaffId()).isNull()
+        assertThat(storage.abreEnInicio()).isFalse()
+        assertThat(storage.getSerialNumber()).isEqualTo(aparato.getSerialNumber()) // sin su serie, el PIN no deja entrar
+        assertThat(aparato.isDeviceActivated()).isTrue()
+    }
+
+    @Test fun `con un cobro de la anterior por subir no se pasa, no lo sube y lo dice`() = runBlocking {
+        cobroDeMesa()
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isEqualTo(
+            "Esta terminal ahora es de «Fonda Norte». Tiene 1 cobro de la sucursal anterior por subir: no la borres y avisa a Avoqado.",
+        )
+        assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
+        assertThat(storage.getToken()).isEqualTo("token")
+        // Con la terminal ya en la otra, el SERVIDOR rechazaría para siempre ese efectivo.
+        verify(exactly = 0) { PaymentSyncScheduler.runNow(any()) }
+
+        db.syncIntentDao().resolve("cobro-1", SyncIntentEntity.STATUS_ACKED, null, null, null)
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isNull()
+        assertThat(storage.getVenueId()).isEqualTo("negocio-2")
+    }
+
+    @Test fun `lo que no es un cobro tambien la detiene, y lo rechazado no`() = runBlocking {
+        db.syncIntentDao().insert(SyncIntentEntity(id = "mesa-1", venueId = NEGOCIO, seq = 1, type = "OPEN_TABLE", payloadJson = "{}", status = SyncIntentEntity.STATUS_PENDING))
+        assertThat(retiro.pasarA("negocio-2", null)).isEqualTo(
+            "Esta terminal ahora es de otra sucursal. Tiene ventas o cortes de la sucursal anterior por subir: no la borres y avisa a Avoqado.",
+        )
+        db.syncIntentDao().resolve("mesa-1", SyncIntentEntity.STATUS_REJECTED, null, null, null)
+        assertThat(retiro.pasarA("negocio-2", null)).isNull()
+    }
+
+    @Test fun `si no puede leer lo guardado no se pasa`() = runBlocking {
+        val conFalla = RetiroDeTerminal(context, storage) { throw android.database.sqlite.SQLiteDiskIOException("disco") }
+        assertThat(conFalla.pasarA("negocio-2", "Fonda Norte")).contains("no la borres y avisa a Avoqado")
+        assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
+    }
+
     /** Codex r2 #4: al reactivarla la app se vuelve a abrir enseguida. Sólo lo que bajó con `commit` sigue ahí; con `apply` puede perderse. */
     @Test fun `activarla con codigo deja la serie en disco antes de volver a abrir la app`() = runBlocking<Unit> {
         val (memoria, disco) = mutableMapOf<String, String?>() to mutableMapOf<String, String?>()

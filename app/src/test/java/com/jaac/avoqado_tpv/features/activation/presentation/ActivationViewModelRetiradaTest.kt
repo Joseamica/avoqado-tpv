@@ -49,9 +49,9 @@ class ActivationViewModelRetiradaTest {
         return ActivationViewModel(mockk(), aparato, mockk(), mockk(), retiro, conexion)
     }
 
-    private fun contesta(status: String, activada: Boolean) {
+    private fun contesta(status: String, activada: Boolean, venueId: String = "negocio-1") {
         coEvery { aparato.checkActivationStatusWithBackend() } returns
-            Result.Success(ActivationStatusResponse(activada, status, "negocio-1", "Fonda", "fonda", null, null))
+            Result.Success(ActivationStatusResponse(activada, status, venueId, "Fonda", "fonda", null, null))
     }
 
     /** Codex r1 #4: el lector y las cuentas de cobro siguen siendo los del negocio anterior hasta que el proceso muere. */
@@ -250,7 +250,7 @@ class ActivationViewModelRetiradaTest {
         // Con internet: terminó de subir el cobro y queda la devolución.
         every { aparato.activadaEnOtraSucursal(any()) } returns true
         coEvery { retiro.pasarA(any(), any()) } returns "Tiene 1 devolución de la sucursal anterior"
-        contesta("ACTIVE", activada = true)
+        contesta("ACTIVE", activada = true, venueId = "negocio-2")
         assertThat(pantalla.checkAlreadyActivatedOnBackend()).isFalse()
         assertThat(pantalla.state.value).isInstanceOf(ActivationState.OtraSucursal::class.java)
         assertThat(pantalla.avisoDeRetirada.value).isEqualTo("Tiene 1 devolución de la sucursal anterior")
@@ -279,6 +279,19 @@ class ActivationViewModelRetiradaTest {
         assertThat(pantalla.checkAlreadyActivatedOnBackend()).isFalse()
         assertThat(pantalla.state.value).isEqualTo(ActivationState.Idle)
         assertThat(pantalla.avisoDeRetirada.value).isEqualTo("Esta terminal tiene 1 cobro")
+    }
+
+    /** Codex r10: la pasan a una tercera con la ventana abierta: el aviso ya decía la nueva y el botón todavía la llevaba a la del código. */
+    @Test fun `si la activan en una tercera con la ventana abierta, la ventana se va y queda el aviso`() = runBlocking {
+        coEvery { retiro.pasarConCodigo(any(), any(), false) } returns "Tiene 1 cobro de la sucursal anterior"
+        every { aparato.activadaEnOtraSucursal(any()) } returns true
+        coEvery { retiro.pasarA("negocio-3", any()) } returns "Esta terminal ahora es de la tercera"
+        val pantalla = conCodigoDeOtra()
+        pantalla.activate("QA7391")
+        contesta("ACTIVE", activada = true, venueId = "negocio-3")
+        assertThat(pantalla.checkAlreadyActivatedOnBackend()).isFalse()
+        assertThat(pantalla.state.value).isEqualTo(ActivationState.Idle)
+        assertThat(pantalla.avisoDeRetirada.value).isEqualTo("Esta terminal ahora es de la tercera")
     }
 
     /** Codex r1 #8: con la ventana abierta la retiran: su botón seguía llevándola a una sucursal que ya no la tiene. */

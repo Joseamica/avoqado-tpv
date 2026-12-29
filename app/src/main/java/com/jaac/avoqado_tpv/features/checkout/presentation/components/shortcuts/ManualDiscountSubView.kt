@@ -36,6 +36,8 @@ import androidx.compose.ui.unit.dp
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
 import com.jaac.avoqado_tpv.features.plan.domain.model.PlanTier
 import com.jaac.avoqado_tpv.features.plan.presentation.PlanGate
+import com.jaac.avoqado_tpv.features.tables.domain.enCentavos
+import java.math.BigDecimal
 
 /**
  * Manual order-level discount. Two modes:
@@ -242,10 +244,15 @@ private fun computeManualDiscountCents(mode: DiscountMode, input: String, subtot
             (subtotalCents * clamped / 100).coerceAtMost(subtotalCents)
         }
         DiscountMode.AMOUNT -> {
-            val pesos = input.toDoubleOrNull() ?: return 0
-            (pesos * 100).toInt().coerceIn(0, subtotalCents)
+            montoFijoEnCentavos(input, subtotalCents)
         }
     }
+}
+
+/** Con decimales exactos: con `Double`, 19.99 × 100 da 1998.99… y se descontaba un centavo de menos. */
+internal fun montoFijoEnCentavos(input: String, subtotalCents: Int): Int {
+    val pesos = input.toBigDecimalOrNull() ?: return 0
+    return minOf(pesos, BigDecimal.valueOf(subtotalCents.toLong(), 2)).enCentavos()
 }
 
 @Composable

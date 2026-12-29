@@ -72,6 +72,7 @@ import com.jaac.avoqado_tpv.features.ordering.domain.ProductRepository
 import com.jaac.avoqado_tpv.features.ordering.domain.TpvCreateOrderWithItemsItem
 import com.jaac.avoqado_tpv.features.ordering.data.repository.TEXTO_CUPON_SIN_RED_AL_VALIDAR
 import com.jaac.avoqado_tpv.features.ordering.domain.TpvCreateOrderWithItemsRequest
+import com.jaac.avoqado_tpv.features.payment.domain.model.OrderNumberFormatter
 import com.jaac.avoqado_tpv.features.tables.domain.PreciosCambiaronException
 import com.jaac.avoqado_tpv.features.tables.domain.avisoDeCambioDePrecio
 import com.jaac.avoqado_tpv.features.referrals.domain.model.ValidationResult as ReferralValidationResult
@@ -88,6 +89,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -906,8 +909,11 @@ class CheckoutViewModel @Inject constructor(
      */
     private var llaveGuardada: String? = null
 
+    /** Escribir y anotar la llave van juntos: un cobro de la tablet que tape la pantalla no puede quedar entre los dos (Codex código r3 #2). */
     private suspend fun guardarCarrito(venueId: String, llave: String, cart: CartState, cliente: Customer?): Boolean =
-        ventaSinRed.guardarCarrito(venueId, llave, cart, cliente, anterior = llaveGuardada).also { if (it) llaveGuardada = llave }
+        withContext(NonCancellable) {
+            ventaSinRed.guardarCarrito(venueId, llave, cart, cliente, anterior = llaveGuardada).also { if (it) llaveGuardada = llave }
+        }
 
     /** El borrado del carrito a medias que lanzó el último «vaciar»: la siguiente venta lo espera antes de escribir el suyo. */
     private var borradoDelCarrito: Job? = null
@@ -1471,7 +1477,7 @@ class CheckoutViewModel @Inject constructor(
         return when (caminoDelCobro(llevaOrden, current.totalCents, hayRed)) {
             CaminoDelCobro.RAPIDO -> {
                 // Sin orden y sin carrito durable (como hoy). Un carrito a medias de un intento anterior ya no es esta venta.
-                secureStorage.getVenueId()?.let { ventaSinRed.borrarCarrito(it, orderAttemptExternalId) }
+                secureStorage.getVenueId()?.let { ventaSinRed.borrarCarrito(it, llaveGuardada) }
                 Result.success(PaymentNavigationPayload.Fast(amountPesos))
             }
             CaminoDelCobro.EN_LINEA -> cobrarEnLinea(current, amountPesos)
@@ -1651,7 +1657,9 @@ class CheckoutViewModel @Inject constructor(
         }
         // A nombre de quien vendió, aunque suba con la sesión de otra persona.
         val cuenta = CuentaAMandar(current.copy(selectedStaffId = staffId), cliente, subeSola = pideInternet == null)
-        val reservada = ventaSinRed.reservarCuenta(llave)
+        otroImporte = null
+        // La subida pudo tomarla de una lista vieja: la suelta en cuanto ve que la venta está en el carrito (Codex código r3 #5).
+        while (!ventaSinRed.reservarCuenta(llave)) delay(50)
         val resultado = try {
             when {
                 hayServidor -> crearOrdenEnLinea(venueId, pedido, llave, pagarDespues = cuenta)
@@ -1659,7 +1667,7 @@ class CheckoutViewModel @Inject constructor(
                 else -> Result.failure(IllegalStateException(TEXTO_NO_SE_GUARDO_LA_VENTA))
             }
         } finally {
-            if (reservada) ventaSinRed.soltarCuenta(llave)
+            ventaSinRed.soltarCuenta(llave)
         }
         val fallo = resultado.exceptionOrNull()
         if (fallo != null && fallo !is CuentaSinRespuesta) return Result.failure(fallo)
@@ -1667,7 +1675,10 @@ class CheckoutViewModel @Inject constructor(
         _selectedCustomer.value = null
         reiniciarCarrito()
         _aviso.value = when ((fallo as? CuentaSinRespuesta)?.subeSola) {
-            null -> "Cuenta ${resultado.getOrThrow().orderNumber} guardada como Pagar después"
+            null -> listOfNotNull(
+                "Cuenta ${OrderNumberFormatter.display(resultado.getOrThrow().orderNumber).orEmpty()} guardada como Pagar después",
+                otroImporte,
+            ).joinToString(". ")
             true -> "La cuenta de ${cliente.displayName} quedó guardada en la terminal. Se sube sola al volver la conexión."
             false -> "No sabemos si la cuenta de ${cliente.displayName} se guardó. La terminal lo revisa sola: mírala en «Cuentas por cobrar»."
         }
@@ -1676,6 +1687,9 @@ class CheckoutViewModel @Inject constructor(
 
     /** La venta que se manda como «Pagar después». [subeSola]: sin cupón, sin el descuento del cliente y sin PIN de nadie. */
     private data class CuentaAMandar(val cart: CartState, val cliente: Customer, val subeSola: Boolean)
+
+    /** La cuenta de esta confirmación quedó por otro importe: un «Cobrar» de antes, con su misma llave, llegó tarde (Codex código r3 #4). */
+    private var otroImporte: String? = null
 
     /** La cuenta se quedó en el aparato: no sabemos si el SERVIDOR la tiene. */
     private class CuentaSinRespuesta(val subeSola: Boolean) : Exception("La cuenta se quedó en la terminal")
@@ -1696,10 +1710,13 @@ class CheckoutViewModel @Inject constructor(
         if (!ventaSinRed.guardarCuenta(venueId, llave, cuenta.cart, cuenta.cliente, subeSola)) {
             return Result.failure(IllegalStateException(TEXTO_NO_SE_GUARDO_LA_VENTA))
         }
-        val resultado = mandar()
+        // Ya está a salvo en el aparato: con el SERVIDOR mudo no tiene caso esperar los 25 s de «Cobrar». La que no puede subir sola, sí: preguntar
+        // por su llave con el envío todavía en camino la cerraría.
+        val resultado = (if (subeSola) withTimeoutOrNull(ESPERA_DE_PAGAR_DESPUES_MS) { mandar() } else mandar())
+            ?: Result.failure(java.net.SocketTimeoutException("Sin respuesta a tiempo"))
         val fallo = resultado.exceptionOrNull()
         if (fallo == null) {
-            ventaSinRed.terminarCuenta(llave)
+            otroImporte = ventaSinRed.confirmarCuenta(llave, resultado.getOrThrow().total)
             return resultado
         }
         val dijoQueNo = when (fallo) {
@@ -2172,6 +2189,8 @@ class CheckoutViewModel @Inject constructor(
     }
 }
 
+/** Lo que espera la cajera en «Pagar después» antes de dejarla en la terminal. */
+internal const val ESPERA_DE_PAGAR_DESPUES_MS = 10_000L
 private const val AVISO_VENTA_RECUPERADA = "Recuperamos la venta que estaba a medias"
 private const val TEXTO_NO_SE_GUARDO_LA_VENTA = "No se pudo guardar la venta en la terminal. Intenta de nuevo."
 

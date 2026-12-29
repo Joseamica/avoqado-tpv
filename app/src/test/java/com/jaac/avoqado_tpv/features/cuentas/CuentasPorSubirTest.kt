@@ -227,6 +227,23 @@ class CuentasPorSubirTest {
         }
     }
 
+    /** Codex código r3 #4: al contestar en Cobrar también se compara, con el mismo centavo de tolerancia. */
+    @Test fun `P1 confirmada por el mismo importe sale del aparato y por otro se queda para revisarse`() = runTest {
+        val cuentas = abrir()
+        for (total in listOf("90", "90.01", "89.99")) {
+            cuentas.fiar()
+            assertThat(cuentas.confirmarCuenta("k1", BigDecimal(total))).isNull()
+            assertThat(cuentas.cuentasPorSubir.value).isEmpty()
+        }
+        cuentas.fiar()
+        val motivo = "Se guardó por $100.00, no por $90.00. Revísala en el panel."
+        assertThat(cuentas.confirmarCuenta("k1", BigDecimal("100.00"))).isEqualTo(motivo)
+        assertThat(abrir().una().let { it.estado to it.motivo }).isEqualTo(Estado.REVISAR to motivo)
+        cuentas.subir() // la deuda ya está en el SERVIDOR: no se vuelve a mandar
+        assertThat(servidor.subidas).isEmpty()
+        assertThat(cuentas.confirmarCuenta("no está", BigDecimal.TEN)).isNull()
+    }
+
     @Test fun `P1 sin respuesta se queda, corta la pasada y pide otra cuando el SERVIDOR conteste`() = runTest {
         servidor.crear = { throw IOException("timeout") }
         val cuentas = abrir()

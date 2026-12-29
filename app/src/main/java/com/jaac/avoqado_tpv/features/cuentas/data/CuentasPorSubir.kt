@@ -125,6 +125,13 @@ class CuentasPorSubir @Inject constructor(
         )
     }
 
+    override suspend fun confirmarCuenta(llave: String, total: BigDecimal): String? {
+        val cuenta = candado.withLock { leer(llave) } ?: return null
+        val motivo = otroImporte(cuenta, total.movePointRight(2))
+        if (motivo == null) terminarCuenta(llave) else cambiar(cuenta, CuentaPorSubir.Estado.REVISAR, motivo)
+        return motivo
+    }
+
     override suspend fun terminarCuenta(llave: String): Boolean = escribiendo { prefs.escribir(fila(llave) to null) }
 
     override suspend fun cuentaAlCarrito(llave: String, corregida: CartState?): Boolean = alCarrito(llave, nueva = llave, corregida)
@@ -276,12 +283,17 @@ class CuentasPorSubir @Inject constructor(
                 cuenta, CuentaPorSubir.Estado.REVISAR,
                 "Se guardó, pero en el panel está a nombre de ${otra.texto("name") ?: "otra persona"}. Revísala ahí.",
             )
-            (total - cuenta.totalCents.toBigDecimal()).abs() > BigDecimal.ONE -> cambiar(
-                cuenta, CuentaPorSubir.Estado.REVISAR,
-                "Se guardó por ${pesos(total)}, no por ${pesos(cuenta.totalCents.toBigDecimal())}. Revísala en el panel.",
-            )
-            else -> terminarCuenta(cuenta.llave)
+            else -> when (val motivo = otroImporte(cuenta, total)) {
+                null -> terminarCuenta(cuenta.llave)
+                else -> cambiar(cuenta, CuentaPorSubir.Estado.REVISAR, motivo)
+            }
         }
+    }
+
+    private fun otroImporte(cuenta: CuentaPorSubir, centavos: BigDecimal): String? {
+        val visto = cuenta.totalCents.toBigDecimal()
+        if ((centavos - visto).abs() <= BigDecimal.ONE) return null
+        return "Se guardó por ${pesos(centavos)}, no por ${pesos(visto)}. Revísala en el panel."
     }
 
     private fun motivoDelRechazo(error: JsonObject?): String = when (error?.texto("code")) {

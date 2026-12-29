@@ -20,6 +20,7 @@ import com.jaac.avoqado_tpv.features.checkout.data.ActiveCartState
 import com.jaac.avoqado_tpv.features.checkout.data.ImpresoraDeVentaGuardada
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
 import com.jaac.avoqado_tpv.features.checkout.domain.model.SelectedModifier
+import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItemType
 import com.jaac.avoqado_tpv.features.checkout.domain.model.PaymentNavigationPayload
 import com.jaac.avoqado_tpv.features.checkout.domain.model.VentaLocal
 import com.jaac.avoqado_tpv.features.checkout.domain.repository.MosaicRepository
@@ -1148,6 +1149,94 @@ class CheckoutVentaSinRedTest {
         vm.viewModelScope.cancel()
     }
 
+    /** Codex código r3 #1: lo mismo si lo que quedó se cobra como puro importe, que no guarda nada. */
+    @Test fun `D3 P1 cobrar solo el importe quita la venta que quedo en el aparato aunque la ultima no se haya podido guardar`() = runTest {
+        coEvery { orderRepository.createOrderWithItems("venue-1", any()) } returns Result.failure(error422)
+        val vm = viewModel()
+        vm.addProduct(producto())
+        vm.addCustomAmount("Otro importe", 2500)
+        vm.selectCustomer(cliente())
+        assertTrue(vm.createPayLaterOrder().isFailure)
+        aparato.guardarCarritoFalla = true
+        val delProducto = vm.cartState.value.items.first { it.type is CartItemType.ProductItem }.id
+        vm.incrementQuantity(delProducto)
+        assertTrue(vm.prepareForPayment().isFailure)
+        assertEquals(1, aparato.carritos.size)
+        vm.removeItem(delProducto)
+
+        assertTrue(vm.prepareForPayment().getOrThrow() is PaymentNavigationPayload.Fast)
+
+        assertTrue(aparato.carritos.isEmpty())
+        vm.viewModelScope.cancel()
+    }
+
+    /** Codex código r3 #2: si no, la siguiente vez no se reconoce como la que volvió de una cuenta y a las 24 h se borra. */
+    @Test fun `D3 P1 un cobro de la tablet justo al quedar la venta en el disco no hace olvidar su llave`() = runTest {
+        coEvery { orderRepository.createOrderWithItems("venue-1", any()) } returns Result.failure(error422)
+        val vm = viewModel()
+        vm.addProduct(producto())
+        val seguir = CompletableDeferred<Unit>()
+        aparato.alQuedarElCarrito = { seguir.await() }
+        val pantalla = arrancar { vm.prepareForPayment() }
+        val enElDisco = aparato.carritos["venue-1"]!!.llave
+        pantalla.cancel()
+        seguir.complete(Unit)
+        aparato.alQuedarElCarrito = null
+
+        vm.prepareForPayment()
+
+        assertEquals(enElDisco, aparato.anteriores.last())
+        vm.viewModelScope.cancel()
+    }
+
+    /** Codex código r3 #4: un «Cobrar» de antes, con su misma llave, creó la cuenta con el precio viejo después del aviso. */
+    @Test fun `D3 P1 si la cuenta quedo por otro importe se lo dice a la cajera`() = runTest {
+        aparato.otroImporte = "Se guardó por $50.00, no por $40.00. Revísala en el panel."
+        coEvery { orderRepository.createOrderWithItems("venue-1", any()) } returns Result.success(ordenDelServidor(BigDecimal("50.00")))
+        val vm = viewModel()
+        vm.addProduct(producto())
+        vm.selectCustomer(cliente())
+
+        assertTrue(vm.createPayLaterOrder().isSuccess)
+
+        assertEquals(BigDecimal("50.00"), aparato.confirmadas.single().second)
+        assertEquals(
+            "Cuenta 001 guardada como Pagar después. Se guardó por $50.00, no por $40.00. Revísala en el panel.",
+            vm.aviso.value,
+        )
+        // Y no se le queda pegado a la que sigue.
+        aparato.otroImporte = null
+        vm.addProduct(producto())
+        vm.selectCustomer(cliente())
+        assertTrue(vm.createPayLaterOrder().isSuccess)
+        assertEquals("Cuenta 001 guardada como Pagar después", vm.aviso.value)
+        vm.viewModelScope.cancel()
+    }
+
+    /** Codex código r3 #5: la subida tomó la llave de una lista vieja; con las dos a la vez, la suya cerraba la cuenta recién confirmada. */
+    @Test fun `D3 P1 si la subida tiene apartada esta venta, se espera a que la suelte antes de guardarla y mandarla`() = runTest {
+        coEvery { orderRepository.createOrderWithItems("venue-1", any()) } returnsMany listOf(Result.failure(error422), Result.success(orden()))
+        val vm = viewModel()
+        vm.addProduct(producto())
+        vm.selectCustomer(cliente())
+        assertTrue(vm.createPayLaterOrder().isFailure)
+        val llave = aparato.carritos["venue-1"]!!.llave
+        assertTrue(aparato.reservarCuenta(llave))
+
+        val envio = launch { vm.createPayLaterOrder() }
+        testScheduler.advanceTimeBy(200)
+        coVerify(exactly = 1) { orderRepository.createOrderWithItems(any(), any(), any()) }
+        assertTrue(aparato.cuentasPorSubir.value.isEmpty())
+        assertEquals(llave, aparato.carritos["venue-1"]?.llave)
+
+        aparato.soltarCuenta(llave)
+        envio.join()
+        coVerify(exactly = 2) { orderRepository.createOrderWithItems(any(), any(), any()) }
+        assertTrue(vm.cartState.value.isEmpty)
+        assertTrue(aparato.reservadas.isEmpty())
+        vm.viewModelScope.cancel()
+    }
+
     @Test fun `D3 P1 si el aparato no pudo guardarla no se manda nada y la venta sigue ahi`() = runTest {
         aparato.guardarCuentaFalla = true
         for (conRed in listOf(true, false)) {
@@ -1176,6 +1265,31 @@ class CheckoutVentaSinRedTest {
         vm.viewModelScope.cancel()
     }
 
+    /** Medido en la N86 (29-dic): con el SERVIDOR colgado la cajera esperaba 25 s una cuenta que ya estaba guardada. */
+    @Test fun `D3 con el servidor mudo espera 10 s y la deja en la terminal, y la que no sube sola espera su respuesta`() = runTest {
+        val respuesta = CompletableDeferred<Result<Order>>()
+        coEvery { orderRepository.createOrderWithItems(any(), any(), any()) } coAnswers { respuesta.await() }
+        coEvery { autorizacion.paraCortesia(any(), any(), any()) } returns Autorizacion.ConPin("tok-c")
+        for (conPin in listOf(false, true)) {
+            aparato = VentaSinRedEnMemoria()
+            val vm = viewModel()
+            vm.addProduct(producto())
+            vm.addProduct(producto(id = "p-2", nombre = "Pan"))
+            if (conPin) vm.applyCortesiaToItem(vm.cartState.value.items.first().id, "Cliente frecuente")
+            vm.selectCustomer(cliente())
+            val envio = launch { vm.createPayLaterOrder() }
+            testScheduler.advanceTimeBy(ESPERA_DE_PAGAR_DESPUES_MS - 1)
+            assertFalse("$conPin", vm.cartState.value.isEmpty)
+            testScheduler.advanceTimeBy(2)
+            assertEquals("$conPin", !conPin, vm.cartState.value.isEmpty)
+            assertEquals(1, aparato.cuentasPorSubir.value.size)
+            if (conPin) respuesta.complete(Result.success(orden()))
+            envio.join()
+            assertEquals(if (conPin) 0 else 1, aparato.cuentasPorSubir.value.size)
+            vm.viewModelScope.cancel()
+        }
+    }
+
     @Test fun `D3 P1 un cobro de la tablet tapa la pantalla a medio envio, termina igual y vacia la venta`() = runTest {
         val respuesta = CompletableDeferred<kotlin.Result<Order>>()
         coEvery { orderRepository.createOrderWithItems("venue-1", any()) } coAnswers { respuesta.await() }
@@ -1191,7 +1305,7 @@ class CheckoutVentaSinRedTest {
         assertFalse(vm.ventaEnPreparacion.value)
         assertTrue(vm.cartState.value.isEmpty)
         assertTrue(aparato.cuentasPorSubir.value.isEmpty())
-        assertEquals("Cuenta T-001 guardada como Pagar después", vm.aviso.value)
+        assertEquals("Cuenta 001 guardada como Pagar después", vm.aviso.value)
         vm.viewModelScope.cancel()
     }
 

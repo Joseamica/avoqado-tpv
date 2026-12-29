@@ -429,6 +429,7 @@ class TimeclockViewModel @Inject constructor(
      * Called when user clicks "Take Photo" button.
      */
     fun startPhotoCapture() {
+        if (_state.value !is TimeclockState.RequiresPhoto) return // ya la canceló u omitió: esa foto no sería de nada
         val staffId = currentStaffId ?: return
         Timber.d("📸 Starting photo capture for staff: $staffId | type: $currentPhotoType")
         _state.value = TimeclockState.CapturingPhoto(staffId)
@@ -610,7 +611,7 @@ class TimeclockViewModel @Inject constructor(
         val staffId = currentStaffId ?: return
         val staffName = currentStaffName ?: return
 
-        if (_state.value !is TimeclockState.RequiresPhoto) return // segundo toque: se saltaría la foto de salida, que es obligatoria
+        if ((_state.value as? TimeclockState.RequiresPhoto)?.photoType != PhotoType.DEPOSIT_VOUCHER) return // segundo toque: la selfie no se omite
         _state.value = TimeclockState.Loading
 
         Timber.d("⏱️ Skipping $currentPhotoType with reason: ${reason.name} | remaining queue=${photoQueue.size}")
@@ -632,6 +633,12 @@ class TimeclockViewModel @Inject constructor(
     fun cancelPhotoCapture() {
         val staffId = currentStaffId ?: return
         val staffName = currentStaffName ?: return
+
+        // Ya confirmada, la foto se está subiendo: cancelar entonces volvía ENTRADA esa salida al terminar.
+        when (_state.value) {
+            is TimeclockState.RequiresPhoto, is TimeclockState.CapturingPhoto, is TimeclockState.PhotoPreview -> {}
+            else -> return
+        }
 
         Timber.d("⏱️ Photo capture cancelled | type=$currentPhotoType | isClockOut=$isClockOutFlow")
 

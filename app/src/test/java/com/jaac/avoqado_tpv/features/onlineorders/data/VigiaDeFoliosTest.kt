@@ -160,7 +160,11 @@ class VigiaDeFoliosTest {
         folios, shifts, asistencia, ajustes, storage, { hora }, { timbres++ }, { ponerAlarma(it) }, anuncia,
         ComandaDeApoyo(folios, impresora, EmptyCoroutineContext) { monotonico },
         cola = mockk(), // sin `prepararA` ni se consulta (ver CobradoSinRedAvisaRoomTest)
-        checadas = mockk { coEvery { leer("v1", "st1") } answers { checadaGuardada?.let { CachedTimeEntryEntity("v1", "st1", "t1", it, null, 0L) } } },
+        checadas = mockk {
+            coEvery { leer("v1", "st1") } answers { checadaGuardada?.let { CachedTimeEntryEntity("v1", "st1", "t1", it, null, 0L) } }
+            coEvery { guardar(any()) } answers { checadaGuardada = firstArg<CachedTimeEntryEntity>().status }
+            coEvery { borrar("v1", "st1") } answers { checadaGuardada = null }
+        },
     )
 
     private var checadaGuardada: String? = null
@@ -1330,6 +1334,30 @@ class VigiaDeFoliosTest {
                 checadaGuardada = null // el checador registró su salida y la borró
                 vigia.sondearYa()
                 assertThat(vigia.estado.value.sinEntrada).isTrue()
+            }
+        }
+    }
+
+    /** hz:4c6cc82a:D17 — lo que contesta el SERVIDOR aquí también se guarda: si salió en otra terminal, un 503 después no revive su entrada. */
+    @Test
+    fun `el SERVIDOR dice que ya salió y luego no contesta — sigue sin entrada, y al revés`() = runTest {
+        checadaObligatoria = true
+        respuesta = { Result.success(pagina(porPagar = emptyList(), tarjetas = listOf(tarjeta("t1")))) }
+        var contesta = true
+        coEvery { asistencia.findActiveEntryForStaff("v1", "st1") } answers {
+            if (contesta) kotlin.Result.success(if (entradaRegistrada) entrada() else null)
+            else kotlin.Result.failure(ApiException.HttpError(503, "Servicio no disponible"))
+        }
+        checadaGuardada = "CLOCKED_IN" // la entrada que guardó Inicio
+        entradaRegistrada = false
+        conVigia { vigia ->
+            for (tieneEntrada in listOf(false, true)) {
+                entradaRegistrada = tieneEntrada
+                contesta = true
+                vigia.sondearYa()
+                contesta = false
+                vigia.sondearYa()
+                assertThat(vigia.estado.value.sinEntrada).isEqualTo(!tieneEntrada)
             }
         }
     }

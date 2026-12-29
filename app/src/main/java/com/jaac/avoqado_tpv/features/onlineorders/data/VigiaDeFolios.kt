@@ -2,6 +2,7 @@ package com.jaac.avoqado_tpv.features.onlineorders.data
 
 import com.jaac.avoqado_tpv.core.data.local.dao.CachedTimeEntryDao
 import com.jaac.avoqado_tpv.core.data.local.dao.dejaSinSaberLaAsistencia
+import com.jaac.avoqado_tpv.core.data.local.dao.recordar
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.local.dao.PendingPaymentDao
 import com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity
@@ -763,7 +764,7 @@ class VigiaDeFolios internal constructor(
     private suspend fun entradaRegistrada(venueId: String): Boolean {
         val staffId = storage.getStaffId() ?: return false
         return asistencia.findActiveEntryForStaff(venueId, staffId).fold(
-            onSuccess = { it?.status == TimeEntryStatus.CLOCKED_IN },
+            onSuccess = { checadas.recordar(venueId, staffId, it); it?.status == TimeEntryStatus.CLOCKED_IN },
             onFailure = { it.dejaSinSaberLaAsistencia && runCatching { checadas.leer(venueId, staffId) }.getOrNull()?.status == TimeEntryStatus.CLOCKED_IN.name },
         )
     }

@@ -26,8 +26,9 @@ interface CachedTimeEntryDao {
 }
 
 /**
- * Lo que contestó el SERVIDOR (null = sin entrada abierta), para que Inicio lo enseñe si se queda sin red. Lo escriben Inicio, al leer, y el
- * checador, al registrar: si no, tras una salida buena Inicio volvía a decir «TRABAJANDO». Un fallo del guardado nunca tumba lo demás.
+ * Lo que contestó el SERVIDOR (null = sin entrada abierta), para que Inicio y el aviso de pedidos pagados lo usen si se quedan sin red.
+ * Lo escriben ellos dos, al leer, y el checador, al registrar: si no, tras una salida buena Inicio volvía a decir «TRABAJANDO». Un fallo
+ * del guardado nunca tumba lo demás.
  */
 suspend fun CachedTimeEntryDao.recordar(venueId: String, staffId: String, entry: TimeEntry?) {
     try {

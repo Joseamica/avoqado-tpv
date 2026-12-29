@@ -406,9 +406,12 @@ class TimeclockViewModelTest {
         vm.clockOut()
         advanceUntilIdle()
         vm.skipCheckoutWithReason(CheckoutSkipReason.entries.first())
-        vm.skipCheckoutWithReason(CheckoutSkipReason.entries.first())
+        vm.skipCheckoutWithReason(CheckoutSkipReason.entries.first()) // antes de que avance
         advanceUntilIdle()
+        assertThat((vm.state.value as TimeclockState.RequiresPhoto).photoType).isEqualTo(PhotoType.CLOCK_OUT_SELFIE)
 
+        vm.skipCheckoutWithReason(CheckoutSkipReason.entries.first()) // cuando ya pedía la selfie, que no se omite
+        advanceUntilIdle()
         assertThat((vm.state.value as TimeclockState.RequiresPhoto).photoType).isEqualTo(PhotoType.CLOCK_OUT_SELFIE)
         assertThat(reloj.salidas).isEqualTo(0)
     }
@@ -425,6 +428,36 @@ class TimeclockViewModelTest {
 
         assertThat(reloj.entradas).isEqualTo(0)
         assertThat(vm.state.value).isInstanceOf(TimeclockState.Ready::class.java)
+    }
+
+    @Test
+    fun `P1 Cancelar y enseguida Tomar Foto — ya no abre la cámara de una salida cancelada`() = prueba {
+        ajustes = ajustes.copy(requireClockOutPhoto = true)
+        reloj.leer = { ok(dentro) }
+        val vm = abrir()
+        vm.clockOut()
+        advanceUntilIdle()
+        vm.cancelPhotoCapture()
+        vm.startPhotoCapture()
+        advanceUntilIdle()
+
+        assertThat(vm.state.value).isInstanceOf(TimeclockState.Ready::class.java)
+    }
+
+    @Test
+    fun `P1 Cancelar cuando la foto ya se está subiendo — esa salida sigue siendo una salida`() = prueba {
+        coEvery { fotos.uploadClockOutPhoto(any(), any(), any(), any(), any()) } coAnswers { delay(3_000); Result.success("https://foto/selfie") }
+        reloj.salida = { Result.failure(ApiException.HttpError(400, "no se pudo")) }
+        reloj.entrada = { Result.failure(ApiException.HttpError(400, "ya tiene entrada")) }
+        ajustes = ajustes.copy(requireClockOutPhoto = true)
+        reloj.leer = { ok(dentro) }
+        val vm = conFotoDeSalida()
+        vm.confirmPhoto()
+        vm.cancelPhotoCapture()
+        advanceUntilIdle()
+
+        assertThat(reloj.entradas).isEqualTo(0)
+        assertThat(reloj.salidas).isEqualTo(1)
     }
 
     @Test

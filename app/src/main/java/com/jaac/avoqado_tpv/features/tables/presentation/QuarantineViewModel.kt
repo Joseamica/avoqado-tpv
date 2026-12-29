@@ -236,6 +236,8 @@ fun describirMotivo(type: String, message: String?): String? {
         return "El descuento no estaba en la cuenta cuando la terminal intentó sincronizarlo. Revisa la cuenta antes de darlo otra vez."
     }
     if (type == SyncIntentTypes.MERGE_ORDERS && message?.startsWith("La cuenta cambió después de separar") == true) return DESHACER_CAMBIO
+    // hz:ece191fe:D1: «PAY_CASH: el turno o la terminal…» trae delante la clave de la acción.
+    if (message?.startsWith("$type: ") == true) return message.removePrefix("$type: ").replaceFirstChar(Char::uppercase)
     if (type != SyncIntentTypes.CLEAR_TABLE || message?.startsWith(RECHAZO_MESA_CON_SALDO) != true) return message
     val cuenta = message.removePrefix(RECHAZO_MESA_CON_SALDO).trim()
     return "La mesa sigue ocupada: la cuenta ${if (cuenta.isEmpty()) "" else "$cuenta "}todavía debe."

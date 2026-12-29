@@ -1438,7 +1438,7 @@ fun AppNavigation(
                     onRetryConfig = if (state is ActivationState.ConfigError) viewModel::retryConfigFetch else null,
                     onOpenQrScanner = { showQrScanner = true },
                     avisoDeRetirada = avisoDeRetirada,
-                    otraSucursal = state as? ActivationState.OtraSucursal,
+                    otraSucursal = state is ActivationState.OtraSucursal,
                     onActivarDeTodasFormas = viewModel::activarDeTodasFormas,
                     onAhoraNo = viewModel::resetState
                 )

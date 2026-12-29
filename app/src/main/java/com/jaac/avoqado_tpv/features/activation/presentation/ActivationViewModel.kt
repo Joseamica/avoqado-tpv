@@ -194,8 +194,8 @@ class ActivationViewModel @Inject constructor(
         hayQueReabrir = true
         _state.value = try {
             val aviso = retiroDeTerminal.pasarConCodigo(venueId, venueName, aunqueGuardeAlgo)
-            _avisoDeRetirada.value = aviso // con «Ahora no» se queda dicho en la pantalla
-            if (aviso == null) ActivationState.Success(venueId, venueName) else ActivationState.OtraSucursal(venueId, venueName, aviso)
+            _avisoDeRetirada.value = aviso // lo dice la ventana, y con «Ahora no», la pantalla
+            if (aviso == null) ActivationState.Success(venueId, venueName) else ActivationState.OtraSucursal(venueId, venueName)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -366,7 +366,10 @@ class ActivationViewModel @Inject constructor(
                     // Lo que ya se supo antes de perder la red (la portada, por ejemplo) también se dice.
                     val enOtra = deviceInfoManager.ultimoEstado?.takeIf { deviceInfoManager.activadaEnOtraSucursal(it) }
                     // Primero la otra sucursal (hz:ece191fe:D2): la retirada que ya reactivaron allá sigue marcada como retirada hasta que se pasa.
-                    _avisoDeRetirada.value = enOtra?.let { retiroDeTerminal.avisoDeLaAnterior(it.venueName) } ?: retiroDeTerminal.avisoAlAbrir()
+                    val ventana = currentState as? ActivationState.OtraSucursal // aceptó su código: ya es de ésa aunque no alcanzara a decirlo aquí
+                    val deLaAnterior = if (ventana == null && enOtra == null) null else retiroDeTerminal.avisoDeLaAnterior(ventana?.venueName ?: enOtra?.venueName)
+                    if (ventana != null && deLaAnterior == null) _state.compareAndSet(ventana, ActivationState.Idle) // ya no hay qué preguntar
+                    _avisoDeRetirada.value = deLaAnterior ?: retiroDeTerminal.avisoAlAbrir()
                     false
                 }
             }
@@ -555,10 +558,9 @@ sealed class ActivationState {
 
     /**
      * hz:ece191fe:D2: el código es de otra sucursal y la terminal guarda algo de la que recuerda sin registrar o sin revisar. Todavía no se pasa.
-     *
-     * @param aviso Qué guarda, para quien la tiene en la mano
+     * Qué guarda lo dice `avisoDeRetirada`, que se cuenta otra vez en cada consulta: una copia aquí se quedaba vieja.
      */
-    data class OtraSucursal(val venueId: String, val venueName: String, val aviso: String) : ActivationState()
+    data class OtraSucursal(val venueId: String, val venueName: String) : ActivationState()
 
     /**
      * Config error state - Terminal activated but config fetch failed

@@ -215,7 +215,7 @@ class ActivationViewModelRetiradaTest {
 
         val ahoraNo = conCodigoDeOtra()
         ahoraNo.activate("QA7391")
-        assertThat(ahoraNo.state.value).isEqualTo(ActivationState.OtraSucursal("negocio-2", "Fonda Norte", "Tiene 1 cobro de la sucursal anterior"))
+        assertThat(ahoraNo.state.value).isEqualTo(ActivationState.OtraSucursal("negocio-2", "Fonda Norte"))
         ahoraNo.resetState()
         assertThat(ahoraNo.state.value).isEqualTo(ActivationState.Idle)
         assertThat(ahoraNo.avisoDeRetirada.value).isEqualTo("Tiene 1 cobro de la sucursal anterior") // se queda dicho en la pantalla
@@ -238,7 +238,37 @@ class ActivationViewModelRetiradaTest {
         assertThat(pantalla.hayQueReabrir).isTrue()
     }
 
-    /** Codex r1 #8: con la ventana abierta la retiran: su botón seguía llevándola a una sucursal que ya no la tiene. */
+    /** Codex r9 #1: la ventana tenía su propia copia del aviso, la de cuando metieron el código, y se decidía con una cuenta vieja. */
+    @Test fun `la ventana dice lo que guarda ahora, y se quita si ya no guarda nada`() = runBlocking {
+        val siempre = "Tiene 1 cobro y 1 devolución de la sucursal anterior"
+        coEvery { retiro.pasarConCodigo(any(), any(), false) } returns siempre
+        val pantalla = conCodigoDeOtra()
+        pantalla.activate("QA7391")
+        assertThat(pantalla.state.value).isInstanceOf(ActivationState.OtraSucursal::class.java)
+        assertThat(pantalla.avisoDeRetirada.value).isEqualTo(siempre)
+
+        // Con internet: terminó de subir el cobro y queda la devolución.
+        every { aparato.activadaEnOtraSucursal(any()) } returns true
+        coEvery { retiro.pasarA(any(), any()) } returns "Tiene 1 devolución de la sucursal anterior"
+        contesta("ACTIVE", activada = true)
+        assertThat(pantalla.checkAlreadyActivatedOnBackend()).isFalse()
+        assertThat(pantalla.state.value).isInstanceOf(ActivationState.OtraSucursal::class.java)
+        assertThat(pantalla.avisoDeRetirada.value).isEqualTo("Tiene 1 devolución de la sucursal anterior")
+
+        // Sin internet, aunque el SERVIDOR no alcanzara a decir que ya es de la otra: lo dijo al aceptar el código.
+        every { aparato.activadaEnOtraSucursal(any()) } returns false
+        every { aparato.ultimoEstado } returns ActivationStatusResponse(false, "INACTIVE", "negocio-2", "Fonda Norte", "norte", null, null)
+        coEvery { aparato.checkActivationStatusWithBackend() } returns Result.Error(ApiException.NetworkError(java.io.IOException("sin red")))
+        coEvery { retiro.avisoDeLaAnterior("Fonda Norte") } returnsMany listOf("Esta terminal ahora es de «Fonda Norte»", null)
+        assertThat(pantalla.checkAlreadyActivatedOnBackend()).isFalse()
+        assertThat(pantalla.state.value).isInstanceOf(ActivationState.OtraSucursal::class.java)
+        assertThat(pantalla.avisoDeRetirada.value).isEqualTo("Esta terminal ahora es de «Fonda Norte»")
+        assertThat(pantalla.checkAlreadyActivatedOnBackend()).isFalse()
+        assertThat(pantalla.state.value).isEqualTo(ActivationState.Idle)
+        assertThat(pantalla.avisoDeRetirada.value).isNull()
+        coVerify(exactly = 0) { retiro.pasarConCodigo(any(), any(), true) }
+    }
+
     /** Codex r7 #2: la ventana seguía diciendo que ya es de la otra, y dejaba pasarse, cuando el SERVIDOR ya la había desactivado ahí. */
     @Test fun `si la desactivan con la ventana abierta, la ventana se va y queda el aviso`() = runBlocking {
         coEvery { retiro.pasarConCodigo(any(), any(), false) } returns "Tiene 1 cobro de la sucursal anterior"
@@ -251,6 +281,7 @@ class ActivationViewModelRetiradaTest {
         assertThat(pantalla.avisoDeRetirada.value).isEqualTo("Esta terminal tiene 1 cobro")
     }
 
+    /** Codex r1 #8: con la ventana abierta la retiran: su botón seguía llevándola a una sucursal que ya no la tiene. */
     @Test fun `si la retiran con la ventana abierta, la ventana se va y queda el aviso`() = runBlocking {
         coEvery { retiro.pasarConCodigo(any(), any(), false) } returns "Tiene 1 cobro de la sucursal anterior"
         val pantalla = conCodigoDeOtra()

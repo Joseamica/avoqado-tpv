@@ -856,7 +856,8 @@ class CheckoutViewModelTest {
     fun `al cambiar un precio se pone al dia el menu, y Pagar despues lo dice con su nombre`() = runTest {
         coEvery { orderRepository.createOrderWithItems(any(), any()) } returns
             Result.failure(PreciosCambiaronException(listOf(cambio(null, 6900, 5000))))
-        val vm = createViewModel()
+        val aparato = com.jaac.avoqado_tpv.features.checkout.VentaSinRedEnMemoria()
+        val vm = createViewModel(aparato)
         vm.selectCustomer(fakeCustomer(id = "c-1"))
         vm.addProduct(cafeDelMenu(6900))
         coEvery { productRepository.getProducts(any(), any()) } returns Result.success(listOf(cafeDelMenu(5000)))
@@ -865,6 +866,16 @@ class CheckoutViewModelTest {
 
         assertTrue(fallo.message!!.endsWith("Revisa el total y toca «Confirmar Pagar después» otra vez."))
         assertEquals(0, vm.products.first { it.isNotEmpty() }.single().price.compareTo(BigDecimal("50.00")))
+        // hz:ec8ddb18:D3: el SERVIDOR no creó nada, así que la venta corregida vive en el carrito y no se queda otra por subir.
+        assertEquals(5000, vm.cartState.value.totalCents)
+        assertEquals(5000, aparato.carritos["venue-1"]!!.cart.totalCents)
+        assertTrue(aparato.cuentasPorSubir.value.isEmpty())
+        val llave = aparato.carritos["venue-1"]!!.llave
+
+        coEvery { orderRepository.createOrderWithItems(any(), any()) } returns Result.success(fakeOrder(id = "ord-1", orderNumber = "T-001", version = 1))
+        assertTrue(vm.createPayLaterOrder().isSuccess)
+        coVerify(exactly = 2) { orderRepository.createOrderWithItems(any(), match { it.externalId == llave }) }
+        assertTrue(aparato.carritos.isEmpty() && aparato.cuentasPorSubir.value.isEmpty())
         vm.viewModelScope.cancel()
     }
 

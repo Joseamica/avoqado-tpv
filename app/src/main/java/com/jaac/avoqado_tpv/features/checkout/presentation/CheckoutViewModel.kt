@@ -1696,6 +1696,7 @@ class CheckoutViewModel @Inject constructor(
         val dijoQueNo = when (fallo) {
             is PermisoRequeridoException -> !conPinDeCortesia || fallo.required !in setOf(null, "orders:comp")
             is ApiException.HttpError -> fallo.code in PERMANENT_HTTP_CODES
+            is PreciosCambiaronException -> true // hz:2790c379:D3: no creó nada; la cuenta corregida la guarda [crearOrdenEnLinea]
             else -> false
         }
         if (dijoQueNo && ventaSinRed.cuentaAlCarrito(llave)) return resultado
@@ -1890,7 +1891,7 @@ class CheckoutViewModel @Inject constructor(
             orderAttemptFingerprint = huellaDe(pedidoEnLinea(corregida, pedido.staffId, pedido.customerId))
             ventaSinRed.guardarCarrito(venueId, llave, corregida, _selectedCustomer.value)
             refreshProducts()
-            val boton = if (pagarDespues) "Confirmar Pagar después" else "Cobrar"
+            val boton = if (pagarDespues != null) "Confirmar Pagar después" else "Cobrar"
             val aviso = listOfNotNull(avisoDeCambioDePrecio(it.cambios), "Revisa el total y toca «$boton» otra vez.").joinToString("\n")
             return Result.failure(IllegalStateException(aviso))
         }

@@ -743,6 +743,18 @@ class MesasEnPantallaTest {
         assertThat(laVentanaAhora().textos()).contains("Aplicar cortesía · $65.00")
     }
 
+    /** Codex código r1 #2: un descuento de toda la cuenta se reparte otra vez al regalar un producto: el botón no promete un importe que cambia. */
+    @Test
+    fun D13_con_un_descuento_de_toda_la_cuenta_la_cortesia_no_promete_importe() {
+        val hoja = nodos(enVentana = true) {
+            CompOrderSheet(conHoraFeliz(itemId = null), isComping = false, isOnline = true, onDismiss = {}, onConfirmWhole = {}, onConfirmItems = { _, _ -> })
+        }
+        hoja.queSeTocan().filter { it.dice("1× Café") || it.dice("Error de entrada") }.forEach { it.tocar() }
+
+        assertThat(laVentanaAhora().textos()).contains("Aplicar cortesía")
+        assertThat(laVentanaAhora().textos().filter { it.startsWith("Aplicar cortesía ·") }).isEmpty()
+    }
+
     /** Con muchos productos los motivos quedan abajo de la lista, fuera de la vista: «Elige el motivo» lleva ahí en vez de salir en gris. */
     @Test
     fun D4_elige_el_motivo_lleva_a_los_motivos_que_quedaron_abajo() {

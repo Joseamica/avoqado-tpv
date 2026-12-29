@@ -428,7 +428,7 @@ class TablesRepository @Inject constructor(
             // ([CatalogoGuardado.disponibles]). Sin categoría, se vende.
             val productos = data.filter { it.active && it.category?.active != false }.map { it.toMenuProduct(catalogAt) }
             // Antes de devolverlos: ninguno se puede agregar sin que la terminal ya sepa su descuento.
-            reglasDeCaja.guardar(venueId, response.body()?.automaticos, catalogAt, marca)
+            reglasDeCaja.guardar(venueId, response.body()?.automaticos, catalogAt, marca.alSalir(response.raw().sentRequestAtMillis))
             Result.success(productos)
         } else {
             Result.failure(

@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -81,7 +82,7 @@ class PendingRoundCart @Inject constructor() {
         /** Lo que rebaja su descuento automático, esté puesto o quitado; en 0 no se enseña ni viaja. */
         val rebajaDelAutomatico: Long get() = automatico?.rebajaCents(importeCents) ?: 0
 
-        private val importeCents: Long get() = importeCompleto.enCentavos().toLong()
+        private val importeCents: Long get() = importeCompleto.movePointRight(2).setScale(0, RoundingMode.HALF_UP).toLong()
         private val rebajaCents: Long get() = if (automaticoQuitado) 0 else rebajaDelAutomatico
 
         /** Lo que se cobra: el importe menos su descuento automático. */

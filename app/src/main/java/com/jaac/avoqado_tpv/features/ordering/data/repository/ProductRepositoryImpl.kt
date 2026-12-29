@@ -55,7 +55,7 @@ class ProductRepositoryImpl @Inject constructor(
                 // La hora del catálogo viene UNA vez en la raíz (del servidor, no del aparato): cada producto se lleva la suya.
                 val products = productsResponse.data.map { it.toDomain(productsResponse.catalogAt) }
                 // Antes de devolverlos: ninguno se puede agregar sin que la terminal ya sepa su descuento.
-                reglasDeCaja.guardar(venueId, productsResponse.automaticos, productsResponse.catalogAt, marca)
+                reglasDeCaja.guardar(venueId, productsResponse.automaticos, productsResponse.catalogAt, marca.alSalir(response.raw().sentRequestAtMillis))
 
                 Timber.i("✅ Loaded ${products.size} products from backend")
                 Timber.d("📦 Products: ${products.joinToString { it.name }}")

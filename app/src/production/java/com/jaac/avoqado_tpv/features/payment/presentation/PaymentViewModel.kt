@@ -6,6 +6,7 @@ import com.google.gson.reflect.TypeToken
 import com.jaac.avoqado_tpv.features.tables.data.TARJETA_REGISTRANDOSE
 import com.jaac.avoqado_tpv.features.checkout.domain.model.VentaLocal
 import com.jaac.avoqado_tpv.features.checkout.domain.model.RenglonDeTicket
+import com.jaac.avoqado_tpv.features.checkout.domain.descuentosParaImprimir
 import com.jaac.avoqado_tpv.features.checkout.domain.renglonesParaImprimir
 import com.jaac.avoqado_tpv.features.checkout.domain.descuentoParaImprimir
 import com.jaac.avoqado_tpv.features.checkout.data.VentaLocalYaGuardadaException
@@ -6704,6 +6705,7 @@ class PaymentViewModel @Inject constructor(
             tipAmount = fila.tip, rating = seleccion.rating, receipt = recibo, cardDetails = CardDetails.CASH,
             referenceNumber = fila.referenceNumber, orderId = fila.orderId, orderNumber = fila.orderNumber,
             orderItems = renglonesParaImprimir(ventaDelTicket), discountAmount = descuentoParaImprimir(ventaDelTicket).toPlainString(),
+            descuentos = descuentosParaImprimir(ventaDelTicket),
             pendingSyncMessage = aviso,
         )
     }

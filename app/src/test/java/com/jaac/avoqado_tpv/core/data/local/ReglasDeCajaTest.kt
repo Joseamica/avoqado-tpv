@@ -142,6 +142,16 @@ class ReglasDeCajaTest {
         assertThat(m.reloj).isAtMost(System.currentTimeMillis())
     }
 
+    /** Codex código r1 #4: con un reintento, la hora del SERVIDOR se adelantaba esos segundos y la hora feliz entraba antes. */
+    @Test fun `la marca se corre a cuando de verdad salio la peticion que contesto`() {
+        SystemClock.setCurrentTimeMillis(60_000)
+        val m = ReglasDeCaja.Marca("3", transcurrido = SystemClock.elapsedRealtime() - 10_000, reloj = 5_000)
+
+        assertThat(m.alSalir(8_000)).isEqualTo(m.copy(transcurrido = m.transcurrido + 3_000, reloj = 8_000))
+        assertThat(m.alSalir(0)).isEqualTo(m) // no salió a la red, o el reloj del aparato se atrasó a media petición
+        assertThat(m.alSalir(9_000_000)).isEqualTo(m.copy(transcurrido = m.transcurrido + 10_000, reloj = 15_000)) // o se adelantó
+    }
+
     @Test fun `sin BOOT_COUNT el arranque es el de respaldo, igual durante todo el proceso`() {
         Settings.Global.putString(contexto.contentResolver, Settings.Global.BOOT_COUNT, null)
 

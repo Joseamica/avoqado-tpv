@@ -83,6 +83,8 @@ fun CompOrderSheet(
                         seRegalan.isEmpty() -> "Elige qué productos"
                         porQue.isEmpty() -> if (motivo == null) "Elige el motivo" else "Escribe el motivo"
                         todaLaCuenta -> "Aplicar cortesía a toda la cuenta"
+                        // Lo de toda la cuenta se reparte otra vez entre lo que queda: lo que baja no es lo que cada uno pagaba.
+                        check?.orderDiscounts.orEmpty().any { it.itemId == null } -> "Aplicar cortesía"
                         else -> "Aplicar cortesía · ${pesos(sumaDe(seRegalan))}"
                     },
                     // Otro aparato pudo quitar uno ya elegido: sólo va lo que dice el botón.

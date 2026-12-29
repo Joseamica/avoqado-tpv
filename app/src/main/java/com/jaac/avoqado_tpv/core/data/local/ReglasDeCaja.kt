@@ -28,7 +28,11 @@ import kotlin.concurrent.thread
 class ReglasDeCaja @Inject constructor(@ApplicationContext private val context: Context) {
 
     /** Un instante del aparato: su arranque con el reloj monótono, y el reloj de pared. */
-    data class Marca(val arranque: String, val transcurrido: Long, val reloj: Long)
+    data class Marca(val arranque: String, val transcurrido: Long, val reloj: Long) {
+        /** Corrida a cuando salió la petición que contestó: un reintento o renovar la sesión la mandan segundos después de pedir el menú. */
+        fun alSalir(envio: Long): Marca = (envio - reloj).coerceIn(0, (SystemClock.elapsedRealtime() - transcurrido).coerceAtLeast(0))
+            .let { copy(transcurrido = transcurrido + it, reloj = reloj + it) }
+    }
 
     private val prefs get() = context.getSharedPreferences("reglas_de_caja", Context.MODE_PRIVATE)
     private val candado = Any()

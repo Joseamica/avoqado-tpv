@@ -533,6 +533,15 @@ class PendingRoundCartTest {
         assertThat(linea().rebajaDelAutomatico).isEqualTo(2400)
     }
 
+    /** Codex código r1 #5: los centavos daban la vuelta en un Int y la ronda valía $40,261.63. */
+    @Test
+    fun D13_un_importe_enorme_no_da_la_vuelta() {
+        cart.addSimple("caro", "Caro", BigDecimal("86000.00"), automatico = feliz)
+        cart.updateQuantity(linea().lineId, 500)
+
+        assertThat(linea().lineTotal).isEqualTo(BigDecimal("34400000.00"))
+    }
+
     @Test
     fun D13_dos_toques_con_la_misma_regla_son_un_renglon_y_conserva_la_hora_del_primero() {
         cafe()

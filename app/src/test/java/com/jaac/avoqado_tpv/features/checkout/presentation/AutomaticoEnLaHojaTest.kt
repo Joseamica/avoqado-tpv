@@ -10,6 +10,7 @@ import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
 import com.jaac.avoqado_tpv.features.checkout.horaFeliz
 import com.jaac.avoqado_tpv.features.checkout.presentation.components.ProductDetailSheet
 import com.jaac.avoqado_tpv.features.checkout.presentation.components.cart.CartDetailsSheet
+import com.jaac.avoqado_tpv.features.checkout.presentation.components.shortcuts.CortesiaSubView
 import com.jaac.avoqado_tpv.features.tables.presentation.TAMANO_DE_LA_TERMINAL
 import com.jaac.avoqado_tpv.features.tables.presentation.cerrarPantallas
 import com.jaac.avoqado_tpv.features.tables.presentation.conLetraGrande
@@ -17,6 +18,7 @@ import com.jaac.avoqado_tpv.features.tables.presentation.dice
 import com.jaac.avoqado_tpv.features.tables.presentation.esperar
 import com.jaac.avoqado_tpv.features.tables.presentation.laPantallaAhora
 import com.jaac.avoqado_tpv.features.tables.presentation.laPantallaQueda
+import com.jaac.avoqado_tpv.features.tables.presentation.laVentanaAhora
 import com.jaac.avoqado_tpv.features.tables.presentation.nodos
 import com.jaac.avoqado_tpv.features.tables.presentation.queSeTocan
 import com.jaac.avoqado_tpv.features.tables.presentation.seLlama
@@ -78,6 +80,18 @@ class AutomaticoEnLaHojaTest {
 
         venta.value = CartState(items = listOf(pan))
         assertThat(venta.value.subtotalDisplay to venta.value.rebajasQueSePusieronSolas).isEqualTo("$30.00" to emptyMap<String, String>())
+    }
+
+    /** Codex código r1 #3: con dos iguales y uno sin su descuento, los dos decían lo mismo y regalar uno u otro no deja el mismo total. */
+    @Test
+    fun `en Cortesia se distingue el producto rebajado, y al quitarla dice en cuanto se vuelve a cobrar`() {
+        val deDos = CartState(items = listOf(latte, latte.copy(id = "otro", automaticoQuitado = true)))
+        val lista = nodos { CortesiaSubView(deDos, onApply = { _, _ -> }, onRemove = {}, onBack = {}, canCompItems = true) }
+        assertThat(lista.textos().filter { it == "Hora feliz (20 %)" || it == "−$10.00" }).containsExactly("Hora feliz (20 %)", "−$10.00")
+
+        val regalado = CartState(items = listOf(latte.copy(isCortesia = true, cortesiaReason = "VIP")))
+        nodos { CortesiaSubView(regalado, onApply = { _, _ -> }, onRemove = {}, onBack = {}, canCompItems = true) }.queSeTocan().single { it.dice("1× Latte") }.tocar()
+        assertThat(laVentanaAhora().textos()).contains("¿Quitar la cortesía de \"Latte\"? El producto se vuelve a cobrar: $40.00.")
     }
 
     @Test

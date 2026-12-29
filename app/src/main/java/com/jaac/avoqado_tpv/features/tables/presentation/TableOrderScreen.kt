@@ -91,7 +91,6 @@ import com.jaac.avoqado_tpv.features.tables.data.SEPARAR_CON_COBRO
 import com.jaac.avoqado_tpv.features.tables.data.SaldoSinRed
 import com.jaac.avoqado_tpv.features.tables.data.SepararCuenta
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
-import com.jaac.avoqado_tpv.features.tables.domain.enCentavos
 import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeExtras
 import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeExtrasEnviados
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
@@ -952,7 +951,7 @@ private fun SentItemRow(item: OrderDetailItem, descuentos: List<OrderDiscountLin
         trailingBadge = if (item.isCortesia) "Cortesía" to MaterialTheme.avoqadoColors.statusInfo else null,
         // Sólo se lee: se quita en el resumen de «Cobrar».
         descuento = if (descuentos.isEmpty()) null else {
-            { Column { descuentos.forEach { LineaDeRebaja(it.name.ifBlank { "Descuento" }, it.amount.enCentavos().toLong()) } } }
+            { Column { descuentos.forEach { LineaDeRebaja(it.name.ifBlank { "Descuento" }, it.amount.movePointRight(2).toLong()) } } }
         },
     )
 }

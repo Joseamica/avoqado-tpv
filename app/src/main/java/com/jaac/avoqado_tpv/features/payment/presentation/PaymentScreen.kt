@@ -964,6 +964,7 @@ fun PaymentScreen(
                                 orderId = currentState.orderId ?: orderId,  // en cola, el éxito todavía no trae la cuenta (hz:59bd10f3:D2)
                                 orderNumber = currentState.orderNumber,
                                 orderItems = currentState.orderItems,
+                                descuentos = currentState.receipt?.descuentos ?: currentState.descuentos,
                                 tableId = tableId,
                                 // hz:59bd10f3:D2: lo dice el SERVIDOR; si todavía no contó este cobro, «Cobrar mesa».
                                 remainingBalance = currentState.remainingBalance ?: cobroDeMesa?.quedaPorPagar?.invoke(),
@@ -1804,6 +1805,7 @@ private fun PaymentSuccessContent(
     orderId: String? = null,  // 🆕 Order ID (for determining if this is an order payment)
     orderNumber: String? = null,  // 🆕 Order number (for display)
     orderItems: List<com.jaac.avoqado_tpv.features.ordering.domain.OrderItem>? = null,  // 🆕 Order items (for displaying itemized receipt)
+    descuentos: List<com.jaac.avoqado_tpv.features.payment.domain.model.DescuentoConNombre>? = null,
     tableId: String? = null,  // 🆕 Table ID (for clearing table post-payment)
     remainingBalance: java.math.BigDecimal? = null,  // ⭐ NEW: Amount left to pay (for split payments)
     /** La calificación ya pagado, con su QR: ocupa el lugar del QR y su texto. Recibe la liga del ticket. */
@@ -2887,7 +2889,7 @@ private fun PaymentSuccessContent(
                 }
 
                 // hz:2eb4740a:D13: los productos van a precio completo; sin esto no cuadraban con lo cobrado.
-                receipt?.descuentos.orEmpty().filter { it.monto.signum() > 0 }.forEach {
+                descuentos.orEmpty().filter { it.monto.signum() > 0 }.forEach {
                     LineaDeRebaja(it.nombre.ifBlank { "Descuento" }, it.monto.movePointRight(2).toLong(), Modifier.padding(vertical = 4.dp))
                 }
 

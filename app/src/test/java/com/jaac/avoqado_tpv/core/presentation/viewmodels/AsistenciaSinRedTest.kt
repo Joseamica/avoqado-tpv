@@ -63,6 +63,7 @@ class AsistenciaSinRedTest {
 
     private val testDispatcher = UnconfinedTestDispatcher()
     private val creados = mutableListOf<HomeViewModel>()
+    private val sinContestar = mutableListOf<kotlinx.coroutines.CompletableDeferred<kotlin.Result<TimeEntry?>>>()
 
     private lateinit var secureStorage: SecureStorage
     private lateinit var timeEntryRepository: TimeEntryRepository
@@ -116,6 +117,7 @@ class AsistenciaSinRedTest {
 
     @After
     fun tearDown() {
+        sinContestar.forEach { it.complete(sinRed()) } // si la prueba falló antes de contestar, la limpieza la esperaría para siempre
         try {
             runBlocking {
                 creados.forEach { it.viewModelScope.cancel() }
@@ -514,7 +516,7 @@ class AsistenciaSinRedTest {
      */
     private fun leerDeFondoSinRespuesta(vm: HomeViewModel): Pair<kotlinx.coroutines.CompletableDeferred<kotlin.Result<TimeEntry?>>, Job> {
         val preguntada = kotlinx.coroutines.CompletableDeferred<Unit>()
-        val contesta = kotlinx.coroutines.CompletableDeferred<kotlin.Result<TimeEntry?>>()
+        val contesta = kotlinx.coroutines.CompletableDeferred<kotlin.Result<TimeEntry?>>().also { sinContestar += it }
         coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, deFondo = true) } coAnswers {
             preguntada.complete(Unit)
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { contesta.await() }

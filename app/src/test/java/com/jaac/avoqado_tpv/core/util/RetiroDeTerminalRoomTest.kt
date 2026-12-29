@@ -343,7 +343,7 @@ class RetiroDeTerminalRoomTest {
     @Test fun `con un cobro de la anterior por subir no se pasa, no lo sube y lo dice`() = runBlocking {
         cobroDeMesa()
         assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isEqualTo(
-            "Esta terminal ahora es de «Fonda Norte». Tiene 1 cobro de la sucursal anterior por subir: no la borres y avisa a Avoqado.",
+            "Esta terminal ahora es de «Fonda Norte». Tiene 1 cobro de la sucursal anterior sin registrar: no la borres y avisa a Avoqado.",
         )
         assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
         assertThat(storage.getToken()).isEqualTo("token")
@@ -355,13 +355,26 @@ class RetiroDeTerminalRoomTest {
         assertThat(storage.getVenueId()).isEqualTo("negocio-2")
     }
 
-    @Test fun `lo que no es un cobro tambien la detiene, y lo rechazado no`() = runBlocking {
+    @Test fun `lo que no es un cobro tambien la detiene, y una mesa rechazada no`() = runBlocking {
         db.syncIntentDao().insert(SyncIntentEntity(id = "mesa-1", venueId = NEGOCIO, seq = 1, type = "OPEN_TABLE", payloadJson = "{}", status = SyncIntentEntity.STATUS_PENDING))
         assertThat(retiro.pasarA("negocio-2", null)).isEqualTo(
-            "Esta terminal ahora es de otra sucursal. Tiene ventas o cortes de la sucursal anterior por subir: no la borres y avisa a Avoqado.",
+            "Esta terminal ahora es de otra sucursal. Tiene ventas o cortes de la sucursal anterior sin registrar: no la borres y avisa a Avoqado.",
         )
         db.syncIntentDao().resolve("mesa-1", SyncIntentEntity.STATUS_REJECTED, null, null, null)
         assertThat(retiro.pasarA("negocio-2", null)).isNull()
+    }
+
+    /** Al abrir la app, la cola de Mesas sale sola y el SERVIDOR rechaza ese efectivo: ya no «está por subir», pero sólo existe aquí. */
+    @Test fun `un cobro que el SERVIDOR rechazo y nadie ha resuelto tambien la detiene`() = runBlocking {
+        cobroDeMesa(estado = SyncIntentEntity.STATUS_REJECTED)
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).contains("Tiene 1 cobro de la sucursal anterior sin registrar")
+        venta("FAILED", permanente = true)
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).contains("Tiene 2 cobros de la sucursal anterior sin registrar")
+        assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
+
+        db.syncIntentDao().dismiss("cobro-1", NEGOCIO)
+        db.openHelper.writableDatabase.execSQL("UPDATE pending_payments SET acknowledged = 1")
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isNull()
     }
 
     @Test fun `si no puede leer lo guardado no se pasa`() = runBlocking {

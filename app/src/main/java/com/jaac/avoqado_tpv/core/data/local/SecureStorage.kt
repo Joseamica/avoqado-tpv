@@ -350,8 +350,11 @@ class SecureStorage @Inject constructor(
      * hz:4c6cc82a:D18: la terminal pasa a [venueId] la próxima vez que se abra la app. No se borra aquí: en este proceso, una descarga de la
      * anterior que conteste después volvería a guardar lo suyo.
      */
-    fun mudarAlReabrir(venueId: String) =
-        check(encryptedPrefs.edit().putString(KEY_SE_MUDA_A, venueId).commit()) { "Could not save the new venue" }
+    fun mudarAlReabrir(venueId: String) {
+        if (encryptedPrefs.edit().putString(KEY_SE_MUDA_A, venueId).commit()) return
+        encryptedPrefs.edit().remove(KEY_SE_MUDA_A).apply() // en la memoria sí quedó: la siguiente escritura la guardaría y se pasaría sola al abrir
+        error("Could not save the new venue")
+    }
 
     /** El borrado falló al abrir la app: volver a abrirla sola daría lo mismo, una y otra vez. Se queda en «Activar Terminal», donde el código lo intenta otra vez. */
     @Volatile var mudanzaFallida = false
@@ -1158,14 +1161,17 @@ class SecureStorage @Inject constructor(
 
     private fun vaciar(prefs: SharedPreferences, venueId: String? = null) {
         // Un dato dañado no se conserva, pero tampoco impide borrar lo demás (hz:ece191fe:D2).
-        val quedan = SOBREVIVEN_AL_BORRADO.associateWith { runCatching { prefs.getString(it, null) }.getOrNull() } + (KEY_VENUE_ID to venueId)
+        val quedan = SOBREVIVEN_AL_BORRADO.associateWith { runCatching { prefs.getString(it, null) }.getOrNull() }
         fun SharedPreferences.Editor.conLoQueQueda() = apply { quedan.forEach { (llave, valor) -> putString(llave, valor) } }
-        val listo = runCatching { prefs.edit().clear().conLoQueQueda().commit() }.getOrElse {
-            // `clear` del almacén cifrado lee todo antes de borrarlo. Por debajo se borra sin leer, menos las dos llaves con que descifra; lo escribe
-            // el `commit`, junto con lo que queda.
+        val listo = runCatching { prefs.edit().clear().conLoQueQueda().putString(KEY_VENUE_ID, venueId).commit() }.getOrElse {
+            // `clear` del almacén cifrado lee todo antes de borrarlo. Lo que se queda se vuelve a escribir (cada escritura cambia su cifrado, y así se
+            // reconoce por debajo), lo demás se borra sin leerlo y al final va la sucursal: en ningún momento falta lo que se conserva.
             Timber.e(it, "❌ [SecureStorage] Hay un dato que no se deja leer: se borra sin descifrar")
-            sinDescifrar.edit().apply { sinDescifrar.all.keys.filterNot { llave -> llave.startsWith("__androidx_security_crypto") }.forEach(::remove) }.apply()
-            prefs.edit().conLoQueQueda().commit()
+            val antes = sinDescifrar.all
+            fun esDeAntes(llave: String, valor: Any?) = valor == antes[llave] && !llave.startsWith("__androidx_security_crypto") // con ésas descifra
+            prefs.edit().conLoQueQueda().commit() &&
+                sinDescifrar.edit().apply { sinDescifrar.all.forEach { (llave, valor) -> if (esDeAntes(llave, valor)) remove(llave) } }.commit() &&
+                prefs.edit().putString(KEY_VENUE_ID, venueId).commit()
         }
         check(listo) { "Could not clear terminal data" }
         Timber.w("All secure storage data cleared")

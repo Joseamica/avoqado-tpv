@@ -8,6 +8,7 @@ import com.jaac.avoqado_tpv.features.cobropropio.DuenoDelLector
 import com.jaac.avoqado_tpv.features.cobropropio.LectorDelProceso
 import com.jaac.avoqado_tpv.features.giftcards.data.cobrosConSaldoSinConfirmar
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerSweepScheduler
+import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import timber.log.Timber
@@ -54,7 +55,7 @@ class RetiroDeTerminal @Inject constructor(
      */
     suspend fun borrarSiYaSubio(): Boolean {
         if (!cerrar()) return false
-        if (leer { loDeSuSucursal() }.hay) {
+        if (leer { loDeSuSucursal() }.total > 0) {
             secureStorage.clearSession()
             return false
         }
@@ -100,7 +101,7 @@ class RetiroDeTerminal @Inject constructor(
      */
     suspend fun avisoDeLaAnterior(nombre: String?): String? {
         val guarda = leer { loDeSuSucursal() }
-        if (!guarda.hay) return null
+        if (guarda.total == 0) return null
         Timber.w("⚠️ [Retiro] Activada en otra sucursal con algo de la anterior sin registrar: no se pasa")
         return "Esta terminal ahora es de ${nombre?.let { "«$it»" } ?: "otra sucursal"}. " +
             "Tiene ${guarda.enTexto()} de la sucursal anterior sin registrar o sin revisar: no la borres y avisa a Avoqado."
@@ -114,17 +115,12 @@ class RetiroDeTerminal @Inject constructor(
     /** Lo que lee quien tiene la terminal en la mano. Cuenta lo de todas las sucursales: aquí ya nadie puede entrar a revisarlo. */
     suspend fun aviso(): String {
         // Las dos cosas en la misma foto: si el cobro entra entre una y otra, diría que hay dinero atorado.
-        var subiendo = tieneConQueSubir()
-        val guarda = leer {
-            subiendo = subiendo && loDeSuSucursal().porSubir > 0
-            loGuardado(null)
-        }
-        return "Esta terminal fue retirada. " + when {
-            // Lo que no puede subir solo (un cierre detrás de un cobro rechazado, lo de otra sucursal) se queda aquí: lo destraba Avoqado.
-            subiendo -> "Todavía tiene ${guarda.enTexto()}: déjala prendida y con internet para que suba, y no la borres. Si en una hora dice lo mismo, avisa a Avoqado."
-            guarda.hay -> "Tiene ${guarda.enTexto()} sin registrar o sin revisar: no la borres y avisa a Avoqado."
-            else -> "Para volver a usarla, pide a Avoqado que la active."
-        }
+        var todoSube = tieneConQueSubir()
+        val guarda = leer { loGuardado(null).also { todoSube = todoSube && it.total == loDeSuSucursal().porSubir } }
+        if (guarda.total == 0) return "Esta terminal fue retirada. Para volver a usarla, pide a Avoqado que la active."
+        // Lo que no puede subir solo (lo rechazado y el cierre que lo espera, lo de otra sucursal) lo destraba Avoqado: esperar no sirve.
+        return "Esta terminal fue retirada. Tiene ${guarda.enTexto()} sin registrar o sin revisar: déjala prendida y con internet, no la borres y avisa a Avoqado" +
+            if (todoSube) " si en una hora dice lo mismo." else "."
     }
 
     /** Las mismas tres cosas que pide [com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox] para subir. */
@@ -136,20 +132,16 @@ class RetiroDeTerminal @Inject constructor(
      * con la sesión de su sucursal; lo demás lo rechazó el SERVIDOR, lo registró distinto o no se sabe si pasó, y lo resuelve ahí una persona.
      */
     private class Guardado(val cobros: Int, val devoluciones: Int, val cajas: Int, val otros: Int, val porSubir: Int) {
-        val hay = cobros + devoluciones + cajas + otros > 0
+        val total = cobros + devoluciones + cajas + otros
 
         fun enTexto(): String {
             val lista = listOfNotNull(
                 (if (cobros == 1) "1 cobro" else "$cobros cobros").takeIf { cobros > 0 },
                 (if (devoluciones == 1) "1 devolución" else "$devoluciones devoluciones").takeIf { devoluciones > 0 },
-                (if (cajas == 1) "1 apertura o cierre de caja" else "$cajas aperturas o cierres de caja").takeIf { cajas > 0 },
+                "aperturas o cierres de caja".takeIf { cajas > 0 }, // sin número: abrir y cerrar sin internet son dos, en una sola fila
+                (if (total == otros) "movimientos" else "otros movimientos").takeIf { otros > 0 },
             )
-            return when {
-                lista.isEmpty() -> "movimientos"
-                otros > 0 -> lista.joinToString(", ") + " y otros movimientos"
-                lista.size == 1 -> lista.single()
-                else -> lista.dropLast(1).joinToString(", ") + " y " + lista.last()
-            }
+            return if (lista.size == 1) lista.single() else lista.dropLast(1).joinToString(", ") + " y " + lista.last()
         }
     }
 
@@ -163,13 +155,13 @@ class RetiroDeTerminal @Inject constructor(
             paymentAttemptDao().countUnresolvedCharges(venueId) + libretaDao().contarSinRegistrador(venueId)
         val devoluciones = pendingRefundDao().getPendingCount(venueId)
         val cajas = localShiftSessionDao().contarPorReproducir(venueId)
-        val otros = syncIntentDao().contarLoDemasPorSubir(venueId) + libretaDao().contarSinRecibo(venueId)
+        val otros = syncIntentDao().contarLoDemas(venueId, SyncIntentEntity.STATUS_PENDING) + libretaDao().contarSinRecibo(venueId)
         return Guardado(
             cobros = cobros + syncIntentDao().contarCobrosRechazados(venueId) + pendingPaymentDao().contarSinRevisar(venueId) +
                 paymentAttemptDao().contarPorReconocer(venueId) + cobrosConSaldoSinConfirmar(secureStorage, venueId),
             devoluciones = devoluciones + pendingRefundDao().getFailedCount(venueId) + paymentAttemptDao().contarDevolucionesSinCola(venueId),
             cajas = cajas + localShiftSessionDao().contarSinRevisar(venueId),
-            otros = otros,
+            otros = otros + syncIntentDao().contarLoDemas(venueId, SyncIntentEntity.STATUS_REJECTED),
             porSubir = cobros + devoluciones + cajas + otros,
         )
     }

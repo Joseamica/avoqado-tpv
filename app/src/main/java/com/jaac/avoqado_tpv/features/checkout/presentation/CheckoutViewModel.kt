@@ -1957,6 +1957,7 @@ class CheckoutViewModel @Inject constructor(
             return "No se ha podido recuperar la venta anterior. Vuelve a intentar antes de cobrar."
         }
         if (_ventaSinMostrar.value != null) return "Revisa primero la venta que ya quedó cobrada y guardada."
+        if (!cart.cabeEnLaTerminal) return "Esta venta es demasiado grande para la terminal. Cóbrala en varias partes"
         val sesion = sesionActual()
         // 4d: el descuento a mano sin permiso lo autoriza un gerente al cobrar; sin red no se puede pedir el PIN.
         if (descuentoAManoSinPermiso(cart) && !connectionStateManager.hasInternet()) return TEXTO_DESCUENTO_SIN_RED

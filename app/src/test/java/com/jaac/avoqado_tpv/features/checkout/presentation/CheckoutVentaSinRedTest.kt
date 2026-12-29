@@ -1486,6 +1486,27 @@ class CheckoutVentaSinRedTest {
         vm.viewModelScope.cancel()
     }
 
+    /** Codex r2: la suma va en un Int. Arriba de ~$21 millones daba la vuelta, salía «Cobrar $0.00» y sin red se guardaba regalada. */
+    @Test fun `D1 una venta que no cabe en la terminal no se cobra ni se guarda, con internet o sin el`() = runTest {
+        coEvery { permissions.hasPermission("orders:comp") } returns false
+        for (conInternet in listOf(true, false)) {
+            connectionStateManager.setInternetConnected(true)
+            val vm = viewModel()
+            vm.addProduct(producto(centavos = 4900))
+            vm.applyManualPercentDiscount(10, null)
+            repeat(3) { vm.addCustomAmount("Otro importe", 750_000_000) }
+            connectionStateManager.setInternetConnected(conInternet)
+
+            assertEquals(
+                "Esta venta es demasiado grande para la terminal. Cóbrala en varias partes",
+                vm.prepareForPayment().exceptionOrNull()?.message,
+            )
+            assertTrue(aparato.filas.isEmpty())
+            assertEquals("El carrito se queda como estaba", 4, vm.cartState.value.itemCount)
+            vm.viewModelScope.cancel()
+        }
+    }
+
     @Test fun `D1 sin permiso y sin red el porcentaje tampoco se pone`() = runTest {
         coEvery { permissions.hasPermission("discounts:apply") } returns false
         connectionStateManager.setInternetConnected(false)

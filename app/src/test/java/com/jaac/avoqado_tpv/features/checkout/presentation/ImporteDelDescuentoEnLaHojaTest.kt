@@ -13,7 +13,9 @@ import com.jaac.avoqado_tpv.features.tables.presentation.cerrarPantallas
 import com.jaac.avoqado_tpv.features.tables.presentation.conLetraGrande
 import com.jaac.avoqado_tpv.features.tables.presentation.dice
 import com.jaac.avoqado_tpv.features.tables.presentation.nodos
+import com.jaac.avoqado_tpv.features.tables.presentation.queSeTocan
 import com.jaac.avoqado_tpv.features.tables.presentation.textosCortados
+import com.jaac.avoqado_tpv.features.tables.presentation.tocar
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -56,6 +58,7 @@ class ImporteDelDescuentoEnLaHojaTest {
     /** hz:717fda70:D1 (Codex r1 #1) · Con todo en cortesía el 10 % rebaja $0.00, pero sigue puesto: vuelve con el siguiente producto. */
     @Test
     fun `un porcentaje que ahora rebaja cero se sigue viendo y se puede quitar`() {
+        var quitado = false
         val pantalla = nodos {
             ManualDiscountSubView(
                 cartState = CartState(
@@ -67,10 +70,12 @@ class ImporteDelDescuentoEnLaHojaTest {
                     ),
                     manualDiscountPercent = 10,
                 ),
-                onApply = { _, _ -> }, onApplyPercent = { _, _ -> }, onClear = {}, onBack = {},
+                onApply = { _, _ -> }, onApplyPercent = { _, _ -> }, onClear = { quitado = true }, onBack = {},
             )
         }
         assertThat(pantalla.filter { it.dice("−$0.00 · 10%") }).hasSize(1)
-        assertThat(pantalla.filter { it.dice("Quitar descuento") }).hasSize(1)
+        assertThat(pantalla.filter { it.dice("Reemplazar descuento") }).hasSize(1)
+        pantalla.queSeTocan().single { it.dice("Quitar descuento") }.tocar()
+        assertThat(quitado).isTrue()
     }
 }

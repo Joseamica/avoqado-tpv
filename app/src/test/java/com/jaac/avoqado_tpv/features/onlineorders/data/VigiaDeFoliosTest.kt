@@ -1344,13 +1344,13 @@ class VigiaDeFoliosTest {
         checadaObligatoria = true
         respuesta = { Result.success(pagina(porPagar = emptyList(), tarjetas = listOf(tarjeta("t1")))) }
         var contesta = true
-        coEvery { asistencia.findActiveEntryForStaff("v1", "st1") } answers {
-            if (contesta) kotlin.Result.success(if (entradaRegistrada) entrada() else null)
-            else kotlin.Result.failure(ApiException.HttpError(503, "Servicio no disponible"))
-        }
         checadaGuardada = "CLOCKED_IN" // la entrada que guardó Inicio
-        entradaRegistrada = false
+        entradaRegistrada = true
         conVigia { vigia ->
+            coEvery { asistencia.findActiveEntryForStaff("v1", "st1") } answers { // aquí dentro: conVigia pone el suyo al empezar
+                if (contesta) kotlin.Result.success(if (entradaRegistrada) entrada() else null)
+                else kotlin.Result.failure(ApiException.HttpError(503, "Servicio no disponible"))
+            }
             for (tieneEntrada in listOf(false, true)) {
                 entradaRegistrada = tieneEntrada
                 contesta = true

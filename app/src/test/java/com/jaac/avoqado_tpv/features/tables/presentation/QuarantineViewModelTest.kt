@@ -186,6 +186,14 @@ class QuarantineViewModelTest {
         assertThat(hint).doesNotContain("cobra")
     }
 
+    /** hz:ece191fe:D1: el SERVIDOR empieza once motivos con la clave de la acción, y la leía el mesero. */
+    @Test
+    fun el_motivo_sale_sin_la_clave_interna_de_la_accion() {
+        assertThat(describirMotivo(SyncIntentTypes.PAY_CASH, "PAY_CASH: el turno o la terminal no pertenecen a este negocio"))
+            .isEqualTo("El turno o la terminal no pertenecen a este negocio")
+        assertThat(describirMotivo(SyncIntentTypes.PAY_CASH, "El cobro ya no cabe: faltan $20")).isEqualTo("El cobro ya no cabe: faltan $20")
+    }
+
     @Test
     fun D49_el_motivo_en_ingles_del_Liberar_mesa_con_saldo_sale_en_espanol_y_lo_demas_pasa_igual() {
         assertThat(describirMotivo(SyncIntentTypes.CLEAR_TABLE, "Cannot clear table with unpaid order ORD-1042"))

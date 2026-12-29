@@ -8,7 +8,6 @@ import com.jaac.avoqado_tpv.features.cobropropio.DuenoDelLector
 import com.jaac.avoqado_tpv.features.cobropropio.LectorDelProceso
 import com.jaac.avoqado_tpv.features.giftcards.data.cobrosConSaldoSinConfirmar
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerSweepScheduler
-import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import timber.log.Timber
@@ -114,17 +113,22 @@ class RetiroDeTerminal @Inject constructor(
     /** Lo que lee quien tiene la terminal en la mano. */
     suspend fun aviso(): String {
         // Las dos cosas en la misma foto: si el cobro entra entre una y otra, diría que hay dinero atorado. Si no se pudo leer, se cuida igual.
-        val (cobros, conSaldo, subiendo) = leer(Triple(0, 0, true)) {
-            Triple(cobrosPorSubir(), cobrosConSaldoSinConfirmar(secureStorage), tieneConQueSubir() && quedaPorSubir())
+        var sinRevisar = 0
+        var devoluciones = 0
+        val (cobros, subiendo) = leer(0 to true) {
+            // hz:ece191fe:D2: esto no sube solo. Se resuelve en su sucursal, y ya borrada la terminal no recuerda cuál era: cuentan todas.
+            sinRevisar = cobrosSinRevisar(null) + cobrosConSaldoSinConfirmar(secureStorage)
+            devoluciones = pendingRefundDao().run { getPendingCount() + getFailedCount() } + paymentAttemptDao().contarDevolucionesSinCola(null)
+            cobrosPorSubir() to (tieneConQueSubir() && quedaPorSubir())
         }
         val cuantos = enTexto(cobros)
         return "Esta terminal fue retirada. " + when {
             // Lo que ya no puede subir solo (un cierre detrás de un cobro rechazado, la caja de otro negocio) se queda aquí: lo destraba Avoqado.
             subiendo && cobros > 0 -> "Está subiendo $cuantos: déjala prendida y con internet. $SI_NO_AVANZA"
             subiendo -> "Está subiendo lo que tenía guardado: déjala prendida y con internet. $SI_NO_AVANZA"
-            // hz:ece191fe:D2: el cobro con saldo no sube solo; se comprueba en su folio cuando la terminal vuelve a su sucursal.
-            conSaldo > 0 -> "Tiene ${enTexto(cobros + conSaldo)} sin registrar o sin revisar: no la borres y avisa a Avoqado."
+            sinRevisar > 0 -> "Tiene ${enTexto(cobros + sinRevisar)} sin registrar o sin revisar: no la borres y avisa a Avoqado."
             cobros > 0 -> "Tiene $cuantos por subir: no la borres y avisa a Avoqado."
+            devoluciones > 0 -> "Tiene devoluciones sin registrar o sin revisar: no la borres y avisa a Avoqado."
             else -> "Para volver a usarla, pide a Avoqado que la active."
         }
     }
@@ -136,9 +140,9 @@ class RetiroDeTerminal @Inject constructor(
     private suspend fun AvoqadoDatabase.cobrosPorSubir(): Int =
         syncIntentDao().contarCobrosPorSubir() + pendingPaymentDao().contarPorSubir() + tarjetasSinResolver()
 
-    /** Cobros de [venueId] que el SERVIDOR rechazó para siempre, o registró por otro importe, y nadie ha descartado ni revisado. */
-    private suspend fun AvoqadoDatabase.cobrosSinRevisar(venueId: String): Int =
-        syncIntentDao().rejectedForVenue(venueId).count { it.type == SyncIntentTypes.PAY_CASH } + pendingPaymentDao().contarSinRevisar(venueId)
+    /** Cobros de [venueId] (null = de cualquiera) que el SERVIDOR rechazó para siempre, o registró por otro importe, y nadie ha descartado ni revisado. */
+    private suspend fun AvoqadoDatabase.cobrosSinRevisar(venueId: String?): Int =
+        syncIntentDao().contarCobrosRechazados(venueId) + pendingPaymentDao().contarSinRevisar(venueId)
 
     private fun enTexto(cobros: Int) = if (cobros == 1) "1 cobro" else "$cobros cobros"
 

@@ -286,6 +286,24 @@ class RetiroDeTerminalRoomTest {
         quedoBorrada()
     }
 
+    /** hz:ece191fe:D2, visto en la PAX: decía «pide a Avoqado que la active» con un cobro que sólo existe aquí. */
+    @Test fun `la retirada tambien dice los cobros rechazados y las devoluciones que nadie ha revisado`() = runBlocking {
+        cobroDeMesa(estado = SyncIntentEntity.STATUS_REJECTED)
+        venta("FAILED", permanente = true)
+        cobroConSaldo()
+        aparato.checkActivationStatusWithBackend()
+        quedoBorrada()
+        assertThat(retiro.avisoAlAbrir()).isEqualTo("Esta terminal fue retirada. Tiene 3 cobros sin registrar o sin revisar: no la borres y avisa a Avoqado.")
+
+        db.syncIntentDao().dismiss("cobro-1", NEGOCIO)
+        db.openHelper.writableDatabase.execSQL("UPDATE pending_payments SET acknowledged = 1")
+        storage.putStringDurably("tienda_hibrida_cobros_con_saldo", "[]")
+        assertThat(retiro.avisoAlAbrir()).isEqualTo("Esta terminal fue retirada. Para volver a usarla, pide a Avoqado que la active.")
+
+        db.pendingRefundDao().insertIgnore(devolucion("dev-1", PendingRefundEntity.SYNC_STATUS_FAILED))
+        assertThat(retiro.avisoAlAbrir()).isEqualTo("Esta terminal fue retirada. Tiene devoluciones sin registrar o sin revisar: no la borres y avisa a Avoqado.")
+    }
+
     @Test fun `sin sesion no hay con que subir, se borra y avisa cuantos cobros tiene`() = runBlocking {
         cobroDeMesa("cobro-1", seq = 1)
         cobroDeMesa("cobro-2", seq = 2)

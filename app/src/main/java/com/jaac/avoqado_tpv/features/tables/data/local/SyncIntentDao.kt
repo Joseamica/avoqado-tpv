@@ -66,6 +66,10 @@ interface SyncIntentDao {
     @Query("SELECT COUNT(*) FROM sync_intents WHERE type = 'PAY_CASH' AND status = 'PENDING'")
     suspend fun contarCobrosPorSubir(): Int
 
+    /** hz:ece191fe:D2: cobros en efectivo de Mesas que el SERVIDOR rechazó y nadie ha resuelto; null = de cualquier sucursal. */
+    @Query("SELECT COUNT(*) FROM sync_intents WHERE type = 'PAY_CASH' AND status = 'REJECTED' AND (:venueId IS NULL OR venue_id = :venueId)")
+    suspend fun contarCobrosRechazados(venueId: String?): Int
+
     @Query("UPDATE sync_intents SET seq = :seq WHERE venue_id = :venueId AND id = :id AND status = 'PENDING'")
     suspend fun cambiarSeqPendiente(venueId: String, id: String, seq: Long): Int
 

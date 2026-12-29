@@ -1279,7 +1279,7 @@ class CheckoutVentaSinRedTest {
             if (conPin) vm.applyCortesiaToItem(vm.cartState.value.items.first().id, "Cliente frecuente")
             vm.selectCustomer(cliente())
             val envio = launch { vm.createPayLaterOrder() }
-            testScheduler.advanceTimeBy(ESPERA_DE_PAGAR_DESPUES_MS - 1)
+            testScheduler.advanceTimeBy(9_999)
             assertFalse("$conPin", vm.cartState.value.isEmpty)
             testScheduler.advanceTimeBy(2)
             assertEquals("$conPin", !conPin, vm.cartState.value.isEmpty)

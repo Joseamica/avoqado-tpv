@@ -291,7 +291,7 @@ class AsistenciaSinRedTest {
         val vm = crearVm()
         esperarA { preguntas.get() == 1 }
 
-        runBlocking { repeat(3) { vm.ponerAlDiaLaAsistencia() } } // si cada una cortara a la anterior, con el SERVIDOR lento ninguna terminaría
+        runBlocking { withTimeout(10_000) { repeat(3) { vm.ponerAlDiaLaAsistencia() } } } // si cada una cortara a la anterior, con el SERVIDOR lento ninguna terminaría
         Thread.sleep(200)
         assertThat(preguntas.get()).isEqualTo(1)
 
@@ -401,10 +401,12 @@ class AsistenciaSinRedTest {
     /** Codex r1 #2: el SERVIDOR contesta 200 con la lista vacía. El 404 lo da el borde de Render sin servidor detrás (medido el 15-dic). */
     @Test
     fun `repositorio - un 404 no quiere decir que no tenga entrada`() = runBlocking {
-        coEvery { api.getMyTimeEntries(any(), any(), any(), any(), any()) } returns
+        coEvery { api.getMyTimeEntries(any(), any(), any(), any(), any(), any()) } returns
             Response.error(404, "Not Found".toResponseBody())
-        val falla = repo.findActiveEntryForStaff(VENUE, STAFF).exceptionOrNull()
-        assertThat((falla as ApiException.HttpError).code).isEqualTo(404)
+        for (deFondo in listOf(false, true)) {
+            val falla = repo.findActiveEntryForStaff(VENUE, STAFF, deFondo).exceptionOrNull()
+            assertThat((falla as ApiException.HttpError).code).isEqualTo(404)
+        }
     }
 
     /** Codex r1 #3: sin «Verificando sesión…», sin salto al PIN y sin «Actualización requerida» por una consulta que nadie pidió. */

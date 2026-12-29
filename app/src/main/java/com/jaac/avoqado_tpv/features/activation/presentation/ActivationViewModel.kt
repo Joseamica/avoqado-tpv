@@ -331,14 +331,14 @@ class ActivationViewModel @Inject constructor(
                     val seMudo = deviceInfoManager.activadaEnOtraSucursal(status)
                     if (status.status == "RETIRED" || seMudo) {
                         hayQueReabrir = true // antes de borrar: si el disco falla a la mitad, el siguiente intento también la vuelve a abrir
-                        // Quita el diálogo que tapa el aviso; el de la otra sucursal, sólo si también de ésa la retiraron.
-                        if (sinConfiguracion || (!seMudo && currentState is ActivationState.OtraSucursal)) _state.compareAndSet(currentState, ActivationState.Idle)
+                        if (sinConfiguracion) _state.compareAndSet(currentState, ActivationState.Idle) // quita el diálogo que tapa el aviso
                     }
+                    // Y la ventana de la otra sucursal, si también de ésa la retiraron o la desactivaron.
+                    if (!status.isActivated && currentState is ActivationState.OtraSucursal) _state.compareAndSet(currentState, ActivationState.Idle)
                     val aviso = when {
                         status.status == "RETIRED" -> retiroDeTerminal.aviso()
                         seMudo -> retiroDeTerminal.pasarA(requireNotNull(status.venueId), status.venueName)
-                        !status.isActivated -> retiroDeTerminal.avisoSinActivar()
-                        else -> null
+                        else -> retiroDeTerminal.avisoSiGuarda()
                     }
                     _avisoDeRetirada.value = aviso
                     if (seMudo && aviso != null) return false

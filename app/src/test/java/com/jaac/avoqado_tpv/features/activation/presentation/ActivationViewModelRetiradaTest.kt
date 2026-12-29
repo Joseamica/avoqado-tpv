@@ -35,7 +35,7 @@ class ActivationViewModelRetiradaTest {
     }
     private val retiro = mockk<RetiroDeTerminal> {
         coEvery { aviso() } returns "Esta terminal fue retirada."
-        coEvery { avisoSinActivar() } returns null
+        coEvery { avisoSiGuarda() } returns null
     }
     private val conexion = ConnectionStateManager()
 
@@ -237,6 +237,18 @@ class ActivationViewModelRetiradaTest {
     }
 
     /** Codex r1 #8: con la ventana abierta la retiran: su botón seguía llevándola a una sucursal que ya no la tiene. */
+    /** Codex r7 #2: la ventana seguía diciendo que ya es de la otra, y dejaba pasarse, cuando el SERVIDOR ya la había desactivado ahí. */
+    @Test fun `si la desactivan con la ventana abierta, la ventana se va y queda el aviso`() = runBlocking {
+        coEvery { retiro.pasarConCodigo(any(), any(), false) } returns "Tiene 1 cobro de la sucursal anterior"
+        coEvery { retiro.avisoSiGuarda() } returns "Esta terminal tiene 1 cobro"
+        val pantalla = conCodigoDeOtra()
+        pantalla.activate("QA7391")
+        contesta("INACTIVE", activada = false)
+        assertThat(pantalla.checkAlreadyActivatedOnBackend()).isFalse()
+        assertThat(pantalla.state.value).isEqualTo(ActivationState.Idle)
+        assertThat(pantalla.avisoDeRetirada.value).isEqualTo("Esta terminal tiene 1 cobro")
+    }
+
     @Test fun `si la retiran con la ventana abierta, la ventana se va y queda el aviso`() = runBlocking {
         coEvery { retiro.pasarConCodigo(any(), any(), false) } returns "Tiene 1 cobro de la sucursal anterior"
         val pantalla = conCodigoDeOtra()
@@ -271,13 +283,13 @@ class ActivationViewModelRetiradaTest {
         val pantalla = pantalla(retirada = true)
         contesta("RETIRED", activada = false)
         pantalla.checkAlreadyActivatedOnBackend()
-        coEvery { retiro.avisoSinActivar() } returns "Esta terminal no está activada. Tiene 1 cobro"
+        coEvery { retiro.avisoSiGuarda() } returns "Esta terminal tiene 1 cobro"
         contesta("INACTIVE", activada = false)
         repeat(2) {
             assertThat(pantalla.checkAlreadyActivatedOnBackend()).isFalse()
-            assertThat(pantalla.avisoDeRetirada.value).isEqualTo("Esta terminal no está activada. Tiene 1 cobro")
+            assertThat(pantalla.avisoDeRetirada.value).isEqualTo("Esta terminal tiene 1 cobro")
         }
-        coEvery { retiro.avisoSinActivar() } returns null // ya no guarda nada
+        coEvery { retiro.avisoSiGuarda() } returns null // ya no guarda nada
         pantalla.checkAlreadyActivatedOnBackend()
         assertThat(pantalla.avisoDeRetirada.value).isNull()
     }

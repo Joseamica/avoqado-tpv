@@ -109,24 +109,24 @@ class RetiroDeTerminal @Inject constructor(
 
     fun estaRetirada(): Boolean = secureStorage.estaRetirada()
 
-    /** El aviso al abrir «Activar Terminal», antes de que el SERVIDOR conteste (o sin internet); null si no está retirada. */
-    suspend fun avisoAlAbrir(): String? = if (estaRetirada()) aviso() else null
+    /** El aviso de «Activar Terminal» antes de que el SERVIDOR conteste, o sin internet. */
+    suspend fun avisoAlAbrir(): String? = if (estaRetirada()) aviso() else avisoSiGuarda()
 
     /** Lo que lee quien tiene la terminal en la mano. Cuenta lo de todas las sucursales: aquí ya nadie puede entrar a revisarlo. */
     suspend fun aviso(): String =
-        "Esta terminal fue retirada. " + (loQueTiene() ?: "Para volver a usarla, pide a Avoqado que la active.")
+        "Esta terminal fue retirada. " + (loQueGuarda()?.let { "Tiene $it" } ?: "Para volver a usarla, pide a Avoqado que la active.")
 
-    /** Lo mismo mientras espera su código, aquí o en otra sucursal: todavía la pueden borrar sin saber qué guarda. null si no guarda nada. */
-    suspend fun avisoSinActivar(): String? = loQueTiene()?.let { "Esta terminal no está activada. $it" }
+    /** Mientras se ve «Activar Terminal» alguien puede borrarla: dice lo que guarda, haya contestado lo que haya contestado el SERVIDOR. null si nada. */
+    suspend fun avisoSiGuarda(): String? = loQueGuarda()?.let { "Esta terminal tiene $it" }
 
-    private suspend fun loQueTiene(): String? {
+    private suspend fun loQueGuarda(): String? {
         val conSesion = tieneConQueSubir()
         // Lo que no puede subir solo (lo rechazado y el cierre que lo espera, lo de otra sucursal, lo que no se dejó leer) lo destraba Avoqado:
         // esperar no sirve.
         var todoSube = false
         val guarda = leer { loGuardado(null).also { todoSube = conSesion && it.total == loDeSuSucursal().porSubir } }
         if (guarda.total == 0) return null
-        return "Tiene ${guarda.enTexto()} sin registrar o sin revisar: déjala prendida y con internet, no la borres y avisa a Avoqado" +
+        return "${guarda.enTexto()} sin registrar o sin revisar: déjala prendida y con internet, no la borres y avisa a Avoqado" +
             if (todoSube) " si en una hora dice lo mismo." else "."
     }
 

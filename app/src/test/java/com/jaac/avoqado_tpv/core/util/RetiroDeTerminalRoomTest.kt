@@ -27,6 +27,8 @@ import com.jaac.avoqado_tpv.core.data.network.dto.ActivationStatusResponse
 import com.jaac.avoqado_tpv.core.data.repository.ActivationRepositoryImpl
 import com.jaac.avoqado_tpv.core.domain.models.ActivationResult
 import com.jaac.avoqado_tpv.core.domain.models.Result
+import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
+import com.jaac.avoqado_tpv.features.activation.presentation.ActivationViewModel
 import com.jaac.avoqado_tpv.features.cobropropio.DuenoDelLector
 import com.jaac.avoqado_tpv.features.cobropropio.LectorDelProceso
 import com.jaac.avoqado_tpv.features.giftcards.data.cobrosConSaldoSinConfirmar
@@ -44,7 +46,12 @@ import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkObject
 import io.mockk.verify
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Before
@@ -71,6 +78,7 @@ class RetiroDeTerminalRoomTest {
     private lateinit var aparato: DeviceInfoManager
     private var respuesta = estado("RETIRED", activada = false)
     private var laBorraron = false
+    private var sinInternet = false
 
     @Before fun setUp() {
         db = Room.inMemoryDatabaseBuilder(context, AvoqadoDatabase::class.java).allowMainThreadQueries().build()
@@ -79,6 +87,7 @@ class RetiroDeTerminalRoomTest {
         mockkObject(LedgerSweepScheduler)
         every { LedgerSweepScheduler.runOnceNow(any()) } returns Unit
         val api = mockk<ApiService> { coEvery { checkActivationStatus(any(), any()) } answers {
+            if (sinInternet) throw java.io.IOException("sin red")
             if (laBorraron) Response.error(404, "{}".toResponseBody()) else Response.success(respuesta)
         } }
         retiro = RetiroDeTerminal(context, storage) { db }
@@ -923,13 +932,43 @@ class RetiroDeTerminalRoomTest {
         assertThat(retiro.aviso()).endsWith("déjala prendida y con internet, no la borres y avisa a Avoqado.")
     }
 
-    /** Codex r6 #1: también mientras espera el código, la hayan retirado o sólo desactivado. */
-    @Test fun `sin activar dice lo que guarda, y si no guarda nada se calla`() = runBlocking {
-        assertThat(retiro.avisoSinActivar()).isNull()
-        cobroDeMesa(estado = SyncIntentEntity.STATUS_REJECTED)
-        assertThat(retiro.avisoSinActivar()).isEqualTo(
-            "Esta terminal no está activada. Tiene 1 cobro sin registrar o sin revisar: déjala prendida y con internet, no la borres y avisa a Avoqado.",
-        )
+    /**
+     * Codex r6 #1 y r7 #1: el aviso se decidía según lo que contestaba el SERVIDOR, y siempre faltaba un caso: la que espera su código, o la que se
+     * quedó sin internet después de saber que la desactivaron. Mientras se ve «Activar Terminal», alguien puede borrarla: lo dice siempre.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun `conteste lo que conteste el SERVIDOR, Activar Terminal dice lo que guarda`() = runBlocking {
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+        suspend fun enCadaCaso(revisa: (String, String?) -> Unit) {
+            val casos = linkedMapOf<String, () -> Unit>(
+                "sin internet desde el principio" to { sinInternet = true },
+                "borrada de Avoqado" to { laBorraron = true },
+                "espera su código en la otra" to { respuesta = estado("INACTIVE", activada = false, venueId = "negocio-2") },
+                "la portada supo que la desactivaron y se fue la red" to { sinInternet = true },
+                "retirada" to { respuesta = estado("RETIRED", activada = false) },
+                "retirada y sin red" to { sinInternet = true },
+                "retirada, y espera su código en la otra" to { respuesta = estado("INACTIVE", activada = false, venueId = "negocio-2") },
+            )
+            casos.forEach { (caso, contesta) ->
+                sinInternet = false
+                laBorraron = false
+                contesta()
+                val pantalla = ActivationViewModel(mockk(), aparato, mockk(), mockk(), retiro, ConnectionStateManager())
+                repeat(2) {
+                    pantalla.checkAlreadyActivatedOnBackend()
+                    revisa(caso, pantalla.avisoDeRetirada.value)
+                }
+            }
+        }
+        try {
+            cobroDeMesa(estado = SyncIntentEntity.STATUS_REJECTED)
+            enCadaCaso { caso, aviso -> assertWithMessage(caso).that(aviso.orEmpty()).containsMatch("(Esta terminal t|T)iene 1 cobro sin registrar o sin revisar: .*no la borres") }
+
+            db.syncIntentDao().dismiss("cobro-1", NEGOCIO)
+            enCadaCaso { caso, aviso -> assertWithMessage("$caso, sin nada").that(aviso.orEmpty()).doesNotContain("iene ") }
+        } finally {
+            Dispatchers.resetMain()
+        }
     }
 
     /** Codex r5 #5: abrir y cerrar sin internet son dos movimientos en una fila: la lista no da un número que puede ser falso. */

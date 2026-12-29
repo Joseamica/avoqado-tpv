@@ -452,12 +452,14 @@ class HomeViewModel @Inject constructor(
      * for the logged-in staff member. Used by WelcomeScreen to:
      * - Show TimeclockStatusCard with real-time status
      * - Gate action buttons when clock-in is required
+     *
+     * [deFondo] = nadie la pidió ([ponerAlDiaLaAsistencia]): no dice «Cargando…» y, si falla, deja lo que se veía.
      */
-    private fun fetchAttendanceState() {
+    private fun fetchAttendanceState(deFondo: Boolean = false) {
         lecturaDeAsistencia?.cancel() // si llegara al final, una respuesta vieja taparía la salida que se acaba de registrar
         lecturaDeAsistencia = viewModelScope.launch(Dispatchers.IO) {
             try {
-                _isAttendanceLoading.value = true
+                if (!deFondo) _isAttendanceLoading.value = true
                 val venueId = secureStorage.getVenueId() ?: return@launch
                 val staffId = secureStorage.getStaffId() ?: return@launch
 
@@ -480,6 +482,7 @@ class HomeViewModel @Inject constructor(
                     }
                     Timber.d("⏱ [Attendance] Active entry: ${entry?.status ?: "none"}")
                 }.onFailure { error ->
+                    if (deFondo) return@launch
                     Timber.w(error, "⚠️ [Attendance] Failed to fetch active entry")
                     // Sin red (el servidor no contestó, o tronó) vale la última entrada que ESTE aparato confirmó para ESTA persona:
                     // dejarla en null apagaba Cobrar y todos los botones con «Registra tu entrada». Un 4xx sí es una
@@ -491,6 +494,8 @@ class HomeViewModel @Inject constructor(
                     _clockInTime.value = entry?.let { "Desde las ${it.clockInTime.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))}" }
                     if (entry != null) Timber.i("📦 [Attendance] Sin red: usando la entrada guardada ${entry.id} (${entry.status})")
                 }
+            } catch (e: CancellationException) {
+                throw e // la cortó una lectura más nueva: no es un error
             } catch (e: Exception) {
                 Timber.e(e, "❌ [Attendance] Error fetching attendance state")
             } finally {
@@ -530,6 +535,14 @@ class HomeViewModel @Inject constructor(
      */
     fun refreshAttendance() {
         fetchAttendanceState()
+    }
+
+    /**
+     * hz:784afc7f:D3: la vuelve a leer con el Inicio a la vista ([com.jaac.avoqado_tpv.core.presentation.screens.AsistenciaAlDia]): la entrada
+     * o el descanso se pudo marcar en la tablet. Nunca corta una lectura en curso: con el SERVIDOR lento, ninguna terminaría.
+     */
+    fun ponerAlDiaLaAsistencia() {
+        if (lecturaDeAsistencia?.isActive != true) fetchAttendanceState(deFondo = true)
     }
 
     /**

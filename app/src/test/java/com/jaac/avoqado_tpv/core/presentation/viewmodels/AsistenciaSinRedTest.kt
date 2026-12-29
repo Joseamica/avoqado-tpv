@@ -243,6 +243,68 @@ class AsistenciaSinRedTest {
         assertThat(dao.filas).isEmpty()
     }
 
+    /** hz:784afc7f:D3: Inicio pregunta solo cada 15 s; lo que se marcó en la tablet se ve sin deslizar y sin que nada parpadee. */
+    @Test
+    fun `lo que se marca en la tablet llega al Inicio sin decir Cargando`() {
+        val trabajando = entrada(id = "te-1", status = TimeEntryStatus.CLOCKED_IN, clockIn = LocalDateTime.of(2026, 10, 21, 9, 30))
+        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF) } returns kotlin.Result.success(null)
+        val vm = crearVm()
+        esperarAsistencia(vm)
+        assertThat(motivo(vm)).isEqualTo("Registra tu entrada")
+
+        for ((contesta, dice) in listOf(trabajando to null, trabajando.copy(status = TimeEntryStatus.ON_BREAK) to "Estás en descanso", trabajando to null, null to "Registra tu entrada")) {
+            val cargandoMientras = leerDeFondo(vm, kotlin.Result.success(contesta))
+            assertThat(cargandoMientras).isFalse()
+            assertThat(motivo(vm)).isEqualTo(dice)
+            assertThat(dao.filas[VENUE to STAFF]?.status).isEqualTo(contesta?.status?.name) // y es lo que dirá si luego se va la red
+        }
+    }
+
+    @Test
+    fun `si la lectura de fondo falla se queda lo que se veia`() {
+        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF) } returns
+            kotlin.Result.success(entrada(id = "te-1", status = TimeEntryStatus.CLOCKED_IN, clockIn = LocalDateTime.of(2026, 10, 21, 9, 30)))
+        val vm = crearVm()
+        esperarAsistencia(vm)
+        dao.filas.clear() // sin copia guardada: tampoco así se apagan los botones
+
+        for (falla in listOf(sinRed()) + listOf(403, 429, 500, 503).map { kotlin.Result.failure(ApiException.HttpError(it, "falla")) }) {
+            leerDeFondo(vm, falla)
+            assertThat(canWork(vm)).isTrue()
+            assertThat(vm.clockInTime.value).isEqualTo("Desde las 09:30")
+        }
+    }
+
+    @Test
+    fun `P1 la lectura de fondo no corta la que va en curso, y deslizar si la corta`() {
+        val lenta = kotlinx.coroutines.CompletableDeferred<kotlin.Result<TimeEntry?>>()
+        val preguntas = java.util.concurrent.atomic.AtomicInteger()
+        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF) } coAnswers { preguntas.incrementAndGet(); lenta.await() }
+        val vm = crearVm()
+        esperarA { preguntas.get() == 1 }
+
+        repeat(3) { vm.ponerAlDiaLaAsistencia() } // 45 s con el SERVIDOR lento: si cada una cortara a la anterior, ninguna terminaría
+        Thread.sleep(200)
+        assertThat(preguntas.get()).isEqualTo(1)
+
+        lenta.complete(kotlin.Result.success(entrada(id = "te-1", status = TimeEntryStatus.CLOCKED_IN, clockIn = LocalDateTime.of(2026, 10, 21, 9, 30))))
+        esperarAsistencia(vm)
+        assertThat(canWork(vm)).isTrue()
+
+        // La de fondo pregunta y se queda esperando; la persona sale en la terminal y vuelve al Inicio: manda la nueva.
+        val vieja = kotlinx.coroutines.CompletableDeferred<kotlin.Result<TimeEntry?>>()
+        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF) } coAnswers { preguntas.incrementAndGet(); vieja.await() }
+        vm.ponerAlDiaLaAsistencia()
+        esperarA { preguntas.get() == 2 }
+        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF) } returns kotlin.Result.success(null)
+        vm.refreshAttendance()
+        esperarA { vm.currentTimeEntry.value == null }
+        vieja.complete(kotlin.Result.success(entrada(id = "te-1", status = TimeEntryStatus.CLOCKED_IN, clockIn = LocalDateTime.of(2026, 10, 21, 9, 30))))
+        Thread.sleep(300)
+        assertThat(motivo(vm)).isEqualTo("Registra tu entrada")
+        assertThat(dao.filas).isEmpty()
+    }
+
     @Test
     fun `un 403 del servidor es una respuesta, no un sin red ⇒ no resucita la guardada ni la borra`() {
         dao.filas[VENUE to STAFF] = guardada(status = "CLOCKED_IN")
@@ -354,6 +416,22 @@ class AsistenciaSinRedTest {
     /** `_isAttendanceLoading` nace en true y baja a false en el `finally` del fetch (que corre en Dispatchers.IO). */
     private fun esperarAsistencia(vm: HomeViewModel) = runBlocking {
         withTimeout(10_000) { vm.isAttendanceLoading.first { !it } }
+    }
+
+    private fun esperarA(ya: () -> Boolean) = runBlocking { withTimeout(10_000) { while (!ya()) kotlinx.coroutines.delay(10) } }
+
+    /** Una lectura de fondo entera, con el SERVIDOR contestando [respuesta]. Regresa si mientras tanto la pantalla dijo «Cargando…». */
+    private fun leerDeFondo(vm: HomeViewModel, respuesta: kotlin.Result<TimeEntry?>): Boolean {
+        val preguntada = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val contesta = kotlinx.coroutines.CompletableDeferred<kotlin.Result<TimeEntry?>>()
+        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF) } coAnswers { preguntada.complete(Unit); contesta.await() }
+        vm.ponerAlDiaLaAsistencia()
+        runBlocking { withTimeout(10_000) { preguntada.await() } }
+        val cargando = vm.isAttendanceLoading.value
+        contesta.complete(respuesta)
+        val lectura = HomeViewModel::class.java.getDeclaredField("lecturaDeAsistencia").apply { isAccessible = true }.get(vm) as Job
+        runBlocking { withTimeout(10_000) { lectura.join() } }
+        return cargando
     }
 
     /** Lo que decide WelcomeScreen. */

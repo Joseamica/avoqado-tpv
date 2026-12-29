@@ -34,6 +34,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
 /**
@@ -55,9 +56,11 @@ fun CouponSubView(
     /** 4d: la sesión no tiene «Canjear cupones»: se pone igual y, al cobrar, un gerente lo autoriza con su PIN. */
     loAutorizaUnGerente: Boolean = false,
 ) {
-    var code by remember { mutableStateOf("") }
-    var isValidating by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    // hz:0dc01bdd:D16 · Al vaciarse el carrito empieza otra venta: ni el código escrito ni su resultado pasan al siguiente cliente.
+    val carritoVacio = cartState.items.isEmpty()
+    var code by remember(carritoVacio) { mutableStateOf("") }
+    var isValidating by remember(carritoVacio) { mutableStateOf(false) }
+    var error by remember(carritoVacio) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -71,7 +74,7 @@ fun CouponSubView(
             )
         }
 
-        if (cartState.items.isEmpty()) {
+        if (carritoVacio) {
             EmptyState(
                 title = "El carrito está vacío",
                 subtitle = "Agrega productos antes de aplicar un cupón.",
@@ -140,6 +143,7 @@ fun CouponSubView(
                     keyboardType = KeyboardType.Text,
                     capitalization = KeyboardCapitalization.Characters,
                 ),
+                enabled = !isValidating, // lo que se lee es lo que se está validando
                 isError = error != null,
                 supportingText = error?.let { { Text(it, color = MaterialTheme.colorScheme.error) } },
                 modifier = Modifier.fillMaxWidth(),
@@ -147,10 +151,11 @@ fun CouponSubView(
 
             Button(
                 onClick = {
-                    if (code.isBlank()) return@Button
+                    if (code.isBlank() || isValidating) return@Button // dos toques seguidos: una sola validación
                     isValidating = true
                     error = null
-                    scope.launch {
+                    // UNDISPATCHED: queda pedido en este mismo toque; si otro botón lo suelta enseguida, ya hay qué soltar.
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
                         onValidate(code).fold(
                             onSuccess = {
                                 isValidating = false

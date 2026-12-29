@@ -43,11 +43,14 @@ import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.NonCancellable
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -288,6 +291,179 @@ class CheckoutDescuentoDelClienteTest {
         assertEquals(diez.comoDescuento(), vm.cartState.value.orderDiscount)
         assertNull(vm.cartState.value.couponCode)
         assertTrue(vm.cartState.value.descuentoEsDelCliente)
+        assertNull(vm.avisoDescuentoDelCliente.value)
+        vm.viewModelScope.cancel()
+    }
+
+    private fun cuponPromo5() = com.jaac.avoqado_tpv.features.ordering.domain.CouponCode(
+        id = "cup-1", code = "PROMO5", name = "Promo", type = DiscountType.PERCENTAGE, value = BigDecimal(5),
+        usesRemaining = null, validFrom = null, validUntil = null, isValid = true, invalidReason = null, scope = "ORDER",
+    )
+
+    @Test
+    fun `D16 usar el del cliente, con permiso o con PIN, mientras se valida un cupon - el que llega tarde no lo reemplaza`() = runTest {
+        coEvery { autorizacion.paraPermiso(any(), any(), any(), any(), any(), any()) } returns Autorizacion.ConPin("tok-d")
+        listOf<Pair<Boolean, (CheckoutViewModel) -> Unit>>(
+            true to { it.usarDescuentoDelCliente() },
+            false to { it.pedirAutorizacionDescuentoDelCliente() },
+        ).forEach { (conPermiso, usar) ->
+            coEvery { permisos.hasPermission("discounts:apply") } returns conPermiso
+            val respuesta = kotlinx.coroutines.CompletableDeferred<Result<com.jaac.avoqado_tpv.features.ordering.domain.CouponCode>>()
+            coEvery { discountRepository.validateCoupon(any(), any(), any(), any()) } coAnswers { respuesta.await() }
+            val vm = createViewModel()
+            vm.addProduct(producto())
+            vm.applyManualOrderDiscount(500, "5 %")
+            vm.selectCustomer(cecilia)
+            val resultado = async(testDispatcher) { vm.validateAndApplyCoupon("PROMO5") }
+
+            usar(vm)
+            respuesta.complete(Result.success(cuponPromo5()))
+
+            assertEquals(TEXTO_CUPON_DE_OTRA_VENTA, resultado.await().exceptionOrNull()?.message)
+            assertEquals(diez.comoDescuento(), vm.cartState.value.orderDiscount)
+            assertTrue(vm.cartState.value.descuentoEsDelCliente)
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    // Codex r1 #1 y r2 #1: el permiso (o el gerente) puede tardar; lo que la cajera pidió mientras tanto es más nuevo, conteste quien
+    // conteste primero.
+    @Test
+    fun `D16 un cupon pedido despues de Usar o de Pedir autorizacion se queda, conteste quien conteste primero`() = runTest {
+        for (conPin in listOf(false, true)) for (cuponPrimero in listOf(false, true)) {
+            coEvery { permisos.hasPermission("discounts:apply") } returns !conPin
+            val vm = createViewModel()
+            vm.addProduct(producto())
+            vm.applyManualOrderDiscount(500, "5 %")
+            vm.selectCustomer(cecilia)
+            val permiso = kotlinx.coroutines.CompletableDeferred<Boolean>()
+            // Sin dejarse cancelar, como una descarga que atrapa todo: el peor caso.
+            coEvery { permisos.hasPermission("discounts:apply") } coAnswers { withContext(NonCancellable) { permiso.await() } }
+            coEvery { autorizacion.paraPermiso(any(), any(), any(), any(), any(), any()) } coAnswers {
+                withContext(NonCancellable) { permiso.await() }
+                Autorizacion.ConPin("tok-d")
+            }
+            val respuesta = kotlinx.coroutines.CompletableDeferred<Result<com.jaac.avoqado_tpv.features.ordering.domain.CouponCode>>()
+            coEvery { discountRepository.validateCoupon(any(), any(), any(), any()) } coAnswers { respuesta.await() }
+            if (conPin) vm.pedirAutorizacionDescuentoDelCliente() else vm.usarDescuentoDelCliente()
+            val resultado = async(testDispatcher) { vm.validateAndApplyCoupon("PROMO5") }
+
+            val respuestas = listOf<() -> Unit>({ permiso.complete(true) }, { respuesta.complete(Result.success(cuponPromo5())) })
+            (if (cuponPrimero) respuestas.reversed() else respuestas).forEach { it() }
+
+            val caso = "conPin=$conPin cuponPrimero=$cuponPrimero"
+            assertTrue(caso, resultado.await().isSuccess)
+            assertEquals(caso, "PROMO5", vm.cartState.value.couponCode)
+            assertEquals(caso, 9500, vm.cartState.value.totalCents)
+            assertFalse(caso, vm.cartState.value.descuentoEsDelCliente)
+            assertNull(caso, vm.cartState.value.autorizacionDelDescuento)
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    // Codex r2 #2, r3 #1 y r5 #1: un solo descuento en camino. «Pedir autorización» suelta el cupón de antes al tocarla. Si no hizo falta
+    // el PIN, pone el del cliente; si el gerente cancela, la venta no se toca aunque el dueño acabe de dar el permiso.
+    @Test
+    fun `D16 Pedir autorizacion suelta el cupon de antes, y si el gerente cancela no cambia lo que ya estaba puesto`() = runTest {
+        for ((respuestaDelGerente, permisoAlFinal) in listOf(
+            Autorizacion.NoHaceFalta to listOf(true),
+            Autorizacion.Cancelada to listOf(false),
+            Autorizacion.Cancelada to listOf(true),
+            Autorizacion.Cancelada to listOf(false, true), // la primera consulta falla y la segunda ya trae el permiso
+        )) {
+            sinPermisoDeDescuento()
+            val vm = createViewModel()
+            vm.addProduct(producto())
+            vm.applyManualOrderDiscount(500, "5 %")
+            vm.selectCustomer(cecilia)
+            coEvery { permisos.hasPermission("discounts:apply") } returnsMany permisoAlFinal
+            coEvery { autorizacion.paraPermiso(any(), any(), any(), any(), any(), any()) } returns respuestaDelGerente
+            val respuesta = kotlinx.coroutines.CompletableDeferred<Result<com.jaac.avoqado_tpv.features.ordering.domain.CouponCode>>()
+            coEvery { discountRepository.validateCoupon(any(), any(), any(), any()) } coAnswers { respuesta.await() }
+            val resultado = async(testDispatcher) { vm.validateAndApplyCoupon("PROMO5") }
+
+            vm.pedirAutorizacionDescuentoDelCliente()
+            respuesta.complete(Result.success(cuponPromo5()))
+
+            val caso = "$respuestaDelGerente, permiso=$permisoAlFinal"
+            assertEquals(caso, TEXTO_CUPON_DE_OTRA_VENTA, resultado.await().exceptionOrNull()?.message)
+            assertEquals(caso, respuestaDelGerente == Autorizacion.NoHaceFalta, vm.cartState.value.descuentoEsDelCliente)
+            assertEquals(caso, if (respuestaDelGerente == Autorizacion.NoHaceFalta) 9000 else 9500, vm.cartState.value.totalCents)
+            // Codex r4 #3: «Pedir autorización» no se va porque el gerente canceló.
+            val aviso = AvisoDescuentoDelCliente.SinPermiso("Cecilia", "10 %", true).takeIf { respuestaDelGerente == Autorizacion.Cancelada }
+            assertEquals(caso, aviso, vm.avisoDescuentoDelCliente.value)
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    // Codex r3 #2: en una venta recuperada «Pedir autorización» y «Quitar» se ven a la vez.
+    @Test
+    fun `D16 Quitar el del cliente mientras se espera la autorizacion - no vuelve a ponerse`() = runTest {
+        listOf<(CheckoutViewModel) -> Unit>({ it.quitarDescuentoDelCliente() }, { it.applyOrderDiscount(null) }).forEach { quitar ->
+            sinPermisoDeDescuento()
+            carritoGuardadoConElDeCecilia(autorizacion = null)
+            val vm = createViewModel()
+            assertTrue(vm.cartState.value.descuentoEsDelCliente)
+            val permiso = kotlinx.coroutines.CompletableDeferred<Boolean>()
+            coEvery { permisos.hasPermission("discounts:apply") } coAnswers { withContext(NonCancellable) { permiso.await() } }
+            coEvery { autorizacion.paraPermiso(any(), any(), any(), any(), any(), any()) } returns Autorizacion.NoHaceFalta
+            vm.pedirAutorizacionDescuentoDelCliente()
+
+            quitar(vm)
+            permiso.complete(true)
+
+            assertNull(vm.cartState.value.orderDiscount)
+            assertEquals(10000, vm.cartState.value.totalCents)
+            assertNull(vm.avisoDescuentoDelCliente.value)
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    // Codex r3 #3 y r4 #2: la ficha recién consultada ya no trae ese descuento; ni «Usar» ni la revisión automática ponen el de antes.
+    @Test
+    fun `D16 volver a elegir al cliente ya sin descuento mientras contesta el permiso - no se pone el de antes`() = runTest {
+        for (conUsar in listOf(true, false)) {
+            coEvery { permisos.hasPermission("discounts:apply") } returns true
+            val vm = createViewModel()
+            vm.addProduct(producto())
+            if (conUsar) {
+                vm.applyManualOrderDiscount(500, "5 %")
+                vm.selectCustomer(cecilia)
+            }
+            val permiso = kotlinx.coroutines.CompletableDeferred<Boolean>()
+            coEvery { permisos.hasPermission("discounts:apply") } coAnswers { withContext(NonCancellable) { permiso.await() } }
+            if (conUsar) vm.usarDescuentoDelCliente() else vm.selectCustomer(cecilia)
+
+            vm.selectCustomer(cecilia.copy(descuentoDelCliente = null))
+            permiso.complete(true)
+
+            assertFalse("conUsar=$conUsar", vm.cartState.value.descuentoEsDelCliente)
+            assertEquals("conUsar=$conUsar", if (conUsar) 9500 else 10000, vm.cartState.value.totalCents)
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    // Codex r5 #3: nadie teclea su PIN para un descuento que el cliente ya no tiene.
+    @Test
+    fun `D16 volver a elegir al cliente ya sin descuento cierra el PIN que se pedia`() = runTest {
+        sinPermisoDeDescuento()
+        var cerrado = false
+        coEvery { autorizacion.paraPermiso(any(), any(), any(), any(), any(), any()) } coAnswers {
+            try {
+                kotlinx.coroutines.awaitCancellation()
+            } finally {
+                cerrado = true
+            }
+        }
+        val vm = createViewModel()
+        vm.addProduct(producto())
+        vm.selectCustomer(cecilia)
+        vm.pedirAutorizacionDescuentoDelCliente()
+        assertFalse(cerrado)
+
+        vm.selectCustomer(cecilia.copy(descuentoDelCliente = null))
+
+        assertTrue(cerrado)
         assertNull(vm.avisoDescuentoDelCliente.value)
         vm.viewModelScope.cancel()
     }

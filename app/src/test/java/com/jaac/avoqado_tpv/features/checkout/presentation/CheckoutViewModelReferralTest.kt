@@ -11,9 +11,13 @@ import com.jaac.avoqado_tpv.features.checkout.domain.model.MosaicShortcut
 import com.jaac.avoqado_tpv.features.checkout.domain.model.SavedCart
 import com.jaac.avoqado_tpv.features.checkout.domain.repository.MosaicRepository
 import com.jaac.avoqado_tpv.features.checkout.domain.repository.SavedCartsRepository
+import com.jaac.avoqado_tpv.features.ordering.domain.CouponCode
 import com.jaac.avoqado_tpv.features.ordering.domain.Customer
 import com.jaac.avoqado_tpv.features.ordering.domain.CustomerRepository
+import com.jaac.avoqado_tpv.features.ordering.domain.Discount
 import com.jaac.avoqado_tpv.features.ordering.domain.DiscountRepository
+import com.jaac.avoqado_tpv.features.ordering.domain.DiscountScope
+import com.jaac.avoqado_tpv.features.ordering.domain.DiscountType
 import com.jaac.avoqado_tpv.features.ordering.domain.OrderRepository
 import com.jaac.avoqado_tpv.features.ordering.domain.Product
 import com.jaac.avoqado_tpv.features.ordering.domain.ProductRepository
@@ -25,11 +29,14 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -569,5 +576,186 @@ class CheckoutViewModelReferralTest {
         assertEquals(ReferralCaptureUiState.Valid("Ana", 15), viewModel.referralValidation.value)
         assertEquals(3_000, viewModel.cartState.value.manualDiscountCents)
         viewModel.viewModelScope.cancel()
+    }
+
+    // ─────────────────────────────────────────────────────────────────────
+    // hz:0dc01bdd:D16 — la respuesta de «Aplicar cupón» llega tarde
+    // ─────────────────────────────────────────────────────────────────────
+
+    private fun cupon(codigo: String = "DESC10", porciento: Int = 10) = CouponCode(
+        id = "cup-$codigo", name = codigo, type = DiscountType.PERCENTAGE, value = BigDecimal(porciento),
+        usesRemaining = null, validFrom = null, validUntil = null, isValid = true, invalidReason = null, code = codigo, scope = "ORDER",
+    )
+
+    private class CuponEnCamino(val respuesta: CompletableDeferred<Result<CouponCode>>, val resultado: Deferred<Result<Unit>>)
+
+    /** La clienta «c-1» con $100 y su cupón validándose. El peor caso: la respuesta llega completa aunque ya lo hayan soltado. */
+    private fun TestScope.aplicandoLento(viewModel: CheckoutViewModel): CuponEnCamino {
+        val respuesta = CompletableDeferred<Result<CouponCode>>()
+        coEvery { discountRepository.validateCoupon(any(), "DESC10", any(), any()) } coAnswers {
+            withContext(NonCancellable) { respuesta.await() }
+        }
+        viewModel.selectCustomer(fakeCustomer("c-1"))
+        viewModel.addProduct(fakeProduct(priceCents = 10_000))
+        return CuponEnCamino(respuesta, async(testDispatcher) { viewModel.validateAndApplyCoupon("DESC10") })
+    }
+
+    /** La respuesta vieja llega y no cambia nada; a la pantalla del cupón le dice que no se aplicó. */
+    private suspend fun CuponEnCamino.llegaTarde(viewModel: CheckoutViewModel) {
+        val antes = viewModel.cartState.value
+        respuesta.complete(Result.success(cupon()))
+        assertEquals(TEXTO_CUPON_DE_OTRA_VENTA, resultado.await().exceptionOrNull()?.message)
+        assertEquals(antes, viewModel.cartState.value)
+        assertEquals(null, viewModel.cartState.value.couponCode)
+    }
+
+    @Test
+    fun `D16 limpiar y atender a otro cliente - el cupón tardío no le toca`() = runTest {
+        val viewModel = createViewModel()
+        val enCamino = aplicandoLento(viewModel)
+
+        viewModel.clearCart()
+        viewModel.selectCustomer(fakeCustomer("c-9"))
+        viewModel.addProduct(fakeProduct(priceCents = 20_000))
+
+        enCamino.llegaTarde(viewModel)
+        assertEquals(20_000, viewModel.cartState.value.totalCents)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `D16 quitar el último producto - el cupón tardío no se queda en el carrito vacío`() = runTest {
+        val viewModel = createViewModel()
+        val enCamino = aplicandoLento(viewModel)
+
+        viewModel.removeItem(viewModel.cartState.value.items.single().id)
+
+        enCamino.llegaTarde(viewModel)
+        assertEquals(null, viewModel.cartState.value.orderDiscount)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `D16 cambiar de cliente con el mismo carrito - el cupón se validó para el anterior`() = runTest {
+        val viewModel = createViewModel()
+        val enCamino = aplicandoLento(viewModel)
+
+        viewModel.selectCustomer(fakeCustomer("c-9"))
+
+        enCamino.llegaTarde(viewModel)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `D16 cambiar de sucursal - el cupón de la otra no cuenta`() = runTest {
+        val viewModel = createViewModel()
+        val enCamino = aplicandoLento(viewModel)
+
+        coEvery { secureStorage.getVenueId() } returns "venue-2"
+        viewModel.actualizarEstadoDeCobrar()
+        viewModel.addProduct(fakeProduct(priceCents = 20_000))
+
+        enCamino.llegaTarde(viewModel)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `D16 cobrar o Pagar después mientras valida - el cupón no cambia el carrito que ya viajó`() = runTest {
+        coEvery { orderRepository.createOrderWithItems(any(), any(), any()) } returns Result.failure(IllegalStateException("422"))
+        listOf<suspend (CheckoutViewModel) -> Result<*>>({ it.prepareForPayment() }, { it.createPayLaterOrder() }).forEach { mandar ->
+            val viewModel = createViewModel()
+            val enCamino = aplicandoLento(viewModel)
+
+            assertTrue(mandar(viewModel).isFailure)
+
+            enCamino.llegaTarde(viewModel)
+            assertEquals(10_000, viewModel.cartState.value.totalCents)
+            viewModel.viewModelScope.cancel()
+        }
+        coVerify(exactly = 2) { orderRepository.createOrderWithItems(any(), any(), any()) } // las dos sí salieron a la red
+    }
+
+    @Test
+    fun `D16 otro descuento en la misma venta - manda lo último que puso la cajera, no el cupón tardío`() = runTest {
+        val delCatalogo = Discount(
+            id = "d-1", name = "Martes", type = DiscountType.PERCENTAGE, value = BigDecimal(20), scope = DiscountScope.ORDER,
+            conditions = null, active = true, requiresAuthorization = false,
+        )
+        coEvery { validateReferralUseCase(any(), "ANA-2026", "c-1") } returns validoDe15
+        listOf<Pair<Int, (CheckoutViewModel) -> Unit>>(
+            8_000 to { it.applyManualOrderDiscount(2_000, "Detalle") },
+            8_000 to { it.applyOrderDiscount(delCatalogo) },
+            8_500 to { it.onReferralCodeChange("ANA-2026"); it.validateReferralCode() },
+        ).forEach { (total, poner) ->
+            val viewModel = createViewModel()
+            val enCamino = aplicandoLento(viewModel)
+
+            poner(viewModel)
+
+            enCamino.llegaTarde(viewModel)
+            assertEquals(total, viewModel.cartState.value.totalCents)
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `D16 otro descuento mientras valida el referido - la respuesta tardía no lo reemplaza`() = runTest {
+        coEvery { discountRepository.validateCoupon(any(), "VEINTE", any(), any()) } returns Result.success(cupon("VEINTE", 20))
+        listOf<suspend (CheckoutViewModel) -> Unit>(
+            { it.applyManualOrderDiscount(2_000, "Detalle") },
+            { assertTrue(it.validateAndApplyCoupon("VEINTE").isSuccess) },
+        ).forEach { poner ->
+            val viewModel = createViewModel()
+            val respuesta = validandoLento(viewModel)
+
+            poner(viewModel)
+            respuesta.complete(validoDe15)
+
+            assertEquals(ReferralCaptureUiState.Idle, viewModel.referralValidation.value)
+            assertEquals(8_000, viewModel.cartState.value.totalCents)
+            assertEquals(null, viewModel.cartState.value.manualDiscountSource)
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `D16 la misma venta sigue abierta - el cupón lento sí entra, sobre todo el carrito`() = runTest {
+        val viewModel = createViewModel()
+        val enCamino = aplicandoLento(viewModel)
+
+        viewModel.addCustomAmount("Extra", 10_000)
+        enCamino.respuesta.complete(Result.success(cupon()))
+
+        assertTrue(enCamino.resultado.await().isSuccess)
+        assertEquals("DESC10", viewModel.cartState.value.couponCode)
+        assertEquals(18_000, viewModel.cartState.value.totalCents)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `D16 quitar lo que ya estaba puesto no es arrepentirse del cupón que se valida`() = runTest {
+        // Codex r1 #2: «Intentar otro código» de un referido rechazado es clearReferral(), y soltaba también el cupón.
+        coEvery { validateReferralUseCase(any(), "NO-EXISTE", "c-1") } returns
+            Result.success(ReferralValidationResult.Invalid(ReferralValidationResult.Reason.CODE_NOT_FOUND))
+        listOf<Pair<(CheckoutViewModel) -> Unit, (CheckoutViewModel) -> Unit>>(
+            { vm: CheckoutViewModel -> vm.onReferralCodeChange("NO-EXISTE"); vm.validateReferralCode() } to { it.clearReferral() },
+            { vm: CheckoutViewModel -> vm.applyManualOrderDiscount(500, "Detalle") } to { it.clearManualOrderDiscount(); it.applyOrderDiscount(null) },
+        ).forEach { (poner, quitar) ->
+            val viewModel = createViewModel()
+            viewModel.selectCustomer(fakeCustomer("c-1"))
+            viewModel.addProduct(fakeProduct(priceCents = 10_000))
+            poner(viewModel)
+            val respuesta = CompletableDeferred<Result<CouponCode>>()
+            coEvery { discountRepository.validateCoupon(any(), "DESC10", any(), any()) } coAnswers { respuesta.await() }
+            val resultado = async(testDispatcher) { viewModel.validateAndApplyCoupon("DESC10") }
+
+            quitar(viewModel)
+            respuesta.complete(Result.success(cupon()))
+
+            assertTrue(resultado.await().isSuccess)
+            assertEquals(9_000, viewModel.cartState.value.totalCents)
+            assertEquals("", viewModel.referralCode.value)
+            viewModel.viewModelScope.cancel()
+        }
     }
 }

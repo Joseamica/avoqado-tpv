@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
+import com.avoqado.cobropropio.dominio.Operacion
 
 /**
  * «Ya no hay nada que hacerle» (Codex r1 #6): la lista CERRADA de valores terminales conocidos. Lo que no cae aquí (también un
@@ -90,9 +91,20 @@ public interface LibretaDao {
      * y los avisos por entregar. Sin `CONCILIAR` (no tiene salida en el aparato y frenaría para siempre). Sólo FACTORY_RESET y
      * REMOTE_ACTIVATE lo miran; reiniciar o actualizar no borra la libreta. Arreglo r2 (B.2): también toda venta todavía `ENVIADO`,
      * aunque su reverso ya haya salido y su aviso aún no esté encolado (reasignar lo dejaría sin la identidad de su sucursal).
+     * Con [venueId], sólo los de esa sucursal, y con [operacion], sólo las ventas o sólo las devoluciones (hz:ece191fe:D2: mover la terminal); null = todo.
      */
-    @Query("SELECT COUNT(*) FROM intentos WHERE $SQL_MOTOR_OBLIGA OR (operacion = 'VENTA' AND estado = 'ENVIADO') OR reporte = 'PENDIENTE'")
-    public fun contarSinRegistrador(): Int
+    @Query(
+        "SELECT COUNT(*) FROM intentos WHERE (:venueId IS NULL OR venueId = :venueId) AND (:operacion IS NULL OR operacion = :operacion) " +
+            "AND ($SQL_MOTOR_OBLIGA OR (operacion = 'VENTA' AND estado = 'ENVIADO') OR reporte = 'PENDIENTE')",
+    )
+    public fun contarSinRegistrador(venueId: String? = null, operacion: Operacion? = null): Int
+
+    /** hz:ece191fe:D2: los de [candidatosAlRegistro] que el SERVIDOR ya registró y sólo esperan su recibo; null = de todas las sucursales. */
+    @Query(
+        """SELECT COUNT(*) FROM intentos WHERE (:venueId IS NULL OR venueId = :venueId) AND operacion = 'VENTA'
+        AND registro = 'REGISTRADO' AND estado = 'APROBADO' AND servidorEvidencia = 'APROBADO' AND registroRecibo IS NULL""",
+    )
+    public fun contarSinRecibo(venueId: String?): Int
 
     @Query("SELECT * FROM contadores WHERE ksnBaseHex = :base")
     public fun contador(base: String): ContadorEntity?

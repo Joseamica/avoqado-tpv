@@ -263,17 +263,18 @@ interface PendingRefundDao {
     @Query("SELECT * FROM pending_refunds WHERE +venue_id = :venueId AND +permanent = 1 AND idempotency_key IN (:keys)")
     suspend fun rejectedByKeys(venueId: String, keys: List<String>): List<PendingRefundEntity>
 
-    @Query("SELECT COUNT(*) FROM pending_refunds WHERE sync_status IN ('PENDING', 'SYNCING')")
-    suspend fun getPendingCount(): Int
+    /** null = de cualquier sucursal. */
+    @Query("SELECT COUNT(*) FROM pending_refunds WHERE sync_status IN ('PENDING', 'SYNCING') AND (:venueId IS NULL OR venue_id = :venueId)")
+    suspend fun getPendingCount(venueId: String? = null): Int
 
     /**
      * Cuenta lo rechazado que NADIE ha reconocido — el mismo criterio que [blockingForVenue].
      * Antes contaba todo `FAILED`, incluido lo ya reconocido con «Ya lo vi»: el banner decía
      * «1 devolución rechazada» para siempre y su «Reintentar» no tenía nada que reintentar
-     * (founder, N86, 7-sep-2026). Lo reconocido sigue en la tabla como rastro, pero ya no avisa.
+     * (founder, N86, 7-sep-2026). Lo reconocido sigue en la tabla como rastro, pero ya no avisa. null = de cualquier sucursal.
      */
-    @Query("SELECT COUNT(*) FROM pending_refunds WHERE sync_status = 'FAILED' AND acknowledged = 0")
-    suspend fun getFailedCount(): Int
+    @Query("SELECT COUNT(*) FROM pending_refunds WHERE sync_status = 'FAILED' AND acknowledged = 0 AND (:venueId IS NULL OR venue_id = :venueId)")
+    suspend fun getFailedCount(venueId: String? = null): Int
 
     /** Limpieza: sólo lo YA registrado y viejo. Nunca borra pendientes ni rechazados. */
     @Query("DELETE FROM pending_refunds WHERE sync_status = 'SUCCESS' AND created_at < :cutoff")

@@ -1438,7 +1438,10 @@ fun AppNavigation(
                     configErrorMessage = (state as? ActivationState.ConfigError)?.message,
                     onRetryConfig = if (state is ActivationState.ConfigError) viewModel::retryConfigFetch else null,
                     onOpenQrScanner = { showQrScanner = true },
-                    avisoDeRetirada = avisoDeRetirada
+                    avisoDeRetirada = avisoDeRetirada,
+                    otraSucursal = state is ActivationState.OtraSucursal,
+                    onActivarDeTodasFormas = viewModel::activarDeTodasFormas,
+                    onAhoraNo = viewModel::resetState
                 )
             }
         }

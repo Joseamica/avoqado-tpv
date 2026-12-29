@@ -1,6 +1,5 @@
 package com.jaac.avoqado_tpv.core.data.repository
 
-import android.content.Context
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.network.ApiService
 import com.jaac.avoqado_tpv.core.data.network.dto.ActivateTerminalRequest
@@ -9,8 +8,6 @@ import com.jaac.avoqado_tpv.core.domain.models.ActivationResult
 import com.jaac.avoqado_tpv.core.domain.models.ApiException
 import com.jaac.avoqado_tpv.core.domain.models.Result
 import com.jaac.avoqado_tpv.core.domain.repository.ActivationRepository
-import com.jaac.avoqado_tpv.features.cuentas.data.CuentasPorSubir
-import dagger.hilt.android.qualifiers.ApplicationContext
 import timber.log.Timber
 import javax.inject.Inject
 
@@ -34,8 +31,7 @@ import javax.inject.Inject
  */
 class ActivationRepositoryImpl @Inject constructor(
     private val apiService: ApiService,
-    private val secureStorage: SecureStorage,
-    @ApplicationContext private val context: Context,
+    private val secureStorage: SecureStorage
 ) : ActivationRepository {
 
     override suspend fun activateTerminal(
@@ -63,22 +59,17 @@ class ActivationRepositoryImpl @Inject constructor(
                 }
                 Timber.i("✅ Terminal activated successfully: venueId=${dto.venueId}")
 
-                // hz:ec8ddb18:D3: en la nueva sucursal nadie vería ni subiría las cuentas de la anterior.
-                if (CuentasPorSubir.deOtraSucursal(context, dto.venueId) > 0) {
-                    return Result.Error(
-                        ApiException.HttpError(
-                            400,
-                            "Esta terminal tiene cuentas de «Pagar después» de otra sucursal sin registrar: no la borres y avisa a Avoqado.",
-                        ),
-                    )
+                // hz:ece191fe:D2: si recuerda otra sucursal no se le guarda ésta encima: quien llama ve antes qué queda de aquélla
+                // (`RetiroDeTerminal.pasarConCodigo`), y al volver a abrirse empieza en ésta sin nada suyo.
+                val esOtraSucursal = secureStorage.getVenueId().let { it != null && it != dto.venueId }
+                if (!esOtraSucursal) {
+                    // Store venueId, venueSlug, serialNumber AND terminalId permanently in SecureStorage
+                    secureStorage.saveVenueId(dto.venueId)
+                    secureStorage.saveVenueSlug(dto.venueSlug)  // 📸 For Firebase Storage path
+                    secureStorage.saveSerialNumber(serialNumber)
+                    secureStorage.saveTerminalId(dto.terminalId)  // 📨 Required for messaging API
+                    Timber.d("VenueId, VenueSlug, SerialNumber, and TerminalId stored in SecureStorage")
                 }
-
-                // Store venueId, venueSlug, serialNumber AND terminalId permanently in SecureStorage
-                secureStorage.saveVenueId(dto.venueId)
-                secureStorage.saveVenueSlug(dto.venueSlug)  // 📸 For Firebase Storage path
-                secureStorage.saveSerialNumber(serialNumber)
-                secureStorage.saveTerminalId(dto.terminalId)  // 📨 Required for messaging API
-                Timber.d("VenueId, VenueSlug, SerialNumber, and TerminalId stored in SecureStorage")
 
                 // Map DTO to domain model
                 val result = ActivationResult(
@@ -86,7 +77,8 @@ class ActivationRepositoryImpl @Inject constructor(
                     terminalId = dto.terminalId,
                     venueName = dto.venueName,
                     venueSlug = dto.venueSlug,
-                    activatedAt = dto.activatedAt
+                    activatedAt = dto.activatedAt,
+                    esOtraSucursal = esOtraSucursal,
                 )
 
                 Result.Success(result)

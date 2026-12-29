@@ -454,8 +454,9 @@ class CuentasPorSubirTest {
         disco(contexto).edit().putString("cuenta_rota", "{").commit()
         CarritoEnCurso(contexto).guardar("v1", "a-medias", cart, null) // una venta a medias normal no detiene nada
         assertThat(CuentasPorSubir.sinRegistrar(contexto)).isEqualTo(3)
-        assertThat(CuentasPorSubir.deOtraSucursal(contexto, "v1")).isEqualTo(1) // la ilegible no se sabe de quién es
-        assertThat(CuentasPorSubir.deOtraSucursal(contexto, "v3")).isEqualTo(2)
+        assertThat(CuentasPorSubir.sinRegistrar(contexto, "v1")).isEqualTo(1) // la ilegible no se sabe de quién es
+        assertThat(CuentasPorSubir.sinRegistrar(contexto, "v3")).isEqualTo(0)
+        assertThat(CuentasPorSubir.porSubir(contexto, null)).isEqualTo(2)
         assertThat(abrir().cuentasPorSubir.value).hasSize(2)
 
         servidor.crear = { orden(total = "80") }
@@ -487,8 +488,8 @@ class CuentasPorSubirTest {
         servidor.cerrar = { _, _ -> si("""{"released":true}""") }
         assertThat(cuentas.regresarACobrar("k1")).isEqualTo(Regreso.LISTO)
         assertThat(CuentasPorSubir.sinRegistrar(contexto)).isEqualTo(1)
-        assertThat(CuentasPorSubir.deOtraSucursal(contexto, "v1")).isEqualTo(0)
-        assertThat(CuentasPorSubir.deOtraSucursal(contexto, "v2")).isEqualTo(1)
+        assertThat(CuentasPorSubir.sinRegistrar(contexto, "v1")).isEqualTo(1)
+        assertThat(CuentasPorSubir.sinRegistrar(contexto, "v2")).isEqualTo(0)
         assertThat(CuentasPorSubir.porSubir(contexto, "v1")).isEqualTo(0) // la retirada no la espera: no sube sola
 
         CarritoEnCurso(contexto).borrar("v1", aMedias()!!.llave)

@@ -87,9 +87,9 @@ class VigiaDeFoliosTest {
         totalOtherPayments = BigDecimal.ZERO, totalProductsSold = 0, durationMinutes = null,
     )
 
-    private fun entrada() = TimeEntry(
+    private fun entrada(estado: TimeEntryStatus = TimeEntryStatus.CLOCKED_IN) = TimeEntry(
         id = "e1", staffId = "st1", staffName = "Ana", venueId = "v1", clockInTime = java.time.LocalDateTime.of(2026, 11, 6, 9, 0),
-        clockOutTime = null, jobRole = null, totalHours = null, breakMinutes = 0, status = TimeEntryStatus.CLOCKED_IN,
+        clockOutTime = null, jobRole = null, totalHours = null, breakMinutes = 0, status = estado,
         checkInPhotoUrl = null, breaks = emptyList(),
     )
 
@@ -824,7 +824,7 @@ class VigiaDeFoliosTest {
         // pero queda un pagado en línea por abrir: el recuadro sigue y la terminal sigue preguntando cada 30 s.
         respuesta = { Result.success(pagina(showTile = false, poll = 600, porPagar = emptyList(), tarjetas = listOf(tarjeta("t1")))) }
         conVigia { vigia ->
-            assertThat(recuadroPorPagar(vigia.estado.value, canOperate = true, canWork = true, motivoSinTurno = null, ahoraMs = hora))
+            assertThat(recuadroPorPagar(vigia.estado.value, canOperate = true, motivoSinEntrada = null, motivoSinTurno = null, ahoraMs = hora))
                 .isNotNull()
             advanceTimeBy(29_000)
             coVerify(exactly = 1) { folios.listar("v1", any(), any()) }
@@ -834,7 +834,7 @@ class VigiaDeFoliosTest {
             // Ya se abrió: vuelven el recuadro apagado y la espera larga.
             respuesta = { Result.success(pagina(showTile = false, poll = 600, porPagar = emptyList())) }
             vigia.sondearYa()
-            assertThat(recuadroPorPagar(vigia.estado.value, canOperate = true, canWork = true, motivoSinTurno = null, ahoraMs = hora))
+            assertThat(recuadroPorPagar(vigia.estado.value, canOperate = true, motivoSinEntrada = null, motivoSinTurno = null, ahoraMs = hora))
                 .isNull()
             advanceTimeBy(599_000)
             coVerify(exactly = 3) { folios.listar("v1", any(), any()) }
@@ -1338,6 +1338,66 @@ class VigiaDeFoliosTest {
         }
     }
 
+    /** hz:784afc7f:D1 — en descanso sigue sin cobrar aquí, pero la banda no le pide la entrada que ya registró; sin red, igual. */
+    @Test
+    fun `en descanso la banda pide terminarlo, también si el SERVIDOR ya no contesta, y al terminarlo se quita`() = runTest {
+        checadaObligatoria = true
+        respuesta = { Result.success(pagina(porPagar = emptyList(), tarjetas = listOf(tarjeta("t1")))) }
+        var asiste: kotlin.Result<TimeEntry?> = kotlin.Result.success(entrada(TimeEntryStatus.ON_BREAK))
+        conVigia { vigia ->
+            coEvery { asistencia.findActiveEntryForStaff("v1", "st1") } answers { asiste } // aquí dentro: conVigia pone el suyo al empezar
+            fun banda() = avisoDePagadosEnLinea(vigia.estado.value, hora, aLaVista = true)!!.texto
+            for (respuestaDeAsistencia in listOf(asiste, kotlin.Result.failure(ApiException.HttpError(503, "Servicio no disponible")))) {
+                asiste = respuestaDeAsistencia
+                vigia.sondearYa()
+                assertThat(vigia.estado.value.sinEntrada).isTrue()
+                assertThat(cabeceras.last()).isFalse()
+                assertThat(banda()).isEqualTo("Termina tu descanso para abrir el pedido pagado")
+            }
+            asiste = kotlin.Result.success(entrada())
+            vigia.sondearYa()
+            assertThat(vigia.estado.value.sinEntrada || vigia.estado.value.enDescanso).isFalse()
+            assertThat(cabeceras.last()).isTrue()
+        }
+    }
+
+    /** hz:784afc7f:D1 — Ana en descanso y entra Beto: la banda calla hasta leer lo de Beto, también si la lectura de Ana iba a medias. */
+    @Test
+    fun `al entrar otra persona la banda nunca le dice el descanso de la anterior`() = runTest {
+        checadaObligatoria = true
+        var persona = "st1"
+        val lecturaDeAna = CompletableDeferred<Unit>()
+        val lecturaDeBeto = CompletableDeferred<Unit>()
+        var compuerta: CompletableDeferred<Unit>? = null
+        respuesta = { Result.success(pagina(porPagar = emptyList(), tarjetas = listOf(tarjeta("t1")))) }
+        conVigia { vigia ->
+            every { storage.getStaffId() } answers { persona }
+            coEvery { asistencia.findActiveEntryForStaff("v1", "st1") } returns kotlin.Result.success(entrada(TimeEntryStatus.ON_BREAK))
+            coEvery { asistencia.findActiveEntryForStaff("v1", "st2") } returns kotlin.Result.success(null)
+            coEvery { folios.listar("v1", any(), any()) } coAnswers { compuerta?.await(); respuesta() }
+            fun banda() = avisoDePagadosEnLinea(vigia.estado.value, hora, aLaVista = true)?.texto
+            vigia.sondearYa()
+            assertThat(banda()).isEqualTo("Termina tu descanso para abrir el pedido pagado")
+
+            compuerta = lecturaDeAna
+            vigia.sondearYa() // la lectura con lo de Ana se queda en el aire
+            compuerta = lecturaDeBeto
+            persona = "st2"
+            vigia.entroAlguien()
+            assertThat(banda()).isNull()
+            lecturaDeAna.complete(Unit) // llega tarde: no se publica
+            assertThat(banda()).isNull()
+            val buena = respuesta
+            respuesta = { Result.failure(IOException("sin red")) } // y se cae el internet antes de leer lo de Beto
+            lecturaDeBeto.complete(Unit)
+            assertThat(banda()).isNull()
+            assertThat(vigia.estado.value.tarjetasPorAbrir.map { it.orderId }).containsExactly("t1") // el pedido pagado se sigue viendo
+            respuesta = buena
+            vigia.sondearYa()
+            assertThat(banda()).isEqualTo("Registra tu entrada para abrir el pedido pagado")
+        }
+    }
+
     /** hz:4c6cc82a:D17 — lo que contesta el SERVIDOR aquí también se guarda: si salió en otra terminal, un 503 después no revive su entrada. */
     @Test
     fun `el SERVIDOR dice que ya salió y luego no contesta — sigue sin entrada, y al revés`() = runTest {
@@ -1479,14 +1539,14 @@ class VigiaDeFoliosTest {
             assertThat(e.actualizadoEnMs).isNull()
             assertThat(e.sinConexion).isTrue()
             // Como lo llama WelcomeScreen: el estado del vigía tal cual.
-            val r = recuadroPorPagar(e, canOperate = true, canWork = true, motivoSinTurno = null)
+            val r = recuadroPorPagar(e, canOperate = true, motivoSinEntrada = null, motivoSinTurno = null)
             assertThat(r).isNotNull()
             assertThat(r!!.subtitulo).isEqualTo("Sin conexión")
         }
         // Un negocio sin tienda en línea (sin marca) no ve nada nuevo.
         recuadroVisto = false
         conVigia { vigia ->
-            assertThat(recuadroPorPagar(vigia.estado.value, canOperate = true, canWork = true, motivoSinTurno = null)).isNull()
+            assertThat(recuadroPorPagar(vigia.estado.value, canOperate = true, motivoSinEntrada = null, motivoSinTurno = null)).isNull()
         }
     }
 

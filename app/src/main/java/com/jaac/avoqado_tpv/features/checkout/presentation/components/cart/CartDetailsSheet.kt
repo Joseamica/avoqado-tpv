@@ -67,7 +67,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.PopupProperties
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.jaac.avoqado_tpv.core.presentation.components.DescuentoDelRenglon
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
+import com.jaac.avoqado_tpv.features.checkout.domain.model.grossLineCents
+import com.jaac.avoqado_tpv.features.tables.presentation.sinDobleToque
 import com.jaac.avoqado_tpv.features.checkout.domain.etiqueta
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItem
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItemType
@@ -123,6 +126,8 @@ fun CartDetailsSheet(
     avisosDeAnticipo: List<AvisoDeAnticipo> = emptyList(),
     /** hz:0dc01bdd:D3 · Elegir cómo se entrega la venta; null = este negocio no lo elige. */
     onElegirTipo: ((OrderType) -> Unit)? = null,
+    /** hz:2eb4740a:D13 · «Quitar» y «Volver a poner» el descuento que se puso solo. */
+    onCambiarAutomatico: ((itemId: String, quitar: Boolean) -> Unit)? = null,
 ) {
     var showMenu by remember { mutableStateOf(false) }
     var menuDeTipo by remember { mutableStateOf(false) }
@@ -277,6 +282,7 @@ fun CartDetailsSheet(
                     tipoHabilitado = tipoSeElige,
                     menuDeTipo = menuDeTipo,
                     onMenuDeTipo = { menuDeTipo = it },
+                    onCambiarAutomatico = onCambiarAutomatico,
                 )
 
                 if (referralSection != null) {
@@ -387,6 +393,7 @@ private fun ItemsCard(
     tipoHabilitado: Boolean,
     menuDeTipo: Boolean,
     onMenuDeTipo: (Boolean) -> Unit,
+    onCambiarAutomatico: ((itemId: String, quitar: Boolean) -> Unit)?,
 ) {
     Column(
         modifier = Modifier
@@ -427,6 +434,18 @@ private fun ItemsCard(
                     onDecrement = { onDecrementQuantity(item.id) },
                     onDelete = { onRemoveItem(item.id) },
                 )
+                item.automaticoALaVista?.let { automatico ->
+                    // «Quitar» se vuelve «Volver a poner» debajo del dedo: un doble toque lo dejaba como estaba, igual que en Mesas.
+                    Box(Modifier.sinDobleToque(item.automaticoQuitado).padding(horizontal = 16.dp)) {
+                        DescuentoDelRenglon(
+                            automatico = automatico,
+                            rebajaCents = automatico.rebajaCents(item.grossLineCents().toLong()),
+                            quitado = item.automaticoQuitado,
+                            producto = item.name,
+                            onCambiar = onCambiarAutomatico?.let { cambiar -> { quitar -> cambiar(item.id, quitar) } },
+                        )
+                    }
+                }
             }
         }
 
@@ -627,7 +646,8 @@ private fun CartItemRow(
         }
 
         Text(
-            text = "$${String.format(java.util.Locale.US, "%,.2f", item.totalPriceCents / 100.0)}",
+            // Completo: el descuento que se puso solo va en su propia línea, abajo.
+            text = "$${String.format(java.util.Locale.US, "%,.2f", (item.totalPriceCents + item.rebajaAutomaticaCents) / 100.0)}",
             style = MaterialTheme.typography.bodySmall,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,

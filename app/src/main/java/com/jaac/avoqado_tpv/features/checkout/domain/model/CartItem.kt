@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.checkout.domain.model
 
 import androidx.compose.runtime.Immutable
+import com.jaac.avoqado_tpv.core.domain.automaticos.AutomaticoDelRenglon
 import com.jaac.avoqado_tpv.features.checkout.domain.juntarExtrasRepetidos
 import java.util.UUID
 
@@ -37,6 +38,10 @@ data class CartItem(
      * tecleado, producto de un servidor viejo o un carrito guardado antes de este campo (viaja sin precio visto).
      */
     val catalogAt: String? = null,
+
+    /** hz:2eb4740a:D13: el descuento que se puso solo al agregarlo. Se queda aquí aunque se quite o algo lo tape: así puede volver. */
+    val automatico: AutomaticoDelRenglon? = null,
+    val automaticoQuitado: Boolean = false,
 ) {
     init {
         // Cortesía already wipes the line to $0; layering a per-item discount
@@ -56,16 +61,26 @@ data class CartItem(
     val effectiveUnitPriceCents: Int
         get() = priceAdjustmentCents ?: unitPriceCents
 
+    /** El automático que se enseña, puesto o quitado: una cortesía, otro descuento del renglón o un precio a mano lo tapan. Uno de $0.00 no cuenta. */
+    val automaticoALaVista: AutomaticoDelRenglon?
+        get() = automatico?.takeIf {
+            !isCortesia && itemDiscountId == null && priceAdjustmentCents == null && it.rebajaCents(grossLineCents().toLong()) > 0
+        }
+
+    /** El que rebaja ahora: es el que viaja y el que se imprime. */
+    val automaticoVigente: AutomaticoDelRenglon?
+        get() = automaticoALaVista?.takeIf { !automaticoQuitado }
+
+    /** Nunca se guarda en dinero: sale del precio que tenga el renglón. */
+    val rebajaAutomaticaCents: Int
+        get() = automaticoVigente?.rebajaCents(grossLineCents().toLong())?.toInt() ?: 0
+
     /**
      * Final line total in cents. Cortesía wipes the line to zero — operators
      * still see the original price in the UI but the math collapses to 0.
      */
     val totalPriceCents: Int
-        get() = if (isCortesia) {
-            0
-        } else {
-            (effectiveUnitPriceCents + selectedModifiers.sumOf { it.priceInCents }) * quantity
-        }
+        get() = if (isCortesia) 0 else grossLineCents() - rebajaAutomaticaCents
 
     /** "Salsa picante, Sin cebolla" — for inline UI display under the name. A repeated extra reads "2x Verde" (hz:5fad4f26:D9). */
     val modifiersSummary: String?

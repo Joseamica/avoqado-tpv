@@ -1,0 +1,72 @@
+package com.jaac.avoqado_tpv.features.checkout
+
+import com.jaac.avoqado_tpv.core.domain.automaticos.AutomaticoDelRenglon
+import com.jaac.avoqado_tpv.core.domain.automaticos.PonAutomaticos
+import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
+import com.jaac.avoqado_tpv.features.checkout.data.ActiveCartState
+import com.jaac.avoqado_tpv.features.checkout.presentation.CheckoutViewModel
+import com.jaac.avoqado_tpv.features.ordering.domain.DiscountRepository
+import com.jaac.avoqado_tpv.features.ordering.domain.Order
+import com.jaac.avoqado_tpv.features.ordering.domain.OrderRepository
+import com.jaac.avoqado_tpv.features.ordering.domain.Product
+import com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizacion
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.flow.MutableStateFlow
+import java.math.BigDecimal
+
+/** Un negocio sin descuentos que se ponen solos. Un mock relajado devolvería uno falso en cada producto. */
+internal fun sinAutomaticos(): PonAutomaticos = mockk { every { para(any(), any(), any()) } returns null }
+
+/** hz:2eb4740a:D13 · El descuento que se pone solo en estas pruebas. */
+internal val horaFeliz = AutomaticoDelRenglon("r-1", "Hora feliz", 20.0, "v1.firma", "2026-12-29T18:00:00.000Z")
+
+internal fun cafe(centavos: Int = 5000, catalogAt: String? = "2026-12-29T17:00:00.000Z") = Product(
+    id = "p-1", name = "Café", sku = "CF", price = BigDecimal(centavos).movePointLeft(2), categoryId = "cat-1", categoryName = "Bebidas",
+    description = null, emoji = "☕", imageUrl = null, available = true, catalogAt = catalogAt,
+)
+
+/** La orden como la contesta el SERVIDOR al crearla. */
+internal fun ordenCreada(importe: String): Order = mockk(relaxed = true) {
+    every { id } returns "ord-1"
+    every { orderNumber } returns "T-1"
+    every { total } returns BigDecimal(importe)
+    every { remainingBalance } returns BigDecimal(importe)
+}
+
+/** El Cobrar de verdad con lo de alrededor de mentiras. Otro con el mismo [aparato] es la app que murió y se reabrió. */
+internal fun cobrarDePrueba(
+    ponAutomaticos: PonAutomaticos,
+    ordenes: OrderRepository = mockk(relaxed = true),
+    aparato: VentaSinRedEnMemoria = VentaSinRedEnMemoria(),
+    conexion: ConnectionStateManager = ConnectionStateManager(),
+    cupones: DiscountRepository = mockk(relaxed = true),
+) = CheckoutViewModel(
+    productRepository = mockk(relaxed = true) { coEvery { getCategories(any()) } returns Result.success(emptyList()) },
+    customerRepository = mockk(relaxed = true),
+    orderRepository = ordenes,
+    discountRepository = cupones,
+    savedCartsRepository = mockk(relaxed = true) { coEvery { observeAll() } returns MutableStateFlow(emptyList()) },
+    mosaicRepository = mockk(relaxed = true) { coEvery { observe(any()) } returns MutableStateFlow(emptyList()) },
+    activeCartState = ActiveCartState(),
+    secureStorage = mockk(relaxed = true) {
+        coEvery { getVenueId() } returns "venue-1"
+        coEvery { getStaffId() } returns "staff-1"
+        coEvery { getStaffName() } returns "María"
+    },
+    validateReferralUseCase = mockk(relaxed = true),
+    productDao = mockk(relaxed = true) { coEvery { getAllProducts(any()) } returns emptyList() },
+    productCategoryDao = mockk(relaxed = true) { coEvery { getAllCategories(any()) } returns emptyList() },
+    catalogoGuardado = mockk { coEvery { refrescar(any()) } returns Result.success(emptyList()) },
+    connectionStateManager = conexion,
+    ventaSinRed = aparato,
+    impresoraDeVentaGuardada = mockk(relaxed = true),
+    pendingPaymentDao = mockk(relaxed = true) {
+        every { contarVentasGuardadas(any()) } returns MutableStateFlow(0)
+        every { contarConProblema(any()) } returns MutableStateFlow(0)
+    },
+    permissionsRepository = mockk(relaxed = true) { coEvery { hasPermission(any()) } returns true },
+    autorizacionDeGerente = mockk { coEvery { paraCortesia(any(), any(), any()) } returns Autorizacion.NoHaceFalta },
+    ponAutomaticos = ponAutomaticos,
+)

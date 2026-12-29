@@ -458,6 +458,7 @@ class AuthRepository @Inject constructor(
                 )
             } else {
                 Timber.w("⚠️ PIN verification failed: HTTP ${response.code()}")
+                if (response.code() >= 500) return kotlin.Result.failure(ApiException.HttpError(response.code(), "verifyPin"))
 
                 val errorMessage = when (response.code()) {
                     401 -> "PIN incorrecto"
@@ -470,7 +471,7 @@ class AuthRepository @Inject constructor(
             }
         } catch (e: Exception) {
             Timber.w(e, "❌ PIN verification failed")
-            kotlin.Result.failure(Exception("Error de conexión"))
+            kotlin.Result.failure(if (e is java.io.IOException) ApiException.NetworkError(e) else Exception("Error de conexión"))
         }
     }
 

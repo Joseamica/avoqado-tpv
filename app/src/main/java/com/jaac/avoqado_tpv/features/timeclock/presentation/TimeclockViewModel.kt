@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.jaac.avoqado_tpv.core.data.firebase.VerificationUploadManager
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
+import com.jaac.avoqado_tpv.core.domain.models.ApiException
 import com.jaac.avoqado_tpv.core.location.LocationResult
 import com.jaac.avoqado_tpv.core.location.LocationService
 import com.jaac.avoqado_tpv.core.util.VenueTimeZone
@@ -15,14 +16,18 @@ import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntry
 import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntryStatus
 import com.jaac.avoqado_tpv.features.timeclock.domain.repository.TimeEntryRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
+import java.io.IOException
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -57,6 +62,10 @@ class TimeclockViewModel @Inject constructor(
     // Store staff info after verification
     private var currentStaffId: String? = null
     private var currentStaffName: String? = null
+
+    /** Lo último que contestó el SERVIDOR. Si una lectura falla se enseña esto: no poder leer no es «sin entrada» (hz:4c6cc82a:D17). */
+    var ultimaLectura: TimeclockState.Ready? = null
+        private set
 
     // Photo queue state — supports multi-step photo capture
     private var photoQueue: MutableList<PhotoType> = mutableListOf()
@@ -101,14 +110,14 @@ class TimeclockViewModel @Inject constructor(
                     },
                     onFailure = { error ->
                         Timber.e(error, "❌ PIN verification failed")
-                        _state.value = TimeclockState.InvalidPin(
-                            error.message ?: "PIN incorrecto"
-                        )
+                        // Sin red o con el SERVIDOR caído no se sabe si el PIN es bueno: se ofrece reintentar.
+                        _state.value = if (error is ApiException) TimeclockState.Error(noSePudoLeer(error))
+                        else TimeclockState.InvalidPin(error.message ?: "PIN incorrecto")
                     }
                 )
             } catch (e: Exception) {
                 Timber.e(e, "❌ Error verifying PIN")
-                _state.value = TimeclockState.Error("Error de conexión")
+                _state.value = TimeclockState.Error(noSePudoLeer(e))
             }
         }
     }
@@ -117,7 +126,23 @@ class TimeclockViewModel @Inject constructor(
      * Load current timeclock status for the verified staff member
      */
     private suspend fun loadTimeclockStatus(staffId: String, staffName: String) {
-        try {
+        val lectura = leer(staffId, staffName)
+        val ready = lectura.getOrNull() ?: ultimaLectura
+        if (ready == null) {
+            _state.value = TimeclockState.Error(noSePudoLeer(lectura.exceptionOrNull()))
+            return
+        }
+        _state.value = ready
+        maybeAutoTrigger(ready.currentEntry)
+    }
+
+    /**
+     * Las checadas de hoy. Una falla quiere decir «no se sabe», nunca «no tiene entrada».
+     * @param turno el que se quiso cerrar. Ya cerrado sólo sale si la ventana lo cubre, y «hoy» no cubre el que empezó ayer (un bar) ni el
+     *   que empezó después de las 6 p. m. (el SERVIDOR lee estas fechas en UTC): se pide desde su día y sin final.
+     */
+    private suspend fun leer(staffId: String, staffName: String, turno: TimeEntry? = null): Result<TimeclockState.Ready> {
+        return try {
             // Get TpvSettings to check if clock-in is required for login
             val settings = tpvSettingsRepository.getCurrentSettings()
             val requireClockInToLogin = settings.requireClockInToLogin
@@ -125,59 +150,86 @@ class TimeclockViewModel @Inject constructor(
 
             // Get today's date range for filtering (venue timezone)
             val today = LocalDate.now(VenueTimeZone.get(secureStorage))
-            val startDate = today.atStartOfDay().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)
+            val desde = turno?.clockInTime?.toLocalDate()?.minusDays(1) ?: today // un día de margen por la zona horaria
+            val startDate = desde.atStartOfDay().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)
             val endDate = today.plusDays(1).atStartOfDay().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)
 
             // Fetch time entries for this staff member today
-            val entriesResult = timeEntryRepository.getTimeEntries(
+            timeEntryRepository.getTimeEntries(
                 venueId = venueId,
                 staffId = staffId,
                 startDate = startDate,
-                endDate = endDate,
+                endDate = endDate.takeIf { turno == null },
                 limit = 10
-            )
+            ).map { entries ->
+                // Calculate total hours worked today
+                val totalHours = entries
+                    .filter { it.status == TimeEntryStatus.CLOCKED_OUT && (turno == null || it.clockInTime.toLocalDate() == today) }
+                    .mapNotNull { it.totalHours }
+                    .fold(BigDecimal.ZERO) { acc, hours -> acc + hours }
 
-            entriesResult.fold(
-                onSuccess = { entries ->
-                    // Find active entry (CLOCKED_IN or ON_BREAK)
-                    val activeEntry = entries.firstOrNull {
-                        it.status == TimeEntryStatus.CLOCKED_IN || it.status == TimeEntryStatus.ON_BREAK
-                    }
-
-                    // Calculate total hours worked today
-                    val totalHours = entries
-                        .filter { it.status == TimeEntryStatus.CLOCKED_OUT }
-                        .mapNotNull { it.totalHours }
-                        .fold(BigDecimal.ZERO) { acc, hours -> acc + hours }
-
-                    _state.value = TimeclockState.Ready(
-                        staffId = staffId,
-                        staffName = staffName,
-                        currentEntry = activeEntry,
-                        recentEntries = entries,
-                        totalHoursToday = totalHours,
-                        requireClockInToLogin = requireClockInToLogin
-                    )
-                    maybeAutoTrigger(activeEntry)
-                },
-                onFailure = { error ->
-                    // If no entries found, still show Ready state (not clocked in)
-                    _state.value = TimeclockState.Ready(
-                        staffId = staffId,
-                        staffName = staffName,
-                        currentEntry = null,
-                        recentEntries = emptyList(),
-                        totalHoursToday = BigDecimal.ZERO,
-                        requireClockInToLogin = requireClockInToLogin
-                    )
-                    maybeAutoTrigger(null)
-                }
-            )
+                TimeclockState.Ready(
+                    staffId = staffId,
+                    staffName = staffName,
+                    currentEntry = entries.firstOrNull { it.isClockedIn },
+                    recentEntries = entries,
+                    totalHoursToday = totalHours,
+                    requireClockInToLogin = requireClockInToLogin
+                ).also { ultimaLectura = it }
+            }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Timber.e(e, "❌ Error loading timeclock status")
-            _state.value = TimeclockState.Error("Error cargando estado")
+            Result.failure(e)
         }
     }
+
+    /** El SERVIDOR ya contestó que sí: es lo que se enseña si falla la lectura que sigue. */
+    private fun recordar(entry: TimeEntry) {
+        ultimaLectura = ultimaLectura?.copy(currentEntry = entry.takeIf { it.isClockedIn })
+    }
+
+    /**
+     * No quedó, o no se sabe. Se relee: si sí quedó (se perdió la respuesta, o un reenvío contestó «ya tiene entrada») sigue como un
+     * registro normal; si no, la persona lo lee en la pantalla y ve su estado de verdad.
+     */
+    private suspend fun trasUnFallo(
+        staffId: String,
+        staffName: String,
+        que: String,
+        error: Throwable,
+        siQuedo: (TimeclockState.Ready) -> TimeclockEvent?
+    ) {
+        val antes = ultimaLectura ?: return // sólo se checa después de leer
+        val ahora = withTimeoutOrNull(TOPE_RELECTURA_MS) { leer(staffId, staffName, antes.currentEntry).getOrNull() }
+        val evento = ahora?.let(siQuedo)
+        val sigueIgual = ahora != null && ahora.currentEntry?.id == antes.currentEntry?.id
+        _state.value = (ahora ?: antes).copy(
+            aviso = when {
+                evento != null -> null
+                sigueIgual || rechazo(error) != null -> AvisoDelChecador("No se registró $que", motivo(error))
+                else -> AvisoDelChecador(
+                    "No se pudo confirmar $que",
+                    "${motivo(error)} Si ya quedó, no se repite. Si te tienes que ir, avísale a tu gerente."
+                )
+            }
+        )
+        evento?.let { _events.emit(it) }
+    }
+
+    /** Un 4xx es un «no» del SERVIDOR, con su porqué. Sin respuesta o con un 5xx no se sabe si quedó. */
+    private fun rechazo(error: Throwable?) = (error as? ApiException.HttpError)?.takeIf { it.code in 400..499 }?.userMessage
+
+    private fun motivo(error: Throwable?): String = rechazo(error)
+        ?: "${if (error is ApiException.NetworkError) "Sin conexión." else "Avoqado no contestó."} Inténtalo otra vez."
+
+    /** Todavía no se manda nada: ni la entrada ni la salida que se pidió desde Inicio. */
+    private fun noSePudoLeer(error: Throwable?): String = when (autoAction) {
+        "clockIn" -> "No se registró tu entrada."
+        "clockOut" -> "No se registró tu salida."
+        else -> "No se pudo leer tu asistencia."
+    } + " " + motivo(error)
 
     /**
      * Auto-trigger clock-in or clock-out if autoAction is set.
@@ -200,12 +252,18 @@ class TimeclockViewModel @Inject constructor(
                 }
             }
             "clockOut" -> {
-                if (status == TimeEntryStatus.CLOCKED_IN) {
+                // También en descanso, como el botón «SALIDA»: el SERVIDOR termina el descanso y registra la salida.
+                if (activeEntry != null) {
                     Timber.d("⏱️ [AUTO] Auto-triggering clockOut")
                     clockOut()
                 } else {
-                    Timber.d("⏱️ [AUTO] Not clocked in — skipping auto clockOut")
-                    _events.emit(TimeclockEvent.AutoActionSkipped)
+                    Timber.d("⏱️ [AUTO] Not clocked in — nothing to clock out")
+                    _state.value = ultimaLectura?.copy(
+                        aviso = AvisoDelChecador(
+                            "No tienes una entrada abierta",
+                            "No se registró ninguna salida. Si no la marcaste tú, avísale a tu gerente."
+                        )
+                    ) ?: return
                 }
             }
             else -> {
@@ -227,6 +285,8 @@ class TimeclockViewModel @Inject constructor(
     fun clockIn() {
         val staffId = currentStaffId ?: return
         val staffName = currentStaffName ?: return
+        if (_state.value !is TimeclockState.Ready) return // segundo toque: ya va una
+        _state.value = TimeclockState.Processing("Registrando entrada...")
 
         viewModelScope.launch {
             val settings = tpvSettingsRepository.getCurrentSettings()
@@ -263,6 +323,8 @@ class TimeclockViewModel @Inject constructor(
     fun clockOut() {
         val staffId = currentStaffId ?: return
         val staffName = currentStaffName ?: return
+        if (_state.value !is TimeclockState.Ready) return // segundo toque: ya va una
+        _state.value = TimeclockState.Processing("Registrando salida...") // antes de consultar la configuración, que puede tardar
 
         viewModelScope.launch {
             // Field report 2026-05-05: stale cache caused promoters to skip the
@@ -400,45 +462,43 @@ class TimeclockViewModel @Inject constructor(
             val storagePath = venueSlug ?: authRepository.getVenueId() ?: "unknown-venue"
             val timestamp = System.currentTimeMillis()
 
+            // Ya con el aviso en pantalla, un avance tardío no lo tapa.
+            val avance: (Float) -> Unit = { p ->
+                _state.update { if (it is TimeclockState.UploadingPhoto) TimeclockState.UploadingPhoto(localPath, p) else it }
+            }
+
             // Use appropriate upload method based on photo type
-            val uploadResult = when (photoType) {
+            // Sin internet Firebase reintenta hasta 10 minutos: con este tope la persona se entera.
+            val uploadResult = withTimeoutOrNull(TOPE_FOTO_MS) { when (photoType) {
                 PhotoType.CLOCK_IN_SELFIE -> verificationUploadManager.uploadClockInPhoto(
                     localPath = localPath,
                     venueSlug = storagePath,
                     staffId = staffId,
                     timestamp = timestamp,
-                    onProgress = { progress ->
-                        _state.value = TimeclockState.UploadingPhoto(localPath, progress)
-                    }
+                    onProgress = avance
                 )
                 PhotoType.FACADE -> verificationUploadManager.uploadFacadePhoto(
                     localPath = localPath,
                     venueSlug = storagePath,
                     staffId = staffId,
                     timestamp = timestamp,
-                    onProgress = { progress ->
-                        _state.value = TimeclockState.UploadingPhoto(localPath, progress)
-                    }
+                    onProgress = avance
                 )
                 PhotoType.DEPOSIT_VOUCHER -> verificationUploadManager.uploadDepositPhoto(
                     localPath = localPath,
                     venueSlug = storagePath,
                     staffId = staffId,
                     timestamp = timestamp,
-                    onProgress = { progress ->
-                        _state.value = TimeclockState.UploadingPhoto(localPath, progress)
-                    }
+                    onProgress = avance
                 )
                 PhotoType.CLOCK_OUT_SELFIE -> verificationUploadManager.uploadClockInPhoto(
                     localPath = localPath,
                     venueSlug = storagePath,
                     staffId = staffId,
                     timestamp = timestamp,
-                    onProgress = { progress ->
-                        _state.value = TimeclockState.UploadingPhoto(localPath, progress)
-                    }
+                    onProgress = avance
                 )
-            }
+            } } ?: Result.failure(IOException("La foto no subió en ${TOPE_FOTO_MS / 1000} s"))
 
             uploadResult.fold(
                 onSuccess = { downloadUrl ->
@@ -465,7 +525,6 @@ class TimeclockViewModel @Inject constructor(
                 },
                 onFailure = { error ->
                     Timber.e(error, "📸 Failed to upload $photoType photo")
-                    _events.emit(TimeclockEvent.Error("Error al subir foto: ${error.message}"))
                     // Go back to RequiresPhoto state so user can retry
                     val canSkip = authRepository.getRole() in listOf(
                         StaffRole.ADMIN,
@@ -473,7 +532,11 @@ class TimeclockViewModel @Inject constructor(
                         StaffRole.SUPERADMIN
                     )
                     _state.value = TimeclockState.RequiresPhoto(
-                        staffId, staffName, canSkip, isClockOutFlow, photoType
+                        staffId, staffName, canSkip, isClockOutFlow, photoType,
+                        AvisoDelChecador(
+                            "No se pudo subir la foto",
+                            "Tu ${if (isClockOutFlow) "salida" else "entrada"} todavía no se registra. Revisa el internet y toma la foto otra vez."
+                        )
                     )
                 }
             )
@@ -620,14 +683,14 @@ class TimeclockViewModel @Inject constructor(
             onSuccess = { entry ->
                 Timber.i("✅ Clock in successful | hasPhoto=${photoUrl != null} | hasFacade=${facadePhotoUrl != null} | hasGps=${location != null}")
                 clearPhotoState()
+                recordar(entry)
                 _events.emit(TimeclockEvent.ClockInSuccess(entry))
                 loadTimeclockStatus(staffId, staffName)
             },
             onFailure = { error ->
                 Timber.e(error, "❌ Clock in failed")
                 clearPhotoState()
-                _events.emit(TimeclockEvent.Error(error.message ?: "Error al registrar entrada"))
-                loadTimeclockStatus(staffId, staffName)
+                trasUnFallo(staffId, staffName, "tu entrada", error) { it.currentEntry?.let(TimeclockEvent::ClockInSuccess) }
             }
         )
     }
@@ -672,6 +735,7 @@ class TimeclockViewModel @Inject constructor(
             }
         }
 
+        val turno = ultimaLectura?.currentEntry?.id
         val result = timeEntryRepository.clockOut(
             venueId = venueId,
             staffId = staffId,
@@ -688,14 +752,18 @@ class TimeclockViewModel @Inject constructor(
             onSuccess = { entry ->
                 Timber.i("✅ Clock out successful, hours: ${entry.totalHours} | hasDeposit=${depositPhotoUrl != null} | hasGps=${location != null}")
                 clearPhotoState()
+                recordar(entry)
                 _events.emit(TimeclockEvent.ClockOutSuccess(entry, entry.totalHours))
                 loadTimeclockStatus(staffId, staffName)
             },
             onFailure = { error ->
                 Timber.e(error, "❌ Clock out failed")
                 clearPhotoState()
-                _events.emit(TimeclockEvent.Error(error.message ?: "Error al registrar salida"))
-                loadTimeclockStatus(staffId, staffName)
+                // La que cerró el sistema («salida olvidada») no es esta salida: el SERVIDOR explica qué pasó.
+                trasUnFallo(staffId, staffName, "tu salida", error) { ahora ->
+                    ahora.recentEntries.firstOrNull { it.id == turno && it.status == TimeEntryStatus.CLOCKED_OUT && !it.autoClockOut }
+                        ?.let { TimeclockEvent.ClockOutSuccess(it, it.totalHours) }
+                }
             }
         )
     }
@@ -729,13 +797,13 @@ class TimeclockViewModel @Inject constructor(
             result.fold(
                 onSuccess = { entry ->
                     Timber.i("✅ Break started")
+                    recordar(entry)
                     _events.emit(TimeclockEvent.BreakStarted(entry))
                     loadTimeclockStatus(staffId, staffName)
                 },
                 onFailure = { error ->
                     Timber.e(error, "❌ Start break failed")
-                    _events.emit(TimeclockEvent.Error(error.message ?: "Error al iniciar descanso"))
-                    loadTimeclockStatus(staffId, staffName)
+                    trasUnFallo(staffId, staffName, "tu descanso", error) { null }
                 }
             )
         }
@@ -758,13 +826,13 @@ class TimeclockViewModel @Inject constructor(
             result.fold(
                 onSuccess = { entry ->
                     Timber.i("✅ Break ended")
+                    recordar(entry)
                     _events.emit(TimeclockEvent.BreakEnded(entry))
                     loadTimeclockStatus(staffId, staffName)
                 },
                 onFailure = { error ->
                     Timber.e(error, "❌ End break failed")
-                    _events.emit(TimeclockEvent.Error(error.message ?: "Error al finalizar descanso"))
-                    loadTimeclockStatus(staffId, staffName)
+                    trasUnFallo(staffId, staffName, "el fin de tu descanso", error) { null }
                 }
             )
         }
@@ -784,6 +852,12 @@ class TimeclockViewModel @Inject constructor(
      */
     fun retry() {
         verifyPinAndLoadStatus()
+    }
+
+    private companion object {
+        /** Tras un fallo sólo se confirma: con el SERVIDOR colgado no se suman otros 25 s de espera. */
+        const val TOPE_RELECTURA_MS = 5_000L
+        const val TOPE_FOTO_MS = 60_000L
     }
 }
 

@@ -25,6 +25,9 @@ enum class CheckoutSkipReason(val displayName: String) {
     OTHER("Otro")
 }
 
+/** Por qué no quedó la entrada, la salida o su foto. Va en el estado, no en un evento: se queda en la pantalla hasta el siguiente intento. */
+data class AvisoDelChecador(val titulo: String, val detalle: String)
+
 /**
  * UI State for the Timeclock screen
  */
@@ -46,7 +49,8 @@ sealed class TimeclockState {
         val currentEntry: TimeEntry?, // null = not clocked in
         val recentEntries: List<TimeEntry>,
         val totalHoursToday: BigDecimal,
-        val requireClockInToLogin: Boolean = false
+        val requireClockInToLogin: Boolean = false,
+        val aviso: AvisoDelChecador? = null
     ) : TimeclockState() {
         val isClockedIn: Boolean get() = currentEntry != null
         val isOnBreak: Boolean get() = currentEntry?.isOnBreak == true
@@ -72,7 +76,8 @@ sealed class TimeclockState {
         val staffName: String,
         val canSkip: Boolean = false,
         val isClockOut: Boolean = false,
-        val photoType: PhotoType = PhotoType.CLOCK_IN_SELFIE
+        val photoType: PhotoType = PhotoType.CLOCK_IN_SELFIE,
+        val aviso: AvisoDelChecador? = null
     ) : TimeclockState()
 
     /**
@@ -127,7 +132,6 @@ sealed class TimeclockEvent {
     data class ClockOutSuccess(val entry: TimeEntry, val hoursWorked: BigDecimal?) : TimeclockEvent()
     data class BreakStarted(val entry: TimeEntry) : TimeclockEvent()
     data class BreakEnded(val entry: TimeEntry) : TimeclockEvent()
-    data class Error(val message: String) : TimeclockEvent()
     data object NavigateToLogin : TimeclockEvent()
     data object AutoActionSkipped : TimeclockEvent()
 }

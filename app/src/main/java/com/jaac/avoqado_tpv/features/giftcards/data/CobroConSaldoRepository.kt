@@ -500,8 +500,11 @@ class CobroConSaldoRepository @Inject constructor(
 /** Pesos (número JSON) → centavos exactos, sin pasar por Double. */
 private fun BigDecimal.centavos(): Long = setScale(2, RoundingMode.HALF_UP).movePointRight(2).longValueExact()
 
-private const val LLAVE_DEL_ALMACEN = "tienda_hibrida_cobros_con_saldo"
+/** hz:ece191fe:D2: sobrevive al borrado de la memoria ([SecureStorage.clearAll]): sin su llave ya nadie puede preguntar si se cobró. */
+internal const val LLAVE_DEL_ALMACEN = "tienda_hibrida_cobros_con_saldo"
 
 /** hz:4c6cc82a:D18: los que este aparato guarda sin desenlace, de cualquier negocio. Lanza si no se entienden: «no se sabe» no es «no hay». */
-internal fun cobrosConSaldoSinConfirmar(storage: SecureStorage): Int =
-    storage.getString(LLAVE_DEL_ALMACEN)?.let { com.google.gson.JsonParser.parseString(it).asJsonArray.size() } ?: 0
+internal fun cobrosConSaldoSinConfirmar(storage: SecureStorage, venueId: String? = null): Int =
+    storage.getString(LLAVE_DEL_ALMACEN)?.let { guardados ->
+        JsonParser.parseString(guardados).asJsonArray.count { venueId == null || it.asJsonObject.get("venueId").asString == venueId }
+    } ?: 0

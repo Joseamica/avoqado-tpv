@@ -51,7 +51,8 @@ class LedgerShadowSweepWorker @AssistedInject constructor(
         return try {
             // Financial recovery is mandatory even when shadow telemetry is OFF.
             secureStorage.getVenueId()?.let { venueId ->
-                unknownRecovery.recover(venueId, System.currentTimeMillis())
+                // hz:ece191fe:D2: preguntar gasta uno de los cinco intentos de la tarjeta en duda. Retirada y sin nadie adentro, se guardan para cuando vuelva.
+                if (!secureStorage.estaRetirada() || secureStorage.isAuthenticated()) unknownRecovery.recover(venueId, System.currentTimeMillis())
                 approvalRecovery.recover(venueId, System.currentTimeMillis())
                 // Los del motor propio también: su vuelta toma la sucursal del `/config`, que una terminal retirada ya no pide (hz:4c6cc82a:D12).
                 approvalRecovery.recoverDelMotor(venueId, System.currentTimeMillis())

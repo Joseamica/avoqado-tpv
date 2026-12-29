@@ -59,12 +59,17 @@ class ActivationRepositoryImpl @Inject constructor(
                 }
                 Timber.i("✅ Terminal activated successfully: venueId=${dto.venueId}")
 
-                // Store venueId, venueSlug, serialNumber AND terminalId permanently in SecureStorage
-                secureStorage.saveVenueId(dto.venueId)
-                secureStorage.saveVenueSlug(dto.venueSlug)  // 📸 For Firebase Storage path
-                secureStorage.saveSerialNumber(serialNumber)
-                secureStorage.saveTerminalId(dto.terminalId)  // 📨 Required for messaging API
-                Timber.d("VenueId, VenueSlug, SerialNumber, and TerminalId stored in SecureStorage")
+                // hz:ece191fe:D2: si recuerda otra sucursal no se le guarda ésta encima: quien llama ve antes qué queda de aquélla
+                // (`RetiroDeTerminal.pasarConCodigo`), y al volver a abrirse empieza en ésta sin nada suyo.
+                val esOtraSucursal = secureStorage.getVenueId().let { it != null && it != dto.venueId }
+                if (!esOtraSucursal) {
+                    // Store venueId, venueSlug, serialNumber AND terminalId permanently in SecureStorage
+                    secureStorage.saveVenueId(dto.venueId)
+                    secureStorage.saveVenueSlug(dto.venueSlug)  // 📸 For Firebase Storage path
+                    secureStorage.saveSerialNumber(serialNumber)
+                    secureStorage.saveTerminalId(dto.terminalId)  // 📨 Required for messaging API
+                    Timber.d("VenueId, VenueSlug, SerialNumber, and TerminalId stored in SecureStorage")
+                }
 
                 // Map DTO to domain model
                 val result = ActivationResult(
@@ -72,7 +77,8 @@ class ActivationRepositoryImpl @Inject constructor(
                     terminalId = dto.terminalId,
                     venueName = dto.venueName,
                     venueSlug = dto.venueSlug,
-                    activatedAt = dto.activatedAt
+                    activatedAt = dto.activatedAt,
+                    esOtraSucursal = esOtraSucursal,
                 )
 
                 Result.Success(result)

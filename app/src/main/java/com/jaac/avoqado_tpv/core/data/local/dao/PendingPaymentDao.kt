@@ -262,16 +262,19 @@ interface PendingPaymentDao {
     """)
     suspend fun getPendingCount(): Int
 
-    /** hz:4c6cc82a:D12: lo que todavía puede subir, también lo que agotó sus intentos por la red ([resetAllFailed] lo regresa a la fila). */
-    @Query("SELECT COUNT(*) FROM pending_payments WHERE sync_status IN ('PENDING', 'SYNCING') OR (sync_status = 'FAILED' AND permanent = 0)")
-    suspend fun contarPorSubir(): Int
-
-    /** hz:4c6cc82a:D18: los que el SERVIDOR rechazó para siempre, o registró por otro importe, y nadie ha revisado. Los demás ya los cuenta [contarPorSubir]. */
+    /** hz:4c6cc82a:D12: lo que todavía puede subir, también lo que agotó sus intentos por la red ([resetAllFailed] lo regresa a la fila); null = de cualquier sucursal. */
     @Query("""
-        SELECT COUNT(*) FROM pending_payments WHERE venue_id = :venueId AND acknowledged = 0
+        SELECT COUNT(*) FROM pending_payments WHERE (:venueId IS NULL OR venue_id = :venueId)
+        AND (sync_status IN ('PENDING', 'SYNCING') OR (sync_status = 'FAILED' AND permanent = 0))
+    """)
+    suspend fun contarPorSubir(venueId: String? = null): Int
+
+    /** hz:4c6cc82a:D18: los que el SERVIDOR rechazó para siempre, o registró por otro importe, y nadie ha revisado; null = de cualquier sucursal. Los demás ya los cuenta [contarPorSubir]. */
+    @Query("""
+        SELECT COUNT(*) FROM pending_payments WHERE (:venueId IS NULL OR venue_id = :venueId) AND acknowledged = 0
         AND ((sync_status = 'FAILED' AND permanent = 1) OR (sync_status = 'SUCCESS' AND requiere_revision = 1))
     """)
-    suspend fun contarSinRevisar(venueId: String): Int
+    suspend fun contarSinRevisar(venueId: String?): Int
 
     /** Efectivo nuevo y legacy del negocio, con la misma semántica de prefijos que QueuedPayment.isCash. */
     @Query("""

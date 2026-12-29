@@ -234,7 +234,7 @@ class DeviceInfoManager @Inject constructor(
 
     /**
      * hz:4c6cc82a:D18: ¿el SERVIDOR la tiene activada en una sucursal que no es la que recuerda? Se le pasa la respuesta de
-     * [checkActivationStatusWithBackend], que ya guardó la del SERVIDOR si aquí no había ninguna o si estaba retirada.
+     * [checkActivationStatusWithBackend], que ya guardó la del SERVIDOR si aquí no había ninguna o si la retirada volvió a la suya.
      */
     fun activadaEnOtraSucursal(status: ActivationStatusResponse): Boolean {
         val aqui = secureStorage.getVenueId()
@@ -296,8 +296,9 @@ class DeviceInfoManager @Inject constructor(
                     // ✅ Square/Toast pattern: Restore local cache from backend if missing
                     // This handles: app reinstall, cache clear, data migration, variant switch
                     val localVenueId = secureStorage.getVenueId()
-                    // hz:4c6cc82a:D12: también si la reactivan después de retirarla, haya acabado de subir o no.
-                    if ((localVenueId == null || secureStorage.estaRetirada()) && status.venueId != null) {
+                    // hz:4c6cc82a:D12: también si la reactivan después de retirarla, haya acabado de subir o no. En otra sucursal, no
+                    // (hz:ece191fe:D2): es [activadaEnOtraSucursal], y antes de pasarse dice lo que guarda de la anterior.
+                    if (status.venueId != null && (localVenueId == null || (secureStorage.estaRetirada() && localVenueId == status.venueId))) {
                         Timber.w("🔄 Restoring activation data from backend (local cache was empty)")
                         Timber.d("   → venueId: ${status.venueId}")
                         Timber.d("   → serialNumber: $serialNumber")

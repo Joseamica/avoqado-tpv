@@ -427,28 +427,53 @@ class RetiroDeTerminalRoomTest {
     /** Lo que hace el almacén al abrirse en un proceso nuevo. */
     private fun reabre() = storage.terminarLaMudanza(context.getSharedPreferences("retiro", Context.MODE_PRIVATE))
 
-    @Test fun `con un cobro de la anterior por subir no se pasa, no lo sube y lo dice`() = runBlocking {
+    @Test fun `con un cobro de la anterior por subir pide la subida, lo dice y se pasa sola al quedar arriba`() = runBlocking {
         cobroDeMesa()
-        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isEqualTo(
-            "Esta terminal ahora es de «Fonda Norte». Tiene 1 cobro de la sucursal anterior sin registrar o sin revisar: no la borres y avisa a Avoqado.",
-        )
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isEqualTo(SUBE_SOLO)
         reabre()
         assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
-        assertThat(storage.getToken()).isEqualTo("token")
-        // Con la terminal ya en la otra, el SERVIDOR rechazaría para siempre ese efectivo.
-        verify(exactly = 0) { PaymentSyncScheduler.runNow(any()) }
+        assertThat(storage.getToken()).isEqualTo("token") // con ella sube, y el SERVIDOR sabe de qué sucursal es
+        verify(exactly = 1) { PaymentSyncScheduler.runNow(any()) }
+        verify(exactly = 1) { LedgerSweepScheduler.runOnceNow(any()) }
 
         db.syncIntentDao().resolve("cobro-1", SyncIntentEntity.STATUS_ACKED, null, null, null)
         assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isNull()
+        verify(exactly = 1) { PaymentSyncScheduler.runNow(any()) }
         reabre()
         assertThat(storage.getVenueId()).isEqualTo("negocio-2")
+    }
+
+    @Test fun `la venta que agoto sus intentos por la red tambien sube antes de pasarse`() = runBlocking {
+        venta("FAILED", intentos = 10)
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isEqualTo(SUBE_SOLO)
+        assertThat(db.pendingPaymentDao().getAllPending()).hasSize(1)
+    }
+
+    @Test fun `lo que el SERVIDOR rechazo, o sin sesion, no espera una hora`() = runBlocking {
+        cobroDeMesa("rechazado", SyncIntentEntity.STATUS_REJECTED)
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isEqualTo(AVISA_YA)
+        verify(exactly = 0) { PaymentSyncScheduler.runNow(any()) }
+
+        cobroDeMesa("por-subir", seq = 2) // éste sí sube, y se pide; el otro sigue necesitando a alguien
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isEqualTo(AVISA_YA.replace("1 cobro", "2 cobros"))
+        verify(exactly = 1) { PaymentSyncScheduler.runNow(any()) }
+
+        db.syncIntentDao().resolve("rechazado", SyncIntentEntity.STATUS_ACKED, null, null, null)
+        storage.clearSession()
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isEqualTo(AVISA_YA)
+        verify(exactly = 1) { PaymentSyncScheduler.runNow(any()) }
+    }
+
+    @Test fun `sin internet dice lo mismo que con el`() = runBlocking {
+        cobroDeMesa()
+        assertThat(retiro.avisoDeLaAnterior("Fonda Norte")).isEqualTo(SUBE_SOLO)
     }
 
     /** La ronda que el SERVIDOR rechazó trae productos que nadie más tiene: la quita un gerente en «Acciones rechazadas» (Codex r5 #3). */
     @Test fun `lo que no es un cobro tambien la detiene, tambien rechazado, hasta que alguien lo revisa`() = runBlocking {
         db.syncIntentDao().insert(SyncIntentEntity(id = "mesa-1", venueId = NEGOCIO, seq = 1, type = "OPEN_TABLE", payloadJson = "{}", status = SyncIntentEntity.STATUS_PENDING))
         assertThat(retiro.pasarA("negocio-2", null)).isEqualTo(
-            "Esta terminal ahora es de otra sucursal. Tiene movimientos de la sucursal anterior sin registrar o sin revisar: no la borres y avisa a Avoqado.",
+            "Esta terminal ahora es de otra sucursal. Tiene movimientos $PENDIENTE si en una hora dice lo mismo.",
         )
         db.syncIntentDao().resolve("mesa-1", SyncIntentEntity.STATUS_REJECTED, null, null, null)
         assertThat(retiro.pasarA("negocio-2", null)).contains("Tiene movimientos de la sucursal anterior")
@@ -540,7 +565,7 @@ class RetiroDeTerminalRoomTest {
     /** Codex r1 #2 y #3: con la terminal ya en otra sucursal, la caja de allá no la puede revisar y el pago original no se encuentra. */
     @Test fun `la devolucion rechazada sin revisar, o aprobada que no entro a la cola, tambien la detiene`() = runBlocking {
         db.pendingRefundDao().insertIgnore(devolucion("dev-1", PendingRefundEntity.SYNC_STATUS_FAILED))
-        val aviso = "Tiene 1 devolución de la sucursal anterior sin registrar o sin revisar: no la borres y avisa a Avoqado."
+        val aviso = "Tiene 1 devolución $PENDIENTE."
         assertThat(retiro.pasarA("negocio-2", null)).endsWith(aviso)
         db.openHelper.writableDatabase.execSQL("UPDATE pending_refunds SET acknowledged = 1")
 
@@ -572,7 +597,7 @@ class RetiroDeTerminalRoomTest {
 
     @Test fun `si no puede leer lo guardado no se pasa`() = runBlocking {
         val conFalla = RetiroDeTerminal(context, storage) { throw android.database.sqlite.SQLiteDiskIOException("disco") }
-        assertThat(conFalla.pasarA("negocio-2", "Fonda Norte")).contains("no la borres y avisa a Avoqado")
+        assertThat(conFalla.pasarA("negocio-2", "Fonda Norte")).endsWith("no la borres y avisa a Avoqado.")
         assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
     }
 
@@ -657,9 +682,8 @@ class RetiroDeTerminalRoomTest {
         val activada = metenElCodigo("negocio-2")
         assertThat(activada.esOtraSucursal).isTrue()
         assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
-        assertThat(retiro.pasarConCodigo("negocio-2", "Fonda Norte", aunqueGuardeAlgo = false)).isEqualTo(
-            "Esta terminal ahora es de «Fonda Norte». Tiene 1 cobro de la sucursal anterior sin registrar o sin revisar: no la borres y avisa a Avoqado.",
-        )
+        assertThat(retiro.pasarConCodigo("negocio-2", "Fonda Norte", aunqueGuardeAlgo = false)).isEqualTo(SUBE_SOLO)
+        verify(exactly = 1) { PaymentSyncScheduler.runNow(any()) } // si espera, sube sola y ya no hay nada que decidir
         reabre()
         assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
 
@@ -1184,5 +1208,10 @@ class RetiroDeTerminalRoomTest {
         assertThat(storage.getVenueId()).isEqualTo("negocio-3")
     }
 
-    private companion object { const val NEGOCIO = "negocio-1" }
+    private companion object {
+        const val NEGOCIO = "negocio-1"
+        const val PENDIENTE = "de la sucursal anterior sin registrar o sin revisar: déjala prendida y con internet, no la borres y avisa a Avoqado"
+        const val AVISA_YA = "Esta terminal ahora es de «Fonda Norte». Tiene 1 cobro $PENDIENTE."
+        const val SUBE_SOLO = "Esta terminal ahora es de «Fonda Norte». Tiene 1 cobro $PENDIENTE si en una hora dice lo mismo."
+    }
 }

@@ -637,7 +637,7 @@ private fun ClockInPhotoPrompt(
     val description = when (photoType) {
         PhotoType.CLOCK_IN_SELFIE -> "Se requiere una foto selfie para registrar tu entrada. También se guardará tu ubicación GPS."
         PhotoType.FACADE -> "Toma una foto del modulo de venta."
-        PhotoType.DEPOSIT_VOUCHER -> "Toma una foto del comprobante de deposito bancario."
+        PhotoType.DEPOSIT_VOUCHER -> "Toma una foto del comprobante de depósito bancario."
         PhotoType.CLOCK_OUT_SELFIE -> "Toma una selfie para confirmar tu registro de salida."
     }
     val icon = when (photoType) {

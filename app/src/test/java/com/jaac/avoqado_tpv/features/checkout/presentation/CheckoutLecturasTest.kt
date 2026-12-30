@@ -94,21 +94,21 @@ class CheckoutLecturasTest {
         }
         turnos = ShiftRepository(mockk(relaxed = true), db, storage, cached, mockk(relaxed = true), appContext = androidx.test.core.app.ApplicationProvider.getApplicationContext())
         carritos = CarritoEnCurso(contexto)
-        ventas = VentaSinRedRepositoryImpl(carritos, db.pendingPaymentDao(), VentaLocalRepository(db.pendingPaymentDao(), shiftRepository = com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture()), turnos, storage, contexto)
+        ventas = VentaSinRedRepositoryImpl(carritos, db.pendingPaymentDao(), VentaLocalRepository(db.pendingPaymentDao(), shiftRepository = com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture()), turnos, storage, contexto, com.jaac.avoqado_tpv.features.cuentas.data.CuentasPorSubir(contexto, io.mockk.mockk(), storage))
         red = mockk()
         coEvery { red.getProducts(any(), any()) } returns Result.failure(IOException("Sin transporte"))
         coEvery { red.getCategories(any()) } returns Result.failure(IOException("Sin transporte"))
         coEvery { red.getProductByBarcode(any(), any()) } returns Result.failure(IOException("Sin transporte"))
         conexion = ConnectionStateManager().also { it.setInternetConnected(false) }
         kotlinx.coroutines.runBlocking {
-            carritos.borrar("venue-c8")
+            carritos.borrar("venue-c8", carritos.leerGuardado("venue-c8")?.llave)
             db.cachedShiftDao().cacheShift(CachedShiftEntity("T1", "venue-c8", "OPEN", "staff-c8", "Cajera", "2026-10-24T10:00:00Z", "0", 0, null, 0))
         }
     }
 
     @After fun cerrar() {
         modelos.forEach { it.viewModelScope.cancel() }
-        kotlinx.coroutines.runBlocking { carritos.borrar("venue-c8") }
+        kotlinx.coroutines.runBlocking { carritos.borrar("venue-c8", carritos.leerGuardado("venue-c8")?.llave) }
         db.close()
         CheckoutViewModel.despachadorDelCatalogo = Dispatchers.Default
         soltarMain()

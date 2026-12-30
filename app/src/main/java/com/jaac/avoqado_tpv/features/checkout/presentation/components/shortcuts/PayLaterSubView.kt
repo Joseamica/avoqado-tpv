@@ -67,7 +67,7 @@ fun PayLaterSubView(
     val scope = rememberCoroutineScope()
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Mientras dice «Guardando…», cerrar esta vista cancelaría el envío (vive aquí) y la cajera no sabría si la cuenta quedó.
+        // Mientras dice «Guardando…», cerrar esta vista dejaría a la cajera sin saber si la cuenta quedó.
         SubViewHeader(title = "Pagar después", onBack = { if (!isSubmitting) onBack() })
 
         if (cartState.isEmpty) {
@@ -143,7 +143,7 @@ fun PayLaterSubView(
 
             // Hint
             Text(
-                text = "La cuenta quedará pendiente de pago y aparecerá en \"Cuentas por cobrar\" del dashboard.",
+                text = "La cuenta quedará pendiente de pago y aparecerá en «Cuentas por cobrar».",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

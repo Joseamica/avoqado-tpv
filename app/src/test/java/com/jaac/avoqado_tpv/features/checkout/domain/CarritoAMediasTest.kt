@@ -34,6 +34,13 @@ class CarritoAMediasTest {
             .isEqualTo(QueHacerConElCarritoAMedias.BORRAR)
     }
 
+    @Test fun `P1 la que ya se había dejado en Pagar después no caduca, salvo que ya esté cobrada`() {
+        fun mesDespues(hayFila: Boolean) =
+            queHacerConElCarritoAMedias(ahora - 30 * 24 * hora, ahora, hayFilaConSuLlave = hayFila, vieneDeCuenta = true)
+        assertThat(mesDespues(hayFila = false)).isEqualTo(QueHacerConElCarritoAMedias.RESTAURAR)
+        assertThat(mesDespues(hayFila = true)).isEqualTo(QueHacerConElCarritoAMedias.BORRAR)
+    }
+
     @Test fun `reloj del aparato corregido hacia atrás ⇒ cuenta como reciente`() {
         // La N86 iba +4 min: al corregirse, lo guardado queda «en el futuro». Sigue siendo la venta a medias de hace un momento.
         assertThat(queHacerConElCarritoAMedias(guardadoEn = ahora + 4 * 60 * 1000, ahora = ahora, hayFilaConSuLlave = false))

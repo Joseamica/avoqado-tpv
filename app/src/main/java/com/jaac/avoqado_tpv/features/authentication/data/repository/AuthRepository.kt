@@ -417,9 +417,10 @@ class AuthRepository @Inject constructor(
      * vez que no haya internet; a quien está adentro no se le toca (a quien dan de baja le rechaza el SERVIDOR, como siempre: sacarla a media venta
      * dejaba su efectivo sin subir).
      *
-     * @return si contestaron por todas; si no, se vuelve a preguntar en el siguiente latido.
+     * @return si quedó lo de todas; si no, se vuelve a preguntar en el siguiente latido. Lo que llegó por la sesión de antes (acaba de checar) no quedó.
      */
     private suspend fun preguntarPorLasGuardadas(venueId: String): Boolean {
+        var quedaronTodas = true
         for (persona in personas.todas(venueId)) {
             val sesion = persona.entrada.accessToken
             val turno = personas.turno()
@@ -435,12 +436,14 @@ class AuthRepository @Inject constructor(
             when {
                 deHoy != null -> if (personas.confirmar(sesion, deHoy.pinVersion, deHoy.permissions, deHoy.role, turno)) {
                     permissionsRepository.bajoOtraLista(venueId, persona.entrada.staffId, rechazos)
+                } else {
+                    quedaronTodas = false
                 }
                 respuesta.code() == 401 || respuesta.code() == 403 -> personas.olvidar(sesion)
                 else -> return false
             }
         }
-        return true
+        return quedaronTodas
     }
 
     @Volatile private var proximaVueltaDelTicket = Long.MIN_VALUE

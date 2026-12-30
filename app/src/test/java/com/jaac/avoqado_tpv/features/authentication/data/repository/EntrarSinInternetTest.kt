@@ -375,8 +375,8 @@ class EntrarSinInternetTest {
     // ── Mientras hay internet, se pregunta por las guardadas ─────────────────
 
     private val cuarto = 15 * 60_000L
-    private fun deFondoContesta(quien: String, respuesta: suspend () -> Response<StaffPermissionsResponse>) =
-        coEvery { apiDeFondo.getStaffPermissions("Bearer token-$quien-1", "1") } coAnswers { respuesta() }
+    private fun deFondoContesta(quien: String, vuelta: Int = 1, respuesta: suspend () -> Response<StaffPermissionsResponse>) =
+        coEvery { apiDeFondo.getStaffPermissions("Bearer token-$quien-$vuelta", "1") } coAnswers { respuesta() }
     private fun preguntasPor(quien: String, veces: Int) = coVerify(exactly = veces) { apiDeFondo.getStaffPermissions("Bearer token-$quien-1", "1") }
 
     @Test
@@ -417,7 +417,7 @@ class EntrarSinInternetTest {
     fun `P1 si se cae a la mitad no olvida a nadie y vuelve a preguntar en el siguiente latido`() = runTest {
         entroYSalio("ana", "1234"); entroYSalio("beto", "5678")
         for (falla in listOf<suspend () -> Response<StaffPermissionsResponse>>({ throw IOException("sin red") }, { rechaza(500) }, { rechaza(426) }, { rechaza(429) })) {
-            deFondoContesta("ana", falla)
+            deFondoContesta("ana", respuesta = falla)
             repo.alLatido(ahora = 0L)
         }
         preguntasPor("ana", 4)
@@ -556,6 +556,25 @@ class EntrarSinInternetTest {
         repo.logout()
         sinRed(); teclea("1234")
         assertNull(permisos.ultimaListaGuardada())
+    }
+
+    @Test
+    fun `P1 si checo mientras el latido preguntaba por ella, vuelve a preguntar en el siguiente`() = runTest {
+        estaAdentro("ana", "1234", listOf("orders:read"))
+        val vieja = CompletableDeferred<Response<StaffPermissionsResponse>>()
+        deFondoContesta("ana") { vieja.await() }
+        val latido = async { repo.alLatido(ahora = 0L) }
+        runCurrent()
+        elPinContesta { Response.success(entrada("ana", vuelta = 2)) }
+        assertTrue(repo.comprobarMiPin().isSuccess)
+        val deHoy = lista("ana", listOf("orders:read", "tables:pay-any"))
+        vieja.complete(deHoy); latido.await() // contestó por la sesión de antes: no vale, pero tampoco cuenta como ya preguntado
+        deFondoContesta("ana", vuelta = 2) { deHoy }
+        repo.alLatido(ahora = 30_000L)
+        repo.logout()
+        sinRed(); teclea("1234")
+        assertEquals("token-ana-2", almacen.getToken())
+        assertEquals(setOf("orders:read", "tables:pay-any"), permisos.ultimaListaGuardada())
     }
 
     private companion object { const val VENUE = "venue-1" }

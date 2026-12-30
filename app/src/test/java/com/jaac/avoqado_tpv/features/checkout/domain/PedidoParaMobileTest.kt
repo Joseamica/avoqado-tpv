@@ -70,7 +70,7 @@ class PedidoParaMobileTest {
 
         val esperado = """
             {
-              "staffId": "staff-1", "orderType": "DINE_IN", "source": "TPV", "externalId": "$llave",
+              "staffId": "staff-1", "orderType": "DINE_IN", "source": "TPV", "externalId": "$llave", "paymentMethod": "CASH",
               "subtotal": 27000, "tip": 0, "total": 24000, "discount": 0,
               "isOfflineReplay": true, "createdAtLocal": 1760000000000, "shiftIdDeLaVenta": "shift-1",
               "items": [
@@ -85,6 +85,16 @@ class PedidoParaMobileTest {
             }
         """.trimIndent()
         assertThat(json(pedido)).isEqualTo(json(esperado))
+    }
+
+    // hz:20bf198f:D7 (Codex r2 #2) · Sin esto, entre subir la cuenta y subir su efectivo salía en «Cuentas por cobrar» de otra terminal.
+    @Test fun `la venta guardada dice que se cobro en el momento y Pagar despues dice que no`() {
+        fun metodo(pagarDespues: Boolean) = json(
+            armarPedidoParaMobile(CartState(items = listOf(importe())), llave, "staff-1", null, creadaEn, emptyMap(), "c-1", pagarDespues),
+        ).asJsonObject["paymentMethod"].asString
+
+        assertThat(metodo(pagarDespues = false)).isEqualTo("CASH")
+        assertThat(metodo(pagarDespues = true)).isEqualTo("PAY_LATER")
     }
 
     // hz:0dc01bdd:D17 · Sin este código, la venta que sube después nunca dice quién recomendó. Sin referido, el cuerpo es el de siempre (arriba).

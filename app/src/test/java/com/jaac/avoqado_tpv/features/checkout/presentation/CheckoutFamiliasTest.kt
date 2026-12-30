@@ -293,6 +293,7 @@ class CheckoutFamiliasTest {
             ponAutomaticos = sinAutomaticos(),
             permissionsRepository = mockk(relaxed = true) {
                 io.mockk.coEvery { hasPermission(any()) } returns true
+                io.mockk.every { ultimaListaGuardada() } returns setOf("orders:create")
             },
         )
     }

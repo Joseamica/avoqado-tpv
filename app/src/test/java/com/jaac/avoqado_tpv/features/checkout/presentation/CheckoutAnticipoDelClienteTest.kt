@@ -128,7 +128,10 @@ class CheckoutAnticipoDelClienteTest {
         impresoraDeVentaGuardada = mockk(relaxed = true),
         pendingPaymentDao = pagos,
         ponAutomaticos = sinAutomaticos(),
-        permissionsRepository = mockk(relaxed = true) { coEvery { hasPermission(any()) } returns true },
+        permissionsRepository = mockk(relaxed = true) {
+            coEvery { hasPermission(any()) } returns true
+            every { ultimaListaGuardada() } returns setOf("orders:create")
+        },
         autorizacionDeGerente = mockk(), // sin respuestas: si el aviso pidiera un PIN, truena
     )
 

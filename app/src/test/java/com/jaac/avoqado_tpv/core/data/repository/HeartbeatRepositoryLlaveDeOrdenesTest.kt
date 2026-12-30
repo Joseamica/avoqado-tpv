@@ -3,6 +3,7 @@ package com.jaac.avoqado_tpv.core.data.repository
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.network.ApiService
 import com.jaac.avoqado_tpv.core.data.network.dto.CommandCredentialDto
+import com.jaac.avoqado_tpv.core.data.network.dto.CommandPermitDto
 import com.jaac.avoqado_tpv.core.data.network.dto.CommandsReadyDto
 import com.jaac.avoqado_tpv.core.domain.models.Result
 import io.mockk.coEvery
@@ -12,6 +13,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.runBlocking
 import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -37,6 +39,18 @@ class HeartbeatRepositoryLlaveDeOrdenesTest {
         every { storage.getString("tpv_command_enrolled", any()) } returns "true"
         every { storage.getString("tpv_command_token", any()) } returns "a".repeat(64)
         every { storage.getToken() } returns "jwt-del-cajero"
+    }
+
+    @Test
+    fun `P1 D2 el permiso dice que se puede repetir un traslado solo cuando quien lo pide lo sabe`() = runBlocking {
+        val cuerpos = mutableListOf<Map<String, String>>()
+        coEvery { api.permitCommand(capture(cuerpos)) } returns Response.success(CommandPermitDto(true))
+
+        repo.permitCommand("c1", serial, resumeMigration = true)
+        assertEquals(Result.Success(true), repo.permitCommand("c1", serial, resumeMigration = false))
+
+        assertEquals("true", cuerpos[0]["resumeMigration"])
+        assertEquals(setOf("commandId", "terminalId", "sessionId"), cuerpos[1].keys)
     }
 
     @Test

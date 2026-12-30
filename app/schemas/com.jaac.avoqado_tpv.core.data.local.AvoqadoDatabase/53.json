@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 53,
-    "identityHash": "a68e8bbc88ee24fb680d7c95fd7ff2a0",
+    "identityHash": "6a5fffcbc1fc59b3ca2146cf87e687d7",
     "entities": [
       {
         "tableName": "pending_payments",
@@ -3535,7 +3535,7 @@
       },
       {
         "tableName": "checadas_pendientes",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`llave` TEXT NOT NULL, `venue_id` TEXT NOT NULL, `venue_slug` TEXT, `staff_id` TEXT NOT NULL, `tipo` TEXT NOT NULL, `firma` TEXT NOT NULL, `ocurrio_at` INTEGER NOT NULL, `reloj_monotono` INTEGER, `arranque` INTEGER, `time_entry_id` TEXT, `llave_entrada` TEXT, `foto_persona` TEXT, `foto_persona_url` TEXT, `foto_lugar` TEXT, `foto_lugar_url` TEXT, `motivo_sin_foto` TEXT, `latitude` REAL, `longitude` REAL, `accuracy` REAL, `intentos` INTEGER NOT NULL DEFAULT 0, `proximo_intento_en` INTEGER NOT NULL DEFAULT 0, `primer_choque_en` INTEGER, `por_revisar` INTEGER NOT NULL DEFAULT 0, `codigo` TEXT, `mensaje` TEXT, PRIMARY KEY(`llave`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`llave` TEXT NOT NULL, `venue_id` TEXT NOT NULL, `venue_slug` TEXT, `staff_id` TEXT NOT NULL, `tipo` TEXT NOT NULL, `firma` TEXT NOT NULL, `ocurrio_at` INTEGER NOT NULL, `reloj_monotono` INTEGER, `arranque` INTEGER, `time_entry_id` TEXT, `llave_entrada` TEXT, `entrada_id` TEXT, `foto_persona` TEXT, `foto_persona_url` TEXT, `foto_lugar` TEXT, `foto_lugar_url` TEXT, `motivo_sin_foto` TEXT, `latitude` REAL, `longitude` REAL, `accuracy` REAL, `intentos` INTEGER NOT NULL DEFAULT 0, `proximo_intento_en` INTEGER NOT NULL DEFAULT 0, `primer_choque_en` INTEGER, `por_revisar` INTEGER NOT NULL DEFAULT 0, `codigo` TEXT, `mensaje` TEXT, PRIMARY KEY(`llave`))",
         "fields": [
           {
             "fieldPath": "llave",
@@ -3596,6 +3596,11 @@
           {
             "fieldPath": "llaveEntrada",
             "columnName": "llave_entrada",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "entradaId",
+            "columnName": "entrada_id",
             "affinity": "TEXT"
           },
           {
@@ -3697,7 +3702,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'a68e8bbc88ee24fb680d7c95fd7ff2a0')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '6a5fffcbc1fc59b3ca2146cf87e687d7')"
     ]
   }
 }

@@ -29,9 +29,14 @@ data class ChecadaPendienteEntity(
     /** `elapsedRealtime` y `BOOT_COUNT` del toque: mientras no se reinicie, dicen hace cuánto fue aunque alguien mueva la hora. */
     @ColumnInfo(name = "reloj_monotono") val relojMonotono: Long? = null,
     val arranque: Int? = null,
-    /** El turno que cierra una SALIDA: su id, o la llave de su ENTRADA si aquí todavía no se confirma. */
+    /**
+     * De qué turno puede ser una SALIDA, desde que se toca y sin cambiarlo: el que enseñaba la pantalla ([timeEntryId]) y la ENTRADA que esa persona
+     * tocó aquí justo antes ([llaveEntrada]). Si esa entrada valió o era repetida lo sabe el SERVIDOR, y él elige.
+     */
     @ColumnInfo(name = "time_entry_id") val timeEntryId: String? = null,
     @ColumnInfo(name = "llave_entrada") val llaveEntrada: String? = null,
+    /** El turno que abrió [llaveEntrada], en cuanto el SERVIDOR lo dice. */
+    @ColumnInfo(name = "entrada_id") val entradaId: String? = null,
     /** La selfie de la entrada o de la salida. */
     @ColumnInfo(name = "foto_persona") val fotoPersona: String? = null,
     @ColumnInfo(name = "foto_persona_url") val fotoPersonaUrl: String? = null,
@@ -51,11 +56,6 @@ data class ChecadaPendienteEntity(
     val codigo: String? = null,
     val mensaje: String? = null,
 )
-
-/** La checada que esa persona tocó aquí justo antes, aunque ya esté en revisión. */
-private const val LA_DE_ANTES =
-    "(SELECT e.llave FROM checadas_pendientes e WHERE e.staff_id = checadas_pendientes.staff_id AND " +
-        "e.venue_id = checadas_pendientes.venue_id AND e.rowid < checadas_pendientes.rowid ORDER BY e.rowid DESC LIMIT 1)"
 
 /** `rowid` = el orden en que se tocaron, aunque alguien mueva la hora. */
 @Dao
@@ -78,32 +78,19 @@ interface ChecadasPendientesDao {
     @Query("DELETE FROM checadas_pendientes WHERE llave = :llave")
     suspend fun borrar(llave: String)
 
+    /** Sin [choqueEn] no se sabe qué pasó con ella, y la que ya había chocado sigue así. */
     @Query(
-        "UPDATE checadas_pendientes SET intentos = intentos + 1, proximo_intento_en = :proximo, primer_choque_en = :choqueEn, codigo = :codigo, " +
-            "mensaje = :mensaje WHERE llave = :llave",
+        "UPDATE checadas_pendientes SET intentos = intentos + 1, proximo_intento_en = :proximo, " +
+            "primer_choque_en = COALESCE(:choqueEn, primer_choque_en), codigo = :codigo, mensaje = :mensaje WHERE llave = :llave",
     )
     suspend fun aplazar(llave: String, proximo: Long, choqueEn: Long?, codigo: String, mensaje: String?)
 
-    /** El SERVIDOR ya confirmó esa ENTRADA: la SALIDA que la nombraba por su llave la nombra por su id. */
-    @Query("UPDATE checadas_pendientes SET time_entry_id = :timeEntryId WHERE llave_entrada = :llaveEntrada AND time_entry_id IS NULL")
+    /** El SERVIDOR ya tiene esa ENTRADA: la SALIDA que la nombra ya puede cerrarla, y sale ya. */
+    @Query(
+        "UPDATE checadas_pendientes SET entrada_id = :timeEntryId, proximo_intento_en = 0, primer_choque_en = NULL " +
+            "WHERE llave_entrada = :llaveEntrada AND por_revisar = 0",
+    )
     suspend fun ponerTurno(llaveEntrada: String, timeEntryId: String)
-
-    /**
-     * El SERVIDOR por fin aceptó esa ENTRADA, que chocaba: la SALIDA que su persona tocó enseguida aquí es de ella, aunque la pantalla le enseñara el
-     * turno anterior, y sale ya. La de más adelante no: es de otro turno.
-     */
-    @Query(
-        "UPDATE checadas_pendientes SET time_entry_id = :timeEntryId, llave_entrada = NULL, proximo_intento_en = 0, primer_choque_en = NULL " +
-            "WHERE tipo = 'SALIDA' AND por_revisar = 0 AND :entrada = $LA_DE_ANTES",
-    )
-    suspend fun esDeElla(entrada: String, timeEntryId: String)
-
-    /** ¿Esa SALIDA va justo detrás de una ENTRADA que sigue por subir? */
-    @Query(
-        "SELECT EXISTS(SELECT 1 FROM checadas_pendientes WHERE llave = :salida AND $LA_DE_ANTES IN " +
-            "(SELECT k.llave FROM checadas_pendientes k WHERE k.tipo = 'ENTRADA' AND k.por_revisar = 0))",
-    )
-    suspend fun sigueAUnaEntrada(salida: String): Boolean
 
     @Query("UPDATE checadas_pendientes SET por_revisar = 1, codigo = :codigo, mensaje = :mensaje WHERE llave = :llave")
     suspend fun marcarEnRevision(llave: String, codigo: String, mensaje: String)

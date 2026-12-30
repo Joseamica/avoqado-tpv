@@ -23,6 +23,8 @@ data class ChecadaDto(
     // Sólo uno de los dos: el SERVIDOR rechaza los dos juntos.
     @SerializedName("timeEntryId") val timeEntryId: String?,
     @SerializedName("llaveEntrada") val llaveEntrada: String?,
+    /** Con [timeEntryId]: la llave de la entrada que la persona tocó aquí justo antes. La salida es del último de los dos que empezó. */
+    @SerializedName("entradaDeAntes") val entradaDeAntes: String?,
     @SerializedName("latitude") val latitude: Double?,
     @SerializedName("longitude") val longitude: Double?,
     @SerializedName("accuracy") val accuracy: Float?,

@@ -39,6 +39,7 @@ import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
 import com.jaac.avoqado_tpv.core.util.VenueTimeZone
 import com.jaac.avoqado_tpv.features.timeclock.data.Asistencia
 import com.jaac.avoqado_tpv.features.timeclock.data.HORA_DE_LA_CHECADA
+import com.jaac.avoqado_tpv.features.timeclock.data.elDiaYLaHora
 import com.jaac.avoqado_tpv.features.timeclock.data.laHora
 import com.jaac.avoqado_tpv.features.timeclock.data.local.ENTRADA
 import com.jaac.avoqado_tpv.features.timeclock.data.local.SALIDA
@@ -204,8 +205,12 @@ fun TimeclockStatusCard(
                     boton = if (turno != null) "Marcar entrada" else "Marcar salida",
                     color = MaterialTheme.colorScheme.primary,
                     onClick = {
-                        pregunta = if (turno != null) PreguntaDeChecada(ENTRADA, "", "Esta terminal te tiene trabajando desde ${turno.clockInTime.laHora()}")
-                        else PreguntaDeChecada(SALIDA, "", "Esta terminal no sabe a qué hora entraste.")
+                        val sinSalida = asistencia.sinSalida
+                        pregunta = when {
+                            turno != null -> PreguntaDeChecada(ENTRADA, "", "Esta terminal te tiene trabajando desde ${turno.clockInTime.laHora()}")
+                            sinSalida != null -> PreguntaDeChecada(SALIDA, sinSalida.id, "Entraste el ${sinSalida.clockInTime.elDiaYLaHora()}")
+                            else -> PreguntaDeChecada(SALIDA, "", "Esta terminal no sabe a qué hora entraste.")
+                        }
                     }
                 )
             }

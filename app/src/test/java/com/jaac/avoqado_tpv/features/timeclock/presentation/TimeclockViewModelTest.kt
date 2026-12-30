@@ -51,7 +51,7 @@ class TimeclockViewModelTest {
 
     /** Lo que se guardó, y si llevaba buscar la ubicación. */
     private val guardadas = mutableListOf<Pair<ChecadaPendienteEntity, Boolean>>()
-    private var como: suspend () -> Checada = { Checada.Registrada(null) }
+    private var como: suspend () -> Checada = { Checada.Registrada }
 
     // ───────────── Sin fotos: un toque y ya ─────────────
 
@@ -120,7 +120,7 @@ class TimeclockViewModelTest {
         como = { throw IOException("disco lleno") }
         val vm = abrir(ENTRADA)
         assertThat((vm.state.value as TimeclockState.Error).message).startsWith("No se pudo guardar tu entrada en esta terminal.")
-        como = { Checada.Registrada(null) }
+        como = { Checada.Registrada }
         vm.retry()
         advanceUntilIdle()
         assertThat(vm.state.value).isEqualTo(TimeclockState.Terminado)

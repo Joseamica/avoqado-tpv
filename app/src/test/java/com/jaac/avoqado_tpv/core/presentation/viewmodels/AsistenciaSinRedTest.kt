@@ -385,6 +385,21 @@ class AsistenciaSinRedTest {
         esperarA { vm.asistencia.value.turno?.id == "te-1" }
     }
 
+    /** Codex r4 #8: la confirmación de su propia salida cortaba la lectura que apaga «Cobrar», y la que seguía esperaba al SERVIDOR. */
+    @Test
+    fun `P1 cuando la fila avisa que algo cambio, Inicio enseña lo que sabe la terminal sin esperar al SERVIDOR`() {
+        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } returns kotlin.Result.success(trabajando)
+        val vm = crearVm()
+        esperarAsistencia(vm)
+        assertThat(canWork(vm)).isTrue()
+        val colgado = kotlinx.coroutines.CompletableDeferred<kotlin.Result<TimeEntry?>>().also(sinContestar::add)
+        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } coAnswers { colgado.await() }
+        dao.filas.clear() // la fila de checadas ya anotó su salida
+        cola.quitar("k1") // y avisa
+        esperarA { motivo(vm) == "Registra tu entrada" }
+        assertThat(vm.isAttendanceLoading.value).isFalse()
+    }
+
     /** hz:47a60776:D2: a quien ya estaba adentro al actualizarse la app le falta la firma. Se pide sola, y sólo donde se checa. */
     @Test
     fun `la firma del checador se pide sola al abrir Inicio si falta, y no en un negocio que no checa`() {

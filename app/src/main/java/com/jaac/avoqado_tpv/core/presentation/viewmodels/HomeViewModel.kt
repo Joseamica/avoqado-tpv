@@ -290,7 +290,7 @@ class HomeViewModel @Inject constructor(
         // UnconfinedTestDispatcher skips delays automatically in tests.
         // ═══════════════════════════════════════════════════════════════════
         fetchAttendanceState()                // immediate — needed for button gating
-        viewModelScope.launch { colaDeChecadas.cambios.collect { fetchAttendanceState(deFondo = true) } }
+        viewModelScope.launch { colaDeChecadas.cambios.collect { fetchAttendanceState(deFondo = true, primeroLoDeAqui = true) } }
         listenForConnectionRestored()       // delay(1_000)
         if (BuildConfig.ENABLE_PAX_SDK) {
             initializeBlumonSDK()           // delay(2_000) — blocks UI until ready (PAX only)
@@ -471,7 +471,7 @@ class HomeViewModel @Inject constructor(
                     val ultima = _asistencia.value
                     val deAqui = colaDeChecadas.loQueSabe(venueId, staffId, ultima.sinConexion)
                     // Tras un «no» del SERVIDOR, lo guardado puede apagar los botones (acaba de salir), nunca volver a encenderlos.
-                    if (ultima.error == null || ultima.sinConexion || deAqui.turno == null) publicar(deAqui) else _isAttendanceLoading.value = true
+                    if (ultima.error == null || ultima.sinConexion || deAqui.turno == null) publicar(deAqui) else if (!deFondo) _isAttendanceLoading.value = true
                 }
                 val leida = colaDeChecadas.asistencia(venueId, staffId) { timeEntryRepository.findActiveEntryForStaff(venueId, staffId, deFondo) }
                 if (!isActive) return@launch

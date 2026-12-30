@@ -115,7 +115,7 @@ class CheckoutVentaSinRedTest {
         impresora = mockk(relaxed = true)
         aparato = VentaSinRedEnMemoria()
         permissions = mockk()
-        every { permissions.ultimaListaGuardada() } returns null // sin lista: se pregunta con `hasPermission`
+        every { permissions.ultimaListaGuardada() } returns setOf("orders:create")
         coEvery { permissions.hasPermission(any()) } returns true
         paymentDao = mockk(relaxed = true)
         autorizacion = mockk { coEvery { paraCortesia(any(), any(), any()) } returns com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizacion.NoHaceFalta }
@@ -2394,7 +2394,8 @@ class CheckoutVentaSinRedTest {
     }
 
     @Test fun `D17 Codex r1 1 sin permiso de crear ventas, solo importes con referido se cobra como cobro rapido`() = runTest {
-        coEvery { permissions.hasPermission("orders:create") } returns false
+        every { permissions.ultimaListaGuardada() } returns setOf("payments:create")
+        coEvery { permissions.getPermissions(forceRefresh = true) } returns Result.success(setOf("payments:create"))
         val vm = viewModel()
         vm.addCustomAmount("Servicio", 10_000)
         conReferido(vm)
@@ -2517,21 +2518,21 @@ class CheckoutVentaSinRedTest {
     }
 
     @Test fun `D7 el permiso de crear ventas sale de la lista guardada, sin esperar al servidor`() = runTest {
-        every { permissions.ultimaListaGuardada() } returns setOf("orders:create")
-        coEvery { permissions.hasPermission("orders:create") } coAnswers { awaitCancellation() } // SERVIDOR colgado: nunca contesta
+        coEvery { permissions.getPermissions(any()) } coAnswers { awaitCancellation() } // SERVIDOR colgado: nunca contesta
         coEvery { orderRepository.createOrderWithItems(any(), any()) } returns Result.success(orden())
         val vm = viewModel()
         vm.addCustomAmount("Servicio", 5_000)
         vm.selectCustomer(cliente())
 
         assertTrue(vm.prepareForPayment().getOrThrow() is PaymentNavigationPayload.Order)
-        coVerify(exactly = 0) { permissions.hasPermission("orders:create") }
         vm.viewModelScope.cancel()
     }
 
-    @Test fun `D7 si la lista guardada dice que no, se pregunta - el permiso recien dado no pierde al cliente`() = runTest {
+    @Test fun `D7 si la lista guardada dice que no, se pregunta de nuevo aunque sea reciente - el permiso recien dado no pierde al cliente`() = runTest {
         every { permissions.ultimaListaGuardada() } returns setOf("payments:create")
-        coEvery { permissions.hasPermission("orders:create") } returns true // el dueño se lo acaba de dar
+        // `hasPermission` contestaría con esa misma lista durante 5 minutos (Codex r2 #1): sólo la consulta forzada trae el permiso nuevo.
+        coEvery { permissions.hasPermission("orders:create") } returns false
+        coEvery { permissions.getPermissions(forceRefresh = true) } returns Result.success(setOf("payments:create", "orders:create"))
         coEvery { orderRepository.createOrderWithItems(any(), any()) } returns Result.success(orden())
         val vm = viewModel()
         vm.addCustomAmount("Servicio", 5_000)
@@ -2542,7 +2543,8 @@ class CheckoutVentaSinRedTest {
     }
 
     @Test fun `D7 sin permiso de crear ventas, el importe con cliente se cobra como cobro rapido`() = runTest {
-        coEvery { permissions.hasPermission("orders:create") } returns false
+        every { permissions.ultimaListaGuardada() } returns setOf("payments:create")
+        coEvery { permissions.getPermissions(forceRefresh = true) } returns Result.success(setOf("payments:create"))
         val vm = viewModel()
         vm.addCustomAmount("Servicio", 5_000)
         vm.selectCustomer(cliente())

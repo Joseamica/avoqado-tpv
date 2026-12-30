@@ -151,7 +151,7 @@ class AtrasEnCobrarTest {
             every { contarConProblema(any()) } returns MutableStateFlow(0)
         },
         autorizacionDeGerente = mockk(relaxed = true),
-        permissionsRepository = mockk(relaxed = true) { coEvery { hasPermission(any()) } returns true; every { ultimaListaGuardada() } returns null },
+        permissionsRepository = mockk(relaxed = true) { coEvery { hasPermission(any()) } returns true; every { ultimaListaGuardada() } returns setOf("orders:create") },
     )
 
     private val cafe = Product(

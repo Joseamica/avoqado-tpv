@@ -44,7 +44,9 @@ fun armarPedidoParaMobile(
     raiz.addProperty("orderType", cart.tipoDelPedido.name) // igual que la venta con internet (`CheckoutViewModel.pedidoEnLinea`)
     raiz.addProperty("source", "TPV")
     raiz.addProperty("externalId", llave)
-    if (pagarDespues) raiz.addProperty("paymentMethod", "PAY_LATER") // como el POS de ANDROID: la cuenta queda como fiado
+    // Como el POS de ANDROID: fiado, o ya cobrada en efectivo. Sin decirlo, la cuenta salía en «Cuentas por cobrar» de otra terminal hasta que
+    // subiera su pago (hz:20bf198f:D7, Codex r2 #2).
+    raiz.addProperty("paymentMethod", if (pagarDespues) "PAY_LATER" else "CASH")
     customerId?.let { raiz.addProperty("customerId", it) }
     cart.referido?.let { raiz.addProperty("referralCode", it.codigo) }
     raiz.addProperty("subtotal", cart.items.sumOf { it.grossLineCents() })

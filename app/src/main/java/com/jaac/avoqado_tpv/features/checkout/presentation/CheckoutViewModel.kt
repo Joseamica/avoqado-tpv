@@ -1499,10 +1499,11 @@ class CheckoutViewModel @Inject constructor(
 
     /**
      * hz:20bf198f:D7: si la última lista de esta sesión dice que sí, basta (el SERVIDOR lo vuelve a exigir al crear la cuenta): preguntarle
-     * aquí, con el SERVIDOR colgado, sumaba ~25 s de «Preparando…» (medido en la PAX). Si dice que no, se pregunta: se lo pudieron dar hace poco.
+     * aquí, con el SERVIDOR colgado, sumaba ~25 s de «Preparando…» (medido en la PAX). Si dice que no, se pregunta aunque sea reciente: se lo
+     * pudieron dar hace un minuto y el cliente se perdía (Codex r2 #1).
      */
-    private suspend fun puedeCrearVentas(): Boolean =
-        permissionsRepository.ultimaListaGuardada()?.contains("orders:create") == true || permissionsRepository.hasPermission("orders:create")
+    private suspend fun puedeCrearVentas(): Boolean = "orders:create" in permissionsRepository.ultimaListaGuardada().orEmpty() ||
+        "orders:create" in permissionsRepository.getPermissions(forceRefresh = true).getOrNull().orEmpty()
 
     private suspend fun cobrarEnLinea(current: CartState, amountPesos: String): Result<PaymentNavigationPayload> {
         val venueId = secureStorage.getVenueId()

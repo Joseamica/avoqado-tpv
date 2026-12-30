@@ -301,7 +301,8 @@ fun ShiftScreen(
                 onSkipped = {
                     viewModel.closeShift(reconciliationAction = CashReconciliationAction.SKIPPED)
                     showCloseDialog = false
-                }
+                },
+                aperturaRechazada = localCaja?.aperturaRechazada == true,
             )
         }
 

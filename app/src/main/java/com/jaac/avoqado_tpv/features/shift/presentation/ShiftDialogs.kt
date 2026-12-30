@@ -282,7 +282,8 @@ fun CloseShiftDialog(
     onConfirm: () -> Unit,
     cashReconciliationEnabled: Boolean = false,
     onCounted: (BigDecimal) -> Unit = {},
-    onSkipped: () -> Unit = {}
+    onSkipped: () -> Unit = {},
+    aperturaRechazada: Boolean = false,
 ) {
     if (cashReconciliationEnabled) {
         CashReconciliationCloseDialog(
@@ -332,7 +333,7 @@ fun CloseShiftDialog(
 
                 if (!shift.hasKnownFinancialTotals()) {
                     // hz:e3330e43:D24: no promete el guardado: con un cobro por resolver el cierre se frena al confirmar, con su propio aviso.
-                    Text("Los totales todavía no están confirmados. Si no queda ningún cobro por resolver, el cierre se guarda en este aparato y se envía después de las ventas pendientes.", textAlign = TextAlign.Center)
+                    Text(if (aperturaRechazada) TEXTO_CERRAR_SIN_APERTURA else "Los totales todavía no están confirmados. Si no queda ningún cobro por resolver, el cierre se guarda en este aparato y se envía después de las ventas pendientes.", textAlign = TextAlign.Center)
                 } else {
                 // Shift summary
                 Column(

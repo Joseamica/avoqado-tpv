@@ -1259,8 +1259,6 @@ class ShiftViewModel @Inject constructor(
 private const val PERMISO_CERRAR = "tpv-shifts:close"
 private const val TEXTO_CAJA_SIN_SUBIR =
     "Esta caja todavía no llega al servidor. Se sube sola con conexión cuando entre alguien que pueda abrir caja; después podrás pedir el PIN de un gerente para cerrarla."
-private const val TEXTO_APERTURA_RECHAZADA =
-    "El servidor no aceptó la apertura de esta caja, así que no se va a subir sola. Pide a un gerente que la revise."
 private const val TEXTO_YA_SIN_CASILLA =
     "Ya no tienes permiso para cerrar la caja. Toca «Cerrar caja» otra vez para pedir el PIN de un gerente."
 private const val MOTIVO_PIN_CERRAR = "Tu puesto no puede cerrar la caja. Un gerente o el dueño pone su PIN para cerrarla."

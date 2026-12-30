@@ -46,7 +46,36 @@ class Task7CajaPresentationTest {
         assertThat(ui(pending).notice).contains("después de las ventas")
         val review = pending.copy(closeStatus = "REVIEW", lastError = "Otra operación cerró esta caja; tu conteo se conserva sin aplicar.")
         assertThat(ui(review).notice).isEqualTo(review.lastError)
-        assertThat(ui(row.copy(openingStatus = "REVIEW")).notice).contains("revisar")
+        assertThat(ui(row.copy(openingStatus = "REVIEW")).notice).contains("Pide a un gerente que la revise")
+    }
+
+    @Test fun `una apertura que el servidor rechazo no promete subir sola ni ensena el codigo en el aviso`() {
+        val rechazada = row.copy(openingStatus = "REVIEW", lastError = "Apertura HTTP 404: consulta o reintenta con la misma llave.")
+        // También si después se cerró aquí: sin apertura, ese cierre tampoco se manda.
+        listOf(rechazada, rechazada.copy(localStatus = "CLOSED", closeOperationId = "closeA", closeStatus = "PENDING")).forEach {
+            val p = ui(it)
+            assertThat(p.title).isEqualTo("Caja pendiente de revisión")
+            assertThat(p.notice).isEqualTo("El servidor no aceptó la apertura de esta caja, así que no se va a subir sola. Pide a un gerente que la revise.")
+            assertThat(p.description).isEqualTo("Lo cobrado en efectivo sigue guardado en esta terminal. Código para soporte: Apertura HTTP 404.")
+            assertThat(p.paper()).doesNotContain("Se enviará")
+            assertThat(p.paper()).doesNotContain("se enviarán")
+        }
+        // Al guardar un gesto, el motivo se puede reemplazar por otro aviso: el texto no depende de él.
+        assertThat(ui(rechazada.copy(lastError = null)).description).isEqualTo("Lo cobrado en efectivo sigue guardado en esta terminal.")
+    }
+
+    @Test fun `un cierre que el servidor rechazo lo dice en llano y los demas motivos se quedan igual`() {
+        val cerrada = row.copy(openingStatus = "CONFIRMED", localStatus = "CLOSED", closeOperationId = "closeA", closeStatus = "REVIEW")
+        val p = ui(cerrada.copy(lastError = "Cierre HTTP 422; se conserva su conteo."))
+        assertThat(p.notice).isEqualTo("El servidor no aceptó el cierre de esta caja, así que no se va a enviar solo. Pide a un gerente que lo revise.")
+        assertThat(p.description).isEqualTo("El cierre sigue guardado en esta terminal. Código para soporte: Cierre HTTP 422.")
+        val otro = ui(cerrada.copy(lastError = "Otra operación cerró esta caja; tu conteo se conserva sin aplicar."))
+        assertThat(otro.notice).startsWith("Otra operación cerró esta caja")
+        assertThat(otro.description).isEqualTo(otro.notice)
+    }
+
+    @Test fun `una apertura que solo espera conexion si dice que se enviara`() {
+        assertThat(ui().description).startsWith("Se enviará al recuperar la conexión.")
     }
 
     @Test fun `compact adopted notice never hides the two original funds`() {

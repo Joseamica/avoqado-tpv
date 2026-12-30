@@ -48,9 +48,19 @@ data class CajaLocalPresentation(val session: LocalShiftSessionEntity, val summa
         JsonParser.parseString(session.closeEvidenceJson).asJsonObject.getAsJsonObject("operation")
             ?.get(campo)?.takeUnless { it.isJsonNull }?.asString?.takeIf { it.isNotBlank() }
     }.getOrNull()
+    /**
+     * hz:ce2d6088:D2 · El SERVIDOR rechazó la apertura o el cierre (HTTP 400, 404 o 422): nada los vuelve a mandar, así que no se promete.
+     * El motivo guardado («Apertura HTTP 404: …») no lo entiende la cajera: queda en el detalle, como código para soporte.
+     */
+    private val aperturaRechazada get() = session.openingStatus == "REVIEW"
+    private val cierreRechazado get() = session.closeStatus == "REVIEW" && session.lastError?.startsWith("Cierre HTTP") == true
+    private fun conCodigo(texto: String) = listOfNotNull(texto,
+        session.lastError?.let { Regex("^(Apertura|Cierre) HTTP \\d+").find(it) }?.let { "Código para soporte: ${it.value}." }).joinToString(" ")
     val notice: String? get() = when {
         !hasLocalClose && session.localStatus == "CLOSED" -> session.lastError ?: "Esta caja se cerró en otro aparato."
-        session.closeStatus == "REVIEW" || session.openingStatus == "REVIEW" -> session.lastError ?: "Hay cambios pendientes de revisar."
+        aperturaRechazada -> TEXTO_APERTURA_RECHAZADA
+        cierreRechazado -> TEXTO_CIERRE_RECHAZADO
+        session.closeStatus == "REVIEW" -> session.lastError ?: "Hay cambios pendientes de revisar."
         session.closeStatus == "CONFIRMED" -> if (ignoredCount && session.cashReconciliationAction == "COUNTED")
             "El conteo no se aplicó al cierre." else null
         hasLocalClose -> "Pendiente de confirmar. Se enviará después de las ventas."
@@ -61,6 +71,8 @@ data class CajaLocalPresentation(val session: LocalShiftSessionEntity, val summa
     val description: String get() = when {
         !hasLocalClose && session.localStatus == "CLOSED" -> session.lastError ?: "Se observó un cierre remoto. No se capturó un conteo en este aparato."
         session.closeStatus == "CONFIRMED" && ignoredCount -> "El cierre se confirmó; no se aplicó un conteo. Revisa el detalle del servidor."
+        aperturaRechazada -> conCodigo("Lo cobrado en efectivo sigue guardado en esta terminal.")
+        cierreRechazado -> conCodigo("El cierre sigue guardado en esta terminal.")
         session.closeStatus == "REVIEW" -> session.lastError ?: "Se conserva la intención original; requiere revisión."
         hasLocalClose && session.closeStatus != "CONFIRMED" -> "Las ventas pendientes se enviarán antes del cierre. El cierre permanece guardado; todavía no es un corte definitivo."
         canAdopt -> "El servidor ya tenía otra caja. Los dos fondos se conservan separados. Adoptarla sólo cambia los gestos nuevos."
@@ -99,6 +111,11 @@ data class CajaLocalPresentation(val session: LocalShiftSessionEntity, val summa
     }
     private fun money(value: BigDecimal) = CurrencyFormatter.format(value.setScale(2, RoundingMode.UNNECESSARY))
 }
+
+internal const val TEXTO_APERTURA_RECHAZADA =
+    "El servidor no aceptó la apertura de esta caja, así que no se va a subir sola. Pide a un gerente que la revise."
+private const val TEXTO_CIERRE_RECHAZADO =
+    "El servidor no aceptó el cierre de esta caja, así que no se va a enviar solo. Pide a un gerente que lo revise."
 
 /**
  * D97: el turno abierto llega del SERVIDOR sin `staff` (a propósito, para no cambiarle la respuesta a apps viejas).

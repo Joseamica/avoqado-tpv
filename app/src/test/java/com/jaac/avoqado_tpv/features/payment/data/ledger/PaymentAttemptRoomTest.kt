@@ -449,7 +449,7 @@ class PaymentAttemptRoomTest {
                 referenceNumber = "pax-ref", venueId = "venue", staffId = "staff-original", amount = "120.00", tip = "0.00",
                 rating = null, merchantAccountId = "merchant", blumonSerialNumber = "serial", maskedPan = null, cardBrand = null,
                 entryMode = "CHIP", isInternational = false, authorizationNumber = "AUTH", orderId = "cuenta-1", idempotencyKey = "pax", createdAt = 45))
-            assertEquals(1, dao.casTransition("pax", listOf("REGISTRO_FALLIDO"), "ENTREGADA_A_COLA", 50, "proceso-de-la-prueba"))
+            assertEquals(1, dao.casTransition("pax", listOf("HOST_RESPONDIO"), "ENTREGADA_A_COLA", 50, "proceso-de-la-prueba"))
             assertTrue("con el cobro ya encolado el negocio sigue cobrando",
                 ledger.openAttempt("siguiente", "venue", "BLUMON", 5000, 0, "ORDER", """{"orderId":"cuenta-2"}"""))
         } finally { db.close() }

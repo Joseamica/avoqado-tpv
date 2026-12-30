@@ -434,8 +434,13 @@ interface PaymentAttemptDao {
      * pendiente» encima — borrando la única señal de que nadie acreditó el final del SDK, y
      * dejando que F0 soltara el lector con la llamada nativa todavía posiblemente viva
      * (Codex, 2026-09-12). El mensaje nuevo se antepone para no perder el diagnóstico.
+     *
+     * hz:15ec4b14:D11 (Codex código r2 #1): si la app murió con el chip de la PAX cerrando y el registro falla, sigue en `HOST_RESPONDIO`.
+     * `REGISTRO_FALLIDO` quiere decir que el cierre pasó, y aquí nadie lo sabe: la terminal anunciaría como aprobado lo que el chip pudo rechazar.
      */
-    @Query("""UPDATE payment_attempts SET state = :newState, state_version = state_version + 1,
+    @Query("""UPDATE payment_attempts SET state = CASE
+            WHEN :newState = 'REGISTRO_FALLIDO' AND processor = 'BLUMON' AND state = 'HOST_RESPONDIO' AND sdk_returned_at IS NULL THEN state
+            ELSE :newState END, state_version = state_version + 1,
         updated_at = :now,
         last_error = CASE WHEN instr(COALESCE(last_error,''), 'handoff_contrato_contradictorio') > 0 THEN last_error
                           WHEN COALESCE(last_error,'') = 'cuarentena_por_antiguedad'

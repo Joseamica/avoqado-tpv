@@ -594,8 +594,9 @@ class DeviceHealthViewModelTest {
         assertThat(viewModel.activeAlerts.value).containsExactly(DeviceAlert.AprobadoPorSubir)
 
         // Codex código r1 #2: ya en la cola, pero el contador sigue en 0 mientras el primer envío está colgado. Al salir del recibo, algo lo tiene que decir.
-        aprobados.value = listOf(aprobado(2_000, haceMs = 60_000, enLaCola = true, id = "cola-1"))
-        advanceTimeBy(TARDA_EN_SUBIR_MS + 1)
+        // Y sin volver a esperar (r2 #2): es el mismo cobro, con su misma llave.
+        aprobados.value = listOf(aprobado(2_000, haceMs = 60_000, enLaCola = true))
+        runCurrent()
         assertThat(viewModel.activeAlerts.value).containsExactly(DeviceAlert.AprobadoPorSubir)
 
         // En cuanto la cola lo cuenta, un solo aviso; si lo cierran, el de la tarjeta sigue.

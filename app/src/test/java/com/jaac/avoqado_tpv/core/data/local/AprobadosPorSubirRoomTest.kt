@@ -94,6 +94,32 @@ class AprobadosPorSubirRoomTest {
         assertThat(enDuda()).isEqualTo(1)
     }
 
+    /** Codex código r2 #1: la app murió con el chip cerrando; la recuperación no pudo registrar, y eso no prueba que el chip haya aceptado. */
+    @Test fun `un chip a medias sigue sin confirmar aunque la recuperación falle, y el que sí terminó se anuncia`() = runBlocking<Unit> {
+        delSdk("a-medias", "HOST_RESPONDIO", aprobado = true)
+        delSdk("terminado", "HOST_RESPONDIO", aprobado = true, sdkTermino = 800)
+        for (id in listOf("a-medias", "terminado")) {
+            assertThat(db.paymentAttemptDao().claimRecoveryConElSdkFuera(id, "v", now = 1_000, leaseUntil = 5_000, processToken = "otro-proceso")).isEqualTo(1)
+            assertThat(db.paymentAttemptDao().completeRecovery(id, "v", 5_000, "REGISTRO_FALLIDO", 2_000, "Cobrado; registro pendiente")).isEqualTo(1)
+        }
+
+        assertThat(db.pendingPaymentDao().observarAprobadosPorSubir().first().map { it.id }).containsExactly("terminado")
+        assertThat(enDuda()).isEqualTo(1)
+        // Y en cuanto se registra, deja de salir en los dos.
+        assertThat(db.paymentAttemptDao().claimRecoveryConElSdkFuera("a-medias", "v", 6_000, 9_000, "otro-proceso")).isEqualTo(1)
+        assertThat(db.paymentAttemptDao().completeRecovery("a-medias", "v", 9_000, "REGISTRADO", 7_000, null)).isEqualTo(1)
+        assertThat(enDuda()).isEqualTo(0)
+    }
+
+    /** Codex código r2 #2: con otro `id` en la cola, la espera de 15 s volvía a empezar y el aviso desaparecía. */
+    @Test fun `al pasar a la cola conserva la llave del cobro, y sin llave lleva la de su fila`() = runBlocking<Unit> {
+        enCola("REF-1", "20.00", "0.00", hora = 2)
+        val sinLlave = db.pendingPaymentDao().insertRow(
+            db.pendingPaymentDao().findByReference("REF-1", "v")!!.copy(id = 0, referenceNumber = "REF-2", idempotencyKey = null, createdAt = 1),
+        )
+        assertThat(db.pendingPaymentDao().observarAprobadosPorSubir().first().map { it.id }).containsExactly("k-REF-1", "cola-$sinLlave").inOrder()
+    }
+
     private suspend fun leidos() = db.pendingPaymentDao().observarAprobadosPorSubir().first().map { Triple(it.totalCentavos, it.desdeMillis, it.enLaCola) }
 
     @Test fun `trae las tarjetas aprobadas de la cola y del motor, con propina y de la mas nueva a la mas vieja`() = runBlocking<Unit> {

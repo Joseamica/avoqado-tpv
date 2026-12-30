@@ -271,10 +271,11 @@ interface PendingPaymentDao {
 
     /**
      * hz:15ec4b14:D11: las tarjetas que el banco YA aprobó y siguen sólo aquí, de la más nueva a la más vieja. Hay tres libretas: esta cola (sin el
-     * efectivo), los intentos del SDK que todavía no llegan a ella y los del motor propio de la PAX, que nunca pasan por ella.
+     * efectivo), los intentos del SDK que todavía no llegan a ella y los del motor propio de la PAX, que nunca pasan por ella. El `id` es la llave
+     * del cobro: el mismo cuando pasa de los intentos a la cola, para que la espera del aviso no vuelva a empezar (Codex código r2 #2).
      */
     @Query("""
-        SELECT 'cola-' || id AS id, CAST(ROUND((CAST(amount AS REAL) + CAST(tip AS REAL)) * 100) AS INTEGER) AS totalCentavos, created_at AS desdeMillis, 1 AS enLaCola,
+        SELECT COALESCE(NULLIF(idempotency_key, ''), 'cola-' || id) AS id, CAST(ROUND((CAST(amount AS REAL) + CAST(tip AS REAL)) * 100) AS INTEGER) AS totalCentavos, created_at AS desdeMillis, 1 AS enLaCola,
             sync_status = 'FAILED' AS fallo
         FROM pending_payments
         WHERE (sync_status IN ('PENDING', 'SYNCING') OR (sync_status = 'FAILED' AND permanent = 0))

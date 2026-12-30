@@ -197,7 +197,6 @@ fun WelcomeScreen(
     val isOffline by shiftViewModel.isOffline.collectAsStateWithLifecycle()
     val cachedShiftInfo by shiftViewModel.cachedShiftInfo.collectAsStateWithLifecycle()
     val localCaja by shiftViewModel.localCaja.collectAsStateWithLifecycle()
-    val puedeAbrirCaja by shiftViewModel.canOpenShift.collectAsStateWithLifecycle()
 
     // Initial loading state (shows overlay during post-login sync)
     val isInitialLoading by shiftViewModel.isInitialLoading.collectAsStateWithLifecycle()
@@ -311,7 +310,6 @@ fun WelcomeScreen(
         isOffline = isOffline,
         cachedShiftInfo = cachedShiftInfo.takeUnless { localCaja != null },
         localCaja = localCaja,
-        puedeAbrirCaja = puedeAbrirCaja,
         venueStatus = venueStatus,  // 📊 Pass venue status for banner
         salesGoals = salesGoals,  // 🎯 Pass sales goals for progress pager
         isRefreshing = isRefreshing,
@@ -546,7 +544,6 @@ internal fun WelcomeScreenContent(
     isOffline: Boolean = false,
     cachedShiftInfo: CachedShiftInfo? = null,
     localCaja: com.jaac.avoqado_tpv.features.shift.presentation.CajaLocalPresentation? = null,
-    puedeAbrirCaja: Boolean = true,
     venueStatus: VenueStatus = VenueStatus.ACTIVE,  // 📊 Venue status for banner
     salesGoals: List<ModuleSalesGoal> = emptyList(),  // 🎯 Sales goals from backend
     isRefreshing: Boolean = false,
@@ -661,10 +658,13 @@ internal fun WelcomeScreenContent(
         mutableStateOf(com.jaac.avoqado_tpv.features.permissions.presentation.PermisoDeCobrar.motivo(permissionsRepository.ultimaListaGuardada()))
     }
     val sucursalSuspendida = com.jaac.avoqado_tpv.features.permissions.presentation.rememberMotivoDeSucursalSuspendida()
+    // hz:ce2d6088:D1: para la franja sin internet. Sin lista conocida se invita a abrir, como con «Cobrar».
+    var puedeAbrirCaja by remember { mutableStateOf(permissionsRepository.ultimaListaGuardada()?.contains("tpv-shifts:create") != false) }
     LaunchedEffect(Unit) {
         val result = permissionsRepository.getPermissions(forceRefresh = true) // Force refresh to ensure fresh permissions
         val permissions = result.getOrNull()
         sinPermisoDeCobrar = com.jaac.avoqado_tpv.features.permissions.presentation.PermisoDeCobrar.motivo(permissions)
+        puedeAbrirCaja = permissions?.contains("tpv-shifts:create") != false
         hasSettingsAccess = permissions?.contains("tpv-terminal:settings") ?: false
         timber.log.Timber.i("🔐 [Settings] User role: $currentUserRole, hasSettingsAccess: $hasSettingsAccess, permissions count: ${permissions?.size ?: 0}")
         if (!hasSettingsAccess && permissions != null) {

@@ -56,6 +56,9 @@ class TpvSettingsRepository @Inject constructor(
     private val _settings = MutableStateFlow(secureStorage.getTpvSettings())
     val settings: StateFlow<TpvSettings> = _settings.asStateFlow()
 
+    /** Nunca han bajado en esta sucursal: «usa caja» no se sabe, y la apertura sin internet no lo supone (`ShiftRepository.autoridadDeLaSesion`). */
+    fun faltanLosAjustes(): Boolean = !secureStorage.contains("enable_shifts")
+
     /**
      * Refresh settings from terminal config endpoint.
      *

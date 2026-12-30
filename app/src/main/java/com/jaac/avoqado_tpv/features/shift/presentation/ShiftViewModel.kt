@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import java.math.BigDecimal
 import javax.inject.Inject
@@ -167,6 +168,7 @@ class ShiftViewModel @Inject constructor(
 
     init {
         timber.log.Timber.d("[PERF] ShiftVM.init START at ${System.currentTimeMillis()}ms")
+        refreshSettings()
         refreshShiftPermissions()
         loadCurrentShift()
         listenToConnectionRestored()
@@ -178,7 +180,7 @@ class ShiftViewModel @Inject constructor(
     /**
      * Refresh settings from SecureStorage
      */
-    private fun refreshSettings() {
+    fun refreshSettings() {
         _isShiftSystemEnabled.value = secureStorage.isShiftSystemEnabled()
         _isCashReconciliationEnabled.value = secureStorage.isCashReconciliationEnabled()
     }
@@ -215,6 +217,8 @@ class ShiftViewModel @Inject constructor(
                 if (sinRed && !antes) {
                     Timber.w("⚠️ [ShiftViewModel] Latido sin conexión - loading cached shift state")
                     loadCachedShiftInfo()
+                    // La pregunta por la caja iba sin tope, o ya había fallado con el latido sano: se repite con el tope (Codex r2 #3).
+                    if (!_cerrandoCaja.value && (_state.value is ShiftState.Loading || _state.value is ShiftState.Error)) loadCurrentShift()
                 } else if (wasOffline && !_isOffline.value) {
                     Timber.i("✅ [ShiftViewModel] El latido contestó - clearing cached info")
                     _cachedShiftInfo.value = null
@@ -394,7 +398,9 @@ class ShiftViewModel @Inject constructor(
 
     /** Room primero; cada suspensión conserva venue, actor, token y dueño de esta lectura. */
     private fun loadCaja(refreshing: Boolean) {
-        refreshSettings() // «Usar caja» pudo cambiar en Configuración o en el panel: el Inicio lo leía una sola vez (hz:ce2d6088:D1).
+        // «Usar caja» pudo cambiar en Configuración o en el panel: el Inicio lo leía una sola vez (hz:ce2d6088:D1). El ajuste del
+        // conteo NO se relee aquí: cambiaría el diálogo de cierre con el importe a medio escribir (Codex r2 #2).
+        _isShiftSystemEnabled.value = secureStorage.isShiftSystemEnabled()
         val solicitud = solicitudesDeCierre.incrementAndGet()
         val epoch = gestosDePantalla.get()
         val venueId = secureStorage.getVenueId()
@@ -421,9 +427,11 @@ class ShiftViewModel @Inject constructor(
                 _localCaja.value = local?.let { CajaLocalPresentation(it.row, it.summary) }
                 if (local != null) publishShift(local.shift, priorHistory)
                 else if (legacyFallback != null) publishShift(legacyFallback, priorHistory)
-                // Ya se sabe que no hay conexión: se ofrece abrir la caja sin esperar el tiempo límite (31 s en la PAX con el servidor colgado).
-                else if (sinRed) _state.value = ShiftState.Error(translateError(ApiException.NetworkError(java.io.IOException("Sin conexión"))), canOpenLocally = true)
-                val result = shiftRepository.getCurrentShift(venueId)
+                // Con el latido ya caído no se espera el tiempo límite de la red (31 s en la PAX con el servidor colgado) para ofrecer
+                // «Abrir caja». Se corta la pregunta en vez de adelantarse: nunca hay una respuesta en vuelo con el botón a la vista.
+                val result = if (!sinRed) shiftRepository.getCurrentShift(venueId)
+                    else withTimeoutOrNull(TOPE_SIN_CONEXION_MS) { shiftRepository.getCurrentShift(venueId) }
+                        ?: Result.Error(ApiException.NetworkError(java.io.IOException("Sin respuesta en $TOPE_SIN_CONEXION_MS ms")))
                 if (!vigente()) return@launch
                 when (result) {
                     is Result.Success -> {
@@ -902,6 +910,7 @@ class ShiftViewModel @Inject constructor(
         gestosDePantalla.incrementAndGet()
         _localReview.value = null
         _localHistory.value = null
+        refreshSettings()
         refreshShiftPermissions()
         loadCurrentShift()
     }
@@ -1260,6 +1269,8 @@ class ShiftViewModel @Inject constructor(
 
 /** Permisos 4d-3: el permiso de cerrar la caja de ESTA terminal (mismo nombre exacto que el SERVIDOR). */
 private const val PERMISO_CERRAR = "tpv-shifts:close"
+/** El mismo tope con que ya se pregunta por la caja del negocio antes de un cobro (`consultarCajaDelNegocio`). */
+private const val TOPE_SIN_CONEXION_MS = 5_000L
 private const val TEXTO_CAJA_SIN_SUBIR =
     "Esta caja todavía no llega al servidor. Se sube sola con conexión cuando entre alguien que pueda abrir caja; después podrás pedir el PIN de un gerente para cerrarla."
 private const val TEXTO_APERTURA_RECHAZADA =

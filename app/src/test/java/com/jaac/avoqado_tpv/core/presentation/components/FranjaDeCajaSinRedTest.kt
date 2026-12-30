@@ -79,6 +79,12 @@ class FranjaDeCajaSinRedTest {
     }
 
     @Test
+    fun `tampoco lo invita si lo ultimo que se supo es una caja cerrada`() {
+        pintar(CachedShiftInfo(isOpen = false, staffName = "", cachedMinutesAgo = 5), puedeAbrir = false)
+        compose.onNodeWithText("Sin conexión · la abre un cajero o gerente").assertIsDisplayed()
+    }
+
+    @Test
     fun `con una caja abierta guardada no pide abrir otra`() {
         pintar(CachedShiftInfo(isOpen = true, staffName = "", cachedMinutesAgo = 5))
         compose.onNodeWithText("Caja abierta").assertIsDisplayed()
@@ -93,5 +99,8 @@ class FranjaDeCajaSinRedTest {
         assertThat(inicio).contains("val motivoSinTurno = \"Abre la caja primero\"")
         // Pago rápido, Mesas y Cobrar (que comparte su motivo con Cuentas por cobrar).
         assertThat(Regex("!canOperate -> motivoSinTurno").findAll(inicio).count()).isEqualTo(3)
+        // El permiso de abrir llega a la franja, y es el que Inicio acaba de bajar (Codex r2 #4).
+        assertThat(inicio).contains("puedeAbrirCaja = permissions?.contains(\"tpv-shifts:create\") != false")
+        assertThat(inicio).contains("puedeAbrirCaja = puedeAbrirCaja,")
     }
 }

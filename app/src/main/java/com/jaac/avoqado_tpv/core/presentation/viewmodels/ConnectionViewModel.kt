@@ -478,6 +478,11 @@ class ConnectionViewModel @Inject constructor(
                         handleReconnectionSuccess(version)
                     }
 
+                    // Terminal nueva a la que no le bajaron los ajustes al entrar: sin ellos la caja no se abre sin internet (hz:ce2d6088:D1).
+                    if (tpvSettingsRepository.faltanLosAjustes()) viewModelScope.launch {
+                        tpvSettingsRepository.refreshFromTerminalConfig(deviceInfoManager.getSerialNumber())
+                    }
+
                     // Commands — ALWAYS processed, never skipped by stale guard
                     val pendingCommands = result.data.pendingCommands
                     if (!pendingCommands.isNullOrEmpty()) {

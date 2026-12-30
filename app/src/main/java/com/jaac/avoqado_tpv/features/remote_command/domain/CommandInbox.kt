@@ -5,7 +5,6 @@ import com.google.gson.annotations.SerializedName
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.features.remote_command.data.model.CommandResult
 import com.jaac.avoqado_tpv.features.remote_command.data.model.TpvCommand
-import com.jaac.avoqado_tpv.features.remote_command.data.model.TpvCommandType
 import timber.log.Timber
 import java.time.Instant
 import javax.inject.Inject
@@ -92,23 +91,6 @@ class CommandInbox @Inject constructor(private val storage: SecureStorage) {
     @Synchronized fun acknowledge(id: String) {
         val rows = read(); rows.find { it.command.commandId == id }?.acknowledged = true; save(rows)
     }
-    /**
-     * hz:f41aa8e2:D2: la terminal se está pasando sola a [venueId] ([com.jaac.avoqado_tpv.core.util.RetiroDeTerminal]). El traslado que pedía eso ya
-     * lo autorizó el SERVIDOR y su respuesta se perdió: nadie lo volvería a autorizar, así que queda cumplido y su recibo sale al volver a abrir.
-     * Sólo en este momento: que el destino sea la sucursal que recuerda no prueba que se haya movido (Codex r3 #1).
-     */
-    @Synchronized fun cumplirTraslado(venueId: String) {
-        val rows = read()
-        val cumplidos = rows.filter { it.result == null && it.command.type == TpvCommandType.FACTORY_RESET && destino(it.command) == venueId }
-        if (cumplidos.isEmpty()) return
-        cumplidos.forEach { it.result = CommandResult.success("La terminal se pasó sola a la sucursal nueva") }
-        save(rows)
-    }
-
-    /** `toTpvCommand` guarda como texto lo que viene anidado. */
-    private fun destino(command: TpvCommand): String? = (command.payload?.get("_migrationIntent") as? String)
-        ?.let { runCatching { JsonParser.parseString(it).asJsonObject["toVenueId"].asString }.getOrNull() }
-
     companion object {
         private const val KEY = "tpv_command_inbox"
     }

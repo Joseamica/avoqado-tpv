@@ -60,6 +60,7 @@ class CommandExecutorTest {
 
     // System under test
     private val mockDatabase = mockk<com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase>(relaxed = true)
+    private val retiroDeTerminal = mockk<com.jaac.avoqado_tpv.core.util.RetiroDeTerminal>()
     private lateinit var commandExecutor: CommandExecutor
 
     // Test terminal ID
@@ -78,6 +79,7 @@ class CommandExecutorTest {
         mockAngelPayAuthRepository = mockk(relaxed = true)
         mockHeartbeatRepository = mockk(relaxed = true)
 
+        coEvery { retiroDeTerminal.yaSubio() } returns true
         coEvery { mockHeartbeatRepository.permitCommand(any(), any()) } returns com.jaac.avoqado_tpv.core.domain.models.Result.Success(true)
         // Setup secure storage to return test terminal ID
         every { mockSecureStorage.getSerialNumber() } returns testTerminalId
@@ -121,6 +123,7 @@ class CommandExecutorTest {
             angelPayAuthRepositoryProvider = Provider { mockAngelPayAuthRepository },
             heartbeatRepositoryProvider = Provider { mockHeartbeatRepository },
             motorDelProceso = Provider { motorDelProceso },
+            retiroDeTerminal = retiroDeTerminal,
         )
     }
 
@@ -186,16 +189,56 @@ class CommandExecutorTest {
         CommandExecutionWindow.setRoute("home")
         assertThat(commandExecutor.execute(command).status).isEqualTo(TpvCommandResultStatus.SUCCESS)
     }
+    /**
+     * hz:f41aa8e2:D1: Android enlista también los archivos auxiliares, y lo último que se guardó vive en `-wal`. Borrarlo regresaba la base minutos atrás:
+     * se perdía el cobro sin subir (visto en la PAX) y las ventas siguientes repetían números que el SERVIDOR ya tenía.
+     */
     @Test fun `P1 factory reset preserves the financial database`() = runTest {
-        every { mockContext.databaseList() } returns arrayOf(com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase.DATABASE_NAME)
+        val cobros = com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase.DATABASE_NAME
+        every { mockContext.databaseList() } returns arrayOf(cobros, "$cobros-wal", "$cobros-shm", "$cobros-journal", "avoqado_auth_attempts_database")
         commandExecutor.execute(createCommand(TpvCommandType.FACTORY_RESET))
-        verify(exactly = 0) { mockContext.deleteDatabase(com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase.DATABASE_NAME) }
+        verify(exactly = 0) { mockContext.deleteDatabase(match { it.startsWith(cobros) }) }
+        verify(exactly = 1) { mockContext.deleteDatabase("avoqado_auth_attempts_database") }
+    }
+
+    /** hz:f41aa8e2:D1: con la terminal quieta en Inicio nada más la despierta. */
+    @Test fun `el latido retoma el borrado aplazado cuando ya subio lo que esperaba`() = runTest {
+        coEvery { mockHeartbeatRepository.commandsReady(any()) } returns com.jaac.avoqado_tpv.core.domain.models.Result.Success(emptyList())
+        coEvery { mockHeartbeatRepository.sendCommandAck(any(), any(), any()) } returns com.jaac.avoqado_tpv.core.domain.models.Result.Success(Unit)
+        coEvery { retiroDeTerminal.yaSubio() } returns false
+        commandExecutor.execute(createCommand(TpvCommandType.FACTORY_RESET))
+        repeat(4) { commandExecutor.recoverPendingOnHeartbeat() }
+        verify(exactly = 0) { mockSecureStorage.clearAll() }
+
+        coEvery { retiroDeTerminal.yaSubio() } returns true
+        repeat(4) { commandExecutor.recoverPendingOnHeartbeat() }
+        verify(exactly = 1) { mockSecureStorage.clearAll() }
     }
 
     @Test fun `factory reset defers while a financial record is unresolved`() = runTest {
         coEvery { mockDatabase.pendingPaymentDao().getPendingCount() } returns 1
         assertThat(commandExecutor.execute(createCommand(TpvCommandType.FACTORY_RESET)).status).isEqualTo(TpvCommandResultStatus.DEFERRED)
         verify(exactly = 0) { mockSecureStorage.clearAll() }
+    }
+
+    /**
+     * hz:f41aa8e2:D1: pasar la terminal a otra sucursal desde el panel le manda un borrado de fábrica. El efectivo de Mesas y la caja hechos sin internet
+     * suben con la sesión que ese borrado quita: primero suben. Ni siquiera pide el permiso, porque al darlo el SERVIDOR ya la cambia de sucursal.
+     */
+    @Test fun `el borrado y la activacion esperan a que suba lo de Mesas y la caja, reiniciar no`() = runTest {
+        coEvery { retiroDeTerminal.yaSubio() } returns false
+        for (tipo in listOf(TpvCommandType.FACTORY_RESET, TpvCommandType.REMOTE_ACTIVATE)) {
+            val espera = commandExecutor.execute(createCommand(tipo).copy(commandId = "d1-$tipo"))
+            assertThat(espera.status).isEqualTo(TpvCommandResultStatus.DEFERRED)
+            assertThat(espera.message).isEqualTo(MOTIVO_PENDIENTES)
+        }
+        coVerify(exactly = 0) { mockHeartbeatRepository.permitCommand(any(), any()) }
+        verify(exactly = 0) { mockSecureStorage.clearAll() }
+        assertThat(commandExecutor.execute(createCommand(TpvCommandType.RESTART).copy(commandId = "d1-restart")).message).isNotEqualTo(MOTIVO_PENDIENTES)
+
+        coEvery { retiroDeTerminal.yaSubio() } returns true
+        commandExecutor.execute(createCommand(TpvCommandType.FACTORY_RESET).copy(commandId = "d1-FACTORY_RESET"))
+        verify(exactly = 1) { mockSecureStorage.clearAll() }
     }
 
     /**
@@ -227,6 +270,21 @@ class CommandExecutorTest {
         for (c in listOf(createCommand(TpvCommandType.RESTART).copy(commandId = "d3-restart"), instalar(BuildConfig.VERSION_CODE + 1, "d3-sube"))) {
             assertThat(commandExecutor.execute(c).message).isNotEqualTo(MOTIVO_PENDIENTES)
         }
+    }
+
+    /** hz:f41aa8e2:D1 (Codex r3 #1 y la PAX): si se perdió el aviso o la respuesta que traía la orden, la bandeja está vacía y sólo el latido la pide.
+     *  Uno de cada 4 (~2 min), no en todos: el SERVIDOR la vuelve a ofrecer a los 60 s. Con el candado puesto, en todos (D665). */
+    @Test fun `quieta en Inicio el latido pregunta uno de cada cuatro, y con candado en todos`() = runTest {
+        coEvery { mockHeartbeatRepository.commandsReady(any()) } returns com.jaac.avoqado_tpv.core.domain.models.Result.Error(
+            com.jaac.avoqado_tpv.core.domain.models.ApiException.NetworkError(java.io.IOException("respuesta perdida")))
+        repeat(3) { commandExecutor.recoverPendingOnHeartbeat() }
+        coVerify(exactly = 0) { mockHeartbeatRepository.commandsReady(any()) }
+        repeat(5) { commandExecutor.recoverPendingOnHeartbeat() }
+        coVerify(exactly = 2) { mockHeartbeatRepository.commandsReady(any()) }
+
+        every { mockLockScreenManager.isCurrentlyLocked() } returns true
+        repeat(3) { commandExecutor.recoverPendingOnHeartbeat() }
+        coVerify(exactly = 5) { mockHeartbeatRepository.commandsReady(any()) }
     }
 
     /** I-2 (b): un aviso en `CONCILIAR` no tiene salida en el aparato: no frena ninguno de los siete por el motor. */

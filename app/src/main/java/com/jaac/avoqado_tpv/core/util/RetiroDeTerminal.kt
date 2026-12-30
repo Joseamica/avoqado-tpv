@@ -36,6 +36,11 @@ class RetiroDeTerminal @Inject constructor(
      */
     suspend fun cerrar(): Boolean {
         secureStorage.marcarRetirada()
+        return yaSubio()
+    }
+
+    /** true si ya no queda nada que la sesión de su sucursal pueda subir. Si queda, pide la subida. También lo espera el borrado de fábrica. */
+    suspend fun yaSubio(): Boolean {
         if (!tieneConQueSubir()) return true
         val guarda = leer {
             pendingPaymentDao().resetAllFailed() // las que agotaron sus intentos por la red también suben; las rechazadas, no
@@ -44,7 +49,7 @@ class RetiroDeTerminal @Inject constructor(
         if (guarda.porSubir == 0) return true
         PaymentSyncScheduler.runNow(context)
         LedgerSweepScheduler.runOnceNow(context) // las tarjetas aprobadas que faltan por registrar van por su propio camino
-        Timber.w("🚨 [Retiro] Terminal retirada con dinero sin subir: se sube antes de borrar")
+        Timber.w("🚨 [Retiro] Retirada o en otra sucursal con algo sin subir: primero sube")
         return false
     }
 
@@ -69,12 +74,11 @@ class RetiroDeTerminal @Inject constructor(
     /**
      * hz:4c6cc82a:D18: nadie la retiró, pero el SERVIDOR la tiene activada en [venueId] y aquí recuerda otra ([DeviceInfoManager.activadaEnOtraSucursal]):
      * ningún PIN entraba. Contesta null si ya se puede pasar: quien llama vuelve a abrir la app, y ésa empieza en la nueva y sin nada de la
-     * anterior ([SecureStorage.mudarAlReabrir]). Si todavía guarda algo sin registrar no se pasa, y contesta lo que lee
-     * quien la tiene en la mano. No lo manda a subir, a diferencia de [cerrar]: con la terminal ya en otra sucursal, el SERVIDOR rechaza para
-     * siempre el efectivo de Mesas que trae su turno.
+     * anterior ([SecureStorage.mudarAlReabrir]). Si todavía guarda algo sin registrar no se pasa: lo pide subir con la sesión de su sucursal, que el
+     * SERVIDOR acepta aunque la terminal ya sea de otra (hz:f41aa8e2:D1), y contesta lo que lee quien la tiene en la mano.
      */
     suspend fun pasarA(venueId: String, nombre: String?): String? {
-        avisoDeLaAnterior(nombre)?.let { return it }
+        avisoDeLaAnterior(nombre)?.let { yaSubio(); return it }
         check(!secureStorage.mudanzaFallida) { "Could not clear the previous venue" }
         mudar(venueId)
         return null
@@ -85,7 +89,7 @@ class RetiroDeTerminal @Inject constructor(
      * resolver aquí (hz:4c6cc82a:D18): con [aunqueGuardeAlgo] se pasa igual. Los cobros de la anterior no se borran: siguen guardados a su nombre.
      */
     suspend fun pasarConCodigo(venueId: String, nombre: String?, aunqueGuardeAlgo: Boolean): String? {
-        if (!aunqueGuardeAlgo) avisoDeLaAnterior(nombre)?.let { return it }
+        if (!aunqueGuardeAlgo) avisoDeLaAnterior(nombre)?.let { yaSubio(); return it }
         mudar(venueId)
         return null
     }
@@ -102,11 +106,13 @@ class RetiroDeTerminal @Inject constructor(
      * existen aquí. Lo de otras sucursales no cuenta: ya se avisó al dejarlas, y detendría a la que vuelve justo a resolverlo (hz:ece191fe:D2).
      */
     suspend fun avisoDeLaAnterior(nombre: String?): String? {
-        val guarda = leer { loDeSuSucursal() }
+        val conSesion = tieneConQueSubir()
+        var todoSube = false
+        val guarda = leer { loDeSuSucursal().also { todoSube = conSesion && it.total == it.porSubir } }
         if (guarda.total == 0) return null
         Timber.w("⚠️ [Retiro] Activada en otra sucursal con algo de la anterior sin registrar: no se pasa")
         return "Esta terminal ahora es de ${nombre?.let { "«$it»" } ?: "otra sucursal"}. " +
-            "Tiene ${guarda.enTexto()} de la sucursal anterior sin registrar o sin revisar: no la borres y avisa a Avoqado."
+            "Tiene ${guarda.enTexto()} de la sucursal anterior ${queHacer(todoSube)}"
     }
 
     fun estaRetirada(): Boolean = secureStorage.estaRetirada()
@@ -128,9 +134,11 @@ class RetiroDeTerminal @Inject constructor(
         var todoSube = false
         val guarda = leer { loGuardado(null).also { todoSube = conSesion && it.total == loDeSuSucursal().porSubir } }
         if (guarda.total == 0) return null
-        return "${guarda.enTexto()} sin registrar o sin revisar: déjala prendida y con internet, no la borres y avisa a Avoqado" +
-            if (todoSube) " si en una hora dice lo mismo." else "."
+        return "${guarda.enTexto()} ${queHacer(todoSube)}"
     }
+
+    private fun queHacer(todoSube: Boolean): String =
+        "sin registrar o sin revisar: déjala prendida y con internet, no la borres y avisa a Avoqado" + if (todoSube) " si en una hora dice lo mismo." else "."
 
     /** Las mismas tres cosas que pide [com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox] para subir. */
     private fun tieneConQueSubir(): Boolean =

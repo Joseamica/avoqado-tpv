@@ -100,7 +100,9 @@ class HeartbeatRepository @Inject constructor(
     private val commandSessionId = java.util.UUID.randomUUID().toString()
 
     suspend fun permitCommand(commandId: String, terminalId: String): Result<Boolean> = try {
-        val response = apiService.permitCommand(mapOf("commandId" to commandId, "terminalId" to terminalId, "sessionId" to commandSessionId))
+        // hz:f41aa8e2:D2: `resumeMigration` le dice al SERVIDOR que aquí se puede repetir el permiso de un traslado cuya respuesta se perdió: esta
+        // versión no pide permiso para borrarse mientras le falten ventas o cajas por subir (hz:f41aa8e2:D1).
+        val response = apiService.permitCommand(mapOf("commandId" to commandId, "terminalId" to terminalId, "sessionId" to commandSessionId, "resumeMigration" to "true"))
         when {
             response.isSuccessful -> Result.Success(response.body()?.permitted == true)
             response.code() in listOf(403, 404, 409) -> Result.Success(false)

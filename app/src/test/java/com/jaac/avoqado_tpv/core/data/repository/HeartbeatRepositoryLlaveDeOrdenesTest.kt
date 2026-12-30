@@ -3,15 +3,18 @@ package com.jaac.avoqado_tpv.core.data.repository
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.network.ApiService
 import com.jaac.avoqado_tpv.core.data.network.dto.CommandCredentialDto
+import com.jaac.avoqado_tpv.core.data.network.dto.CommandPermitDto
 import com.jaac.avoqado_tpv.core.data.network.dto.CommandsReadyDto
 import com.jaac.avoqado_tpv.core.domain.models.Result
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import io.mockk.verify
 import kotlinx.coroutines.runBlocking
 import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -37,6 +40,17 @@ class HeartbeatRepositoryLlaveDeOrdenesTest {
         every { storage.getString("tpv_command_enrolled", any()) } returns "true"
         every { storage.getString("tpv_command_token", any()) } returns "a".repeat(64)
         every { storage.getToken() } returns "jwt-del-cajero"
+    }
+
+    @Test
+    fun `P1 D2 al pedir permiso dice que puede repetir un traslado, porque su borrado espera lo que falta subir`() = runBlocking {
+        val cuerpo = slot<Map<String, String>>()
+        coEvery { api.permitCommand(capture(cuerpo)) } returns Response.success(CommandPermitDto(true))
+
+        assertEquals(Result.Success(true), repo.permitCommand("c1", serial))
+
+        assertEquals("true", cuerpo.captured["resumeMigration"])
+        assertEquals(setOf("commandId", "terminalId", "sessionId", "resumeMigration"), cuerpo.captured.keys)
     }
 
     @Test

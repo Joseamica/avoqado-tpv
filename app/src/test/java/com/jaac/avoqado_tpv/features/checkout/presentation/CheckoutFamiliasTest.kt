@@ -291,6 +291,7 @@ class CheckoutFamiliasTest {
             },
             permissionsRepository = mockk(relaxed = true) {
                 io.mockk.coEvery { hasPermission(any()) } returns true
+                io.mockk.every { ultimaListaGuardada() } returns null
             },
         )
     }

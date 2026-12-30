@@ -115,7 +115,7 @@ class CheckoutViewModelTest {
         productCategoryDao = mockk(relaxed = true)
         catalogoGuardado = mockk()
         connectionStateManager = ConnectionStateManager() // real: arranca con red
-        permisos = mockk(relaxed = true) { coEvery { hasPermission(any()) } returns true }
+        permisos = mockk(relaxed = true) { coEvery { hasPermission(any()) } returns true; every { ultimaListaGuardada() } returns null }
         autorizacion = mockk()
         coEvery { autorizacion.paraCortesia(any(), any(), any()) } returns Autorizacion.NoHaceFalta
 

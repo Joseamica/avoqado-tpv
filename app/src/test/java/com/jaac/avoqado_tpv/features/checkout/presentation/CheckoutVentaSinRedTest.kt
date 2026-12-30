@@ -1,5 +1,7 @@
 package com.jaac.avoqado_tpv.features.checkout.presentation
 
+import kotlinx.coroutines.awaitCancellation
+import io.mockk.every
 import com.jaac.avoqado_tpv.soltarMain
 import androidx.lifecycle.viewModelScope
 import com.jaac.avoqado_tpv.core.data.local.dao.PendingPaymentDao
@@ -113,6 +115,7 @@ class CheckoutVentaSinRedTest {
         impresora = mockk(relaxed = true)
         aparato = VentaSinRedEnMemoria()
         permissions = mockk()
+        every { permissions.ultimaListaGuardada() } returns null // sin lista: se pregunta con `hasPermission`
         coEvery { permissions.hasPermission(any()) } returns true
         paymentDao = mockk(relaxed = true)
         autorizacion = mockk { coEvery { paraCortesia(any(), any(), any()) } returns com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizacion.NoHaceFalta }
@@ -2510,6 +2513,19 @@ class CheckoutVentaSinRedTest {
         assertEquals(enviados.single().externalId, primera.llave)
         assertEquals(primera.llave, segunda.llave)
         assertEquals("c-1", pedido(segunda).get("customerId").asString)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `D7 el permiso de crear ventas sale de la lista guardada, sin esperar al servidor`() = runTest {
+        every { permissions.ultimaListaGuardada() } returns setOf("orders:create")
+        coEvery { permissions.hasPermission("orders:create") } coAnswers { awaitCancellation() } // SERVIDOR colgado: nunca contesta
+        coEvery { orderRepository.createOrderWithItems(any(), any()) } returns Result.success(orden())
+        val vm = viewModel()
+        vm.addCustomAmount("Servicio", 5_000)
+        vm.selectCustomer(cliente())
+
+        assertTrue(vm.prepareForPayment().getOrThrow() is PaymentNavigationPayload.Order)
+        coVerify(exactly = 0) { permissions.hasPermission("orders:create") }
         vm.viewModelScope.cancel()
     }
 

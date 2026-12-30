@@ -1473,7 +1473,7 @@ class CheckoutViewModel @Inject constructor(
         // 4d (ajuste 3): con el PIN del gerente, también «Sólo importes» crea primero la venta autorizada y luego cobra.
         val pinDelDescuento = descuentoAManoSinPermiso(current)
         val llevaOrden = current.hasProductItems || current.couponCode != null || current.descuentoEsDelCliente ||
-            pinDelDescuento || (_selectedCustomer.value != null && permissionsRepository.hasPermission("orders:create"))
+            pinDelDescuento || (_selectedCustomer.value != null && puedeCrearVentas())
         val hayRed = if (llevaOrden) hayServidor else connectionStateManager.hasInternet()
         return when (caminoDelCobro(llevaOrden, current.totalCents, hayRed)) {
             CaminoDelCobro.RAPIDO -> {
@@ -1495,6 +1495,13 @@ class CheckoutViewModel @Inject constructor(
             }
         }
     }
+
+    /**
+     * hz:20bf198f:D7: basta la última lista de esta sesión, sin red (el SERVIDOR lo vuelve a exigir al crear la cuenta). Preguntarle aquí,
+     * con el SERVIDOR colgado, sumaba ~25 s de «Preparando…» a los de crear la cuenta (medido en la PAX).
+     */
+    private suspend fun puedeCrearVentas(): Boolean =
+        permissionsRepository.ultimaListaGuardada()?.contains("orders:create") ?: permissionsRepository.hasPermission("orders:create")
 
     private suspend fun cobrarEnLinea(current: CartState, amountPesos: String): Result<PaymentNavigationPayload> {
         val venueId = secureStorage.getVenueId()

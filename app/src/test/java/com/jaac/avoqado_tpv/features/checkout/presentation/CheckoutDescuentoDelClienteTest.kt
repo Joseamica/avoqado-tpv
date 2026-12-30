@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.checkout.presentation
 
+import io.mockk.every
 import com.jaac.avoqado_tpv.soltarMain
 import androidx.lifecycle.viewModelScope
 import com.jaac.avoqado_tpv.core.data.local.CatalogoGuardado
@@ -109,7 +110,7 @@ class CheckoutDescuentoDelClienteTest {
         productCategoryDao = mockk(relaxed = true)
         catalogoGuardado = mockk()
         connectionStateManager = ConnectionStateManager() // arranca con red
-        permisos = mockk(relaxed = true) { coEvery { hasPermission(any()) } returns true }
+        permisos = mockk(relaxed = true) { coEvery { hasPermission(any()) } returns true; every { ultimaListaGuardada() } returns null }
         autorizacion = mockk()
         coEvery { autorizacion.paraCortesia(any(), any(), any()) } returns Autorizacion.NoHaceFalta
         coEvery { autorizacion.pinPrendido(any()) } returns true

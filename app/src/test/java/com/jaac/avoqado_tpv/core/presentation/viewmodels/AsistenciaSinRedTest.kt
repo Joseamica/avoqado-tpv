@@ -200,7 +200,7 @@ class AsistenciaSinRedTest {
         val fila = dao.filas[VENUE to STAFF]
         assertThat(fila?.entryId).isEqualTo("te-9")
         assertThat(fila?.status).isEqualTo("ON_BREAK")
-        assertThat(LocalDateTime.parse(fila?.clockInTime)).isEqualTo(LocalDateTime.of(2026, 10, 21, 8, 5))
+        assertThat(fila?.clockInTime).isEqualTo("2026-10-21T08:05-06:00")
 
         // y esa fila se lee de vuelta tal cual cuando ya no hay red
         coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF) } returns sinRed()
@@ -267,6 +267,40 @@ class AsistenciaSinRedTest {
         esperarA { motivo(vm) == "Registra tu entrada" }
         assertThat(vm.clockInTime.value).isNull()
         assertThat(vm.isAttendanceLoading.value).isFalse() // y no se queda en «Cargando asistencia…»
+    }
+
+    /** Codex r2 #4: lo que contestó el SERVIDOR manda; lo guardado no vuelve a encender «Cobrar». */
+    @Test
+    fun `P1 despues de un no del SERVIDOR, volver al Inicio no enseña lo guardado`() {
+        dao.filas[VENUE to STAFF] = guardada(status = "CLOCKED_IN")
+        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } returns kotlin.Result.failure(ApiException.HttpError(403, "sin permiso"))
+        val vm = crearVm()
+        esperarAsistencia(vm)
+        val vistos = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        val mira = kotlinx.coroutines.CoroutineScope(Dispatchers.Unconfined).launch { vm.asistencia.collect { a -> a.turno?.let { vistos += it.id } } }
+        val preguntada = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val colgado = kotlinx.coroutines.CompletableDeferred<kotlin.Result<TimeEntry?>>().also(sinContestar::add)
+        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } coAnswers { preguntada.complete(Unit); colgado.await() }
+        vm.refreshAttendance()
+        runBlocking { withTimeout(10_000) { preguntada.await() } }
+        assertThat(vistos).isEmpty()
+        assertThat(canWork(vm)).isFalse()
+        mira.cancel()
+    }
+
+    /** Dirección r1: ese «no» a una lectura de fondo deja el turno que se veía; la salida recién guardada sí lo apaga. */
+    @Test
+    fun `P1 despues de un no del SERVIDOR, la salida recien guardada si apaga los botones`() {
+        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } returns kotlin.Result.success(trabajando)
+        val vm = crearVm()
+        esperarAsistencia(vm)
+        leerDeFondo(vm, kotlin.Result.failure(ApiException.HttpError(403, "sin permiso")))
+        assertThat(canWork(vm)).isTrue()
+        val colgado = kotlinx.coroutines.CompletableDeferred<kotlin.Result<TimeEntry?>>().also(sinContestar::add)
+        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } coAnswers { colgado.await() }
+        dao.filas.clear() // la fila de checadas ya anotó su salida
+        vm.refreshAttendance()
+        esperarA { motivo(vm) == "Registra tu entrada" }
     }
 
     /** hz:784afc7f:D3: Inicio pregunta solo cada 15 s; lo que se marcó en la tablet se ve sin deslizar y sin que nada parpadee. */
@@ -377,6 +411,23 @@ class AsistenciaSinRedTest {
         pideLaEntrada(false)
         crearVm()
         coVerify(timeout = 10_000, exactly = 1) { authRepository.comprobarMiPin() }
+    }
+
+    /** Codex r2 #6: la entrada se marcó en la tablet con el Inicio de la terminal ya abierto. Si no llega la firma, no se pide en cada lectura. */
+    @Test
+    fun `P1 la firma se pide cuando la terminal se entera del turno, y una sola vez`() {
+        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } returns kotlin.Result.success(null)
+        every { secureStorage.getFirmaChecador() } returns null
+        pideLaEntrada(false)
+        val vm = crearVm()
+        esperarAsistencia(vm)
+        coVerify(exactly = 0) { authRepository.comprobarMiPin() }
+        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } returns kotlin.Result.success(trabajando)
+        vm.refreshDashboard()
+        coVerify(timeout = 10_000, exactly = 1) { authRepository.comprobarMiPin() }
+        pideLaEntrada(true)
+        runBlocking { vm.ponerAlDiaLaAsistencia() }
+        coVerify(exactly = 1) { authRepository.comprobarMiPin() }
     }
 
     /** Codex r1 #4: el dueño lo cambia en Ajustes de la terminal o en el panel; el Inicio no vuelve a nacer. */

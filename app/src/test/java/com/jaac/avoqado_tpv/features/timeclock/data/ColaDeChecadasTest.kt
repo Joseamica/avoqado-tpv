@@ -9,6 +9,7 @@ import com.jaac.avoqado_tpv.core.data.firebase.UnreadablePhotoException
 import com.jaac.avoqado_tpv.core.data.firebase.VerificationUploadManager
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
+import com.jaac.avoqado_tpv.core.data.local.entities.CachedTimeEntryEntity
 import com.jaac.avoqado_tpv.core.domain.models.ApiException
 import com.jaac.avoqado_tpv.core.location.LocationResult
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
@@ -304,6 +305,67 @@ class ColaDeChecadasTest {
         assertThat(dao.pendientesDe("ana")).isEmpty()
     }
 
+    /** Codex r2 #1: esa misma salida deja de verse mientras su entrada choca; la persona leía «Trabajando» y volvía a salir más tarde. */
+    @Test fun `P1 la salida que la persona ya marco cuenta en la pantalla aunque su entrada haya chocado`() = prueba {
+        hay.value = NetworkStatus.Unavailable
+        val cola = cola().also { it.start() }
+        cola.checar(entrada())
+        advanceTimeBy(8 * 3_600_000L)
+        cola.checar(salida().copy(llaveEntrada = "k1"))
+        contesta = { no(409, """{"code":"YA_TIENE_ENTRADA","message":"Ya tienes una entrada abierta."}""") }
+        hay.value = NetworkStatus.Available
+        runCurrent()
+        assertThat(cola.asistencia("v1", "ana") { Result.success(turno("tablet", 8)) }.run { listOf(turno, porEnviar) }).isEqualTo(listOf(null, true))
+        // Si después volvió a entrar en la tablet, ese turno sí se ve.
+        assertThat(cola.asistencia("v1", "ana") { Result.success(turno("tablet", 18)) }.turno?.id).isEqualTo("tablet")
+    }
+
+    /** Codex r2 #2 */
+    @Test fun `P1 lo que ya se le dijo a la persona no se vuelve a mandar aunque salga con la flecha`() = prueba {
+        val cola = cola().also { it.start() }
+        contesta = { no(409, """{"code":"YA_TIENE_ENTRADA","message":"Ya tienes una entrada abierta."}""") }
+        val r = cola.checar(entrada()) as Checada.ConAviso
+        contesta = { si(it) }
+        advanceTimeBy(3 * 3_600_000L)
+        assertThat(llegaron).hasSize(1)
+        assertThat(cola.asistencia("v1", "ana") { SIN_TURNO }.aviso).isEqualTo(r.aviso)
+    }
+
+    /** Codex r2 #2, el otro lado: si la persona ya se fue leyendo «Guardada», nadie le dijo que no. */
+    @Test fun `P1 el rechazo que llega cuando la persona ya se fue si se reintenta`() = prueba {
+        val cola = cola().also { it.start() }
+        contesta = { delay(PLAZO_ENFRENTE_MS + 5_000); no(409, """{"code":"YA_TIENE_ENTRADA","message":"Ya tienes una entrada abierta."}""") }
+        assertThat(cola.checar(entrada())).isEqualTo(Checada.Guardada(sinRed = false))
+        contesta = { si(it) }
+        advanceTimeBy(10 * 60_000)
+        assertThat(dao.contarQueBajarDeVersionBorraria()).isEqualTo(0)
+    }
+
+    /** Dirección r1: salió en la tablet sin internet y su segundo turno fue aquí. Al aceptarse ese turno, el de la tablet quedó atrás. */
+    @Test fun `P1 el turno que choco y luego entro reemplaza al que recordaba la terminal`() = prueba {
+        val cola = cola().also { it.start() }
+        cola.asistencia("v1", "ana") { Result.success(turno("tablet", 8)) }
+        hay.value = NetworkStatus.Unavailable
+        cola.checar(entrada())
+        cola.checar(salida().copy(llaveEntrada = "k1"))
+        contesta = { no(409, """{"code":"YA_TIENE_ENTRADA","message":"Ya tienes una entrada abierta."}""") }
+        hay.value = NetworkStatus.Available
+        runCurrent()
+        contesta = { si(it) } // la tablet por fin mandó su salida
+        advanceTimeBy(3 * 60_000)
+        assertThat(llegaron.takeLast(2).map { it.llave }).containsExactly("k1", "k2").inOrder()
+        assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno).isNull()
+    }
+
+    /** Codex r2 #5 */
+    @Test fun `P1 si el SERVIDOR dice que ese turno ya tiene salida, la terminal deja de darlo por abierto`() = prueba {
+        val cola = cola()
+        cola.asistencia("v1", "ana") { Result.success(turno("t0", 8)) }
+        contesta = { no(409, """{"code":"YA_TIENE_SALIDA","message":"Esta entrada ya tiene salida."}""") }
+        cola.checar(salida().copy(timeEntryId = "t0"))
+        assertThat(cola.asistencia("v1", "ana") { SIN_RED }.run { listOf(turno, aviso != null) }).isEqualTo(listOf(null, true))
+    }
+
     // ───────────── Fotos y ubicación ─────────────
 
     @Test fun `P1 las fotos suben antes que la checada, se borran al quedar y un reintento no las repite`() = prueba {
@@ -438,6 +500,17 @@ class ColaDeChecadasTest {
         assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno?.id).isEqualTo("turno-k1")
     }
 
+    /** Codex r2 #3: entre el toque y la segunda vez que subió, ese turno se cerró en la tablet. */
+    @Test fun `P1 una entrada repetida cuyo turno ya termino no deja a la persona trabajando`() = prueba {
+        contesta = { throw IOException("se perdió la respuesta") }
+        val cola = cola().also { it.start() }
+        cola.checar(entrada())
+        contesta = { si(it, """, "repetida": true, "yaTerminada": true""") }
+        advanceTimeBy(2 * 60_000)
+        assertThat(dao.contarQueBajarDeVersionBorraria()).isEqualTo(0)
+        assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno).isNull()
+    }
+
     /** Codex r1 #6 */
     @Test fun `P1 si la terminal se apaga a media confirmacion, la salida sigue tapando su entrada`() = prueba {
         hay.value = NetworkStatus.Unavailable
@@ -465,6 +538,32 @@ class ColaDeChecadasTest {
         val cola = cola()
         cola.checar(entrada())
         assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno?.clockInTime).isEqualTo(LocalDateTime.of(2026, 12, 28, 10, 0))
+        // Lo que confirma el SERVIDOR se recuerda a esa misma hora, también después de reiniciar.
+        cola.asistencia("v1", "beto") { Result.success(turno("t9", 10)) }
+        assertThat(cola().asistencia("v1", "beto") { SIN_RED }.turno?.clockInTime).isEqualTo(LocalDateTime.of(2026, 12, 28, 10, 0))
+    }
+
+    /** Codex r2 #7: la app de antes guardaba la hora del centro, sin decirlo. */
+    @Test fun `P1 el turno que guardo la version anterior se lee a la hora del negocio`() = prueba {
+        every { guardado.getVenueTimezone() } returns "America/Tijuana" // dos horas antes que el centro
+        db.cachedTimeEntryDao().guardar(CachedTimeEntryEntity("v1", "ana", "t0", "CLOCKED_IN", "2026-12-28T09:00", 0))
+        hay.value = NetworkStatus.Unavailable
+        val cola = cola()
+        assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno?.clockInTime).isEqualTo(LocalDateTime.of(2026, 12, 28, 7, 0))
+        cola.checar(salida()) // a las 9:00 del centro, 7:00 aquí
+        assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno).isNull()
+    }
+
+    /** Codex r2 #8: el 1 de noviembre la 1:30 a. m. pasa dos veces en la frontera. */
+    @Test fun `una salida tapa a su entrada aunque el reloj se haya atrasado entre las dos`() = prueba {
+        every { guardado.getVenueTimezone() } returns "America/Tijuana"
+        hay.value = NetworkStatus.Unavailable
+        corrido = Instant.parse("2026-11-01T08:50:00Z").toEpochMilli() - alas9 // 1:50 a. m., la primera
+        val cola = cola()
+        cola.checar(entrada())
+        corrido += 40 * 60_000L // 1:30 a. m., la segunda
+        cola.checar(salida().copy(llaveEntrada = "k1"))
+        assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno).isNull()
     }
 
     @Test fun `P1 una salida solo quita el turno que cerro`() = prueba {

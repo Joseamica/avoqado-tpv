@@ -55,7 +55,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -264,6 +263,7 @@ class HomeViewModel @Inject constructor(
     private val _isAttendanceLoading = MutableStateFlow(true)
     val isAttendanceLoading: StateFlow<Boolean> = _isAttendanceLoading.asStateFlow()
     private var lecturaDeAsistencia: Job? = null
+    @Volatile private var firmaPedida = false
 
     private val initStartTime = System.currentTimeMillis()
 
@@ -291,7 +291,6 @@ class HomeViewModel @Inject constructor(
         // ═══════════════════════════════════════════════════════════════════
         fetchAttendanceState()                // immediate — needed for button gating
         viewModelScope.launch { colaDeChecadas.cambios.collect { fetchAttendanceState(deFondo = true) } }
-        pedirFirmaDelChecador()
         listenForConnectionRestored()       // delay(1_000)
         if (BuildConfig.ENABLE_PAX_SDK) {
             initializeBlumonSDK()           // delay(2_000) — blocks UI until ready (PAX only)
@@ -468,12 +467,18 @@ class HomeViewModel @Inject constructor(
                 val settings = tpvSettingsRepository.getCurrentSettings()
                 _requireClockInToLogin.value = settings.requireClockInToLogin
 
-                if (primeroLoDeAqui) publicar(colaDeChecadas.loQueSabe(venueId, staffId, _asistencia.value.sinConexion))
+                if (primeroLoDeAqui) {
+                    val ultima = _asistencia.value
+                    val deAqui = colaDeChecadas.loQueSabe(venueId, staffId, ultima.sinConexion)
+                    // Tras un «no» del SERVIDOR, lo guardado puede apagar los botones (acaba de salir), nunca volver a encenderlos.
+                    if (ultima.error == null || ultima.sinConexion || deAqui.turno == null) publicar(deAqui) else _isAttendanceLoading.value = true
+                }
                 val leida = colaDeChecadas.asistencia(venueId, staffId) { timeEntryRepository.findActiveEntryForStaff(venueId, staffId, deFondo) }
                 if (!isActive) return@launch
                 // Un «no» del SERVIDOR a una lectura que nadie pidió deja el turno que se veía. Sin conexión sí se publica: la tarjeta lo dice.
                 val noContestoDelTurno = deFondo && leida.error != null && !leida.sinConexion
                 publicar(if (noContestoDelTurno) leida.copy(turno = _asistencia.value.turno) else leida)
+                if (!leida.sinConexion && (settings.requireClockInToLogin || leida.turno != null)) pedirFirmaDelChecador()
                 Timber.d("⏱ [Attendance] Turno: ${leida.turno?.status ?: "ninguno"} | sin conexión: ${leida.sinConexion} | por enviar: ${leida.porEnviar}")
             } catch (e: CancellationException) {
                 throw e // la cortó una lectura más nueva: no es un error
@@ -495,19 +500,13 @@ class HomeViewModel @Inject constructor(
 
     /**
      * hz:47a60776:D2: sin su firma, lo que checara sin internet no se podría mandar. Le falta a quien ya estaba adentro cuando se actualizó la app:
-     * se pide de fondo, para que no lo descubra el día que se caiga la red. Donde la entrada es opcional, sólo a quien tiene turno abierto.
+     * se pide de fondo, para que no lo descubra el día que se caiga la red. Donde la entrada es opcional, sólo a quien tiene turno abierto. Una vez
+     * por Inicio y por reconexión: la asistencia se lee cada 15 s, y con un PIN que ya cambió serían intentos de entrar.
      */
     private fun pedirFirmaDelChecador() {
-        if (secureStorage.getFirmaChecador() != null) return
-        val lectura = lecturaDeAsistencia
-        viewModelScope.launch(Dispatchers.IO) {
-            if (!tpvSettingsRepository.getCurrentSettings().requireClockInToLogin) {
-                lectura?.join()
-                isAttendanceLoading.first { !it } // si la cortó otra más nueva
-                if (_asistencia.value.turno == null) return@launch
-            }
-            authRepository.comprobarMiPin()
-        }
+        if (firmaPedida || secureStorage.getFirmaChecador() != null) return
+        firmaPedida = true
+        viewModelScope.launch(Dispatchers.IO) { authRepository.comprobarMiPin() }
     }
 
     /** Al abrir «¿Registrar tu salida?»: tras un turno largo, la terminal puede no saber que el negocio ya pide foto. Sin red vale lo guardado. */
@@ -1037,8 +1036,8 @@ class HomeViewModel @Inject constructor(
                 recuperarAngelPaySiAtorada("RED_RECUPERADA")
 
                 // Re-fetch data that may have failed during init due to no connection
+                firmaPedida = false
                 fetchAttendanceState()
-                pedirFirmaDelChecador()
                 fetchSalesGoal(skipDelay = true)
                 warmUpProductCache(skipDelay = true)
                 refrescarDatosDelNegocio(skipDelay = true)

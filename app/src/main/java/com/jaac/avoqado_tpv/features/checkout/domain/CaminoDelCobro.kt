@@ -5,7 +5,7 @@ import com.jaac.avoqado_tpv.core.domain.models.ApiException
 /**
  * 💵 «Cobrar» sin red (D3 del spec): por dónde sale la venta al tocar «Cobrar». Puro, para que la regla se pruebe sin pantalla.
  *
- * - [RAPIDO]: sólo importes con red ⇒ `PaymentNavigationPayload.Fast`, como hoy (no se crea orden).
+ * - [RAPIDO]: sólo importes con red y sin cliente ⇒ `PaymentNavigationPayload.Fast`, como hoy (no se crea orden).
  * - [EN_LINEA]: productos con red ⇒ se crea la orden en el servidor, como hoy (con la llave guardada antes del POST).
  * - [LOCAL]: sin red ⇒ venta local (sólo efectivo); un carrito en $0 se guarda como fila sin abrir la pantalla de cobro.
  */

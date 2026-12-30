@@ -129,12 +129,13 @@ fun WhatsAppReceiptDialog(
     var phoneDigits by remember { mutableStateOf("") }
     var selectedCountry by remember { mutableStateOf(COUNTRY_CODES.first()) }
     var showCountryDropdown by remember { mutableStateOf(false) }
+    var eligieronPais by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var elegido by remember { mutableStateOf<Customer?>(null) }
     val telefonoOculto = elegido?.contactoOculto?.telefono == true
-    // Puede llegar con la ventana ya abierta: nunca pisa a quien ya eligieron ni lo que ya escribieron.
+    // Puede llegar con la ventana ya abierta: nunca pisa a quien ya eligieron, ni el país, ni lo que ya escribieron.
     LaunchedEffect(clienteDeLaVenta) {
-        if (clienteDeLaVenta != null && elegido == null && phoneDigits.isEmpty()) {
+        if (clienteDeLaVenta != null && elegido == null && phoneDigits.isEmpty() && !eligieronPais) {
             elegido = clienteDeLaVenta
             val (pais, digitos) = ladaYDigitos(clienteDeLaVenta.phone)
             selectedCountry = pais
@@ -399,6 +400,7 @@ fun WhatsAppReceiptDialog(
                                         },
                                         onClick = {
                                             selectedCountry = country
+                                            eligieronPais = true
                                             showCountryDropdown = false
                                             phoneDigits = ""
                                         },

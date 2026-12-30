@@ -187,6 +187,17 @@ class ContactoOcultoEnElTicketTest {
         assertThat(enviados).isEqualTo(listOf("otro@ejemplo.mx" to null))
     }
 
+    @Test fun `D8 si el cliente llega tarde no cambia el pais que ya eligieron`() {
+        val llega = androidx.compose.runtime.mutableStateOf<Customer?>(null)
+        nodos(enVentana = true) { WhatsAppReceiptDialog(onDismiss = {}, onSend = alEnviar, showCustomerSearch = false, clienteDeLaVenta = llega.value) }
+        boton("+52").tocar()
+        boton("EE.UU.").tocar()
+        llega.value = beto // sin teléfono: ponía México otra vez
+        escribir("3050001111")
+        boton("Enviar ticket").tocar()
+        assertThat(enviados).isEqualTo(listOf("13050001111" to null))
+    }
+
     @Test fun `al SERVIDOR le llega uno de los dos, nunca un vacio`() {
         assertThat(Gson().toJson(SendReceiptRequest("a@b.mx"))).isEqualTo("""{"recipientEmail":"a@b.mx"}""")
         assertThat(Gson().toJson(SendReceiptRequest(recipientCustomerId = "c"))).isEqualTo("""{"recipientCustomerId":"c"}""")

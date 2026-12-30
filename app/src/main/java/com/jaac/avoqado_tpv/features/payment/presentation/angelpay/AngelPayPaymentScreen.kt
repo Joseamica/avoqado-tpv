@@ -490,10 +490,9 @@ fun AngelPayPaymentScreen(
             val successState = state as? AngelPayPaymentState.Success
             if (successState != null) {
                 LaunchedEffect(successState.referenceNumber) { viewModel.marcarExitoDeVentaLocalMostrado() }
-                val conTicket = pagoDelTicket(successState) != null
-                val clienteDeLaVenta by produceState<Customer?>(null, successState.orderId, conTicket) {
-                    value = if (conTicket) viewModel.clienteDeLaVenta(successState.orderId) else null
-                }
+                // Por el cobro y no por la cuenta: una venta sin red o de «Otro importe» no trae su cuenta, y una dividida es de varios.
+                val pago = pagoDelTicket(successState)
+                val clienteDeLaVenta by produceState<Customer?>(null, pago) { value = viewModel.clienteDelCobro(pago) }
                 val isPrinting by viewModel.isPrinting.collectAsStateWithLifecycle()
                 val isUploadingProofOfSale by viewModel.isUploadingProofOfSale.collectAsStateWithLifecycle()
                 val proofOfSaleComplete by viewModel.proofOfSaleComplete.collectAsStateWithLifecycle()

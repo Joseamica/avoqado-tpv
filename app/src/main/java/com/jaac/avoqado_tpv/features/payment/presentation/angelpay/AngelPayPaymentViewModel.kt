@@ -34,6 +34,7 @@ import com.jaac.avoqado_tpv.core.remotepayment.DecisionDelVinculo
 import com.jaac.avoqado_tpv.core.printer.PrinterManager
 import com.jaac.avoqado_tpv.features.authentication.data.repository.AuthRepository
 import com.jaac.avoqado_tpv.features.payment.data.api.PaymentApiService
+import com.jaac.avoqado_tpv.features.ordering.data.mappers.toCustomer
 import com.jaac.avoqado_tpv.features.ordering.domain.Customer
 import com.jaac.avoqado_tpv.features.payment.data.dto.SendReceiptRequest
 import com.jaac.avoqado_tpv.features.payment.data.dto.SendWhatsAppReceiptRequest
@@ -5844,15 +5845,23 @@ class AngelPayPaymentViewModel @Inject constructor(
     }
 
     /**
-     * hz:20bf198f:D8: a quién se le vendió, para no volver a escribir su correo o su teléfono al mandar el ticket. null = la venta no tiene
-     * cliente, no hay red o tardó: se escribe a mano, como antes. No espera a nadie: el recibo ya está en la pantalla.
+     * hz:20bf198f:D8: de quién es ESTE cobro, para no volver a escribir su correo o su teléfono al mandar el ticket. Lo contesta el SERVIDOR,
+     * que sabe si la cuenta se dividió. null = no se sabe, no hay red o tardó: se escribe a mano, como antes. Nadie lo espera: el recibo ya
+     * está en la pantalla.
      */
-    suspend fun clienteDeLaVenta(orderId: String?): Customer? {
-        val repo = orderRepository ?: return null
+    suspend fun clienteDelCobro(paymentId: String?): Customer? {
         val venueId = cachedVenueId ?: return null
-        if (orderId.isNullOrBlank() || isSerializedSale || connectionStateManager.servidorMudo()) return null
-        val clientes = withTimeoutOrNull(TOPE_CUENTA_DEL_TICKET_MS) { repo.getOrderCustomers(venueId, orderId).getOrNull() }.orEmpty()
-        return (clientes.firstOrNull { it.isPrimary } ?: clientes.singleOrNull())?.customer
+        if (paymentId.isNullOrBlank() || isSerializedSale || connectionStateManager.servidorMudo()) return null
+        return withTimeoutOrNull(TOPE_CUENTA_DEL_TICKET_MS) {
+            try {
+                paymentApiService.getPaymentCustomer(venueId, paymentId).body()?.customer?.toCustomer()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.i("✉️ [AngelPay] D8: sin saber de quién es el cobro (%s); se escribe a mano", e.javaClass.simpleName)
+                null
+            }
+        }
     }
 
     // ── Crypto (B4Bit) ────────────────────────────────────────────────

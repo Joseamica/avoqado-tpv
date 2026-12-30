@@ -560,8 +560,8 @@ class DeviceHealthViewModelTest {
         viewModel.viewModelScope.cancel()
     }
 
-    private fun aprobado(centavos: Long, haceMs: Long, enLaCola: Boolean = false) =
-        AprobadoPorSubir(centavos, System.currentTimeMillis() - haceMs, enLaCola)
+    private fun aprobado(centavos: Long, haceMs: Long, enLaCola: Boolean = false, id: String = "a") =
+        AprobadoPorSubir(id, centavos, System.currentTimeMillis() - haceMs, enLaCola)
 
     /** hz:15ec4b14:D11: la PAX guarda lo aprobado en la libreta de su motor, que la cola de pagos no cuenta. */
     @Test
@@ -581,17 +581,46 @@ class DeviceHealthViewModelTest {
 
     @Test
     fun `con conexión sólo avisa si lo aprobado tarda en subir y no lo cuenta ya la cola`() = runTest(testDispatcher) {
-        val aprobados = MutableStateFlow(listOf(aprobado(2_000, haceMs = 1_000)))
+        // La hora de la libreta es la del INICIO: el cliente tardó 40 s en acercar su tarjeta (Codex plan r1).
+        val aprobados = MutableStateFlow(listOf(aprobado(2_000, haceMs = 40_000)))
         every { paymentQueueRepository.observarAprobadosPorSubir() } returns aprobados
         val viewModel = createViewModel()
         // Un cobro normal tarda 1 a 3 s en registrarse: nada parpadea.
+        advanceTimeBy(3_000)
         assertThat(viewModel.activeAlerts.value).isEmpty()
 
-        aprobados.value = listOf(aprobado(2_000, haceMs = 20_000))
+        advanceTimeBy(TARDA_EN_SUBIR_MS)
         assertThat(viewModel.activeAlerts.value).containsExactly(DeviceAlert.AprobadoPorSubir)
 
-        aprobados.value = listOf(aprobado(2_000, haceMs = 20_000, enLaCola = true)) // la cola ya tiene su aviso, «1 pago pendiente»
+        aprobados.value = listOf(aprobado(2_000, haceMs = 60_000, enLaCola = true, id = "cola-1")) // la cola ya tiene su aviso, «1 pago pendiente»
+        advanceTimeBy(TARDA_EN_SUBIR_MS + 1)
         assertThat(viewModel.activeAlerts.value).isEmpty()
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** La libreta del motor no siempre anota la hora de pared: sin ella cuenta desde que la app lo vio, no desde 1970 (Codex plan r1). */
+    @Test
+    fun `un aprobado sin hora también se nombra`() = runTest(testDispatcher) {
+        every { paymentQueueRepository.observarAprobadosPorSubir() } returns MutableStateFlow(listOf(AprobadoPorSubir("m", 2_000, 0, false)))
+        val viewModel = createViewModel()
+        assertThat(viewModel.loCobrado.value).isEqualTo("Cobro aprobado de $20.00 por subir: no lo cobres otra vez")
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** La franja cerrada sólo enseña el primer aviso: lo aprobado no se queda escondido detrás de la batería (Codex plan r1). */
+    @Test
+    fun `lo aprobado va antes que los avisos del aparato, y sin nada que nombrar todo sigue en su orden`() = runTest(testDispatcher) {
+        val aprobados = MutableStateFlow(listOf(aprobado(2_000, haceMs = 5_000, enLaCola = true)))
+        every { paymentQueueRepository.observarAprobadosPorSubir() } returns aprobados
+        paymentQueueStateManager.refreshPaymentCounts(pendingCount = 0, failedCount = 1)
+        val viewModel = createViewModel()
+        fakeSimulatedAlerts.value = listOf(DeviceAlert.BatteryCritical(5))
+        assertThat(viewModel.activeAlerts.value.map { it.type })
+            .containsExactly(DeviceAlertType.PENDING_PAYMENTS, DeviceAlertType.BATTERY_CRITICAL).inOrder()
+
+        aprobados.value = emptyList()
+        assertThat(viewModel.activeAlerts.value.map { it.type })
+            .containsExactly(DeviceAlertType.BATTERY_CRITICAL, DeviceAlertType.PENDING_PAYMENTS).inOrder()
         viewModel.viewModelScope.cancel()
     }
 

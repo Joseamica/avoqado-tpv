@@ -144,7 +144,9 @@ internal fun textoDelBanner(alert: DeviceAlert, retryState: ConnectionRetryState
         is DeviceAlert.MemoryLow -> alert.message to alert.description
     }
     // hz:15ec4b14:D11: una tarjeta aprobada que no ha subido se nombra aquí: es lo único que evita cobrarla otra vez al salir de su pantalla.
-    val base = mensaje to when {
+    // «1 pago fallido» junto a «Cobro aprobado» se contradice: lo que falló fue subirlo.
+    val titulo = if (loCobrado != null && alert is DeviceAlert.PendingPayments && alert.failedCount > 0 && alert.failedRefundCount == 0) "Falta subir lo cobrado" else mensaje
+    val base = titulo to when {
         loCobrado == null -> abajo
         alert is DeviceAlert.WifiSinSalida -> "$loCobrado\n$abajo"
         alert is DeviceAlert.NoInternet || alert is DeviceAlert.ServerDown || alert is DeviceAlert.AprobadoPorSubir ||

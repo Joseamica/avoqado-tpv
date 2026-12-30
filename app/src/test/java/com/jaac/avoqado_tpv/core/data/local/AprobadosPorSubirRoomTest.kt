@@ -11,6 +11,7 @@ import com.avoqado.cobropropio.libreta.EstadoDelRegistro
 import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity
+import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -20,7 +21,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** hz:15ec4b14:D11: qué cobros con tarjeta YA aprobados siguen sólo en esta terminal, en la cola (Nexgo) y en la libreta del motor (PAX). */
+/** hz:15ec4b14:D11: qué cobros con tarjeta YA aprobados siguen sólo en esta terminal: en la cola, en los intentos del SDK y en la libreta del motor de la PAX. */
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, application = Application::class, sdk = [28])
 class AprobadosPorSubirRoomTest {
@@ -51,6 +52,34 @@ class AprobadosPorSubirRoomTest {
                 origen = Origen.LOCAL_SIN_SOLICITUD, estado = estado, registro = registro, creadoEnParedMs = hora,
             ),
         )
+
+    private suspend fun delSdk(id: String, estado: String, aprobado: Boolean?, contexto: String = "{}", tipo: String = "SALE") = db.paymentAttemptDao().insert(
+        PaymentAttemptEntity(id, "v", "BLUMON", kind = tipo, state = estado, amountCents = 4_000, tipCents = 500, recordingRoute = "FAST",
+            paymentContextJson = contexto, createdAt = 400, updatedAt = 900, hostApproved = aprobado))
+
+    /** El aviso verde de «sin confirmar»: un aprobado no puede salir en los dos con textos que se contradicen (Codex plan r1 #4). */
+    private suspend fun enDuda() = db.remotePaymentRequestDao().observePendingObligations("v").first().size
+
+    @Test fun `trae lo que el banco aprobó por el SDK y todavía no llega a la cola, y deja de salir como sin confirmar`() = runBlocking<Unit> {
+        delSdk("autorizado", "AUTORIZADO", aprobado = null)
+        delSdk("respondio", "HOST_RESPONDIO", aprobado = true)
+        delSdk("fallido", "REGISTRO_FALLIDO", aprobado = true)
+
+        assertThat(leidos()).containsExactly(Triple(4_500L, 400L, false), Triple(4_500L, 400L, false), Triple(4_500L, 400L, false))
+        assertThat(enDuda()).isEqualTo(0)
+    }
+
+    @Test fun `no llama aprobado a un intento del SDK en duda, rechazado, ya entregado a la cola, del motor o de una devolución`() = runBlocking<Unit> {
+        delSdk("sin-respuesta", "HOST_RESPONDIO", aprobado = false)
+        delSdk("en-duda", "INDETERMINADO", aprobado = null)
+        delSdk("chip-rechazo", "INDETERMINADO", aprobado = null) // el banco aprobó y el chip rechazó el cierre: no se sabe
+        delSdk("en-la-cola", "ENTREGADA_A_COLA", aprobado = true)
+        delSdk("motor", "AUTORIZADO", aprobado = true, contexto = """{"cobradoPor":"MOTOR"}""")
+        delSdk("devolucion", "AUTORIZADO", aprobado = true, tipo = PaymentAttemptEntity.KIND_REFUND)
+
+        assertThat(leidos()).isEmpty()
+        assertThat(enDuda()).isEqualTo(3)
+    }
 
     private suspend fun leidos() = db.pendingPaymentDao().observarAprobadosPorSubir().first().map { Triple(it.totalCentavos, it.desdeMillis, it.enLaCola) }
 

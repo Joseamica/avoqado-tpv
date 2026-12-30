@@ -270,16 +270,19 @@ interface PendingPaymentDao {
     suspend fun contarPorSubir(venueId: String? = null): Int
 
     /**
-     * hz:15ec4b14:D11: las tarjetas que el banco YA aprobó y siguen sólo aquí, de la más nueva a la más vieja: las de esta cola (sin el efectivo) y las
-     * de la libreta del motor de la PAX, que no pasan por ella. Las del SDK de Blumon ya las nombra el aviso verde (`observePendingObligations`).
+     * hz:15ec4b14:D11: las tarjetas que el banco YA aprobó y siguen sólo aquí, de la más nueva a la más vieja. Hay tres libretas: esta cola (sin el
+     * efectivo), los intentos del SDK que todavía no llegan a ella y los del motor propio de la PAX, que nunca pasan por ella.
      */
     @Query("""
-        SELECT CAST(ROUND((CAST(amount AS REAL) + CAST(tip AS REAL)) * 100) AS INTEGER) AS totalCentavos, created_at AS desdeMillis, 1 AS enLaCola
+        SELECT 'cola-' || id AS id, CAST(ROUND((CAST(amount AS REAL) + CAST(tip AS REAL)) * 100) AS INTEGER) AS totalCentavos, created_at AS desdeMillis, 1 AS enLaCola
         FROM pending_payments
         WHERE (sync_status IN ('PENDING', 'SYNCING') OR (sync_status = 'FAILED' AND permanent = 0))
           AND NOT (UPPER(reference_number) LIKE 'CASH-%' OR UPPER(COALESCE(authorization_number, '')) LIKE 'EFECTIVO%')
         UNION ALL
-        SELECT importeCentavos, COALESCE(creadoEnParedMs, 0), 0 FROM intentos
+        SELECT attempt_id, amount_cents + tip_cents, created_at, 0 FROM payment_attempts
+        WHERE """ + com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity.SQL_APROBADO_SIN_SUBIR + """
+        UNION ALL
+        SELECT attemptId, importeCentavos, COALESCE(creadoEnParedMs, 0), 0 FROM intentos
         WHERE operacion = 'VENTA' AND estado = 'APROBADO' AND registro = 'PENDIENTE'
         ORDER BY desdeMillis DESC
     """)
@@ -679,5 +682,8 @@ interface PendingPaymentDao {
     suspend fun existeFilaConLlave(idempotencyKey: String): Boolean
 }
 
-/** Un cobro con tarjeta aprobado que esta terminal no ha subido ([PendingPaymentDao.observarAprobadosPorSubir]). [enLaCola] = ya lo cuenta «N pagos pendientes». */
-data class AprobadoPorSubir(val totalCentavos: Long, val desdeMillis: Long, val enLaCola: Boolean)
+/**
+ * Un cobro con tarjeta aprobado que esta terminal no ha subido ([PendingPaymentDao.observarAprobadosPorSubir]). [desdeMillis] = cuándo EMPEZÓ el cobro, no
+ * cuándo se aprobó (0 = la libreta del motor no lo anotó). [enLaCola] = ya lo cuenta «N pagos pendientes».
+ */
+data class AprobadoPorSubir(val id: String, val totalCentavos: Long, val desdeMillis: Long, val enLaCola: Boolean)

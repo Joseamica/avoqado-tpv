@@ -135,6 +135,10 @@ class DeviceHealthViewModel @Inject constructor(
 
     private var aprobados: List<AprobadoPorSubir> = emptyList()
 
+    /** Cuándo vio esta app cada aprobado por primera vez (ahí se aprobó, o ahí se abrió la app), y los que llevan [TARDA_EN_SUBIR_MS] sin subir. */
+    private val vistosDesde = mutableMapOf<String, Long>()
+    private val tardanEnSubir = mutableSetOf<String>()
+
     /** hz:15ec4b14:D11: qué tarjeta ya se aprobó y no ha subido, para la franja; null = ninguna en los últimos 10 min. */
     private val _loCobrado = MutableStateFlow<String?>(null)
     val loCobrado: StateFlow<String?> = _loCobrado.asStateFlow()
@@ -166,8 +170,15 @@ class DeviceHealthViewModel @Inject constructor(
         observeUpdates()
         observePaymentQueue()
         viewModelScope.launch {
-            paymentQueueRepository.observarAprobadosPorSubir().collect {
-                aprobados = it
+            paymentQueueRepository.observarAprobadosPorSubir().collect { lista ->
+                aprobados = lista
+                lista.filter { vistosDesde.putIfAbsent(it.id, System.currentTimeMillis()) == null }.forEach {
+                    viewModelScope.launch {
+                        delay(TARDA_EN_SUBIR_MS)
+                        tardanEnSubir += it.id
+                        updateAlerts()
+                    }
+                }
                 updateAlerts()
             }
         }
@@ -398,9 +409,12 @@ class DeviceHealthViewModel @Inject constructor(
         // hz:15ec4b14:D11: a los 10 min el cliente ya se fue, como en el aviso verde. Con conexión sólo sale si tarda en subir (uno normal
         // tarda 1 a 3 s) y si la cola no lo cuenta ya abajo.
         val ahora = System.currentTimeMillis()
-        val recientes = aprobados.filter { ahora - it.desdeMillis < AvisoDeCobrosPendientes.VENTANA_AVISO_MS }
+        val recientes = aprobados.filter {
+            val desde = it.desdeMillis.takeIf { hora -> hora > 0 } ?: vistosDesde[it.id] ?: ahora
+            ahora - desde < AvisoDeCobrosPendientes.VENTANA_AVISO_MS
+        }
         _loCobrado.value = AvisoDeCobrosPendientes.aprobadosPorSubir(recientes.map { it.totalCentavos })
-        if (alerts.none { it.esSinConexion } && recientes.any { !it.enLaCola && ahora - it.desdeMillis > TARDA_EN_SUBIR_MS }) {
+        if (alerts.none { it.esSinConexion } && recientes.any { !it.enLaCola && it.id in tardanEnSubir }) {
             alerts.add(DeviceAlert.AprobadoPorSubir)
         }
 
@@ -477,8 +491,11 @@ class DeviceHealthViewModel @Inject constructor(
             .distinctBy { it.type } // Remove duplicates (real + simulated)
             .filter { it.type !in dismissedAlerts || it.priority <= 2 } // Critical alerts can't be dismissed
             // Lowest number = highest priority. Sin conexión va antes que «Nueva versión»: sin internet no se puede bajar, y Mesas ya no
-            // repite el aviso (hz:9a3fa1e1:D4).
-            .sortedBy { if (it.esSinConexion || it is DeviceAlert.Conectado) -2 else it.priority }
+            // repite el aviso (hz:9a3fa1e1:D4). El que nombra una tarjeta ya aprobada también va arriba: la franja cerrada sólo enseña el primero.
+            .sortedBy {
+                val nombraLoCobrado = it is DeviceAlert.AprobadoPorSubir || (it is DeviceAlert.PendingPayments && _loCobrado.value != null)
+                if (it.esSinConexion || it is DeviceAlert.Conectado || nombraLoCobrado) -2 else it.priority
+            }
 
         _activeAlerts.value = filteredAlerts
 
@@ -557,7 +574,7 @@ class DeviceHealthViewModel @Inject constructor(
 private const val CONNECTION_RETRY_TIMEOUT_MS = 12_000L
 
 /** Con conexión, a partir de cuándo se avisa que un cobro aprobado no ha subido. */
-private const val TARDA_EN_SUBIR_MS = 15_000L
+internal const val TARDA_EN_SUBIR_MS = 15_000L
 
 /** Lo que dura «Conectado» en la franja al volver la conexión. */
 internal const val CONECTADO_MS = 2_000L

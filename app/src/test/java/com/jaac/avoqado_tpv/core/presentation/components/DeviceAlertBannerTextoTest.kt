@@ -39,7 +39,7 @@ class DeviceAlertBannerTextoTest {
         assertEquals("Sin conexión con Avoqado" to aprobado, textoDelBanner(DeviceAlert.ServerDown, reposo, aprobado))
         assertEquals("Reconectando…" to aprobado, textoDelBanner(DeviceAlert.ServerDown, ConnectionRetryState.Retrying, aprobado))
         assertEquals("1 pago pendiente" to aprobado, textoDelBanner(DeviceAlert.PendingPayments(1, 0), reposo, aprobado))
-        assertEquals("1 pago fallido" to aprobado, textoDelBanner(DeviceAlert.PendingPayments(0, 1), reposo, aprobado))
+        assertEquals("Falta subir lo cobrado" to aprobado, textoDelBanner(DeviceAlert.PendingPayments(0, 1), reposo, aprobado))
         assertEquals("Subiendo lo cobrado" to aprobado, textoDelBanner(DeviceAlert.AprobadoPorSubir, reposo, aprobado))
         // Lo que hay que hacer con el WiFi no se pierde.
         assertEquals(

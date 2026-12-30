@@ -87,6 +87,8 @@ fun renglonesDeTicket(cart: CartState, llave: String, productos: Map<String, Pro
                 )
             },
             nota = item.itemNote,
+            descuentoAutomatico = item.automaticoVigente?.nombre,
+            descuentoAutomaticoCents = item.rebajaAutomaticaCents.takeIf { it > 0 },
         )
     }
 
@@ -123,6 +125,10 @@ private fun lineaDelPedido(item: CartItem, externalId: String): JsonObject {
         item.cortesiaReason?.let { linea.addProperty("cortesiaReason", it) }
     }
     item.itemDiscountId?.let { linea.addProperty("discountId", it) }
+    // hz:2eb4740a:D13: igual que con internet (`AutoDiscountRequest`).
+    item.automaticoVigente?.let {
+        linea.add("autoDiscount", JsonObject().apply { addProperty("firma", it.firma); addProperty("addedAt", it.agregadoEn) })
+    }
     return linea
 }
 

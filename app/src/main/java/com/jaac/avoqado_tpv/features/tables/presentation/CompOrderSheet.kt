@@ -21,6 +21,7 @@ import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
+import com.jaac.avoqado_tpv.features.tables.domain.model.loQueSeCobra
 import com.jaac.avoqado_tpv.features.tables.domain.model.pesos
 import kotlinx.coroutines.launch
 import java.math.BigDecimal
@@ -82,6 +83,8 @@ fun CompOrderSheet(
                         seRegalan.isEmpty() -> "Elige qué productos"
                         porQue.isEmpty() -> if (motivo == null) "Elige el motivo" else "Escribe el motivo"
                         todaLaCuenta -> "Aplicar cortesía a toda la cuenta"
+                        // Lo de toda la cuenta (descuento o servicio) se calcula otra vez con lo que queda: no baja sólo lo que cada uno pagaba.
+                        check?.orderDiscounts.orEmpty().any { it.itemId == null } || check?.serviceChargeAmount?.signum() == 1 -> "Aplicar cortesía"
                         else -> "Aplicar cortesía · ${pesos(sumaDe(seRegalan))}"
                     },
                     // Otro aparato pudo quitar uno ya elegido: sólo va lo que dice el botón.
@@ -114,7 +117,7 @@ fun CompOrderSheet(
                 items(seCobran, key = { it.id }) { item ->
                     SelectableItemRow(
                         item = item,
-                        precio = item.total,
+                        precio = item.loQueSeCobra,
                         selected = item.id in elegidos,
                         onToggle = { if (!isComping) elegidos = if (item.id in elegidos) elegidos - item.id else elegidos + item.id },
                     )

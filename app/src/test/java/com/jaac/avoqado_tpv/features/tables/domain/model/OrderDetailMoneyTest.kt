@@ -76,4 +76,14 @@ class OrderDetailMoneyTest {
 
         assertThat(order.amountLeft).isNull()
     }
+
+    /** hz:2eb4740a:D13. */
+    @Test
+    fun el_descuento_dice_de_que_producto_es_y_con_un_SERVIDOR_que_no_lo_manda_es_null() {
+        val json = """{"id":"order-1","orderDiscounts":[{"id":"d1","name":"Hora feliz","amount":10,"itemId":"i1"},{"id":"d2","itemId":null},{"id":"d3"}]}"""
+
+        val order = gson.fromJson(json, OrderDetail::class.java)
+
+        assertThat(order.orderDiscounts.map { it.itemId }).containsExactly("i1", null, null).inOrder()
+    }
 }

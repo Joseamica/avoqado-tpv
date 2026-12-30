@@ -2,6 +2,7 @@ package com.jaac.avoqado_tpv.features.tables.data
 
 import android.os.SystemClock
 import com.google.common.truth.Truth.assertThat
+import com.jaac.avoqado_tpv.core.data.local.ReglasDeCaja
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository
 import com.jaac.avoqado_tpv.features.tables.data.api.TablesApiService
@@ -16,6 +17,8 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
 import com.jaac.avoqado_tpv.features.tables.domain.model.TableTimeColors
 import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
@@ -50,7 +53,8 @@ class TablesRepositoryReadsTest {
     private val outbox = mockk<SyncOutbox>() // nunca se toca en lecturas
     /** `tables:pay-any` — irrelevante para estos tests; el default niega el override. */
     private val permissions = mockk<PermissionsRepository>(relaxed = true)  // relaxed → hasPermission = false
-    private val repo = TablesRepository(api, outbox, permissions, mockk(relaxed = true))
+    private val reglas = mockk<ReglasDeCaja>(relaxed = true)
+    private val repo = TablesRepository(api, outbox, permissions, mockk(relaxed = true), reglas)
 
     private val venueId = "venue-1"
 
@@ -314,6 +318,37 @@ class TablesRepositoryReadsTest {
 
         assertThat(repo.getProducts(venueId).getOrThrow().single().catalogAt).isEqualTo("2026-12-25T18:00:00.000Z")
         assertThat(repo.getProducts(venueId).getOrThrow().single().catalogAt).isNull()
+    }
+
+    /** hz:2eb4740a:D13: la bajada propia de Mesas trae sus reglas; sin ellas el primer café entraba a precio lleno. */
+    @Test
+    fun el_menu_guarda_sus_reglas_con_la_marca_tomada_antes_de_pedirlo() = runTest {
+        val marca = ReglasDeCaja.Marca("3", 1, 2)
+        every { reglas.marcaDeSalida() } returns marca
+        coEvery { api.getProducts(venueId) } returns Response.success(
+            com.google.gson.Gson().fromJson(
+                """{"catalogAt":"2026-12-29T18:00:00.000Z","automaticos":[{"id":"r1"}],"data":[]}""",
+                com.jaac.avoqado_tpv.features.tables.data.api.dto.ProductsCatalogResponse::class.java,
+            ),
+        )
+
+        assertThat(repo.getProducts(venueId).isSuccess).isTrue()
+
+        coVerifyOrder {
+            reglas.marcaDeSalida()
+            api.getProducts(venueId)
+            reglas.guardar(venueId, match { it.toString() == """[{"id":"r1"}]""" }, "2026-12-29T18:00:00.000Z", marca)
+        }
+    }
+
+    @Test
+    fun un_menu_que_no_bajo_deja_las_reglas_como_estaban() = runTest {
+        coEvery { api.getProducts(venueId) } returns
+            Response.error(500, "{}".toResponseBody("application/json".toMediaTypeOrNull())) andThenThrows IOException("sin red")
+
+        repeat(2) { assertThat(repo.getProducts(venueId).isFailure).isTrue() }
+
+        coVerify(exactly = 0) { reglas.guardar(any(), any(), any(), any()) }
     }
 
     // endregion

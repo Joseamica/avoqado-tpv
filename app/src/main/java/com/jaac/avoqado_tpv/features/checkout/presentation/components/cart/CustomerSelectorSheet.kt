@@ -32,6 +32,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,6 +44,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.jaac.avoqado_tpv.features.checkout.presentation.CheckoutViewModel
 import com.jaac.avoqado_tpv.features.ordering.domain.Customer
+import com.jaac.avoqado_tpv.features.ordering.domain.ayudaParaBuscar
+import com.jaac.avoqado_tpv.features.payment.presentation.components.AvisoDeNombreRepetido
 
 /**
  * Customer picker shown when the operator taps the "Agregar cliente" header
@@ -66,6 +71,9 @@ fun CustomerSelectorSheet(
     val query by viewModel.customerSearchQuery.collectAsState()
     val results by viewModel.customerResults.collectAsState()
     val isSearching by viewModel.isSearchingCustomers.collectAsState()
+    // La hoja abre con los recientes, así que ya se sabe antes de la primera búsqueda.
+    var seOcultanContactos by remember { mutableStateOf(false) }
+    LaunchedEffect(results) { if (results.any { it.contactoOculto != null }) seOcultanContactos = true }
 
     // Eagerly load recent customers when the sheet first appears.
     LaunchedEffect(Unit) {
@@ -119,7 +127,7 @@ fun CustomerSelectorSheet(
                 EmptyRecentsState()
             }
             results.isEmpty() -> {
-                NoMatchesState(query = query)
+                NoMatchesState(query = query, ayuda = ayudaParaBuscar(query, seOcultanContactos))
             }
             else -> {
                 if (query.isBlank()) {
@@ -185,7 +193,7 @@ private fun CustomerResultRow(customer: Customer, onClick: () -> Unit) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            val subtitle = listOfNotNull(customer.phone, customer.email).firstOrNull()
+            val subtitle = customer.telefonoVisible ?: customer.correoVisible
             if (subtitle != null) {
                 Text(
                     text = subtitle,
@@ -195,6 +203,7 @@ private fun CustomerResultRow(customer: Customer, onClick: () -> Unit) {
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            if (customer.nombreRepetido) AvisoDeNombreRepetido()
         }
 
         if (customer.loyaltyPoints > 0) {
@@ -244,7 +253,7 @@ private fun EmptyRecentsState() {
 }
 
 @Composable
-private fun NoMatchesState(query: String) {
+private fun NoMatchesState(query: String, ayuda: String?) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -252,9 +261,10 @@ private fun NoMatchesState(query: String) {
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text = "Sin resultados para “$query”",
+            text = listOfNotNull("Sin resultados para “$query”", ayuda).joinToString("\n"),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
         )
     }
 }

@@ -43,6 +43,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.jaac.avoqado_tpv.core.presentation.components.LineaDeRebaja
+import com.jaac.avoqado_tpv.core.util.CurrencyFormatter
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItem
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
 
@@ -115,7 +117,10 @@ fun CortesiaSubView(
         AlertDialog(
             onDismissRequest = { pendingRemoveItem = null },
             title = { Text("Quitar cortesía") },
-            text = { Text("¿Quitar la cortesía de \"${item.name}\"? El producto vuelve a su precio normal.") },
+            text = {
+                val cuesta = item.copy(isCortesia = false, cortesiaReason = null).totalPriceCents
+                Text("¿Quitar la cortesía de \"${item.name}\"? El producto se vuelve a cobrar: ${CurrencyFormatter.format(cuesta / 100.0)}.")
+            },
             confirmButton = {
                 TextButton(onClick = {
                     onRemove(item.id)
@@ -175,6 +180,7 @@ private fun CortesiaRow(item: CartItem, canCompItems: Boolean, onTap: () -> Unit
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            item.automaticoVigente?.let { LineaDeRebaja(it.etiqueta, item.rebajaAutomaticaCents.toLong()) }
         }
         Spacer(modifier = Modifier.width(12.dp))
         Text(

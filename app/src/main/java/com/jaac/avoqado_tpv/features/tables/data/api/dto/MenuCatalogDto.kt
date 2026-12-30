@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.tables.data.api.dto
 
+import com.google.gson.JsonElement
 import com.google.gson.annotations.JsonAdapter
 import com.google.gson.annotations.SerializedName
 import com.jaac.avoqado_tpv.core.data.network.variantes.OpcionDeVarianteDto
@@ -73,6 +74,8 @@ data class ProductsCatalogResponse(
     @SerializedName("correlationId") val correlationId: String? = null,
     /** La hora del SERVIDOR (ISO) de estos precios; viene en la raíz, no en cada producto. */
     @SerializedName("catalogAt") val catalogAt: String? = null,
+    /** hz:2eb4740a:D13: los descuentos que se ponen solos, sin convertir: una regla ilegible no debe tumbar el menú. */
+    @SerializedName("automaticos") val automaticos: JsonElement? = null,
 )
 
 /**

@@ -50,7 +50,7 @@ class SaldoDeCuentaSeparadaTest {
     private val secureStorage = mockk<SecureStorage>().also { every { it.getSerialNumber() } returns "AVQD-PRUEBA"; every { it.getFirmaDeAutor() } returns null }
     private val api = mockk<TablesApiService>().also { coEvery { it.syncIntents(VENUE, any()) } throws IOException("sin red") }
     private val outbox = SyncOutbox(db.syncIntentDao(), api, secureStorage, shiftRepository = legacyShiftBoundaryFixture())
-    private val repo = TablesRepository(api, outbox, mockk<PermissionsRepository>(relaxed = true), mockk(relaxed = true))
+    private val repo = TablesRepository(api, outbox, mockk<PermissionsRepository>(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
     private var saldos = SaldoDeMesaSinRed(outbox)
     private val alLeer = saldos.sello()
 

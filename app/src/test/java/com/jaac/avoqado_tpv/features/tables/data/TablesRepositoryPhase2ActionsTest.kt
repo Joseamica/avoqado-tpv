@@ -61,7 +61,7 @@ class TablesRepositoryPhase2ActionsTest {
         coEvery { outbox.enqueue(any(), any(), any(), any()) } returns "intent-id"
         coEvery { outbox.discardPending(any()) } returns Unit
         every { outbox.identidadUuid } returns null
-        repo = TablesRepository(api, outbox, permissions, mockk(relaxed = true))
+        repo = TablesRepository(api, outbox, permissions, mockk(relaxed = true), mockk(relaxed = true))
     }
 
     // ══════════════════════════════════════════════════════════════════

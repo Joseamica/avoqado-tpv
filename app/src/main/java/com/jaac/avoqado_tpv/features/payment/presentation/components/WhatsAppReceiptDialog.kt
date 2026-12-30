@@ -67,12 +67,13 @@ import androidx.compose.ui.window.DialogProperties
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.features.ordering.domain.Customer
 import com.jaac.avoqado_tpv.features.ordering.domain.CustomerSearchState
+import com.jaac.avoqado_tpv.features.ordering.domain.ayudaParaBuscar
 import kotlinx.coroutines.delay
 
 private val WhatsAppGreen = Color(0xFF25D366)
 private val WhatsAppDarkGreen = Color(0xFF128C7E)
 
-private data class CountryDialCode(
+internal data class CountryDialCode(
     val flag: String,
     val name: String,
     val code: String,
@@ -88,18 +89,33 @@ private val COUNTRY_CODES = listOf(
     CountryDialCode("\uD83C\uDDF5\uD83C\uDDEA", "Peru", "+51", 9),
 )
 
+/** Lo que se marcaba antes de los diez dígitos de un celular mexicano. */
+private val PREFIJO_VIEJO_DE_MEXICO = Regex("^(521|04[45]|01)(?=\\d{10}$)")
+
+/**
+ * El país y los dígitos de un teléfono guardado. La lada sólo cuenta si el largo cuadra: diez dígitos que empiezan en 56 son de CDMX, no de Chile
+ * (hz:20bf198f:D3). Lo demás es de México, también «52 1 55…» y «044 55…». Un número de otro país se queda entero, para que no se mande recortado a
+ * otra persona: «Enviar» sale apagado y se ve por qué.
+ */
+internal fun ladaYDigitos(telefono: String?): Pair<CountryDialCode, String> {
+    val digitos = telefono.orEmpty().filter { it.isDigit() }
+    COUNTRY_CODES.firstOrNull { digitos.length == it.code.length - 1 + it.digits && digitos.startsWith(it.code.drop(1)) }
+        ?.let { return it to digitos.takeLast(it.digits) }
+    return COUNTRY_CODES.first() to digitos.replace(PREFIJO_VIEJO_DE_MEXICO, "")
+}
+
 /**
  * Dialog for sending payment receipt via WhatsApp.
  *
  * Includes customer search (matching EmailReceiptDialog pattern) — tap a customer to
  * auto-fill their phone number. Also supports manual phone entry with country code picker.
  *
- * Sends the full phone (countryCode + digits) to the callback.
+ * Sends the full phone (countryCode + digits) to the callback o, si es null, la ficha elegida, cuyo teléfono esta persona no ve (hz:e255fb63:D1).
  */
 @Composable
 fun WhatsAppReceiptDialog(
     onDismiss: () -> Unit,
-    onSend: (fullPhone: String) -> Unit,
+    onSend: (fullPhone: String?, cliente: Customer?) -> Unit,
     isLoading: Boolean = false,
     showCustomerSearch: Boolean = true,
     customerSearchState: CustomerSearchState = CustomerSearchState.Idle,
@@ -113,6 +129,8 @@ fun WhatsAppReceiptDialog(
     var selectedCountry by remember { mutableStateOf(COUNTRY_CODES.first()) }
     var showCountryDropdown by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    var elegido by remember { mutableStateOf<Customer?>(null) }
+    val telefonoOculto = elegido?.contactoOculto?.telefono == true
 
     val isValidPhone = phoneDigits.length == selectedCountry.digits
 
@@ -263,25 +281,19 @@ fun WhatsAppReceiptDialog(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 150.dp),
+                                    .heightIn(max = if (elegido == null) 150.dp else 90.dp) // con la nota de abajo, «Enviar» se salía de la terminal
+                                    .verticalScroll(rememberScrollState()),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 customersToShow.take(5).forEach { customer ->
                                     WhatsAppCustomerListItem(
                                         customer = customer,
                                         onClick = {
-                                            customer.phone?.let { customerPhone ->
-                                                val cleanPhone = customerPhone.replace(Regex("[^0-9]"), "")
-                                                val matched = COUNTRY_CODES.firstOrNull { cc ->
-                                                    cleanPhone.startsWith(cc.code.removePrefix("+"))
-                                                }
-                                                if (matched != null) {
-                                                    selectedCountry = matched
-                                                    phoneDigits = cleanPhone.removePrefix(matched.code.removePrefix("+"))
-                                                } else {
-                                                    phoneDigits = cleanPhone.takeLast(selectedCountry.digits)
-                                                }
-                                            }
+                                            // Siempre se cambia: sin teléfono a la vista, el campo se quedaba con el de la persona anterior.
+                                            elegido = customer
+                                            val (pais, digitos) = ladaYDigitos(customer.phone)
+                                            selectedCountry = pais
+                                            phoneDigits = digitos
                                             searchQuery = ""
                                             onResetSearch()
                                             focusManager.clearFocus()
@@ -304,7 +316,7 @@ fun WhatsAppReceiptDialog(
                             }
                         } else if (searchQuery.length >= 2 && customerSearchState is CustomerSearchState.Success) {
                             Text(
-                                text = "No se encontraron clientes",
+                                text = ayudaParaBuscar(searchQuery, recentCustomers.any { it.contactoOculto != null }) ?: "No se encontraron clientes",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier
@@ -360,7 +372,7 @@ fun WhatsAppReceiptDialog(
                                 )
                                 Icon(
                                     imageVector = Icons.Default.ArrowDropDown,
-                                    contentDescription = "Seleccionar pais",
+                                    contentDescription = "Seleccionar país",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp),
                                 )
@@ -398,7 +410,7 @@ fun WhatsAppReceiptDialog(
                             value = phoneDigits,
                             onValueChange = { newValue ->
                                 val digits = newValue.filter { it.isDigit() }
-                                if (digits.length <= selectedCountry.digits) {
+                                if (digits.length <= selectedCountry.digits || digits.length < phoneDigits.length) {
                                     phoneDigits = digits
                                 }
                             },
@@ -441,13 +453,14 @@ fun WhatsAppReceiptDialog(
 
                     // Digit counter
                     Text(
-                        text = "${phoneDigits.length}/${selectedCountry.digits} digitos",
+                        text = "${phoneDigits.length}/${selectedCountry.digits} dígitos",
                         style = MaterialTheme.typography.labelSmall,
                         color = if (isValidPhone) WhatsAppGreen
                         else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.fillMaxWidth(),
                         textAlign = TextAlign.End,
                     )
+                    NotaDelDestino(notaDelDestino(elegido, "teléfono", oculto = telefonoOculto, escrito = phoneDigits))
 
                     Spacer(modifier = Modifier.height(4.dp))
 
@@ -456,10 +469,9 @@ fun WhatsAppReceiptDialog(
                     Button(
                         onClick = {
                             focusManager.clearFocus()
-                            val fullPhone = selectedCountry.code.removePrefix("+") + phoneDigits
-                            onSend(fullPhone)
+                            onSend(phoneDigits.ifEmpty { null }?.let { selectedCountry.code.removePrefix("+") + it }, elegido)
                         },
-                        enabled = isValidPhone && !isLoading,
+                        enabled = (isValidPhone || telefonoOculto && phoneDigits.isEmpty()) && !isLoading,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp),
@@ -547,23 +559,24 @@ private fun WhatsAppCustomerListItem(
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            customer.phone?.let { phone ->
+            customer.telefonoVisible?.let { phone ->
                 Text(
                     text = phone,
                     style = MaterialTheme.typography.bodySmall,
                     color = WhatsAppDarkGreen,
                 )
-            } ?: customer.email?.let { email ->
+            } ?: customer.correoVisible?.let { email ->
                 Text(
                     text = email,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
                 )
             }
+            if (customer.nombreRepetido) AvisoDeNombreRepetido()
         }
 
         // Phone badge
-        if (customer.phone != null) {
+        if (customer.telefonoVisible != null) {
             Box(
                 modifier = Modifier
                     .size(24.dp)
@@ -592,7 +605,7 @@ private fun WhatsAppReceiptDialogPreview() {
     AvoqadoTheme {
         WhatsAppReceiptDialog(
             onDismiss = {},
-            onSend = {},
+            onSend = { _, _ -> },
             isLoading = false,
         )
     }
@@ -604,7 +617,7 @@ private fun WhatsAppReceiptDialogLoadingPreview() {
     AvoqadoTheme {
         WhatsAppReceiptDialog(
             onDismiss = {},
-            onSend = {},
+            onSend = { _, _ -> },
             isLoading = true,
         )
     }

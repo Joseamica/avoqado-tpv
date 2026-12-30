@@ -3,11 +3,14 @@ package com.jaac.avoqado_tpv.features.checkout.data
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
+import com.google.gson.annotations.SerializedName
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItem
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItemType
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
 import com.jaac.avoqado_tpv.features.checkout.domain.model.ReferidoDeLaVenta
+import com.jaac.avoqado_tpv.features.checkout.domain.model.RenglonDeTicket
 import com.jaac.avoqado_tpv.features.checkout.domain.model.SelectedModifier
+import com.jaac.avoqado_tpv.features.checkout.horaFeliz
 import com.jaac.avoqado_tpv.features.ordering.domain.DescuentoDelCliente
 import com.jaac.avoqado_tpv.features.ordering.domain.Discount
 import com.jaac.avoqado_tpv.features.ordering.domain.comoDescuento
@@ -22,6 +25,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.lang.reflect.Modifier
 import java.math.BigDecimal
 
 /**
@@ -236,6 +240,8 @@ class CarritoEnCursoTest {
         assertThat(vuelto.manualDiscountPercent).isNull()
         assertThat(vuelto.discountCents).isEqualTo(735)
         assertThat(vuelto.totalCents).isEqualTo(4165)
+        assertThat(vuelto.items.single().automatico).isNull()
+        assertThat(vuelto.items.single().automaticoQuitado).isFalse()
         assertThat(vuelto.copy(manualDiscountSource = "REFERRAL_NEW_CUSTOMER").descuentoDelReferidoPuesto).isFalse()
     }
 
@@ -259,5 +265,25 @@ class CarritoEnCursoTest {
         val guardado = CarritoEnCurso(contexto).leerGuardado("venue-1")!!
 
         assertThat(guardado.cart.descuentosDelClienteQuitados).isEmpty()
+    }
+
+    /** hz:2eb4740a:D13 */
+    @Test fun `el descuento que se puso solo vuelve igual, puesto o quitado`() = runTest {
+        val renglon = carritoCompleto().items[1].copy(isCortesia = false, cortesiaReason = null, automatico = horaFeliz)
+        val carrito = carritoCompleto().copy(items = listOf(renglon, renglon.copy(id = "i-9", automaticoQuitado = true)))
+        CarritoEnCurso(contexto).guardar("venue-1", llave, carrito)
+
+        assertThat(CarritoEnCurso(contexto).leer("venue-1")!!.second).isEqualTo(carrito)
+    }
+
+    /** El APK de producción renombra lo que no lleva su nombre escrito: el carrito de hoy no lo leería la versión de mañana. */
+    @Test fun `lo guardado del descuento automatico lleva su nombre escrito`() {
+        for (clase in listOf(AutomaticoDto::class.java, ItemDto::class.java, RenglonDeTicket::class.java)) {
+            val sinNombre = clase.declaredFields
+                .filter { !Modifier.isStatic(it.modifiers) && (clase == AutomaticoDto::class.java || "utomatico" in it.name) }
+                .also { assertThat(it).isNotEmpty() }
+                .filter { it.getAnnotation(SerializedName::class.java) == null }
+            assertThat(sinNombre).isEmpty()
+        }
     }
 }

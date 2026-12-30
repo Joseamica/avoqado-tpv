@@ -18,6 +18,7 @@ import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
 import com.jaac.avoqado_tpv.features.tables.data.CuentaParaSeparar
 import com.jaac.avoqado_tpv.features.tables.data.RenglonDeCuenta
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
+import com.jaac.avoqado_tpv.features.tables.domain.model.loQueSeCobra
 import com.jaac.avoqado_tpv.features.tables.domain.model.pesos
 import java.math.BigDecimal
 
@@ -27,7 +28,7 @@ internal fun contarProductos(items: List<OrderDetailItem>): String =
 
 /** Lo que pagan en total los [items]; lo regalado, nada. */
 internal fun sumaDe(items: List<OrderDetailItem>): BigDecimal =
-    items.fold(BigDecimal.ZERO) { suma, item -> if (item.isCortesia) suma else suma + item.total }
+    items.fold(BigDecimal.ZERO) { suma, item -> if (item.isCortesia) suma else suma + item.loQueSeCobra }
 
 /** Lo que enseña [SplitOrderSheet]: la cuenta como está ahora ([cuenta]) y cómo va la separación. */
 data class HojaDeSeparar(
@@ -96,7 +97,7 @@ fun SplitOrderSheet(
                 val item = leidos[renglon.id] ?: OrderDetailItem(id = renglon.id, productName = renglon.nombre, quantity = renglon.cantidad)
                 SelectableItemRow(
                     item = item,
-                    precio = renglon.parteCents?.let { BigDecimal.valueOf(it, 2) } ?: item.total,
+                    precio = renglon.parteCents?.let { BigDecimal.valueOf(it, 2) } ?: item.loQueSeCobra,
                     selected = renglon.id in elegidos,
                     cortesiaSeElige = true,
                     onToggle = {
@@ -109,7 +110,8 @@ fun SplitOrderSheet(
             }
         }
         if (elegidos.size > seVan.size) Nota(SE_MOVIO_UN_PRODUCTO)
-        if (!hoja.cuenta.sinAjustes && renglones.all { it.parteCents != null }) Nota("Con descuentos y servicio incluidos.")
+        val algunoRebajado = leidos.values.any { !it.isCortesia && it.loQueSeCobra.compareTo(it.total) != 0 }
+        if ((algunoRebajado || !hoja.cuenta.sinAjustes) && renglones.all { it.parteCents != null }) Nota("Con descuentos y servicio incluidos.")
         if (hoja.sinRed) Nota(SEPARAR_SIN_RED)
         hoja.fallo?.let { Nota(it, MaterialTheme.colorScheme.error) }
     }

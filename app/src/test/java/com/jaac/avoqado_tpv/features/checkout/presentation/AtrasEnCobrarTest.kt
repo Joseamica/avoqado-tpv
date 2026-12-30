@@ -24,6 +24,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.test.core.app.ApplicationProvider
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
+import com.jaac.avoqado_tpv.features.checkout.sinAutomaticos
 import com.jaac.avoqado_tpv.features.checkout.VentaSinRedEnMemoria
 import com.jaac.avoqado_tpv.features.checkout.data.ActiveCartState
 import com.jaac.avoqado_tpv.features.checkout.presentation.components.ProductGridView
@@ -151,6 +152,7 @@ class AtrasEnCobrarTest {
             every { contarConProblema(any()) } returns MutableStateFlow(0)
         },
         autorizacionDeGerente = mockk(relaxed = true),
+        ponAutomaticos = sinAutomaticos(),
         permissionsRepository = mockk(relaxed = true) { coEvery { hasPermission(any()) } returns true },
     )
 

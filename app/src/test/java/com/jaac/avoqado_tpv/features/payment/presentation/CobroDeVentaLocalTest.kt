@@ -238,6 +238,21 @@ class CobroDeVentaLocalTest {
         assertThat(fila()!!.exitoMostrado).isTrue()
     }
 
+    /** hz:2eb4740a:D13 (Codex código r1 #1): «Ver detalles de la venta» decía $125.00 de una venta cobrada en $100.00. */
+    @Test fun `sin red el exito trae el nombre del descuento que se puso solo, como el papel`() = runTest {
+        val conAutomatico = venta.copy(renglones = venta.renglones.map { it.copy(brutoCents = 12500, descuentoAutomatico = "Hora feliz", descuentoAutomaticoCents = 2500) })
+        seleccionar(conAutomatico)
+        vm.processCashPayment("100.00")
+        esperarFinal()
+
+        val exito = vm.state.value as PaymentState.Success
+        assertThat(exito.receipt).isNull()
+        assertThat(exito.orderItems!!.single().totalPrice).isEqualTo(BigDecimal("125.00"))
+        assertThat(com.jaac.avoqado_tpv.core.printer.TotalesDelCobro.debajoDelDetalle(exito)).containsExactly("Hora feliz" to BigDecimal("-25.00"))
+        val pantalla = java.io.File("src/main/java/com/jaac/avoqado_tpv/features/payment/presentation/PaymentScreen.kt").readText()
+        assertThat(pantalla).contains("debajoDelDetalle = TotalesDelCobro.debajoDelDetalle(currentState)")
+    }
+
     @Test fun `fallar al agendar no borra la fila ni cambia su exito local por error`() = runTest {
         every { PaymentSyncScheduler.runNow(any()) } throws IllegalStateException("WorkManager no disponible")
         vm.processCashPayment("100.00")
@@ -552,6 +567,26 @@ class CobroDeVentaLocalTest {
         // Con el negocio vacío la dirección no existe en el SERVIDOR: contestaba 404 en cada intento.
         coVerify(exactly = 1) { envios.sendReceipt("venue-1", "pago-1", any()) }
         coVerify(exactly = 1) { envios.sendReceiptWhatsApp("venue-1", "pago-1", any()) }
+    }
+
+    @Test fun `sin ver el contacto el ticket se manda a la ficha, y uno escrito manda sobre ella`() = runTest {
+        vm.processCashPayment("100.00")
+        esperarFinal()
+        vuelveElServidor()
+        subeLaCola()
+        esperar("No se registró en pantalla") { (vm.state.value as PaymentState.Success).receipt != null }
+        coEvery { envios.sendReceipt(any(), any(), any()) } returns retrofit2.Response.success(SendReceiptResponse(success = true))
+        val vern = com.jaac.avoqado_tpv.features.ordering.domain.Customer("c-1", "Vern", null, null, null, 0, 0, BigDecimal.ZERO, null)
+
+        listOf(null to "✓ Ticket enviado al correo de Vern", "ana@example.com" to "✓ Ticket enviado a ana@example.com").forEach { (correo, aviso) ->
+            vm.clearSendReceiptMessage()
+            vm.sendReceiptByEmail(correo, vern)
+            esperar("No terminó el envío") { !vm.isSendingReceipt.value && vm.sendReceiptMessage.value != null }
+            assertThat(vm.sendReceiptMessage.value).isEqualTo(aviso)
+        }
+        val pedidos = mutableListOf<com.jaac.avoqado_tpv.features.payment.data.dto.SendReceiptRequest>()
+        coVerify { envios.sendReceipt("venue-1", "pago-1", capture(pedidos)) }
+        assertThat(pedidos.map { it.recipientEmail to it.recipientCustomerId }).isEqualTo(listOf(null to "c-1", "ana@example.com" to null))
     }
 
     // hz:828283a6:D10 y D12: el aviso dice qué hacer (antes: «Error: Error al enviar ticket», «Error de conexión: timeout»), y dos toques

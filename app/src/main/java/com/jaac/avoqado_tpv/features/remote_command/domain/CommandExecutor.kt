@@ -86,9 +86,11 @@ class CommandExecutor @Inject constructor(
     // Resolve lazily to keep credential enrollment and command delivery outside the DI cycle.
     private val heartbeatRepositoryProvider: Provider<com.jaac.avoqado_tpv.core.data.repository.HeartbeatRepository>,
     private val motorDelProceso: Provider<MotorDelProceso>,
+    private val retiroDeTerminal: com.jaac.avoqado_tpv.core.util.RetiroDeTerminal,
 ) {
     private val executionMutex = Mutex()
     private val recoveryMutex = Mutex()
+    private val latidos = java.util.concurrent.atomic.AtomicInteger()
 
     suspend fun recoverPending() {
         // D665: con el candado puesto el velo ya no deja volver a Inicio tocando, así que la recuperación también corre fuera
@@ -133,11 +135,14 @@ class CommandExecutor @Inject constructor(
     }
 
     /**
-     * D665: con el candado puesto nadie cambia de pantalla (el velo detiene el dedo) y fuera de Inicio no hay socket, así que
-     * los eventos que despiertan [recoverPending] no llegan. El latido la despierta mientras dure el candado; sin candado no
-     * hace nada (no agrega consultas al servidor).
+     * Lo que despierta [recoverPending] es cambiar de pantalla, reconectarse o el socket. Si la terminal está quieta en Inicio y ese aviso se
+     * pierde (un corte de segundos, la respuesta que traía la orden, un borrado que esperó a que subiera un cobro), nadie la vuelve a llamar.
+     * Por eso el latido pregunta uno de cada [LATIDOS_POR_CONSULTA] (hz:f41aa8e2:D1); con el candado puesto, en todos (D665: el velo detiene el
+     * dedo y fuera de Inicio no hay socket).
      */
-    suspend fun recoverPendingWhileLocked() { if (lockScreenManager.isCurrentlyLocked()) recoverPending() }
+    suspend fun recoverPendingOnHeartbeat() {
+        if (latidos.incrementAndGet() % LATIDOS_POR_CONSULTA == 0 || lockScreenManager.isCurrentlyLocked()) recoverPending()
+    }
 
     /** El `versionCode` de INSTALL_VERSION o REQUEST_UPDATE, con el mismo parseo flexible que [executeInstallVersion]. */
     private fun versionCodeDelComando(command: TpvCommand): Int? = when (val raw = command.payload?.get("versionCode")) {
@@ -158,6 +163,9 @@ class CommandExecutor @Inject constructor(
 
     companion object {
         private const val TAG = "CommandExecutor"
+
+        /** Cada ~2 min (el latido va cada 30 s): más que los 60 s que tarda el SERVIDOR en volver a ofrecer una orden sin acuse. */
+        private const val LATIDOS_POR_CONSULTA = 4
 
         /** El `motivo` del RESTART que manda el SERVIDOR al prender o apagar el motor propio de cobro. */
         private const val MOTIVO_MOTOR_DE_COBRO = "MOTOR_DE_COBRO"
@@ -259,11 +267,12 @@ class CommandExecutor @Inject constructor(
                     // Segunda revisión I-2: los folios del motor sólo frenan lo que borra la libreta o deja la terminal sin su
                     // registrador. Reiniciar o actualizar no la borran (la recuperación al arrancar los retoma), y una versión nueva
                     // puede ser justo el arreglo de un folio que el SERVIDOR rechaza. Sin `CONCILIAR`: no tiene salida en el aparato.
+                    // hz:f41aa8e2:D1: el efectivo de Mesas y la caja tampoco se borran, pero sin la sesión de su sucursal ya no suben.
                     ((command.type == TpvCommandType.FACTORY_RESET || command.type == TpvCommandType.REMOTE_ACTIVATE) &&
-                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        (kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                             // hz:ec8ddb18:D3: un «Pagar después» sin subir sólo vive aquí. Actualizar o reiniciar no lo borra.
                             db.libretaDao().contarSinRegistrador() + CuentasPorSubir.sinRegistrar(context)
-                        } > 0)
+                        } > 0 || !retiroDeTerminal.yaSubio()))
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 true // A storage error cannot grant permission to discard financial evidence.
@@ -1180,7 +1189,8 @@ class CommandExecutor @Inject constructor(
             // Clear databases
             // Note: Some databases (like pax-database from Blumon SDK) may be locked
             // if they have active connections. This is OK - the app restart will clean them up.
-            context.databaseList().filter { it != com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase.DATABASE_NAME }.forEach { dbName ->
+            // hz:f41aa8e2:D1: la de los cobros se conserva con sus auxiliares; lo más reciente vive en `-wal`.
+            context.databaseList().filterNot { it.startsWith(com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase.DATABASE_NAME) }.forEach { dbName ->
                 try {
                     context.deleteDatabase(dbName)
                     Timber.d("✅ [$TAG] Deleted database: $dbName")

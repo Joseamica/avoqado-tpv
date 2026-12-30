@@ -62,7 +62,7 @@ class Task7LocalShiftViewModelTest {
         coEvery { repo.proyeccionLocalDeCaja("venue") } returns row
         coEvery { repo.resumenLocalDeCaja("venue", row.localSessionId) } returns
             LocalShiftSummary(BigDecimal("50.00"), null, "OPEN", "PENDING", "NONE", null)
-        coEvery { repo.getCurrentShift("venue") } returns Result.Success(shift)
+        coEvery { repo.getCurrentShift("venue", any()) } returns Result.Success(shift)
         coEvery { repo.getShiftHistory("venue", any()) } returns Result.Success(emptyList())
         coEvery { refunds.blockingForVenue("venue") } returns emptyList()
         coEvery { repo.pagosQueBloqueanCierre("venue", any()) } returns PaginaPagosDelCierre(0, emptyList(), 0)
@@ -79,7 +79,7 @@ class Task7LocalShiftViewModelTest {
     @Test fun `empty local storage and network failure allow a local opening without claiming remote absence`() = runTest {
         coEvery { repo.leerCajaLocal("venue") } returns null
         coEvery { repo.getCachedOpenShift("venue") } returns null
-        coEvery { repo.getCurrentShift("venue") } returns Result.Error(ApiException.NetworkError(java.io.IOException("offline")))
+        coEvery { repo.getCurrentShift("venue", any()) } returns Result.Error(ApiException.NetworkError(java.io.IOException("offline")))
         val vm = vm(); runCurrent()
         assertThat((vm.state.value as ShiftState.Error).canOpenLocally).isTrue()
         assertThat(vm.isOffline.value).isTrue()
@@ -99,18 +99,18 @@ class Task7LocalShiftViewModelTest {
     /** hz:ce2d6088:D1 (Codex r1): el Inicio decía «Sin conexión · toca para abrir la caja» y Caja sólo ofrecía «Reintentar». */
     @Test fun `un error 500 deja abrir la caja en cuanto cae el latido, sin volver a preguntar`() = runTest {
         sinNadaGuardado()
-        coEvery { repo.getCurrentShift("venue") } returns Result.Error(ApiException.HttpError(500, "Internal Server Error"))
+        coEvery { repo.getCurrentShift("venue", any()) } returns Result.Error(ApiException.HttpError(500, "Internal Server Error"))
         val vm = vm(); runCurrent()
         assertThat(vm.dejaAbrir()).isFalse() // el latido contesta: se reintenta
         latido.updateState(hasInternet = true, hasServer = false); runCurrent()
         assertThat(vm.dejaAbrir()).isTrue()
-        coVerify(exactly = 1) { repo.getCurrentShift("venue") }
+        coVerify(exactly = 1) { repo.getCurrentShift("venue", any()) }
     }
 
     /** Codex r3 B1: al caer el latido se volvía a preguntar, y el error de red tapaba la negativa. */
     @Test fun `una negativa del servidor se queda aunque despues caiga el latido`() = runTest {
         sinNadaGuardado()
-        coEvery { repo.getCurrentShift("venue") } returnsMany listOf(
+        coEvery { repo.getCurrentShift("venue", any()) } returnsMany listOf(
             Result.Error(ApiException.HttpError(403, "Forbidden")), Result.Error(ApiException.NetworkError(java.io.IOException("offline"))))
         val vm = vm(); runCurrent()
         assertThat(vm.dejaAbrir()).isFalse()
@@ -119,42 +119,22 @@ class Task7LocalShiftViewModelTest {
         assertThat(vm.dejaAbrir()).isFalse()
     }
 
-    private fun servidorColgado(): () -> Int {
+    /** hz:ce2d6088:D1 (PAX, 30-dic): 31 s en «Cargando» con el servidor colgado. El tope lo cumple `ShiftRepository` (`CajaTrabadaSinPermisoRoomTest`). */
+    @Test fun `espera 5 s al servidor si el latido ya cayo, y 10 s si todavia contesta`() = runTest {
         sinNadaGuardado()
-        var enVuelo = 0
-        coEvery { repo.getCurrentShift("venue") } coAnswers { enVuelo++; try { kotlinx.coroutines.awaitCancellation() } finally { enVuelo-- } }
-        return { enVuelo }
-    }
-
-    /** hz:ce2d6088:D1 (PAX, 30-dic): con el servidor colgado, Caja se quedaba 31 s en «Cargando» antes de ofrecer «Abrir caja». */
-    @Test fun `con el servidor colgado y el latido caido, se ofrece abrir la caja a los 5 s`() = runTest {
-        val enVuelo = servidorColgado()
+        coEvery { repo.getCurrentShift("venue", any()) } returns Result.Error(ApiException.NetworkError(java.io.IOException("Sin respuesta")))
         latido.updateState(hasInternet = true, hasServer = false)
         val vm = vm(); runCurrent()
-        testScheduler.advanceTimeBy(4_999); runCurrent()
-        assertThat(vm.state.value).isEqualTo(ShiftState.Loading)
-        testScheduler.advanceTimeBy(2); runCurrent()
+        coVerify(exactly = 1) { repo.getCurrentShift("venue", 5_000L) }
         assertThat(vm.dejaAbrir()).isTrue()
-        assertThat(enVuelo()).isEqualTo(0) // con el botón a la vista no queda ninguna respuesta por llegar (Codex r2 #1)
-        assertThat(vm.isInitialLoading.value).isFalse()
-    }
-
-    /** Codex r3 B2: el latido puede seguir contestando cuando la pregunta por la caja ya se colgó. */
-    @Test fun `con el servidor colgado y el latido bien, a los 10 s`() = runTest {
-        val enVuelo = servidorColgado()
-        latido.updateState(hasInternet = true, hasServer = true)
-        val vm = vm(); runCurrent()
-        testScheduler.advanceTimeBy(9_999); runCurrent()
-        assertThat(vm.state.value).isEqualTo(ShiftState.Loading) // puede ser sólo una red lenta
-        testScheduler.advanceTimeBy(2); runCurrent()
-        assertThat(vm.dejaAbrir()).isTrue()
-        assertThat(enVuelo()).isEqualTo(0)
+        latido.updateState(hasInternet = true, hasServer = true); vm(); runCurrent()
+        coVerify { repo.getCurrentShift("venue", 10_000L) }
     }
 
     /** Si la caída del latido volviera a preguntar por la caja, «Abrir caja» saldría otra vez con el PIN de la apertura a medias. */
     @Test fun `si el latido cae mientras se abre la caja, no se vuelve a preguntar por ella`() = runTest {
         sinNadaGuardado()
-        coEvery { repo.getCurrentShift("venue") } returns Result.Success(null)
+        coEvery { repo.getCurrentShift("venue", any()) } returns Result.Success(null)
         coEvery { repo.openShift(any(), any(), any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
         val vm = vm(); runCurrent()
         vm.openShift(100.0); runCurrent()
@@ -162,7 +142,7 @@ class Task7LocalShiftViewModelTest {
         latido.updateState(hasInternet = true, hasServer = false); runCurrent()
         testScheduler.advanceTimeBy(11_000); runCurrent()
         assertThat(vm.state.value).isEqualTo(ShiftState.Loading)
-        coVerify(exactly = 1) { repo.getCurrentShift("venue") }
+        coVerify(exactly = 1) { repo.getCurrentShift("venue", any()) }
     }
 
     /** Codex r2 #2: releerlo en cada carga borraba el importe a medio escribir en el cierre. */
@@ -179,7 +159,7 @@ class Task7LocalShiftViewModelTest {
     @Test fun `empty local storage does not bypass an explicit server denial`() = runTest {
         coEvery { repo.leerCajaLocal("venue") } returns null
         coEvery { repo.getCachedOpenShift("venue") } returns null
-        coEvery { repo.getCurrentShift("venue") } returns Result.Error(ApiException.HttpError(403, "Forbidden"))
+        coEvery { repo.getCurrentShift("venue", any()) } returns Result.Error(ApiException.HttpError(403, "Forbidden"))
         val vm = vm(); runCurrent()
         assertThat((vm.state.value as ShiftState.Error).canOpenLocally).isFalse()
     }
@@ -188,7 +168,7 @@ class Task7LocalShiftViewModelTest {
         coEvery { repo.leerCajaLocal("venue") } throws IllegalStateException("Room unavailable")
         val vm = vm(); runCurrent()
         assertThat((vm.state.value as ShiftState.Error).canOpenLocally).isFalse()
-        coVerify(exactly = 0) { repo.getCurrentShift(any()) }
+        coVerify(exactly = 0) { repo.getCurrentShift(any(), any()) }
     }
 
     @Test fun `failed legacy cache read is not an empty local store`() = runTest {
@@ -196,13 +176,13 @@ class Task7LocalShiftViewModelTest {
         coEvery { repo.getCachedOpenShift("venue") } throws IllegalStateException("Cache unavailable")
         val vm = vm(); runCurrent()
         assertThat((vm.state.value as ShiftState.Error).canOpenLocally).isFalse()
-        coVerify(exactly = 0) { repo.getCurrentShift(any()) }
+        coVerify(exactly = 0) { repo.getCurrentShift(any(), any()) }
     }
 
     @Test fun `offline opening alternative still denies a caller without create permission`() = runTest {
         coEvery { repo.leerCajaLocal("venue") } returns null
         coEvery { repo.getCachedOpenShift("venue") } returns null
-        coEvery { repo.getCurrentShift("venue") } returns Result.Error(ApiException.NetworkError(java.io.IOException("offline")))
+        coEvery { repo.getCurrentShift("venue", any()) } returns Result.Error(ApiException.NetworkError(java.io.IOException("offline")))
         coEvery { permissions.hasPermission("tpv-shifts:create") } returns false
         val vm = vm(); runCurrent()
         assertThat(vm.canOpenShift.value).isFalse()
@@ -233,7 +213,7 @@ class Task7LocalShiftViewModelTest {
         coEvery { repo.leerCajaLocal("venue") } returns null
         coEvery { repo.getCachedOpenShift("venue") } returns null
         val response = CompletableDeferred<Result<Shift?>>()
-        coEvery { repo.getCurrentShift("venue") } coAnswers { response.await() }
+        coEvery { repo.getCurrentShift("venue", any()) } coAnswers { response.await() }
         val vm = vm(); runCurrent()
         every { storage.getStaffId() } returns "other-staff"
         response.complete(Result.Error(ApiException.NetworkError(java.io.IOException("offline")))); runCurrent()
@@ -249,10 +229,10 @@ class Task7LocalShiftViewModelTest {
     }
 
     @Test fun `local Success cannot clear server offline evidence`() = runTest {
-        coEvery { repo.getCurrentShift("venue") } returns Result.Error(ApiException.NetworkError(java.io.IOException("offline")))
+        coEvery { repo.getCurrentShift("venue", any()) } returns Result.Error(ApiException.NetworkError(java.io.IOException("offline")))
         val vm = vm(); runCurrent()
         assertThat(vm.isOffline.value).isTrue()
-        coEvery { repo.getCurrentShift("venue") } returns Result.Success(shift)
+        coEvery { repo.getCurrentShift("venue", any()) } returns Result.Success(shift)
         vm.loadCurrentShift(); runCurrent()
         assertThat(vm.isOffline.value).isTrue()
     }
@@ -285,7 +265,7 @@ class Task7LocalShiftViewModelTest {
         val bRow = row.copy(localSessionId = b.localShiftSessionId!!, serverShiftId = "remoteB")
         coEvery { repo.leerCajaLocal("venue") } returns com.jaac.avoqado_tpv.features.shift.data.repository.CajaLocalSnapshot(
             b, bRow, LocalShiftSummary(BigDecimal("50.00"), null, "OPEN", "PENDING", "NONE", null))
-        coEvery { repo.getCurrentShift("venue") } returns Result.Success(b)
+        coEvery { repo.getCurrentShift("venue", any()) } returns Result.Success(b)
         coEvery { repo.getShiftHistory("venue", any()) } returns Result.Success(emptyList())
         vm.loadCurrentShift(); runCurrent()
         oldHistory.complete(Result.Success(listOf(shift.copy(status = ShiftStatus.CLOSED))))
@@ -298,7 +278,7 @@ class Task7LocalShiftViewModelTest {
         coEvery { repo.leerCajaLocal("venue") } throws IllegalStateException("SQL read failed")
         val vm = vm(); runCurrent()
         assertThat(vm.state.value).isInstanceOf(ShiftState.Error::class.java)
-        coVerify(exactly = 0) { repo.getCurrentShift(any()) }
+        coVerify(exactly = 0) { repo.getCurrentShift(any(), any()) }
     }
 
     @Test fun `counted close result A cannot replace explicitly adopted B on same remote pair`() = runTest {
@@ -313,7 +293,7 @@ class Task7LocalShiftViewModelTest {
         val bRow = row.copy(localSessionId = b.localShiftSessionId!!)
         coEvery { repo.leerCajaLocal("venue") } returns com.jaac.avoqado_tpv.features.shift.data.repository.CajaLocalSnapshot(
             b, bRow, LocalShiftSummary(BigDecimal("100.00"), null, "OPEN", "CONFIRMED", "NONE", null))
-        coEvery { repo.getCurrentShift("venue") } returns Result.Success(b)
+        coEvery { repo.getCurrentShift("venue", any()) } returns Result.Success(b)
         coEvery { repo.adoptarCajaRemotaParaNuevosGestos("venue", row.localSessionId) } returns Result.Success(bRow)
         vm.adoptRemoteCaja(); runCurrent()
         closing.complete(Result.Success(shift.copy(status = ShiftStatus.CLOSED)))
@@ -346,7 +326,7 @@ class Task7LocalShiftViewModelTest {
         coEvery { repo.leerCajaLocal("venue") } returns com.jaac.avoqado_tpv.features.shift.data.repository.CajaLocalSnapshot(
             projected, confirmed, LocalShiftSummary(BigDecimal("50.00"), null, "OPEN", "CONFIRMED", "NONE", null))
         val known = projected.copy(financialTotalsKnown = null, totalSales = BigDecimal("1500.00"), totalOrders = 25)
-        coEvery { repo.getCurrentShift("venue") } returns Result.Success(known)
+        coEvery { repo.getCurrentShift("venue", any()) } returns Result.Success(known)
         val vm = vm(); runCurrent()
         val visible = (vm.state.value as ShiftState.ShiftActive).shift
         assertThat(visible.totalSales).isEqualTo(BigDecimal("1500.00"))
@@ -359,7 +339,7 @@ class Task7LocalShiftViewModelTest {
         val confirmed = row.copy(serverShiftId = remote, openingStatus = "CONFIRMED")
         coEvery { repo.leerCajaLocal("venue") } returns com.jaac.avoqado_tpv.features.shift.data.repository.CajaLocalSnapshot(
             projected, confirmed, LocalShiftSummary(BigDecimal("50.00"), null, "OPEN", "CONFIRMED", "NONE", null))
-        coEvery { repo.getCurrentShift("venue") } returns Result.Success(projected.copy(financialTotalsKnown = null))
+        coEvery { repo.getCurrentShift("venue", any()) } returns Result.Success(projected.copy(financialTotalsKnown = null))
         val vm = vm(); runCurrent()
         assertThat((vm.state.value as ShiftState.ShiftActive).shift.financialDisplayLines()).contains("Ventas" to "$0.00")
     }
@@ -381,7 +361,7 @@ class Task7LocalShiftViewModelTest {
             val held = CompletableDeferred<com.jaac.avoqado_tpv.features.shift.data.repository.CajaLocalSnapshot?>()
             var reads = 0
             coEvery { repo.leerCajaLocal("venue") } coAnswers { if (++reads == 1) initial else held.await() }
-            coEvery { repo.getCurrentShift("venue") } returns Result.Success(projected.copy(financialTotalsKnown = null, totalSales = BigDecimal("1500.00")))
+            coEvery { repo.getCurrentShift("venue", any()) } returns Result.Success(projected.copy(financialTotalsKnown = null, totalSales = BigDecimal("1500.00")))
             val vm = vm(); runCurrent()
             // A's financial DTO cannot appear while the current local row is still being revalidated.
             assertThat((vm.state.value as ShiftState.ShiftActive).shift.hasKnownFinancialTotals()).isFalse()
@@ -405,7 +385,7 @@ class Task7LocalShiftViewModelTest {
         val cacheRead = CompletableDeferred<Shift?>()
         coEvery { repo.getCachedOpenShift("venue") } coAnswers { cacheRead.await() }
         val currentHttp = CompletableDeferred<Result<Shift?>>()
-        coEvery { repo.getCurrentShift("venue") } coAnswers { currentHttp.await() }
+        coEvery { repo.getCurrentShift("venue", any()) } coAnswers { currentHttp.await() }
         val vm = vm(); runCurrent()
         val bRow = row.copy(localSessionId = "clocal00000000000000000002")
         val b = shift.copy(id = bRow.localSessionId, localShiftSessionId = bRow.localSessionId)

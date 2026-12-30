@@ -305,6 +305,7 @@ fun WelcomeScreen(
         staffName = staffName,
         clockInTime = clockInTime,
         currentShift = currentShift,
+        cajaNegada = (shiftState as? com.jaac.avoqado_tpv.features.shift.presentation.ShiftState.Error)?.sePuedeAbrirAqui(isOffline) == false,
         isOffline = isOffline,
         cachedShiftInfo = cachedShiftInfo.takeUnless { localCaja != null },
         localCaja = localCaja,
@@ -526,6 +527,7 @@ fun WelcomeScreen(
  * @param staffName Staff member's name for greeting
  * @param clockInTime Clock-in time or null if not clocked in
  * @param currentShift Current active shift (null if no shift open)
+ * @param cajaNegada El servidor contestó que no (4xx) al preguntar por la caja: la misma decisión con que Caja no ofrece abrirla
  * @param isOffline Whether device is offline
  * @param cachedShiftInfo Cached shift info for offline display
  * @param onStartPaymentWithAmount Navigate to payment with amount
@@ -538,6 +540,7 @@ internal fun WelcomeScreenContent(
     staffName: String,
     clockInTime: String?,
     currentShift: Shift?,
+    cajaNegada: Boolean = false,
     isOffline: Boolean = false,
     cachedShiftInfo: CachedShiftInfo? = null,
     localCaja: com.jaac.avoqado_tpv.features.shift.presentation.CajaLocalPresentation? = null,
@@ -693,7 +696,10 @@ internal fun WelcomeScreenContent(
     val hasOpenShift = turnoPermiteVender(currentShift, isOffline, cachedShiftInfo)
     val canOperate = hasOpenShift || !isShiftSystemEnabled // Unlock if disabled
     // También sin conexión: la caja se abre en el aparato y sube sola (hz:ce2d6088:D1).
-    val motivoSinTurno = "Abre la caja primero"
+    // null = no se le invita: el servidor ya dijo que no, o los ajustes de la sucursal nunca bajaron y sin ellos la apertura se rechaza.
+    val faltanLosAjustes = remember(isOffline, tpvSettings) { tpvSettingsRepository.faltanLosAjustes() }
+    val abrirAqui = puedeAbrirCaja.takeUnless { cajaNegada || faltanLosAjustes }
+    val motivoSinTurno = if (isOffline && abrirAqui == null) "Sin conexión" else "Abre la caja primero"
 
     // ⏱ Attendance gating: require clock-in before operational buttons
     val motivoSinEntrada = motivoDeAsistencia(currentTimeEntry?.status, requireClockInToLogin, leyendo = isAttendanceLoading)
@@ -1107,7 +1113,7 @@ internal fun WelcomeScreenContent(
                             shift = currentShift,
                             cachedShiftInfo = cachedShiftInfo,
                             localCaja = localCaja,
-                            puedeAbrirCaja = puedeAbrirCaja,
+                            puedeAbrirCaja = abrirAqui,
                             showShiftBanner = shouldShowShiftBanner,
                             onShiftClick = onNavigateToShifts,
                             modifier = Modifier.fillMaxWidth()

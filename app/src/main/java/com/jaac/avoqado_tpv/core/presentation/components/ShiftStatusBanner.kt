@@ -75,7 +75,8 @@ import java.time.format.DateTimeFormatter
  * @param cachedInfo Cached shift info for offline display
  * @param onClick Callback when banner is tapped (navigate to Shifts screen)
  * @param modifier Modifier for customization
- * @param puedeAbrir Si su puesto abre la caja. Sin conexión no hay PIN de gerente que lo supla: se dice quién la abre.
+ * @param puedeAbrir Si su puesto abre la caja. Sin conexión no hay PIN de gerente que lo supla: se dice quién la abre. null = aquí no se puede
+ *   abrir sin el servidor: ni se invita ni se señala a nadie.
  */
 @Composable
 fun ShiftStatusBanner(
@@ -85,7 +86,7 @@ fun ShiftStatusBanner(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     localCaja: com.jaac.avoqado_tpv.features.shift.presentation.CajaLocalPresentation? = null,
-    puedeAbrir: Boolean = true,
+    puedeAbrir: Boolean? = true,
 ) {
     // Determine which UI to show based on online/offline and cached state
     when {
@@ -133,7 +134,7 @@ fun ShiftStatusBanner(
 private fun LocalCajaBanner(
     caja: com.jaac.avoqado_tpv.features.shift.presentation.CajaLocalPresentation,
     isOffline: Boolean,
-    puedeAbrir: Boolean,
+    puedeAbrir: Boolean?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -141,7 +142,7 @@ private fun LocalCajaBanner(
     val lines = listOfNotNull(
         "Sin conexión · guardado en este aparato".takeIf { isOffline },
         caja.notice ?: if (caja.tono == com.jaac.avoqado_tpv.features.shift.presentation.TonoDeCaja.CERRADA)
-            (if (isOffline && !puedeAbrir) "La abre un cajero o gerente" else "Toca para abrir la caja") else caja.knownLines.firstOrNull(),
+            (if (!isOffline || puedeAbrir == true) "Toca para abrir la caja" else "La abre un cajero o gerente".takeIf { puedeAbrir == false }) else caja.knownLines.firstOrNull(),
     )
     Card(
         modifier = modifier.fillMaxWidth().clickable(onClick = onClick),
@@ -288,7 +289,7 @@ private fun OnlineShiftBanner(
 @Composable
 private fun OfflineCachedBanner(
     cachedInfo: CachedShiftInfo,
-    puedeAbrir: Boolean,
+    puedeAbrir: Boolean?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -366,8 +367,11 @@ private fun OfflineCachedBanner(
     }
 }
 
-private fun abrirSinConexion(puedeAbrir: Boolean) =
-    if (puedeAbrir) "Sin conexión · toca para abrir la caja" else "Sin conexión · la abre un cajero o gerente"
+private fun abrirSinConexion(puedeAbrir: Boolean?) = when (puedeAbrir) {
+    true -> "Sin conexión · toca para abrir la caja"
+    false -> "Sin conexión · la abre un cajero o gerente"
+    null -> "Sin conexión al servidor"
+}
 
 /**
  * Sin conexión y sin ninguna caja guardada (terminal nueva, cambiada de sucursal, o el servidor había dicho «sin caja»). Otro aparato
@@ -375,7 +379,7 @@ private fun abrirSinConexion(puedeAbrir: Boolean) =
  */
 @Composable
 private fun OfflineUnknownBanner(
-    puedeAbrir: Boolean,
+    puedeAbrir: Boolean?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {

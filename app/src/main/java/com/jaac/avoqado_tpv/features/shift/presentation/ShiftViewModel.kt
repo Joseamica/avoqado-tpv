@@ -416,11 +416,8 @@ class ShiftViewModel @Inject constructor(
                 _localCaja.value = local?.let { CajaLocalPresentation(it.row, it.summary) }
                 if (local != null) publishShift(local.shift, priorHistory)
                 else if (legacyFallback != null) publishShift(legacyFallback, priorHistory)
-                // Con el servidor colgado, Caja se quedaba 31 s en «Cargando» antes de ofrecer «Abrir caja» (PAX, hz:ce2d6088:D1). Al vencer
-                // el tope se cancela la pregunta: nunca queda una respuesta en vuelo con ese botón a la vista.
-                val result = kotlinx.coroutines.withTimeoutOrNull(if (sinRed) TOPE_SIN_CONEXION_MS else TOPE_CON_CONEXION_MS) {
-                    shiftRepository.getCurrentShift(venueId)
-                } ?: Result.Error(ApiException.NetworkError(java.io.IOException("Sin respuesta a tiempo")))
+                // Con el servidor colgado, Caja se quedaba 31 s en «Cargando» antes de ofrecer «Abrir caja» (PAX, hz:ce2d6088:D1).
+                val result = shiftRepository.getCurrentShift(venueId, if (sinRed) TOPE_SIN_CONEXION_MS else TOPE_CON_CONEXION_MS)
                 if (!vigente()) return@launch
                 when (result) {
                     is Result.Success -> {

@@ -44,7 +44,7 @@ class FranjaDeCajaSinRedTest {
 
     private var toques = 0
 
-    private fun pintar(ultima: CachedShiftInfo?, puedeAbrir: Boolean = true) {
+    private fun pintar(ultima: CachedShiftInfo?, puedeAbrir: Boolean? = true) {
         compose.setContent {
             AvoqadoTheme {
                 // La letra de la app vive en los recursos y estas pruebas no los cargan.
@@ -84,6 +84,14 @@ class FranjaDeCajaSinRedTest {
         compose.onNodeWithText("Sin conexión · la abre un cajero o gerente").assertIsDisplayed()
     }
 
+    /** Codex r4 H2 y H3: el servidor ya dijo que no, o la terminal nunca bajó sus ajustes. Ahí abrirla se rechaza. */
+    @Test
+    fun `si aqui no se puede abrir sin el servidor, no invita ni manda con nadie`() {
+        pintar(null, puedeAbrir = null)
+        compose.onNodeWithText("Sin caja abierta en este aparato").assertIsDisplayed()
+        compose.onNodeWithText("Sin conexión al servidor").assertIsDisplayed()
+    }
+
     @Test
     fun `con una caja abierta guardada no pide abrir otra`() {
         pintar(CachedShiftInfo(isOpen = true, staffName = "", cachedMinutesAgo = 5))
@@ -96,13 +104,16 @@ class FranjaDeCajaSinRedTest {
     @Test
     fun `sin caja, los botones de venta dicen que se abra la caja, tambien sin internet`() {
         val inicio = File("src/main/java/com/jaac/avoqado_tpv/core/presentation/screens/WelcomeScreen.kt").readText()
-        assertThat(inicio).contains("val motivoSinTurno = \"Abre la caja primero\"")
+        assertThat(inicio).contains("val motivoSinTurno = if (isOffline && abrirAqui == null) \"Sin conexión\" else \"Abre la caja primero\"")
+        // La negativa sale de la MISMA decisión que usa Caja, y sin ajustes tampoco se invita (Codex r4 H2 y H3).
+        assertThat(inicio).contains("ShiftState.Error)?.sePuedeAbrirAqui(isOffline) == false")
+        assertThat(inicio).contains("val abrirAqui = puedeAbrirCaja.takeUnless { cajaNegada || faltanLosAjustes }")
         // Pago rápido, Mesas y Cobrar (que comparte su motivo con Cuentas por cobrar).
         assertThat(Regex("!canOperate -> motivoSinTurno").findAll(inicio).count()).isEqualTo(3)
         // El permiso de abrir llega a la franja, y es el que Inicio acaba de bajar (Codex r2 #4). Sin lista no se invita (Codex r3 B3).
         assertThat(inicio).contains("puedeAbrirCaja = permissions?.contains(\"tpv-shifts:create\") == true")
         assertThat(inicio).contains("ultimaListaGuardada()?.contains(\"tpv-shifts:create\") == true")
-        assertThat(inicio).contains("puedeAbrirCaja = puedeAbrirCaja,")
+        assertThat(inicio).contains("puedeAbrirCaja = abrirAqui,")
         // «Usar caja» se lee en vivo de los ajustes, sin una copia que se quede vieja (Codex r3 B4).
         assertThat(inicio).contains("val isShiftSystemEnabled = tpvSettings.enableShifts")
     }

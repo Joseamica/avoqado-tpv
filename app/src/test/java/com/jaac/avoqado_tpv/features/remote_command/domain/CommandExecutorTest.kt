@@ -7,6 +7,7 @@ import com.jaac.avoqado_tpv.BuildConfig
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.manager.LockScreenManager
 import com.jaac.avoqado_tpv.core.data.manager.MaintenanceManager
+import com.jaac.avoqado_tpv.core.data.network.dto.toTpvCommand
 import com.jaac.avoqado_tpv.core.data.repository.HeartbeatRepository
 import com.jaac.avoqado_tpv.features.cobropropio.MotorDelProceso
 import com.jaac.avoqado_tpv.features.cobropropio.SiguienteArranque
@@ -840,6 +841,31 @@ class CommandExecutorTest {
         verify(exactly = 1) { mockSecureStorage.clearAll() }
         assertThat(CommandInbox(mockSecureStorage).previousResult("en-vivo")?.status).isEqualTo(TpvCommandResultStatus.SUCCESS)
         assertThat(cerrada).isTrue()
+    }
+
+    /**
+     * Codex r2 #1: el SERVIDOR autorizó el traslado y se perdió su respuesta; la terminal se reinició y se pasó sola al ver que ya es de la otra
+     * (hz:4c6cc82a:D18). Nadie le va a volver a dar permiso, y la orden se quedaba «ejecutando» para siempre: sin finalizar y sin aceptar otra.
+     */
+    @Test
+    fun `P1 D2 si ya esta en la sucursal que pide el traslado, lo da por hecho sin borrar otra vez`() = runTest {
+        listos(); acusesComoElRepositorio()
+        val traslado = dto("migra-2", "FACTORY_RESET", """{"_deliveryProtocol":2,"_migrationIntent":{"toVenueId":"venue-nueva","assignedMerchantIds":[]}}""")
+        CommandInbox(mockSecureStorage).remember(requireNotNull(traslado.toTpvCommand()))
+        CommandExecutionWindow.setRoute("login")
+
+        every { mockSecureStorage.getVenueId() } returns "venue-anterior"
+        commandExecutor.recoverPending()
+        coVerify(exactly = 0) { mockHeartbeatRepository.commandsReady(any()) } // en el PIN de la anterior espera a Inicio, como siempre
+
+        every { mockSecureStorage.getVenueId() } returns "venue-nueva"
+        commandExecutor.recoverPending()
+        coVerifyOrder {
+            mockHeartbeatRepository.commandsReady(testTerminalId)
+            mockHeartbeatRepository.sendCommandAck("migra-2", testTerminalId, match { it.status == TpvCommandResultStatus.SUCCESS })
+        }
+        coVerify(exactly = 0) { mockHeartbeatRepository.permitCommand(any(), any()) }
+        verify(exactly = 0) { mockSecureStorage.clearAll() }
     }
 
     /** Un recibo entregado sin haberse presentado deja la orden terminada con la sesión vieja: el panel ya no saldría de «Migrando…». */

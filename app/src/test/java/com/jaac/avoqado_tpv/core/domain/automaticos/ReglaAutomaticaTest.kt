@@ -4,6 +4,7 @@ import com.google.gson.JsonParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import timber.log.Timber
 
 /** Las reglas que bajan con el catálogo (hz:2eb4740a:D13): una ilegible se salta y no tumba a las demás. */
 class ReglaAutomaticaTest {
@@ -52,6 +53,22 @@ class ReglaAutomaticaTest {
         val leidas = leer("[${(incompletas + minima + deOtroTipo).joinToString(",")}]")
 
         assertEquals(listOf("r2"), leidas?.map { it.id })
+    }
+
+    @Test
+    fun `el aviso de una regla que se salta dice cual es, y una sin id no lo tumba`() {
+        val avisos = mutableListOf<String>()
+        val arbol = object : Timber.Tree() {
+            override fun log(priority: Int, tag: String?, message: String, t: Throwable?) { avisos += message }
+        }
+        Timber.plant(arbol)
+        try {
+            leer("""[{"id":"r-cortes","name":"Cortes","montoCents":-1,"scope":"ITEM","firma":"f"},{"montoCents":1000},7,null]""")
+        } finally {
+            Timber.uproot(arbol)
+        }
+        assertEquals(4, avisos.size)
+        assertEquals(true, "r-cortes" in avisos.first())
     }
 
     /** Cada una llegaría con dos rebajas, con ninguna o con una condición que esta versión no revisa: precio completo. */

@@ -233,7 +233,7 @@ data class ItemDto(
         imageUrl = imageUrl, colorHex = colorHex, categoryId = categoryId,
         selectedModifiers = modifiers, itemNote = itemNote, priceAdjustmentCents = priceAdjustmentCents,
         isCortesia = isCortesia, cortesiaReason = cortesiaReason, itemDiscountId = itemDiscountId, catalogAt = catalogAt,
-        automatico = automatico?.run { AutomaticoDelRenglon(id, nombre, porcentaje, firma, agregadoEn) },
+        automatico = automatico?.run { AutomaticoDelRenglon(id, nombre, porcentaje, firma, agregadoEn, montoCents) },
         automaticoQuitado = automaticoQuitado == true,
     )
 
@@ -246,7 +246,7 @@ data class ItemDto(
             modifiers = item.selectedModifiers, itemNote = item.itemNote, priceAdjustmentCents = item.priceAdjustmentCents,
             isCortesia = item.isCortesia, cortesiaReason = item.cortesiaReason, itemDiscountId = item.itemDiscountId,
             catalogAt = item.catalogAt,
-            automatico = item.automatico?.run { AutomaticoDto(id, nombre, porcentaje, firma, agregadoEn) },
+            automatico = item.automatico?.run { AutomaticoDto(id, nombre, porcentaje, firma, agregadoEn, montoCents) },
             automaticoQuitado = item.automaticoQuitado,
         )
     }
@@ -259,6 +259,8 @@ data class AutomaticoDto(
     @SerializedName("porcentaje") val porcentaje: Double,
     @SerializedName("firma") val firma: String,
     @SerializedName("agregadoEn") val agregadoEn: String,
+    /** hz:2eb4740a:D14. Nulo en un % y en lo guardado antes de este campo. */
+    @SerializedName("montoCents") val montoCents: Int? = null,
 )
 
 /**

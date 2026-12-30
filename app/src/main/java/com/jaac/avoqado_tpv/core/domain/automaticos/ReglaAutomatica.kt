@@ -45,7 +45,7 @@ fun leerReglas(json: JsonElement?): List<ReglaAutomatica>? {
     if (json == null || !json.isJsonArray) return null
     return json.asJsonArray.mapNotNull { regla ->
         runCatching { regla.asJsonObject.aRegla() }
-            .onFailure { Timber.w("Descuento automático ilegible, se salta: %s", it.message) }
+            .onFailure { Timber.w("Descuento automático %s ilegible, se salta: %s", (regla as? JsonObject)?.get("id"), it.message) }
             .getOrNull()
     }
 }

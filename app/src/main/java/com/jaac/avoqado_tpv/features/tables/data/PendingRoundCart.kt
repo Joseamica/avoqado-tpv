@@ -80,7 +80,7 @@ class PendingRoundCart @Inject constructor() {
         val importeCompleto: BigDecimal get() = effectiveUnitPrice.multiply(BigDecimal(quantity))
 
         /** Lo que rebaja su descuento automático, esté puesto o quitado; en 0 no se enseña ni viaja. */
-        val rebajaDelAutomatico: Long get() = automatico?.rebajaCents(importeCents) ?: 0
+        val rebajaDelAutomatico: Long get() = automatico?.rebajaCents(importeCents, quantity) ?: 0
 
         private val importeCents: Long get() = importeCompleto.movePointRight(2).setScale(0, RoundingMode.HALF_UP).toLong()
         private val rebajaCents: Long get() = if (automaticoQuitado) 0 else rebajaDelAutomatico

@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.compose.runtime.mutableStateOf
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.features.checkout.cafe
+import com.jaac.avoqado_tpv.features.checkout.diezMenos
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItem
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItemType
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
@@ -67,6 +68,21 @@ class AutomaticoEnLaHojaTest {
 
         quitado.queSeTocan().single { it.seLlama("Volver a poner Hora feliz de Latte") }.tocar()
         assertThat(laPantallaAhora().textos()).contains("Cobrar $40.00")
+    }
+
+    /** hz:2eb4740a:D14 · 3 piezas dicen −$30.00, también al volver a ponerlo: con el importe de una sola diría −$10.00. */
+    @Test
+    fun `un monto dice sus pesos por pieza y rebaja todas, puesto y vuelto a poner`() {
+        venta.value = CartState(items = listOf(latte.copy(automatico = diezMenos, quantity = 3)))
+        val puesto = hoja()
+        assertThat(puesto.textos()).containsAtLeast("$150.00", "Cafés ($10 c/u)", "−$30.00", "Quitar", "Cobrar $120.00")
+
+        puesto.queSeTocan().single { it.seLlama("Quitar Cafés de Latte") }.tocar()
+        assertThat(laPantallaAhora().textos()).containsAtLeast("Cafés ($10 c/u)", "Volver a poner", "Cobrar $150.00")
+
+        laPantallaAhora().queSeTocan().single { it.seLlama("Volver a poner Cafés de Latte") }.tocar()
+        assertThat(laPantallaAhora().textos()).containsAtLeast("−$30.00", "Cobrar $120.00")
+        assertThat(laPantallaAhora().textos().filter { "0 %" in it }).isEmpty()
     }
 
     /** Visto en la PAX: los renglones sumaban $159.00 y abajo decía «Subtotal $137.00»; el papel sí decía $159.00. */
@@ -134,6 +150,9 @@ class AutomaticoEnLaHojaTest {
     fun `la ficha ensena el descuento y su boton ya lo trae`() {
         val ficha = nodos { ProductDetailSheet(cafe(), onClose = {}, onAddToCart = {}, automatico = horaFeliz) }
         assertThat(ficha.textos()).containsAtLeast("$50.00", "Hora feliz (20 %)", "−$10.00", "Agregar al carrito $40.00")
+
+        val conMonto = nodos { ProductDetailSheet(cafe(), onClose = {}, onAddToCart = {}, automatico = diezMenos) }
+        assertThat(conMonto.textos()).containsAtLeast("$50.00", "Cafés ($10 c/u)", "−$10.00", "Agregar al carrito $40.00")
 
         val sinDescuento = nodos { ProductDetailSheet(cafe(), onClose = {}, onAddToCart = {}) }
         assertThat(sinDescuento.textos()).contains("Agregar al carrito $50.00")

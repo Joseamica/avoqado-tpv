@@ -171,6 +171,19 @@ class MenuDeMesasTest {
         assertThat(pedidos).containsExactly(true, 0).inOrder()
     }
 
+    /** hz:2eb4740a:D14 */
+    @Test
+    fun D14_un_monto_dice_sus_pesos_por_pieza_en_el_renglon_y_en_la_hoja_de_extras() {
+        val monto = feliz.copy(nombre = "Cafés", porcentaje = 0.0, montoCents = 1000)
+        val fila = nodos { PendingLineRow(cafe.copy(quantity = 3, automatico = monto), seEdita = false, onCantidad = {}) }
+        assertThat(fila.textos()).containsExactly("3× Café", "$150.00", "Cafés ($10 c/u)", "−$30.00").inOrder()
+
+        val tacos = MenuProduct(id = "p", name = "Tacos", price = BigDecimal("50.00"), modifierGroups = listOf(salsas()))
+        val hoja = nodos(enVentana = true) { HojaDeExtras(tacos, onDismiss = {}, onConfirm = { _, _ -> }, automatico = monto) }
+        hoja.queSeTocan().single { it.seLlama("Uno más") }.tocar()
+        assertThat(laVentanaAhora().textos()).containsAtLeast("Cafés ($10 c/u)", "−$20.00", "Agregar 2 · $80.00")
+    }
+
     @Test
     fun D13_quitado_se_ofrece_volver_a_ponerlo_sin_decir_que_rebaja() {
         val pedidos = mutableListOf<Boolean>()

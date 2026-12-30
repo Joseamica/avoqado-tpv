@@ -5,7 +5,9 @@ import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.core.domain.automaticos.PonAutomaticos
 import com.jaac.avoqado_tpv.features.checkout.cafe
 import com.jaac.avoqado_tpv.features.checkout.cobrarDePrueba
+import com.jaac.avoqado_tpv.features.checkout.diezMenos
 import com.jaac.avoqado_tpv.features.checkout.domain.model.PaymentNavigationPayload
+import com.jaac.avoqado_tpv.features.checkout.domain.model.SelectedModifier
 import com.jaac.avoqado_tpv.features.checkout.horaFeliz
 import com.jaac.avoqado_tpv.features.checkout.ordenCreada
 import com.jaac.avoqado_tpv.features.ordering.domain.Order
@@ -147,6 +149,31 @@ class CheckoutViewModelAutomaticoTest {
         every { pon.para(any(), any(), any(), any()) } returns horaFeliz.copy(porcentaje = 100.0)
         vm.addProduct(cafe())
         assertThat(avisoAlCobrarEnCero()).isEqualTo("Venta T-1 completada en $0.00")
+    }
+
+    /** hz:2eb4740a:D14 */
+    @Test
+    fun `los pesos por pieza siguen a las piezas con mas y con menos`() {
+        every { pon.para(any(), any(), any(), any()) } returns diezMenos
+        vm.addProduct(cafe(), quantity = 3)
+        assertThat(vm.cartState.value.totalCents).isEqualTo(12000)
+        vm.incrementQuantity(renglon.id)
+        assertThat(vm.cartState.value.totalCents).isEqualTo(16000)
+        repeat(3) { vm.decrementQuantity(renglon.id) }
+        assertThat(vm.cartState.value.totalCents).isEqualTo(4000)
+    }
+
+    @Test
+    fun `un producto que cuesta menos que el monto queda en cero, nunca negativo, y sus extras si se cobran`() = runTest {
+        every { pon.para(any(), any(), any(), any()) } returns diezMenos
+        vm.addProduct(cafe(centavos = 800))
+        assertThat(vm.cartState.value.totalCents).isEqualTo(0)
+        assertThat(vm.cartState.value.enCeroPorAutomatico).isTrue()
+        assertThat(avisoAlCobrarEnCero()).isEqualTo("Venta T-1 completada en $0.00")
+
+        vm.clearCart()
+        vm.addProduct(cafe(centavos = 800), modifiers = listOf(SelectedModifier("g", "Extras", "m", "Avena", 500)))
+        assertThat(vm.cartState.value.totalCents).isEqualTo(300)
     }
 
     @Test

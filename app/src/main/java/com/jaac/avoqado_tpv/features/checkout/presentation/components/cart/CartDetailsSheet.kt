@@ -439,7 +439,7 @@ private fun ItemsCard(
                     Box(Modifier.sinDobleToque(item.automaticoQuitado).padding(horizontal = 16.dp)) {
                         DescuentoDelRenglon(
                             automatico = automatico,
-                            rebajaCents = automatico.rebajaCents(item.grossLineCents().toLong()),
+                            rebajaCents = automatico.rebajaCents(item.grossLineCents().toLong(), item.quantity),
                             quitado = item.automaticoQuitado,
                             producto = item.name,
                             onCambiar = onCambiarAutomatico?.let { cambiar -> { quitar -> cambiar(item.id, quitar) } },

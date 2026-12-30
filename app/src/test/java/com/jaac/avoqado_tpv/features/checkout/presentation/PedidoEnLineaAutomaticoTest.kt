@@ -10,6 +10,7 @@ import com.jaac.avoqado_tpv.features.checkout.VentaSinRedEnMemoria
 import com.jaac.avoqado_tpv.features.checkout.cafe
 import com.jaac.avoqado_tpv.features.checkout.cobrarDePrueba
 import com.jaac.avoqado_tpv.features.checkout.data.CarritoDto
+import com.jaac.avoqado_tpv.features.checkout.diezMenos
 import com.jaac.avoqado_tpv.features.checkout.domain.model.PaymentNavigationPayload
 import com.jaac.avoqado_tpv.features.checkout.domain.model.SelectedModifier
 import com.jaac.avoqado_tpv.features.checkout.domain.model.VentaLocal
@@ -100,6 +101,24 @@ class PedidoEnLineaAutomaticoTest {
         assertThat(enLinea["discount"].asDouble).isEqualTo(0.0)
         assertThat(guardado["discount"].asInt).isEqualTo(0)
         assertThat(guardado["externalId"]).isEqualTo(enLinea["externalId"])
+    }
+
+    /** hz:2eb4740a:D14 · El monto no viaja: el SERVIDOR lo saca de la firma. Los totales sí tienen que ser los suyos. */
+    @Test
+    fun `con pesos por pieza viaja la misma firma y el total ya rebajado, y uno de cero centavos no viaja`() = runTest {
+        every { pon.para(any(), any(), any(), any()) } returns diezMenos
+        vm.addProduct(cafe(), quantity = 3)
+        vm.addProduct(cafe(centavos = 0))
+
+        val venta = cobrarSinRespuesta()
+
+        val enLinea = mandados.single()
+        val guardado = JsonParser.parseString(venta.pedidoJson).asJsonObject
+        assertThat(enLinea.automaticos()).containsExactly(firma, null).inOrder()
+        assertThat(guardado.automaticos()).containsExactly(firma, null).inOrder()
+        assertThat(enLinea["subtotal"].asDouble to enLinea["total"].asDouble).isEqualTo(150.0 to 120.0)
+        assertThat(guardado["subtotal"].asInt to guardado["total"].asInt).isEqualTo(15000 to 12000)
+        assertThat(venta.renglones.first().descuentoAutomatico to venta.renglones.first().descuentoAutomaticoCents).isEqualTo("Cafés" to 3000)
     }
 
     @Test

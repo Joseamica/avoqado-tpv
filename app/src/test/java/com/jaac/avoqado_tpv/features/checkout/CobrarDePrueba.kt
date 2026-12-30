@@ -22,6 +22,9 @@ internal fun sinAutomaticos(): PonAutomaticos = mockk { every { para(any(), any(
 /** hz:2eb4740a:D13 · El descuento que se pone solo en estas pruebas. */
 internal val horaFeliz = AutomaticoDelRenglon("r-1", "Hora feliz", 20.0, "v1.firma", "2026-12-29T18:00:00.000Z")
 
+/** hz:2eb4740a:D14 · El que rebaja pesos por pieza: $10 en cada una. */
+internal val diezMenos = horaFeliz.copy(nombre = "Cafés", porcentaje = 0.0, montoCents = 1000)
+
 internal fun cafe(centavos: Int = 5000, catalogAt: String? = "2026-12-29T17:00:00.000Z") = Product(
     id = "p-1", name = "Café", sku = "CF", price = BigDecimal(centavos).movePointLeft(2), categoryId = "cat-1", categoryName = "Bebidas",
     description = null, emoji = "☕", imageUrl = null, available = true, catalogAt = catalogAt,

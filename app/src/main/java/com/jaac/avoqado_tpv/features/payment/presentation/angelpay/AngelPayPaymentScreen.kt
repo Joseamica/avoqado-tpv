@@ -39,9 +39,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.produceState
 import com.jaac.avoqado_tpv.features.ordering.domain.Customer
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -492,7 +492,10 @@ fun AngelPayPaymentScreen(
                 LaunchedEffect(successState.referenceNumber) { viewModel.marcarExitoDeVentaLocalMostrado() }
                 // Por el cobro y no por la cuenta: una venta sin red o de «Otro importe» no trae su cuenta, y una dividida es de varios.
                 val pago = pagoDelTicket(successState)
-                val clienteDeLaVenta by produceState<Customer?>(null, pago) { value = viewModel.clienteDelCobro(pago) }
+                // Se pregunta cada vez que se abre el envío: ya cobrado, en la tablet todavía le agregan o le cambian el cliente.
+                var vecesAbierto by remember { mutableIntStateOf(0) }
+                var clienteDeLaVenta by remember(pago, vecesAbierto) { mutableStateOf<Customer?>(null) }
+                LaunchedEffect(pago, vecesAbierto) { if (vecesAbierto > 0) clienteDeLaVenta = viewModel.clienteDelCobro(pago) }
                 val isPrinting by viewModel.isPrinting.collectAsStateWithLifecycle()
                 val isUploadingProofOfSale by viewModel.isUploadingProofOfSale.collectAsStateWithLifecycle()
                 val proofOfSaleComplete by viewModel.proofOfSaleComplete.collectAsStateWithLifecycle()
@@ -510,6 +513,7 @@ fun AngelPayPaymentScreen(
                     onSendReceiptWhatsApp = viewModel::sendReceiptByWhatsApp,
                     isSendingReceipt = isSendingReceipt,
                     clienteDeLaVenta = clienteDeLaVenta,
+                    onAbrirEnvio = { vecesAbierto++ },
                     // 📸 Serialized (SIM) sale — post-payment proof-of-sale, mirrors Blumon.
                     // isSerializedFlow false for a normal payment → success screen is
                     // byte-identical to before (QR always shown).

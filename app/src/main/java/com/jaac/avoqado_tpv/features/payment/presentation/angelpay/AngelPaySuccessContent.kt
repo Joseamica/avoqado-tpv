@@ -102,6 +102,8 @@ fun AngelPaySuccessContent(
     onSendReceiptWhatsApp: (String?, Customer?) -> Unit = { _, _ -> },
     /** hz:20bf198f:D8: a quién se le vendió, con su correo y su teléfono (o «oculto») ya puestos para mandarle el ticket. */
     clienteDeLaVenta: Customer? = null,
+    /** Al abrir «Correo» o «WhatsApp»: se pregunta de quién es ahora, que lo pudieron agregar en la tablet ya cobrado. */
+    onAbrirEnvio: () -> Unit = {},
     isSendingReceipt: Boolean = false,
     onNavigateHome: () -> Unit,
     /**
@@ -653,7 +655,7 @@ fun AngelPaySuccessContent(
                             .weight(1f)
                             .fillMaxHeight()
                             .background(receiptChromeFill())
-                            .clickable(enabled = !isSendingReceipt) { showEmailDialog = true },
+                            .clickable(enabled = !isSendingReceipt) { onAbrirEnvio(); showEmailDialog = true },
                         contentAlignment = Alignment.Center,
                     ) {
                         Row(
@@ -698,7 +700,7 @@ fun AngelPaySuccessContent(
                             .weight(1f)
                             .fillMaxHeight()
                             .background(receiptChromeFill())
-                            .clickable(enabled = !isSendingReceipt) { showWhatsAppDialog = true },
+                            .clickable(enabled = !isSendingReceipt) { onAbrirEnvio(); showWhatsAppDialog = true },
                         contentAlignment = Alignment.Center,
                     ) {
                         Row(

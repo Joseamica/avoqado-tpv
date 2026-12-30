@@ -185,6 +185,23 @@ class HojaDelPagoTrasDevolverTest {
         assertThat(aLaCaja[3].second).isEqualTo("Este pago ya fue reembolsado")
     }
 
+    /** Visto en la PAX (30-dic): con «Pagos» abierto de antes, la caja abría la copia vieja del cobro. */
+    @Test
+    fun `P1 lo que pide la caja se abre con lo de ahora aunque la lista traiga el pago de hace rato`() {
+        abrirDesdeVerEnPagos()
+        val conUnaParteDevuelta = pago.copy(refundedAmount = BigDecimal("4.00"))
+        porId = { Result.Success(PaginatedPayments(listOf(conUnaParteDevuelta), 1, 1, 1)) }
+        laCajaPide("p1")
+        assertThat(laHoja()).isEqualTo(conUnaParteDevuelta)
+
+        // Con un SERVIDOR anterior, que ignora el filtro, vale la de la lista: como antes.
+        porId = { Result.Success(PaginatedPayments(listOf(pago.copy(id = "otro")), 1, 1, 1)) }
+        nav.navigate(NavRoute.Payments.createRoute(autoOpenPaymentId = "p1", solicitud = "otra vez")) { launchSingleTop = true }
+        esperar()
+        assertThat(laHoja()).isEqualTo(pago)
+        assertThat(aLaCaja).containsExactly("s-p1" to null, "otra vez" to null)
+    }
+
     @Test
     fun `si la lista no cargo, la caja lo lee en ese momento y no espera callada`() {
         abrirDesdeVerEnPagos()

@@ -679,17 +679,22 @@ class PaymentsViewModel @Inject constructor(
     /**
      * Abre el detalle de UN pago por su id, aunque no esté entre los últimos que ya bajaron (uno de ayer en un negocio con mucha venta). Contesta
      * null si quedó enfrente y se puede reembolsar aquí; si no, por qué. Es lo que lee la caja que lo pidió (hz:15ec4b14:D7).
+     *
+     * [deLaCaja]: siempre se le pregunta al SERVIDOR. Con «Pagos» abierto de antes, la lista trae el cobro de hace rato: sin lo que la caja ya
+     * devolvió, o sin el número de Blumon que llegó después (visto en la PAX, 30-dic). La lista sólo vale con un SERVIDOR anterior, que ignora
+     * el filtro.
      */
-    fun abrirPorId(paymentId: String, contestar: (motivo: String?) -> Unit = {}) {
+    fun abrirPorId(paymentId: String, deLaCaja: Boolean = false, contestar: (motivo: String?) -> Unit = {}) {
         viewModelScope.launch {
-            val pago = when (val actual = _state.value) {
+            val enLaLista = when (val actual = _state.value) {
                 is PaymentsState.Success -> actual.payments
                 is PaymentsState.LoadingMore -> actual.payments
                 else -> emptyList()
-            }.firstOrNull { it.id == paymentId } ?: run {
+            }.firstOrNull { it.id == paymentId }
+            val pago = enLaLista?.takeIf { !deLaCaja } ?: run {
                 val resultado = paymentRepository.getPaymentHistory(secureStorage.getVenueId().orEmpty(), 1, 1, paymentId = paymentId)
                 if (resultado !is Result.Success) return@launch contestar(NO_SE_PUDO_BUSCAR)
-                resultado.data.payments.firstOrNull { it.id == paymentId } ?: return@launch contestar(NO_ESTA_ESE_PAGO)
+                resultado.data.payments.firstOrNull { it.id == paymentId } ?: enLaLista ?: return@launch contestar(NO_ESTA_ESE_PAGO)
             }
             _canProcessRefund.value = permissionsRepository.hasPermission("payments:refund")
             revisarDevolucionPorConfirmar(paymentId)

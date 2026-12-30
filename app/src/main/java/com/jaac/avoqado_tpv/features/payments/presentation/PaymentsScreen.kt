@@ -124,7 +124,7 @@ fun PaymentsScreen(
         // Si la lista no cargó, «Ver en Pagos» espera a «Reintentar»; a la caja se le contesta de una vez.
         if (state is PaymentsState.Loading || state is PaymentsState.Error && autoOpenSolicitud == null) return@LaunchedEffect
         autoOpenedKey = estaVez
-        viewModel.abrirPorId(pid) { motivo -> autoOpenSolicitud?.let { onRespuestaALaCaja(it, motivo) } }
+        viewModel.abrirPorId(pid, deLaCaja = autoOpenSolicitud != null) { motivo -> autoOpenSolicitud?.let { onRespuestaALaCaja(it, motivo) } }
     }
 
     var showFilterDialog by remember { mutableStateOf(false) }

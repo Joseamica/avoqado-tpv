@@ -673,17 +673,38 @@ class PaymentsViewModel @Inject constructor(
         Timber.d("📋 [PaymentsViewModel] Showing payment detail: ${payment.id}")
         _selectedPaymentForDetail.value = payment
         _showPaymentDetailSheet.value = true
-        revisarDevolucionPorConfirmar(payment.id)
+        viewModelScope.launch { revisarDevolucionPorConfirmar(payment.id) }
+    }
+
+    /**
+     * Abre el detalle de UN pago por su id, aunque no esté entre los últimos que ya bajaron (uno de ayer en un negocio con mucha venta). Contesta
+     * null si quedó enfrente y se puede reembolsar aquí; si no, por qué. Es lo que lee la caja que lo pidió (hz:15ec4b14:D7).
+     */
+    fun abrirPorId(paymentId: String, contestar: (motivo: String?) -> Unit = {}) {
+        viewModelScope.launch {
+            val pago = when (val actual = _state.value) {
+                is PaymentsState.Success -> actual.payments
+                is PaymentsState.LoadingMore -> actual.payments
+                else -> emptyList()
+            }.firstOrNull { it.id == paymentId } ?: run {
+                val resultado = paymentRepository.getPaymentHistory(secureStorage.getVenueId().orEmpty(), 1, 1, paymentId = paymentId)
+                if (resultado !is Result.Success) return@launch contestar(NO_SE_PUDO_BUSCAR)
+                resultado.data.payments.firstOrNull { it.id == paymentId } ?: return@launch contestar(NO_ESTA_ESE_PAGO)
+            }
+            _canProcessRefund.value = permissionsRepository.hasPermission("payments:refund")
+            revisarDevolucionPorConfirmar(paymentId)
+            showPaymentDetail(pago)
+            val puede = getRefundAvailability(pago)
+            contestar(if (puede.canRefund) null else puede.reason ?: "Este pago no se puede reembolsar en esta terminal.")
+        }
     }
 
     /** ¿Este pago tiene una devolución de AngelPay por confirmar o registrar? Se lee al abrir su detalle (por pago). */
-    private fun revisarDevolucionPorConfirmar(paymentId: String) {
+    private suspend fun revisarDevolucionPorConfirmar(paymentId: String) {
         val devoluciones = recordAngelPayRefundUseCase ?: return
         if (currentProcessorType() != ProcessorType.ANGELPAY) return
-        viewModelScope.launch {
-            val porConfirmar = devoluciones.tieneDevolucionPorResolver(paymentId)
-            _devolucionesPorConfirmar.update { if (porConfirmar) it + paymentId else it - paymentId }
-        }
+        val porConfirmar = devoluciones.tieneDevolucionPorResolver(paymentId)
+        _devolucionesPorConfirmar.update { if (porConfirmar) it + paymentId else it - paymentId }
     }
 
     /**
@@ -823,6 +844,11 @@ class PaymentsViewModel @Inject constructor(
             canRefund = payment.isRefundable(),
             reason = baseReason,
         )
+    }
+
+    private companion object {
+        const val NO_ESTA_ESE_PAGO = "La terminal no encontró ese pago. Puede ser que quien la está usando no pueda ver los cobros de los demás."
+        const val NO_SE_PUDO_BUSCAR = "La terminal no pudo cargar ese pago. Revisa su conexión e inténtalo otra vez."
     }
 
     private fun currentProcessorType(): ProcessorType {

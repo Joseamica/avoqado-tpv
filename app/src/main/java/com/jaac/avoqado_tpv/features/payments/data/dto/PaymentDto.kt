@@ -194,7 +194,10 @@ data class PaymentHistoryRequestBody(
     val toDate: String? = null,  // ISO 8601 format
 
     @SerializedName("staffId")
-    val staffId: String? = null
+    val staffId: String? = null,
+
+    @SerializedName("paymentId")
+    val paymentId: String? = null,
 )
 
 /**

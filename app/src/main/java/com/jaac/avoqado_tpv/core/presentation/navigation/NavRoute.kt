@@ -107,8 +107,8 @@ sealed class NavRoute(val route: String) {
      * - Date range filter (7d, 30d, 90d, all time)
      * - Payment method filter (CASH, CARD, all)
      */
-    data object Payments : NavRoute("payments?autoOpenPaymentId={autoOpenPaymentId}&solicitud={solicitud}") {
-        val argumentos get() = listOf("autoOpenPaymentId", "solicitud").map { navArgument(it) { type = NavType.StringType; nullable = true; defaultValue = null } }
+    data object Payments : NavRoute("payments?autoOpenPaymentId={autoOpenPaymentId}&solicitud={solicitud}&importe={importe}&propina={propina}") {
+        val argumentos get() = listOf("autoOpenPaymentId", "solicitud", "importe", "propina").map { navArgument(it) { type = NavType.StringType; nullable = true; defaultValue = null } }
 
         /**
          * Build a Payments route URL. Pass [autoOpenPaymentId] to auto-open
@@ -119,12 +119,15 @@ sealed class NavRoute(val route: String) {
          *
          * [solicitud] distingue cada vez que la caja pide la devolución: la hoja se abre sola una vez por solicitud, y la segunda del
          * mismo pago también la abre.
+         *
+         * [importe] y [propina], en centavos: lo que se eligió en la caja para reembolsar (hz:15ec4b14:D7).
          */
-        fun createRoute(autoOpenPaymentId: String? = null, solicitud: String? = null): String {
+        fun createRoute(autoOpenPaymentId: String? = null, solicitud: String? = null, importe: Long? = null, propina: Int? = null): String {
             return if (autoOpenPaymentId.isNullOrBlank()) {
                 "payments"
             } else {
-                "payments?autoOpenPaymentId=$autoOpenPaymentId" + solicitud?.let { "&solicitud=${Uri.encode(it)}" }.orEmpty()
+                "payments?autoOpenPaymentId=$autoOpenPaymentId" + solicitud?.let { "&solicitud=${Uri.encode(it)}" }.orEmpty() +
+                    importe?.let { "&importe=$it" }.orEmpty() + propina?.let { "&propina=$it" }.orEmpty()
             }
         }
     }

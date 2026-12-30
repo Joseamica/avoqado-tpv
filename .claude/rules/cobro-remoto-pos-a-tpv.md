@@ -173,9 +173,9 @@ terminal se ignoran. Ningún evento financiero debe destruir trabajo del cajero 
 **Contrato del reembolso remoto:** `terminal:refund_request` solicita ABRIR la interfaz de devolución;
 no autoriza ni acredita un reembolso. `opened` sólo puede enviarse después de confirmar que la navegación
 aceptó y mostró el pago solicitado. Si un cobro activo impide abrirlo, responder el fallo correspondiente
-del protocolo de reembolso; nunca `opened`. (Hoy `HomeViewModel.openRemoteRefund` contesta `opened` de
-inmediato y `AppNavigation` puede descartar la petición si hay un cobro en curso: es un falso positivo
-conocido.) El resultado financiero de la devolución se verifica por separado en procesador, cola, libreta
+del protocolo de reembolso; nunca `opened`. (Desde hz:15ec4b14:D7 lo contesta `AppNavigation` cuando
+`PaymentsScreen` ya tiene enfrente ese pago, aunque haya que buscarlo; con un cobro en curso, sin sesión, sin el
+pago o si aquí no se puede reembolsar, `rejected` con el motivo. Las versiones sin ese cambio contestan `opened` de inmediato.) El resultado financiero de la devolución se verifica por separado en procesador, cola, libreta
 y servidor. Incluir expresamente la celda «reembolso remoto mientras se está cobrando».
 
 ## Con el motor propio de cobro (hito 3; apagado en todas las terminales)

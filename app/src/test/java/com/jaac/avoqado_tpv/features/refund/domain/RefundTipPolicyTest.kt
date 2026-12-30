@@ -37,6 +37,22 @@ class RefundTipPolicyTest {
     }
 
     @Test
+    fun `sin la propina, lo mas que se reembolsa es la venta`() {
+        fun tope(reembolsado: String, conPropina: Boolean, puedeDejarla: Boolean) = topeDelReembolso(
+            originalTotalAmount = BigDecimal("120.00"),
+            originalTipAmount = BigDecimal("20.00"),
+            alreadyRefundedAmount = BigDecimal(reembolsado),
+            includeTip = conPropina,
+            canKeepTip = puedeDejarla,
+        )
+
+        assertThat(tope("0.00", conPropina = false, puedeDejarla = true)).isEqualTo(BigDecimal("100.00"))
+        assertThat(tope("0.00", conPropina = true, puedeDejarla = true)).isEqualTo(BigDecimal("120.00"))
+        assertThat(tope("30.00", conPropina = false, puedeDejarla = false)).isEqualTo(BigDecimal("90.00"))
+        assertThat(tope("130.00", conPropina = true, puedeDejarla = false)).isEqualTo(BigDecimal.ZERO)
+    }
+
+    @Test
     fun `Nexgo always includes tip because AngelPay only supports the full refund`() {
         val result = resolveRefundTipSelection(
             requestedAmount = BigDecimal("120.00"),

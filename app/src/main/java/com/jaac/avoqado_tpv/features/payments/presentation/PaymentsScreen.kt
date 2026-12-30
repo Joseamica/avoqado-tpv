@@ -68,6 +68,8 @@ fun PaymentsScreen(
     autoOpenPaymentId: String? = null,
     /** Quién la pidió esta vez: la caja puede volver a pedir el MISMO pago, y entonces se abre otra vez. */
     autoOpenSolicitud: String? = null,
+    /** Sólo si lo pidió la caja: null = el pago quedó enfrente y se puede reembolsar; si no, por qué. */
+    onRespuestaALaCaja: (solicitud: String, motivo: String?) -> Unit = { _, _ -> },
     onBack: () -> Unit = {},
     onNavigateToRefund: (Payment) -> Unit = {},
     /** D20: «Por revisar», debajo de la barra de arriba, para que se vea aunque el historial no cargue sin red. */
@@ -119,15 +121,10 @@ fun PaymentsScreen(
         val pid = autoOpenPaymentId ?: return@LaunchedEffect
         val estaVez = "$pid|${autoOpenSolicitud.orEmpty()}"
         if (autoOpenedKey == estaVez) return@LaunchedEffect
-        val currentState = state
-        val payments = when (currentState) {
-            is PaymentsState.Success -> currentState.payments
-            is PaymentsState.LoadingMore -> currentState.payments
-            else -> return@LaunchedEffect
-        }
-        val match = payments.firstOrNull { it.id == pid } ?: return@LaunchedEffect
+        // Si la lista no cargó, «Ver en Pagos» espera a «Reintentar»; a la caja se le contesta de una vez.
+        if (state is PaymentsState.Loading || state is PaymentsState.Error && autoOpenSolicitud == null) return@LaunchedEffect
         autoOpenedKey = estaVez
-        viewModel.showPaymentDetail(match)
+        viewModel.abrirPorId(pid) { motivo -> autoOpenSolicitud?.let { onRespuestaALaCaja(it, motivo) } }
     }
 
     var showFilterDialog by remember { mutableStateOf(false) }

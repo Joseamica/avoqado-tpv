@@ -57,6 +57,9 @@ class HojaDelPagoTrasDevolverTest {
     private val devuelto = pago.copy(refundedAmount = BigDecimal("10.00"), isFullyRefunded = true)
     private var enElServidor = pago
     private var contesta: suspend () -> Result<PaginatedPayments> = { Result.Success(PaginatedPayments(listOf(enElServidor), 1, 1, 20)) }
+    /** Lo que contesta el SERVIDOR al buscar un pago por su id. */
+    private var porId: suspend (String) -> Result<PaginatedPayments> = { Result.Success(PaginatedPayments(emptyList(), 0, 1, 1)) }
+    private val aLaCaja = mutableListOf<Pair<String, String?>>()
     private lateinit var pagos: PaymentsViewModel
     private lateinit var nav: NavHostController
     private lateinit var devolucion: NavBackStackEntry
@@ -67,8 +70,8 @@ class HojaDelPagoTrasDevolverTest {
     /** La ruta de «Pagos» y la de la devolución, cableadas como en `AppNavigation`; se abre como «Ver en Pagos». */
     private fun abrirDesdeVerEnPagos() {
         val repositorio = mockk<PaymentRepository>()
-        coEvery { repositorio.getPaymentHistory(any(), any(), any(), any(), any(), any()) } coAnswers {
-            contesta()
+        coEvery { repositorio.getPaymentHistory(any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            arg<String?>(6)?.let { porId(it) } ?: contesta()
         }
         val datos = mockk<SecureStorage>(relaxed = true) { every { getVenueId() } returns "v1"; every { getSerialNumber() } returns "" }
         val permisos = mockk<PermissionsRepository> { coEvery { hasPermission(any()) } returns true }
@@ -84,6 +87,7 @@ class HojaDelPagoTrasDevolverTest {
                         onRefundRefreshConsumed = { entrada.savedStateHandle.remove<Boolean>("refreshAfterRefund") },
                         autoOpenPaymentId = entrada.arguments?.getString("autoOpenPaymentId"),
                         autoOpenSolicitud = entrada.arguments?.getString("solicitud"),
+                        onRespuestaALaCaja = { solicitud, motivo -> aLaCaja += solicitud to motivo },
                         onNavigateToRefund = { nav.navigate("devolucion") },
                     )
                 }
@@ -136,6 +140,62 @@ class HojaDelPagoTrasDevolverTest {
         nav.navigate(NavRoute.Payments.createRoute(autoOpenPaymentId = "p1", solicitud = "caja 2/&")) { launchSingleTop = true }
         esperar()
         assertThat(laHoja()).isEqualTo(pago)
+        assertThat(aLaCaja).containsExactly("caja 2/&" to null)
+    }
+
+    // ---- hz:15ec4b14:D7: «Abierta en la terminal» se contestaba antes de saber si el pago estaba enfrente.
+
+    private fun laCajaPide(id: String) {
+        nav.navigate(NavRoute.Payments.createRoute(autoOpenPaymentId = id, solicitud = "s-$id", importe = 500)) { launchSingleTop = true }
+        esperar()
+    }
+
+    @Test
+    fun `P1 un pago que no esta entre los ultimos se busca, y hasta tenerlo enfrente se le contesta a la caja`() {
+        abrirDesdeVerEnPagos()
+        val deAyer = pago.copy(id = "ayer")
+        val busqueda = CompletableDeferred<Result<PaginatedPayments>>()
+        porId = { id -> assertThat(id).isEqualTo("ayer"); busqueda.await() }
+
+        laCajaPide("ayer")
+        assertThat(aLaCaja).isEmpty()
+
+        busqueda.complete(Result.Success(PaginatedPayments(listOf(deAyer), 1, 1, 1)))
+        esperar()
+        assertThat(laHoja()).isEqualTo(deAyer)
+        assertThat(aLaCaja).containsExactly("s-ayer" to null)
+    }
+
+    @Test
+    fun `P1 si no lo encuentra, no hay red o aqui no se puede, la caja lee por que y no Abierta`() {
+        abrirDesdeVerEnPagos()
+        laCajaPide("ajeno")
+        // Un SERVIDOR anterior ignora el filtro y contesta el último pago: tampoco es ése.
+        porId = { Result.Success(PaginatedPayments(listOf(pago), 1, 1, 1)) }
+        laCajaPide("viejo")
+        porId = { Result.Error(com.jaac.avoqado_tpv.core.domain.models.ApiException.NetworkError(java.io.IOException("sin red"))) }
+        laCajaPide("sin-red")
+        porId = { id -> Result.Success(PaginatedPayments(listOf(pago.copy(id = id, isFullyRefunded = true)), 1, 1, 1)) }
+        laCajaPide("ya-reembolsado")
+
+        assertThat(aLaCaja.map { it.first }).containsExactly("s-ajeno", "s-viejo", "s-sin-red", "s-ya-reembolsado").inOrder()
+        assertThat(aLaCaja[0].second).startsWith("La terminal no encontró ese pago.")
+        assertThat(aLaCaja[1].second).isEqualTo(aLaCaja[0].second)
+        assertThat(aLaCaja[2].second).startsWith("La terminal no pudo cargar ese pago.")
+        assertThat(aLaCaja[3].second).isEqualTo("Este pago ya fue reembolsado")
+    }
+
+    @Test
+    fun `si la lista no cargo, la caja lo lee en ese momento y no espera callada`() {
+        abrirDesdeVerEnPagos()
+        val sinRed = Result.Error(com.jaac.avoqado_tpv.core.domain.models.ApiException.NetworkError(java.io.IOException("sin red")))
+        contesta = { sinRed }
+        porId = { sinRed }
+        pagos.loadPayments()
+        esperar()
+        assertThat(pagos.state.value).isInstanceOf(PaymentsState.Error::class.java)
+        laCajaPide("otro")
+        assertThat(aLaCaja.single().second).startsWith("La terminal no pudo cargar ese pago.")
     }
 
     @Test

@@ -272,6 +272,8 @@ sealed interface SocketEvent {
      *
      * @param maxRefundableCents informativo para la pantalla; quien valida el
      *   monto de verdad es el servicio de reembolsos del server.
+     * @param amountCents lo que se eligió en la caja, con la propina incluida (hz:15ec4b14:D7). Null = todo lo que queda.
+     * @param tipRefundCents cuánto de eso es propina. Null = la reparte el SERVIDOR, como siempre.
      */
     data class TerminalRefundRequest(
         val requestId: String,
@@ -279,7 +281,9 @@ sealed interface SocketEvent {
         val maxRefundableCents: Long,
         val reason: String?,
         val venueId: String,
-        val timestamp: String
+        val timestamp: String,
+        val amountCents: Long? = null,
+        val tipRefundCents: Int? = null,
     ) : SocketEvent
 
     // ========================================

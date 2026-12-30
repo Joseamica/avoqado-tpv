@@ -24,6 +24,17 @@ internal fun canKeepStaffTip(
         originalTotalAmount > originalTipAmount &&
         alreadyRefundedAmount.compareTo(BigDecimal.ZERO) == 0
 
+/** Lo más que se puede reembolsar con esa elección: sin la propina, sólo la venta (hz:15ec4b14:D7: el botón decía más de lo que salía). */
+internal fun topeDelReembolso(
+    originalTotalAmount: BigDecimal,
+    originalTipAmount: BigDecimal,
+    alreadyRefundedAmount: BigDecimal,
+    includeTip: Boolean,
+    canKeepTip: Boolean,
+): BigDecimal =
+    if (canKeepTip && !includeTip) originalTotalAmount - originalTipAmount
+    else (originalTotalAmount - alreadyRefundedAmount).coerceAtLeast(BigDecimal.ZERO)
+
 /**
  * Converts the operator's choice into a request the processor can actually honor.
  *

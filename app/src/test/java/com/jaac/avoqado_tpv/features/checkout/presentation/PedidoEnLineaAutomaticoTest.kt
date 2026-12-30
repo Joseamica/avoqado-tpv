@@ -11,9 +11,11 @@ import com.jaac.avoqado_tpv.features.checkout.cafe
 import com.jaac.avoqado_tpv.features.checkout.cobrarDePrueba
 import com.jaac.avoqado_tpv.features.checkout.data.CarritoDto
 import com.jaac.avoqado_tpv.features.checkout.diezMenos
+import com.jaac.avoqado_tpv.features.checkout.domain.descuentosParaImprimir
 import com.jaac.avoqado_tpv.features.checkout.domain.model.PaymentNavigationPayload
 import com.jaac.avoqado_tpv.features.checkout.domain.model.SelectedModifier
 import com.jaac.avoqado_tpv.features.checkout.domain.model.VentaLocal
+import com.jaac.avoqado_tpv.features.checkout.domain.renglonesParaImprimir
 import com.jaac.avoqado_tpv.features.checkout.horaFeliz
 import com.jaac.avoqado_tpv.features.ordering.data.api.OrderApiService
 import com.jaac.avoqado_tpv.features.ordering.data.dto.ApiResponse
@@ -119,6 +121,10 @@ class PedidoEnLineaAutomaticoTest {
         assertThat(enLinea["subtotal"].asDouble to enLinea["total"].asDouble).isEqualTo(150.0 to 120.0)
         assertThat(guardado["subtotal"].asInt to guardado["total"].asInt).isEqualTo(15000 to 12000)
         assertThat(venta.renglones.first().descuentoAutomatico to venta.renglones.first().descuentoAutomaticoCents).isEqualTo("Cafés" to 3000)
+        // Lo mismo en la pantalla y en el papel sin internet: a precio completo y lo rebajado aparte, con su nombre.
+        assertThat(vm.cartState.value.totalCents to venta.totalCents).isEqualTo(12000 to 12000)
+        assertThat(renglonesParaImprimir(venta).map { it.totalPrice.toPlainString() }).containsExactly("150.00", "0.00").inOrder()
+        assertThat(descuentosParaImprimir(venta)!!.map { it.nombre to it.monto.toPlainString() }).containsExactly("Cafés" to "30.00")
     }
 
     @Test

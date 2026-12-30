@@ -46,6 +46,7 @@ import com.jaac.avoqado_tpv.features.tables.data.TARJETA_REGISTRANDOSE
 import com.jaac.avoqado_tpv.features.tables.data.TARJETA_SUBIENDOSE
 import com.jaac.avoqado_tpv.features.tables.data.TARJETA_SIN_REGISTRAR
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
+import com.jaac.avoqado_tpv.features.tables.data.SaldoSinRed
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.domain.EsperaDeMesa
 import com.jaac.avoqado_tpv.features.tables.domain.NivelDeEspera
@@ -514,6 +515,41 @@ class MesasEnPantallaTest {
             readOnly = false, readOnlyForPayment = false, lockOwnerName = null, snackbarHostState = SnackbarHostState(),
             onNavigateBack = {}, onAddProducts = {}, onSendRound = {}, onRetryLoad = {}, onNavigateToCheckout = {},
         )
+    }
+
+    /** Una mesa abierta sin internet en esta terminal: [mandados], lo que ya se envió; [reabierta], la app se reinició y ya no los puede listar. */
+    private fun abiertaAqui(saldo: SaldoSinRed, mandados: List<PendingRoundCart.Line> = emptyList(), reabierta: Boolean = false) = nodos {
+        TableOrderScreenContent(
+            session = TableSession.Active(tableId = "m10", tableNumber = "M10", areaName = "Salón", orderId = "local-1", isProvisional = true),
+            check = null, isLoadingCheck = false, checkLoadFailed = false, isSending = false, sendTakingLong = false,
+            pendingLines = emptyList(), queuedLines = mandados, rondaSinSubir = reabierta || mandados.isNotEmpty(), saldoSinRed = saldo,
+            readOnly = false, readOnlyForPayment = false, lockOwnerName = null, snackbarHostState = SnackbarHostState(), isOnline = false,
+            onNavigateBack = {}, onAddProducts = {}, onSendRound = {}, onRetryLoad = {}, onNavigateToCheckout = {},
+        )
+    }.textos()
+
+    /** hz:2eb4740a:D14: con «$10 menos», una crema de $8 deja la mesa en $0.00: no hay qué cobrar y el pie no decía por qué. */
+    @Test
+    fun D14_la_mesa_abierta_sin_internet_que_sus_descuentos_dejaron_en_cero_dice_cuando_se_cierra() {
+        val diezMenos = AutomaticoDelRenglon("r1", "Cremas", 0.0, "firma", "2026-12-29T18:00:00Z", montoCents = 1000)
+        val crema = PendingRoundCart.Line(productId = "p", name = "Crema de manos", unitPrice = BigDecimal("8.00"), automatico = diezMenos)
+        val corte = PendingRoundCart.Line(productId = "c", name = "Corte", unitPrice = BigDecimal("50.00"), quantity = 3, automatico = diezMenos)
+        fun saldo(rondas: String, cobrado: String = "0.00") = SaldoSinRed.Conocido(BigDecimal(rondas), BigDecimal(cobrado))
+
+        val mesas = mapOf(
+            "en cero" to abiertaAqui(saldo("0.00"), listOf(crema)),
+            "en cero, tras reiniciar la app" to abiertaAqui(saldo("0.00"), reabierta = true),
+            "sin nada enviado" to abiertaAqui(saldo("0.00")),
+            "ya pagada" to abiertaAqui(saldo("120.00", cobrado = "120.00"), listOf(corte)),
+            "recién enviada: el saldo todavía es el de antes de esa ronda" to abiertaAqui(saldo("0.00"), listOf(crema, corte)),
+            "en gris" to abiertaAqui(SaldoSinRed.EnGris(MESA_COBRO_POR_REVISAR), listOf(crema)),
+            "con saldo" to abiertaAqui(saldo("120.00"), listOf(corte)),
+        )
+
+        assertThat(mesas.filterValues { "Esta cuenta está en \$0.00: ciérrala cuando vuelva la conexión." in it }.keys)
+            .containsExactly("en cero", "en cero, tras reiniciar la app")
+        assertThat(mesas.filterValues { textos -> textos.any { it.startsWith("Cobrar") || it == "Cerrar cuenta" } }.keys).containsExactly("con saldo")
+        assertThat(mesas.getValue("en gris")).contains(MESA_COBRO_POR_REVISAR)
     }
 
     /** Con internet lento, tras una cortesía la cuenta se queda ~3 s con el importe de antes: el botón no lo promete. */

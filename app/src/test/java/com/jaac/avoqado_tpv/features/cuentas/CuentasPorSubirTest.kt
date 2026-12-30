@@ -493,6 +493,8 @@ class CuentasPorSubirTest {
         cuentas.subir()
 
         val pedido = servidor.subidas.single()
+        assertThat(pedido.getAsJsonArray("items").single().asJsonObject["autoDiscount"].toString())
+            .isEqualTo("""{"firma":"v1.firma","addedAt":"2026-12-29T18:00:00.000Z"}""")
         assertThat(pedido["subtotal"].asInt to pedido["total"].asInt).isEqualTo(10000 to 8000)
         assertThat(cuentas.cuentasPorSubir.value).isEmpty()
     }

@@ -715,13 +715,68 @@ class ColaDeChecadasTest {
         assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno).isNull()
     }
 
-    /** Codex r10 #2: nombró el turno de la mañana, que ya había cerrado en la tablet; el SERVIDOR cerró el que tenía abierto. */
-    @Test fun `P1 si la salida cerro otro turno que el que nombraba, no queda TRABAJANDO en el de la mañana`() = prueba {
-        val cola = cola()
-        cola.asistencia("v1", "ana") { con(turno("de-la-mañana", 8)) }
-        contesta = { Response.success("""{"timeEntryId":"de-la-tarde"}""".toResponseBody()) }
+    /**
+     * Codex r10 #2: salió en la tablet, que no tenía internet, y volvió a entrar aquí. El SERVIDOR no aceptaba esa entrada, así que la pantalla enseñaba
+     * el turno de la mañana y su salida lo nombró. En cuanto la acepta, esa salida es de ella.
+     */
+    @Test fun `P1 al aceptarse la entrada, la salida que toco despues es de ella aunque nombrara el turno anterior`() = prueba {
+        val cola = conLaEntradaChocada()
         cola.checar(salida().queCierra("de-la-mañana"))
+        contesta = { si(it) } // la tablet por fin mandó su salida
+        hay.value = NetworkStatus.Available
+        runCurrent()
+        assertThat(llegaron.takeLast(2).map { it.tipo to it.timeEntryId }).isEqualTo(listOf(ENTRADA to null, SALIDA to "turno-k1"))
+        assertThat(dao.contarQueBajarDeVersionBorraria()).isEqualTo(0)
         assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno).isNull()
+    }
+
+    /** Codex r11 #3: la entrada que choca no la detiene, y la salida llega primero al turno de la mañana, que la tablet ya cerró. */
+    @Test fun `P1 una salida que se adelanto a su entrada espera por ella, no se da por rechazada`() = prueba {
+        val cola = conLaEntradaChocada()
+        contesta = {
+            if (it.tipo == ENTRADA) no(503, "") else no(409, """{"code":"YA_TIENE_SALIDA","message":"Ya tiene salida.","details":{"timeEntryId":"de-la-mañana"}}""")
+        }
+        hay.value = NetworkStatus.Available
+        runCurrent()
+        assertThat(cola.checar(salida().queCierra("de-la-mañana"))).isEqualTo(Checada.Guardada(sinRed = false))
+        assertThat(cola.asistencia("v1", "ana") { SIN_RED }.run { listOf(turno, porEnviar, aviso) }).isEqualTo(listOf(null, true, null))
+        contesta = { si(it) }
+        advanceTimeBy(20 * 60_000)
+        assertThat(llegaron.takeLast(2).map { it.tipo to it.timeEntryId }).isEqualTo(listOf(ENTRADA to null, SALIDA to "turno-k1"))
+        assertThat(dao.contarQueBajarDeVersionBorraria()).isEqualTo(0)
+    }
+
+    /** Dirección r3: después de esa salida entró en la tablet, y aquí marcó también la salida de ese turno. */
+    @Test fun `P1 de una entrada solo es la salida que le sigue, no la de un turno que abrio despues en otro aparato`() = prueba {
+        val cola = conLaEntradaChocada()
+        cola.checar(salida().queCierra("de-la-mañana"))
+        cola.checar(salida().queCierra("el-tercero"))
+        contesta = { si(it) }
+        hay.value = NetworkStatus.Available
+        runCurrent()
+        assertThat(llegaron.takeLast(3).map { it.timeEntryId }).isEqualTo(listOf(null, "turno-k1", "el-tercero"))
+    }
+
+    @Test fun `P1 tambien es de ella si quien la trae aceptada es la lista`() = prueba {
+        val cola = conLaEntradaChocada()
+        cola.checar(salida().queCierra("de-la-mañana"))
+        cola.asistencia("v1", "ana") { con(turno("turno-k1", 9).copy(llaveEntrada = "k1")) }
+        contesta = { si(it) }
+        hay.value = NetworkStatus.Available
+        runCurrent()
+        assertThat(llegaron.last().run { tipo to timeEntryId }).isEqualTo(SALIDA to "turno-k1")
+    }
+
+    /** Su entrada subió sin respuesta, salió y volvió a entrar en la tablet, y aquí marcó la salida de ese segundo turno. */
+    @Test fun `P1 la entrada de un turno que ya termino no se queda con la salida del siguiente`() = prueba {
+        contesta = { throw IOException("se perdió la respuesta") }
+        val cola = cola().also { it.start() }
+        cola.checar(entrada())
+        corrido += 5 * 3_600_000L
+        cola.checar(salida().queCierra(cola.asistencia("v1", "ana") { con(turno("el-segundo", 13)) }.turno!!.id))
+        contesta = { if (it.tipo == ENTRADA) si(it, """, "repetida": true, "yaTerminada": true""") else si(it) }
+        advanceTimeBy(5 * 60_000)
+        assertThat(llegaron.last().run { tipo to timeEntryId }).isEqualTo(SALIDA to "el-segundo")
     }
 
     /** Codex r9 #5 */
@@ -979,6 +1034,21 @@ class ColaDeChecadasTest {
             it.arranque = { arranque }
             colas += it
         }
+
+    /** Sin internet marcó su entrada (`k1`), al subir chocó con el turno de la mañana, y se volvió a ir el internet. */
+    private suspend fun TestScope.conLaEntradaChocada(): ColaDeChecadas {
+        hay.value = NetworkStatus.Unavailable
+        val cola = cola().also { it.start() }
+        cola.checar(entrada())
+        contesta = { no(409, """{"code":"YA_TIENE_ENTRADA","message":"Ya tienes una entrada abierta."}""") }
+        hay.value = NetworkStatus.Available
+        runCurrent()
+        hay.value = NetworkStatus.Unavailable
+        runCurrent()
+        corrido += 60_000
+        assertThat(cola.asistencia("v1", "ana") { con(turno("de-la-mañana", 8)) }.turno?.id).isEqualTo("de-la-mañana")
+        return cola
+    }
 
     private fun entrada(quien: String = "ana") =
         ChecadaPendienteEntity("k${++llaves}", "v1", null, quien, ENTRADA, firma = "firma-$quien")

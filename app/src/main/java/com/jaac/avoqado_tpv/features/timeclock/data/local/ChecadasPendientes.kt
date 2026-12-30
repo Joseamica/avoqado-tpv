@@ -83,6 +83,21 @@ interface ChecadasPendientesDao {
     @Query("UPDATE checadas_pendientes SET time_entry_id = :timeEntryId WHERE llave_entrada = :llaveEntrada AND time_entry_id IS NULL")
     suspend fun ponerTurno(llaveEntrada: String, timeEntryId: String)
 
+    /**
+     * El SERVIDOR tiene abierto el turno de esa ENTRADA: la SALIDA que su persona tocó enseguida aquí es de él, aunque mientras chocaba la pantalla
+     * le enseñara el anterior. La de más adelante no: ya es de otro turno.
+     */
+    @Query(
+        "UPDATE checadas_pendientes SET time_entry_id = :timeEntryId, llave_entrada = NULL WHERE tipo = 'SALIDA' AND por_revisar = 0 AND :entrada = " +
+            "(SELECT e.llave FROM checadas_pendientes e WHERE e.staff_id = checadas_pendientes.staff_id AND " +
+            "e.venue_id = checadas_pendientes.venue_id AND e.rowid < checadas_pendientes.rowid ORDER BY e.rowid DESC LIMIT 1)",
+    )
+    suspend fun esDeElla(entrada: String, timeEntryId: String)
+
+    /** Esa SALIDA sube detrás de esa ENTRADA. */
+    @Query("UPDATE checadas_pendientes SET time_entry_id = NULL, llave_entrada = :entrada WHERE llave = :llave")
+    suspend fun esperarA(llave: String, entrada: String)
+
     @Query("UPDATE checadas_pendientes SET por_revisar = 1, codigo = :codigo, mensaje = :mensaje WHERE llave = :llave")
     suspend fun marcarEnRevision(llave: String, codigo: String, mensaje: String)
 

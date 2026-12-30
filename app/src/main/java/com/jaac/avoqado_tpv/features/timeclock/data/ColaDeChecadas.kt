@@ -368,6 +368,7 @@ class ColaDeChecadas @Inject constructor(
             val suyo = turnos.firstOrNull { it.llaveEntrada == f.llave } ?: continue
             turnoDe[f.llave] = suyo.id
             dao.ponerTurno(f.llave, suyo.id)
+            if (suyo.isClockedIn) dao.esDeElla(f.llave, suyo.id)
             confirmadas++
             soltar(f)
         }
@@ -465,14 +466,13 @@ class ColaDeChecadas @Inject constructor(
             is RespuestaDeChecada.Subio -> memoria.withLock {
                 // Mientras se mandaba, la lista ya la trajo ([yaLasTiene]). Un turno que alguna de las dos vio terminado, ya no se abre.
                 if (!r.yaTerminada && dao.porLlave(f.llave) == null) return@withLock Checada.Registrada
-                // Nombró uno que ya había cerrado en otro aparato: el SERVIDOR cerró el que tenía abierto. Ninguno de los dos sigue.
-                if (f.tipo == SALIDA && f.timeEntryId != null) apuntar(f)
                 // En este orden, por si la app muere a la mitad: primero el turno que se recuerda (una salida que ya lo nombra no cierra otro) y al final
                 // se suelta la fila, que si no vuelve a subir con su llave.
                 apuntar(f.copy(timeEntryId = r.timeEntryId, ocurrioAt = r.hora?.toEpochMilli() ?: f.ocurrioAt), yaTerminada = r.yaTerminada)
                 if (f.tipo == ENTRADA) {
                     turnoDe[f.llave] = r.timeEntryId
                     dao.ponerTurno(f.llave, r.timeEntryId)
+                    if (!r.yaTerminada) dao.esDeElla(f.llave, r.timeEntryId)
                 }
                 confirmadas++
                 if (r.salidaNoUsada) aRevision(f, SALIDA_NO_USADA, r.hora.toString()) else Checada.Registrada.also { soltar(f) }
@@ -481,11 +481,15 @@ class ColaDeChecadas @Inject constructor(
                 // Ese turno ya acabó: no se sigue recordando abierto. Sin saber cuál es, no se quita ninguno.
                 val turno = f.timeEntryId ?: r.timeEntryId
                 if (r.codigo == "YA_TIENE_SALIDA" && turno != null) memoria.withLock { apuntar(f.copy(timeEntryId = turno)); confirmadas++ }
+                // Se adelantó a la entrada que tocó justo antes, que chocaba: es de ésa.
+                val suEntrada = if (r.codigo != "YA_TIENE_SALIDA") null else dao.pendientesDe(f.staffId).takeWhile { it.llave != f.llave }
+                    .lastOrNull { it.venueId == f.venueId }?.takeIf { it.tipo == ENTRADA }
                 val desde = f.primerChoqueEn?.takeIf { it <= ahora } ?: ahora // en el futuro: la anotó un reloj adelantado
                 // Con la persona enfrente se le dice ahí mismo, y lo que ya se le dijo no se vuelve a mandar. Salvo que su entrada pueda venir en
                 // camino: eso no es un error suyo.
                 val seLeDice = conPersona && !(r.codigo == "ENTRADA_NO_ENCONTRADA" && f.timeEntryId == null)
-                if (r.definitivo || seLeDice || ahora - desde >= PLAZO_DE_UN_CHOQUE_MS) aRevision(f, r.codigo, r.mensaje)
+                if (suEntrada != null) null.also { dao.esperarA(f.llave, suEntrada.llave) }
+                else if (r.definitivo || seLeDice || ahora - desde >= PLAZO_DE_UN_CHOQUE_MS) aRevision(f, r.codigo, r.mensaje)
                 else null.also { dao.aplazar(f.llave, reintento, desde, r.codigo, r.mensaje) }
             }
             is RespuestaDeChecada.SinSaber -> {

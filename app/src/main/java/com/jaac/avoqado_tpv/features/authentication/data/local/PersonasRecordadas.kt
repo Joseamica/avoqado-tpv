@@ -51,7 +51,7 @@ class PersonasRecordadas @Inject constructor(private val secureStorage: SecureSt
         val permisos = antes.find { it.es(entrada.venueId, entrada.staffId) }?.permisos
         val lasDemas = antes.filterNot { it.pin == comprobacion || it.entrada.staffId == entrada.staffId || it.vence <= ahora() }
         if (entrada.role == SUPERADMIN || entrada.isMasterLogin == true) lasDemas
-        else (lasDemas + PersonaRecordada(comprobacion, vence, sinDatosDeContacto, permisos)).takeLast(MAXIMO)
+        else lasDemas + PersonaRecordada(comprobacion, vence, sinDatosDeContacto, permisos)
     }
 
     /** La lista que acaba de bajar quien está adentro. Vacía = la dieron de baja. No alarga sus 30 días. */
@@ -59,14 +59,16 @@ class PersonasRecordadas @Inject constructor(private val secureStorage: SecureSt
         cambiar { antes -> antes.mapNotNull { if (it.es(venueId, staffId)) it.conLoDeHoy(permisos, puesto) else it } }
 
     /**
-     * Lo que el SERVIDOR contestó por la sesión [accessToken], que puede llegar tarde: si esa persona ya volvió a entrar con internet, no toca nada.
+     * Lo que el SERVIDOR contestó por [persona], como estaba guardada al preguntar. Puede llegar tarde: si ya volvió a entrar con internet, o mientras
+     * tanto bajó otra lista, lo guardado es más nuevo y no se toca.
      * Con otra [pinVersion] le cambiaron el PIN: el que se recuerda ya no es el suyo. Guardada sin versión (SERVIDOR anterior), se queda con ésta.
      */
-    fun confirmar(accessToken: String, pinVersion: String?, permisos: Collection<String>, puesto: String) = cambiar { antes ->
+    fun confirmar(persona: PersonaRecordada, pinVersion: String?, permisos: Collection<String>, puesto: String) = cambiar { antes ->
         antes.mapNotNull {
             when {
-                it.entrada.accessToken != accessToken -> it
+                it.entrada.accessToken != persona.entrada.accessToken -> it
                 it.entrada.pinVersion != null && it.entrada.pinVersion != pinVersion -> null
+                it.permisos != persona.permisos -> it
                 else -> it.conLoDeHoy(permisos, puesto)?.let { hoy -> hoy.copy(entrada = hoy.entrada.copy(pinVersion = pinVersion)) }
             }
         }
@@ -102,8 +104,20 @@ class PersonasRecordadas @Inject constructor(private val secureStorage: SecureSt
         if (nuevas != antes.personas) escribir(antes.copy(personas = nuevas))
     }
 
+    /**
+     * Gson deja nulos sin avisar: a quien le falte algo no se le conoce, y las demás siguen. Se mira dato por dato porque la versión de clientes quita las
+     * comprobaciones de nulos de Kotlin (`proguard-rules.pro`, 17).
+     */
+    private fun PersonaRecordada.completa(): Boolean {
+        fun estan(vararg datos: Any?) = datos.none { it == null }
+        return estan(pin, entrada) && with(entrada) { estan(accessToken, refreshToken, staffId, venueId, role, staff, venue) } &&
+            estan(entrada.staff.id, entrada.staff.firstName, entrada.staff.lastName, entrada.venue.id, entrada.venue.name)
+    }
+
     private fun leer(): Guardadas = runCatching {
-        gson.fromJson(secureStorage.getString(LLAVE, null), Guardadas::class.java)!!.also { it.sal.length + it.personas.size } // Gson deja nulos sin avisar
+        gson.fromJson(secureStorage.getString(LLAVE, null), Guardadas::class.java)!!.let { g ->
+            Guardadas(g.sal.trim(), g.personas.filter { it.completa() })
+        }
     }.getOrNull() ?: Guardadas(ByteArray(16).also(SecureRandom()::nextBytes).enHexadecimal(), emptyList())
 
     private fun escribir(que: Guardadas) = guardar(LLAVE, gson.toJson(que))
@@ -121,7 +135,6 @@ class PersonasRecordadas @Inject constructor(private val secureStorage: SecureSt
         const val SUPERADMIN = "SUPERADMIN"
         const val VUELTAS = 15_000
         const val BITS = 256
-        const val MAXIMO = 50
         const val TREINTA_DIAS_S = 30 * 24 * 60 * 60
         const val FALLOS_SEGUIDOS = 3
         const val ESPERA_MS = 30_000L

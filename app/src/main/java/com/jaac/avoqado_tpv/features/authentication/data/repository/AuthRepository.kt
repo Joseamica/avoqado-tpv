@@ -212,6 +212,8 @@ class AuthRepository @Inject constructor(
         atender(respuesta, serialNumber) { entrada ->
             // Antes de bajar sus permisos: si ahí se sabe que la dieron de baja, se le olvida.
             if (!secureStorage.estaRetirada()) personas.recordar(comprobacion.await(), entrada)
+            // Y si la red se cae antes de bajarlos, vale su última lista.
+            personas.de(venueId, comprobacion.await())?.permisos?.let { permissionsRepository.reponer(venueId, entrada.staffId, it) }
             personas.acierto()
         }
     }
@@ -423,7 +425,7 @@ class AuthRepository @Inject constructor(
             }
             val deHoy = respuesta.body()?.takeIf { it.success }?.data
             when {
-                deHoy != null -> personas.confirmar(sesion, deHoy.pinVersion, deHoy.permissions, deHoy.role)
+                deHoy != null -> personas.confirmar(persona, deHoy.pinVersion, deHoy.permissions, deHoy.role)
                 respuesta.code() == 401 || respuesta.code() == 403 -> personas.olvidar(sesion)
                 else -> return false
             }

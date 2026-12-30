@@ -78,6 +78,22 @@ class TablesRepositoryReadsTest {
         assertThat(repo.ownership.value.isLockedForMe("mesero-1")).isFalse()
     }
 
+    /** hz:5930cb52:D1 (Codex r1, B2): el dueño le dio el permiso después de que abrió Mesas; sale y vuelve a entrar sin internet. */
+    @Test
+    fun D1_si_la_misma_persona_vuelve_a_entrar_Mesas_usa_su_lista_de_hoy() {
+        val guardado = PlanoGuardado.Plano(venueId, emptyList(), emptyList(), mesasPorMesero = true, colores = null)
+        every { permissions.ultimaListaGuardada() } returns setOf("orders:read")
+        repo.usarElGuardado(guardado, staffId = "ana")
+        assertThat(repo.ownership.value.isLockedForPayment("beto")).isTrue()
+
+        every { permissions.ultimaListaGuardada() } returns setOf("orders:read", "tables:pay-any")
+        every { permissions.vecesRepuesta } returns 1
+        repo.usarElGuardado(guardado, staffId = "ana")
+
+        assertThat(repo.ownership.value.isLockedForPayment("beto")).isFalse()
+        assertThat(repo.ownership.value.isLockedForMe("beto")).isTrue()
+    }
+
     /** PAX, 23-dic: el SERVIDOR manda los productos del más nuevo al más viejo; la ronda enviada salía al revés de como se tecleó. */
     @Test
     fun D4_los_productos_de_la_cuenta_salen_como_se_teclearon() = runTest {

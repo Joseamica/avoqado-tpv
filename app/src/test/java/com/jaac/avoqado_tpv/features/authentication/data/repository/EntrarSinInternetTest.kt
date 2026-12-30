@@ -128,6 +128,7 @@ class EntrarSinInternetTest {
         assertEquals("MANAGER", almacen.getRole()?.name)
         assertEquals("1234", almacen.getStaffPin())
         assertEquals(setOf("orders:read", "payments:refund"), permisos.ultimaListaGuardada())
+        assertEquals(1, permisos.vecesRepuesta) // con esto Mesas sabe que volvió a entrar
         assertTrue(almacen.abreEnInicio())
         verify(exactly = 0) { funciones.clearCache() } // son del negocio: sin ellas vería otra bienvenida
     }
@@ -312,7 +313,9 @@ class EntrarSinInternetTest {
         entroYSalio("ana", "1234", listOf("payments:refund"))
         elPinContesta { Response.success(entrada("ana", vuelta = 2)) }
         losPermisosSon { throw IOException("se cayó") }
-        teclea("1234"); repo.logout()
+        teclea("1234")
+        assertEquals(setOf("payments:refund"), permisos.ultimaListaGuardada()) // también en esta entrada: la aceptó el SERVIDOR y su lista ya no llegó
+        repo.logout()
         sinRed()
         teclea("1234")
         assertEquals("token-ana-2", almacen.getToken())
@@ -436,6 +439,22 @@ class EntrarSinInternetTest {
         sinRed(); teclea("1234")
         assertEquals("token-ana-2", almacen.getToken())
         assertEquals(setOf("payments:refund"), permisos.ultimaListaGuardada())
+    }
+
+    @Test
+    fun `P1 un permiso que Inicio bajo mientras el latido preguntaba no se pierde con la respuesta vieja`() = runTest {
+        elPinContesta { Response.success(entrada("ana")) }; losPermisosSon { lista("ana", listOf("orders:read")) }
+        teclea("1234")
+        val vieja = CompletableDeferred<Response<StaffPermissionsResponse>>()
+        deFondoContesta("ana") { vieja.await() }
+        val latido = async { repo.alLatido(ahora = 0L) }
+        runCurrent()
+        losPermisosSon { lista("ana", listOf("orders:read", "tpv-payments:create")) }
+        permisos.getPermissions(forceRefresh = true)
+        vieja.complete(lista("ana", listOf("orders:read"))); latido.await()
+        repo.logout()
+        sinRed(); teclea("1234")
+        assertEquals(setOf("orders:read", "tpv-payments:create"), permisos.ultimaListaGuardada())
     }
 
     private companion object { const val VENUE = "venue-1" }

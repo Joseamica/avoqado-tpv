@@ -1,5 +1,7 @@
 package com.jaac.avoqado_tpv.features.authentication.data.local
 
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.features.authentication.data.dto.AuthResponseDto
 import com.jaac.avoqado_tpv.features.authentication.data.dto.StaffMemberDto
@@ -42,6 +44,7 @@ class PersonasRecordadasTest {
         personas.permisosDeHoy(venueId, staffId, listOf("orders:read"), "WAITER")
     }
 
+    private fun guardada(staffId: String) = personas.todas("venue-1").first { it.entrada.staffId == staffId }
     private fun quien(pin: String, venueId: String = "venue-1") = abrir().let { it.de(venueId, it.comprobacion(pin)) }
 
     @Test
@@ -125,9 +128,9 @@ class PersonasRecordadasTest {
     @Test
     fun `P1 confirmar, con otra version del PIN o sin permisos se olvida, y si sigue igual se queda con lo de hoy`() {
         entra("ana", "1111"); entra("beto", "2222"); entra("caro", "3333")
-        personas.confirmar("token-ana", "sv-ana:2", listOf("orders:read"), "WAITER")
-        personas.confirmar("token-beto", "sv-beto:1", emptyList(), "WAITER")
-        personas.confirmar("token-caro", "sv-caro:1", listOf("tpv-payments:create"), "CASHIER")
+        personas.confirmar(guardada("ana"), "sv-ana:2", listOf("orders:read"), "WAITER")
+        personas.confirmar(guardada("beto"), "sv-beto:1", emptyList(), "WAITER")
+        personas.confirmar(guardada("caro"), "sv-caro:1", listOf("tpv-payments:create"), "CASHIER")
 
         assertNull(quien("1111"))
         assertNull(quien("2222"))
@@ -138,20 +141,33 @@ class PersonasRecordadasTest {
     @Test
     fun `P1 una respuesta vieja no pisa a quien ya volvio a entrar con internet`() {
         entra("ana", "1234", token = "vieja")
+        val alPreguntar = guardada("ana")
         entra("ana", "1234", token = "nueva")
         personas.permisosDeHoy("venue-1", "ana", listOf("tpv-payments:create"), "CASHIER")
-        personas.confirmar("vieja", "sv-ana:1", listOf("orders:read"), "WAITER")
-        personas.confirmar("vieja", "sv-ana:9", listOf("orders:read"), "WAITER")
+        personas.confirmar(alPreguntar, "sv-ana:1", listOf("orders:read"), "WAITER")
+        personas.confirmar(alPreguntar, "sv-ana:9", listOf("orders:read"), "WAITER")
         assertEquals(listOf("tpv-payments:create"), quien("1234")?.permisos)
+    }
+
+    @Test
+    fun `P1 una lista que bajo mientras se preguntaba es mas nueva que la respuesta, y un PIN cambiado se olvida igual`() {
+        entra("ana", "1234")
+        val alPreguntar = guardada("ana")
+        personas.permisosDeHoy("venue-1", "ana", listOf("orders:read", "tpv-payments:create"), "CASHIER") // Inicio, con la misma sesión
+        personas.confirmar(alPreguntar, "sv-ana:1", listOf("orders:read"), "WAITER")
+        assertEquals(listOf("orders:read", "tpv-payments:create"), quien("1234")?.permisos)
+        assertEquals("CASHIER", quien("1234")?.entrada?.role)
+        personas.confirmar(alPreguntar, "sv-ana:2", listOf("orders:read"), "WAITER")
+        assertNull(quien("1234"))
     }
 
     @Test
     fun `guardada con un SERVIDOR sin version, se queda con la primera que llega`() {
         personas.recordar(personas.comprobacion("1234"), entrada("ana").copy(pinVersion = null))
-        personas.confirmar("token-ana", null, listOf("orders:read"), "WAITER")
-        personas.confirmar("token-ana", "sv-ana:4", listOf("orders:read"), "WAITER")
+        personas.confirmar(guardada("ana"), null, listOf("orders:read"), "WAITER")
+        personas.confirmar(guardada("ana"), "sv-ana:4", listOf("orders:read"), "WAITER")
         assertEquals("sv-ana:4", quien("1234")?.entrada?.pinVersion)
-        personas.confirmar("token-ana", "sv-ana:5", listOf("orders:read"), "WAITER")
+        personas.confirmar(guardada("ana"), "sv-ana:5", listOf("orders:read"), "WAITER")
         assertNull(quien("1234"))
     }
 
@@ -203,9 +219,26 @@ class PersonasRecordadasTest {
     }
 
     @Test
-    fun `guarda a lo mas 50, las que entraron al ultimo`() {
-        repeat(52) { entra("p$it", "%04d".format(it)) }
-        assertEquals((2..51).map { "p$it" }, personas.todas("venue-1").map { it.entrada.staffId })
+    fun `P1 recuerda a todas las que entraron en 30 dias, no solo a las ultimas, y suelta a las vencidas`() {
+        repeat(60) { entra("p$it", "%04d".format(it)) }
+        assertEquals((0..59).map { "p$it" }, personas.todas("venue-1").map { it.entrada.staffId })
+        reloj += 30 * dia
+        entra("ana", "9999")
+        assertFalse(disco.values.any { "token-p" in it })
+    }
+
+    @Test
+    fun `P1 una ficha a la que le falta algo no impide entrar ni que se recuerde a las demas`() {
+        entra("ana", "1111"); entra("beto", "2222")
+        val llave = disco.keys.first { "token-ana" in disco.getValue(it) }
+        val sano = JsonParser.parseString(disco.getValue(llave)).asJsonObject
+        for (falta in listOf<(JsonObject) -> Unit>({ it.remove("pin") }, { it.remove("entrada") }, { it.getAsJsonObject("entrada").remove("staffId") }, { it.getAsJsonObject("entrada").remove("staff") })) {
+            disco[llave] = sano.deepCopy().also { falta(it.getAsJsonArray("personas")[0].asJsonObject) }.toString()
+            assertNull(quien("1111"))
+            assertNotNull(quien("2222"))
+            entra("caro", "3333")
+            assertNotNull(quien("3333"))
+        }
     }
 
     @Test

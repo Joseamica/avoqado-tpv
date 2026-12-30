@@ -270,7 +270,12 @@ class PermissionsRepository @Inject constructor(
     fun reponer(venueId: String, staffId: String, permisos: Collection<String>) {
         secureStorage.putString(CACHE_KEY_PERMISSIONS, dueno(venueId, staffId) + SEPARADOR_DUENO + permisos.joinToString(","))
         secureStorage.remove(CACHE_KEY_TIMESTAMP)
+        vecesRepuesta++
     }
+
+    /** Cambia con cada entrada de alguien recordado: lo que otro calculó con su lista de antes ya no vale. */
+    @Volatile var vecesRepuesta = 0
+        private set
 
     /**
      * Check if staff has specific permission

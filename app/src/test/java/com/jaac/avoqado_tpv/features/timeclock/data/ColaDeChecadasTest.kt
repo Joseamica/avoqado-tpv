@@ -762,7 +762,7 @@ class ColaDeChecadasTest {
         contesta = { comoElServidor(it) }
         llega.complete(Unit)
         advanceTimeBy(2 * 60_000)
-        assertThat(marcada.await()).isEqualTo(Checada.Guardada(sinRed = false))
+        assertThat(marcada.await()).isEqualTo(Checada.Registrada)
         assertThat(dao.contarQueBajarDeVersionBorraria()).isEqualTo(0)
         assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno).isNull()
     }
@@ -819,6 +819,60 @@ class ColaDeChecadasTest {
         assertThat(dao.pendientesDe("ana").last().run { listOf(timeEntryId, llaveEntrada, entradaId) }).isEqualTo(listOf("de-la-mañana", "k1", null))
     }
 
+    /** Codex r14 #3: las dos cosas juntas. Se reinició con la entrada chocada, y el SERVIDOR la aceptó con la pregunta ya abierta. */
+    @Test fun `P1 tambien la nombra si se reinicio y esa entrada subio con la pregunta abierta`() = prueba {
+        conLaEntradaChocada().alcance.coroutineContext[kotlinx.coroutines.Job]!!.cancel() // esa app ya murió
+        val cola = cola().also { it.start() }
+        contesta = { comoElServidor(it) }
+        hay.value = NetworkStatus.Available
+        runCurrent()
+        assertThat(dao.contarQueBajarDeVersionBorraria()).isEqualTo(0)
+        assertThat(cola.checar(salida().queCierra("de-la-mañana"))).isEqualTo(Checada.Registrada)
+        assertThat(losDatos().last()).isEqualTo(listOf(SALIDA, "de-la-mañana", null, "k1"))
+    }
+
+    /** Codex r14 #1: salió y volvió a entrar en la tablet. La terminal sólo supo lo primero, y sin internet toca «¿No es así?» → «Marcar salida». */
+    @Test fun `P1 una salida sin turno en la pantalla no nombra una entrada que ya termino`() = prueba {
+        val cola = cola().also { it.start() }
+        cola.checar(entrada())
+        assertThat(cola.asistencia("v1", "ana") { SIN_TURNO }.turno).isNull()
+        cola.checar(salida())
+        assertThat(losDatos().last()).isEqualTo(listOf(SALIDA, null, null, null))
+    }
+
+    /** Y si esa entrada sigue por subir, sí: el SERVIDOR todavía no la conoce. */
+    @Test fun `P1 una salida sin turno en la pantalla si nombra la entrada que sigue por subir`() = prueba {
+        val cola = conLaEntradaChocada()
+        cola.asistencia("v1", "ana") { SIN_TURNO }
+        cola.checar(salida())
+        assertThat(dao.pendientesDe("ana").last().run { listOf(timeEntryId, llaveEntrada) }).isEqualTo(listOf(null, "k1"))
+    }
+
+    /** Codex r14 #4: el «no encontramos esa entrada» de la salida venía de antes de que el SERVIDOR la aceptara, y la persona ya tocó otra entrada. */
+    @Test fun `P1 la entrada que sigue no se adelanta a una salida cuya entrada acaba de subir`() = prueba {
+        val cola = conLaEntradaChocada()
+        val llega = CompletableDeferred<Unit>()
+        contesta = {
+            if (it.tipo == ENTRADA) throw IOException("se perdió la respuesta")
+            llega.await()
+            noEsta()
+        }
+        hay.value = NetworkStatus.Available
+        runCurrent()
+        val salio = async { cola.checar(salida().queCierra("de-la-mañana")) }
+        runCurrent()
+        cola.asistencia("v1", "ana") { con(turno("turno-k1", 9).copy(llaveEntrada = "k1")) }
+        aceptadas += "k1"
+        val volvio = async { cola.checar(entrada()) }
+        runCurrent()
+        contesta = { comoElServidor(it) }
+        llega.complete(Unit)
+        runCurrent()
+        assertThat(losDatos().takeLast(3).map { it[0] }).isEqualTo(listOf(SALIDA, SALIDA, ENTRADA))
+        assertThat(salio.await()).isNotInstanceOf(Checada.ConAviso::class.java)
+        assertThat(volvio.await()).isEqualTo(Checada.Registrada)
+    }
+
     /** Codex r12 #3: tocó «Entrada» otra vez, se la rechazaron enfrente, y luego marcó su salida. */
     @Test fun `P1 una salida no nombra una entrada que ya le rechazaron, ni la que toco antes que esa`() = prueba {
         val cola = conLaEntradaChocada()
@@ -826,7 +880,14 @@ class ColaDeChecadasTest {
         hay.value = NetworkStatus.Available
         runCurrent()
         assertThat(cola.checar(entrada())).isInstanceOf(Checada.ConAviso::class.java)
-        assertThat(cola.checar(salida().queCierra("de-la-mañana"))).isInstanceOf(Checada.ConAviso::class.java)
+        // Codex r14 #2: con la terminal recién reiniciada, igual; y si ya leyó el aviso, tampoco queda la de antes.
+        assertThat(cola().checar(salida().queCierra("de-la-mañana"))).isInstanceOf(Checada.ConAviso::class.java)
+        assertThat(losDatos().last()).isEqualTo(listOf(SALIDA, "de-la-mañana", null, null))
+        dao.borrar("k3")
+        val otra = cola()
+        otra.quitar("k2")
+        runCurrent()
+        assertThat(otra.checar(salida().queCierra("de-la-mañana"))).isInstanceOf(Checada.ConAviso::class.java)
         assertThat(losDatos().last()).isEqualTo(listOf(SALIDA, "de-la-mañana", null, null))
     }
 

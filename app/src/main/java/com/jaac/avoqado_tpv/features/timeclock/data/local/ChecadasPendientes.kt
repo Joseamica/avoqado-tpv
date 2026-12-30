@@ -72,6 +72,10 @@ interface ChecadasPendientesDao {
     @Query("SELECT * FROM checadas_pendientes WHERE staff_id = :staffId AND por_revisar = 0 ORDER BY rowid")
     suspend fun pendientesDe(staffId: String): List<ChecadaPendienteEntity>
 
+    /** Lo último que tocó ahí y sigue aquí, aunque lo hayan rechazado. */
+    @Query("SELECT * FROM checadas_pendientes WHERE venue_id = :venueId AND staff_id = :staffId ORDER BY rowid DESC LIMIT 1")
+    suspend fun ultimaDe(venueId: String, staffId: String): ChecadaPendienteEntity?
+
     @Query("SELECT * FROM checadas_pendientes WHERE venue_id = :venueId AND staff_id = :staffId AND por_revisar = 1 ORDER BY rowid LIMIT 1")
     suspend fun avisoDe(venueId: String, staffId: String): ChecadaPendienteEntity?
 

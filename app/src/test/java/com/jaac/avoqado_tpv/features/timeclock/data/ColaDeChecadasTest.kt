@@ -696,6 +696,29 @@ class ColaDeChecadasTest {
         assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno?.id).isEqualTo("local:k2")
     }
 
+    /** Codex r7 #1: salió ayer en la tablet, que sigue sin internet. Al recibir la entrada de hoy, el SERVIDOR cierra el de ayer. */
+    @Test fun `P1 el turno de ayer que el SERVIDOR todavia enseña no esconde la entrada de hoy`() = prueba {
+        val ayer = turno("ayer", 14).run { copy(clockInTime = clockInTime.minusDays(1)) }
+        contesta = { throw IOException("no alcanzó a subir") }
+        val cola = cola()
+        cola.checar(entrada())
+        advanceTimeBy(15_000)
+        assertThat(cola.asistencia("v1", "ana") { Result.success(ayer) }.turno?.id).isEqualTo("local:k1") // la salida de hoy nombra la de hoy
+        assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno?.id).isEqualTo("local:k1")
+    }
+
+    /** Codex r7 #2: se perdió la respuesta de su entrada, salió del turno que ya enseñaba el SERVIDOR, y su gerente lo cerró. */
+    @Test fun `P1 quien ya marco su salida no vuelve a TRABAJANDO porque su entrada siga por subir`() = prueba {
+        contesta = { throw IOException("se perdió la respuesta") }
+        val cola = cola()
+        cola.checar(entrada())
+        advanceTimeBy(15_000)
+        val suyo = cola.asistencia("v1", "ana") { Result.success(turno("turno-k1", 9)) }.turno!!
+        cola.checar(salida().queCierra(suyo.id))
+        assertThat(cola.asistencia("v1", "ana") { SIN_TURNO }.turno).isNull()
+        assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno).isNull()
+    }
+
     /** Codex r1 #6 */
     @Test fun `P1 si la terminal se apaga a media confirmacion, la salida sigue tapando su entrada`() = prueba {
         hay.value = NetworkStatus.Unavailable

@@ -361,9 +361,13 @@ class ColaDeChecadas @Inject constructor(
         val atoradas = atoradas(filas)
         // Una entrada que chocó puede no existir. Una salida sí cuenta siempre: quien ya la marcó no la marca otra vez, más tarde.
         val suyas = filas.filter { it.venueId == venueId && (it.tipo == SALIDA || it.llave !in atoradas) }
-        // Si el SERVIDOR lo contestó después de esa entrada, es la suya (se perdió la respuesta, y pudo salir a descanso en la tablet) o la va a rechazar.
-        val sabidoEn = if (base == null) 0 else runCatching { recuerdo.leer(venueId, staffId)?.cachedAt }.getOrNull() ?: 0
-        val turno = suyas.fold(base) { t, f -> if (f.tipo == ENTRADA && t != null && t === base && f.ocurrioAt < sabidoEn) t else trasChecar(t, f) }
+        val abierto = suyas.filter { it.tipo == SALIDA }.fold(base, ::trasChecar)
+        // Manda lo último que tocó: una entrada anterior a su salida ya no se arma. Y si el SERVIDOR contestó `abierto` después de esa entrada, es la
+        // suya (se perdió la respuesta, y pudo salir a descanso en la tablet) o la va a rechazar; salvo que sea de otro día: ése lo cierra al recibirla.
+        val entrada = suyas.lastOrNull()?.takeIf { it.tipo == ENTRADA }
+        val yaLoSabia = abierto != null && entrada != null && !turnoAcabado(abierto.clockInTime, ahoraLocal()) &&
+            entrada.ocurrioAt < (runCatching { recuerdo.leer(venueId, staffId)?.cachedAt }.getOrNull() ?: 0)
+        val turno = if (entrada == null || yaLoSabia) abierto else trasChecar(abierto, entrada)
         val acabado = turno != null && sinConexion && turnoAcabado(turno.clockInTime, ahoraLocal())
         return Asistencia(
             turno = turno.takeUnless { acabado },
@@ -536,11 +540,8 @@ class ColaDeChecadas @Inject constructor(
             f.tipo == ENTRADA && turno != null && (turno.id == f.timeEntryId || turno.clockInTime.isAfter(cuando)) -> turno
             f.tipo == ENTRADA -> entrada(f.venueId, f.staffId, f.timeEntryId ?: (LOCAL + f.llave), cuando, TimeEntryStatus.CLOCKED_IN)
             turno == null -> null
-            // El que nombra, por su id o por la llave de su entrada (si se apaga a media confirmación, la salida ya trae el id y la entrada sigue
-            // aquí con la suya); y si no nombra ninguno del SERVIDOR, el que ya había empezado.
-            else -> turno.takeUnless {
-                it.id == f.timeEntryId || it.id == LOCAL + f.llaveEntrada || (f.timeEntryId == null && !it.clockInTime.isAfter(cuando))
-            }
+            // El que nombra; y si no nombra ninguno del SERVIDOR, el que ya había empezado.
+            else -> turno.takeUnless { it.id == f.timeEntryId || (f.timeEntryId == null && !it.clockInTime.isAfter(cuando)) }
         }
     }
 

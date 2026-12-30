@@ -24,8 +24,18 @@ data class Customer(
     val totalSpent: BigDecimal,
     val customerGroup: CustomerGroup?,
     /** El descuento que el negocio le asignó a este cliente; null si no tiene (o el servidor es viejo). */
-    val descuentoDelCliente: DescuentoDelCliente? = null
+    val descuentoDelCliente: DescuentoDelCliente? = null,
+    val contactoOculto: ContactoOculto? = null,
+    /** Otro cliente del negocio se ve igual que éste y sin su contacto no se distinguen. */
+    val nombreRepetido: Boolean = false,
 ) {
+    /** Lo que se enseña: el dato, «Teléfono oculto» si hay uno que esta persona no ve, o null si de verdad no hay. */
+    val telefonoVisible: String?
+        get() = phone ?: "Teléfono oculto".takeIf { contactoOculto?.telefono == true }
+
+    val correoVisible: String?
+        get() = email ?: "Correo oculto".takeIf { contactoOculto?.correo == true }
+
     /**
      * Display name for customer
      * Formats as "FirstName LastName" or "Phone" if no name
@@ -70,6 +80,20 @@ data class Customer(
         get() = customerGroup?.name?.contains("VIP", ignoreCase = true) == true ||
                 totalSpent >= BigDecimal(10000)
 }
+
+/**
+ * hz:e255fb63:D1: qué contacto SÍ está guardado y esta persona no ve (le falta `customers:view-contact`). El dato llega `null`, nunca una
+ * máscara. Ausente = se ve todo, o un servidor anterior.
+ */
+@Immutable
+data class ContactoOculto(val telefono: Boolean = false, val correo: Boolean = false)
+
+const val AVISO_NOMBRE_REPETIDO = "Hay otra persona con este nombre: pide su teléfono o correo completo"
+
+/** Sin ver el contacto no se busca por pedazos: a quien escribió uno se le dice cómo sí. null = no hace falta. */
+fun ayudaParaBuscar(texto: String, seOcultanContactos: Boolean): String? =
+    "Escribe el teléfono completo, sus últimos 4 dígitos o el correo completo."
+        .takeIf { seOcultanContactos && texto.any { it.isDigit() || it == '@' } }
 
 /**
  * El descuento asignado a un cliente. [valor] es un % o pesos según [tipo]; [tope] son pesos.

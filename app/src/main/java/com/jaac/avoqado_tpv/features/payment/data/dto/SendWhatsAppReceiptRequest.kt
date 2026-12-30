@@ -10,8 +10,11 @@ import com.google.gson.annotations.SerializedName
  * **Backend Response:** SendReceiptResponse (reused)
  *
  * @param recipientPhone Phone number with country code (e.g., "525512345678")
+ * @param recipientCustomerId En lugar del teléfono: la ficha elegida, cuyo teléfono esta persona no ve (hz:e255fb63:D1)
  */
 data class SendWhatsAppReceiptRequest(
     @SerializedName("recipientPhone")
-    val recipientPhone: String
+    val recipientPhone: String? = null,
+    @SerializedName("recipientCustomerId")
+    val recipientCustomerId: String? = null
 )

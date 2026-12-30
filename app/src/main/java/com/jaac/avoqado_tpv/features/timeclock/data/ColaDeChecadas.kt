@@ -369,8 +369,15 @@ class ColaDeChecadas @Inject constructor(
                             ultimaRecordada["$venueId|$staffId"] = esta
                             turnos.firstOrNull { it.isClockedIn }.also {
                                 seguro {
+                                    // El turno que recordaba ya acabó (su salida subió desde otro aparato): la entrada que chocaba con él ya cabe,
+                                    // y no espera su reintento con las ventas apagadas. Una sola vez: después de esto ya no recuerda ninguno.
+                                    val acabo = it == null && loRecordado(venueId, staffId) != null
                                     recordar(venueId, staffId, it)
                                     yaLasTiene(staffId, turnos)
+                                    if (acabo) {
+                                        dao.soltarEsperasDe(staffId)
+                                        alcance.launch { seguro { subirLoDe(staffId) } }
+                                    }
                                 }
                             }
                         }

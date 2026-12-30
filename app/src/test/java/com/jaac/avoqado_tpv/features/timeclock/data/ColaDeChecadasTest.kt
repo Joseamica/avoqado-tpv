@@ -418,6 +418,36 @@ class ColaDeChecadasTest {
         assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno).isNull()
     }
 
+    /** Recorrido del 30-dic en la PAX: la entrada que chocó siguió esperando su reintento (hasta 15 min) con el turno de antes ya cerrado, y no podía vender. */
+    @Test fun `P1 en cuanto la lista dice que su turno de antes ya acabo, la entrada que chocaba sube sin esperar su reintento`() = prueba {
+        val cola = conLaEntradaChocada()
+        hay.value = NetworkStatus.Available
+        advanceTimeBy(10 * 60_000) // ya chocó varias veces: el siguiente intento está a minutos
+        cola.asistencia("v1", "ana") { con(turno("de-la-mañana", 8)) }
+        runCurrent()
+        val antes = llegaron.size
+        cola.asistencia("v1", "ana") { con(turno("de-la-mañana", 8)) }
+        runCurrent()
+        assertThat(llegaron).hasSize(antes) // mientras siga abierto no insiste
+
+        contesta = { si(it) } // la tablet por fin mandó su salida
+        cola.asistencia("v1", "ana") { SIN_TURNO }
+        runCurrent()
+        assertThat(llegaron).hasSize(antes + 1)
+        assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno?.id).isEqualTo("turno-k1")
+    }
+
+    @Test fun `si aun asi vuelve a chocar, espera su reintento, no insiste en cada lectura`() = prueba {
+        val cola = conLaEntradaChocada()
+        hay.value = NetworkStatus.Available
+        runCurrent()
+        cola.asistencia("v1", "ana") { SIN_TURNO } // sigue chocando: tiene un turno abierto en otra sucursal
+        runCurrent()
+        val antes = llegaron.size
+        repeat(3) { cola.asistencia("v1", "ana") { SIN_TURNO }; runCurrent() }
+        assertThat(llegaron).hasSize(antes)
+    }
+
     /** Codex r2 #5 */
     @Test fun `P1 si el SERVIDOR dice que ese turno ya tiene salida, la terminal deja de darlo por abierto`() = prueba {
         val cola = cola()

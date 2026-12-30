@@ -2,6 +2,7 @@ package com.jaac.avoqado_tpv.features.permissions.data.repository
 
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.network.ApiService
+import com.jaac.avoqado_tpv.features.authentication.data.local.PersonasRecordadas
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import timber.log.Timber
@@ -45,7 +46,8 @@ import javax.inject.Singleton
 @Singleton
 class PermissionsRepository @Inject constructor(
     private val apiService: ApiService,
-    private val secureStorage: SecureStorage
+    private val secureStorage: SecureStorage,
+    private val personas: PersonasRecordadas = PersonasRecordadas(secureStorage),
 ) {
     companion object {
         private const val CACHE_EXPIRY_MS = 5 * 60 * 1000L  // 5 minutes
@@ -203,6 +205,8 @@ class PermissionsRepository @Inject constructor(
                         }
                         cachePermissions(permissions, duenoDeLaLista)
                     }
+                    // hz:5930cb52:D1: con ésta entra esa persona la próxima vez que no haya internet; vacía = la dieron de baja.
+                    personas.permisosDeHoy(permissionsData.venueId, permissionsData.staffId, permissions, permissionsData.role)
                 } catch (e: Exception) {
                     // 🔴 Codex r11 (P2-2): la descarga SÍ trajo la lista vigente; lo que falló fue guardarla. No es «sin red»: la
                     // lista vieja del disco ya no vale (podría conservar un permiso que el servidor acaba de quitar).
@@ -256,6 +260,16 @@ class PermissionsRepository @Inject constructor(
     private fun revocar(duenoRevocado: String) {
         marcarRevocada(secureStorage, duenoRevocado)
         runCatching { clearCache() }
+        duenoRevocado.split('|').let { (venueId, staffId) -> personas.olvidarA(venueId, staffId) }
+    }
+
+    /**
+     * hz:5930cb52:D1: entra sin internet alguien que esta terminal recuerda: su última lista vuelve a ser la guardada, con su dueño. Si un 403 se la quitó
+     * en este proceso, sigue sin valer ([listaGuardada]). Sin hora: en cuanto haya red se baja la de hoy.
+     */
+    fun reponer(venueId: String, staffId: String, permisos: Collection<String>) {
+        secureStorage.putString(CACHE_KEY_PERMISSIONS, dueno(venueId, staffId) + SEPARADOR_DUENO + permisos.joinToString(","))
+        secureStorage.remove(CACHE_KEY_TIMESTAMP)
     }
 
     /**

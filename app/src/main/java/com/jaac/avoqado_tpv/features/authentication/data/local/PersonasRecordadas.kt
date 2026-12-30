@@ -1,0 +1,130 @@
+package com.jaac.avoqado_tpv.features.authentication.data.local
+
+import com.google.gson.Gson
+import com.google.gson.annotations.SerializedName
+import com.jaac.avoqado_tpv.core.data.local.SecureStorage
+import com.jaac.avoqado_tpv.features.authentication.data.dto.AuthResponseDto
+import timber.log.Timber
+import java.security.SecureRandom
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/** Alguien que entró aquí con internet: lo que el SERVIDOR contestó ese día y su última lista de permisos. [pin] es la comprobación, nunca el PIN. */
+data class PersonaRecordada(
+    @SerializedName("pin") val pin: String,
+    @SerializedName("vence") val vence: Long,
+    @SerializedName("entrada") val entrada: AuthResponseDto,
+    @SerializedName("permisos") val permisos: List<String>?,
+)
+
+/**
+ * hz:5930cb52:D1 (founder, 29-dic, «A»: igual que en el POS): a quién deja entrar esta terminal cuando no hay internet. Sólo a quien ya entró aquí
+ * con su PIN y con internet en los últimos 30 días; vuelve con SU sesión, no con una provisional.
+ *
+ * Vive en el almacén cifrado, que se vacía al retirar la terminal o cambiarla de sucursal. Nunca lanza: lo que no se puede leer es «no la conozco».
+ */
+@Singleton
+class PersonasRecordadas @Inject constructor(private val secureStorage: SecureStorage) {
+    internal var ahora: () -> Long = System::currentTimeMillis
+    private val candado = Any() // leer-cambiar-escribir, de uno en uno
+
+    private data class Guardadas(@SerializedName("sal") val sal: String, @SerializedName("personas") val personas: List<PersonaRecordada>)
+
+    /** Lenta a propósito, y una sola vez por entrada: la sal es de la terminal, no de cada persona. */
+    fun comprobacion(pin: String): String {
+        val sal = synchronized(candado) { leer().also { if (it.personas.isEmpty()) escribir(it) }.sal } // que la sal nueva ya sea la que quede
+        val clave = PBEKeySpec(pin.toCharArray(), sal.toByteArray(), VUELTAS, BITS)
+        return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(clave).encoded.enHexadecimal()
+    }
+
+    fun de(venueId: String, comprobacion: String): PersonaRecordada? = todas(venueId).find { it.pin == comprobacion }
+
+    fun todas(venueId: String): List<PersonaRecordada> =
+        synchronized(candado) { leer().personas }.filter { it.entrada.venueId == venueId && it.vence > ahora() }
+
+    /** Conserva la última lista que se supo de ella: la de hoy la pone [permisosDeHoy], cuando baja. A un SUPERADMIN no se le recuerda: abre todo. */
+    fun recordar(comprobacion: String, entrada: AuthResponseDto) = cambiar { antes ->
+        val vence = ahora() + entrada.expiresIn.coerceAtMost(TREINTA_DIAS_S) * 1000L
+        val sinDatosDeContacto = entrada.copy(staff = entrada.staff.copy(email = null, phone = null, photoUrl = null))
+        val permisos = antes.find { it.es(entrada.venueId, entrada.staffId) }?.permisos
+        val lasDemas = antes.filterNot { it.pin == comprobacion || it.entrada.staffId == entrada.staffId || it.vence <= ahora() }
+        if (entrada.role == SUPERADMIN || entrada.isMasterLogin == true) lasDemas
+        else (lasDemas + PersonaRecordada(comprobacion, vence, sinDatosDeContacto, permisos)).takeLast(MAXIMO)
+    }
+
+    /** La lista que acaba de bajar quien está adentro. Vacía = la dieron de baja. No alarga sus 30 días. */
+    fun permisosDeHoy(venueId: String, staffId: String, permisos: Collection<String>, puesto: String) =
+        cambiar { antes -> antes.mapNotNull { if (it.es(venueId, staffId)) it.conLoDeHoy(permisos, puesto) else it } }
+
+    /**
+     * Lo que el SERVIDOR contestó por la sesión [accessToken], que puede llegar tarde: si esa persona ya volvió a entrar con internet, no toca nada.
+     * Con otra [pinVersion] le cambiaron el PIN: el que se recuerda ya no es el suyo. Guardada sin versión (SERVIDOR anterior), se queda con ésta.
+     */
+    fun confirmar(accessToken: String, pinVersion: String?, permisos: Collection<String>, puesto: String) = cambiar { antes ->
+        antes.mapNotNull {
+            when {
+                it.entrada.accessToken != accessToken -> it
+                it.entrada.pinVersion != null && it.entrada.pinVersion != pinVersion -> null
+                else -> it.conLoDeHoy(permisos, puesto)?.let { hoy -> hoy.copy(entrada = hoy.entrada.copy(pinVersion = pinVersion)) }
+            }
+        }
+    }
+
+    private fun PersonaRecordada.conLoDeHoy(permisos: Collection<String>, puesto: String): PersonaRecordada? =
+        if (permisos.isEmpty() || puesto == SUPERADMIN) null else copy(permisos = permisos.toList(), entrada = entrada.copy(role = puesto))
+
+    fun olvidar(accessToken: String) = cambiar { antes -> antes.filterNot { it.entrada.accessToken == accessToken } }
+    fun olvidarA(venueId: String, staffId: String) = cambiar { antes -> antes.filterNot { it.es(venueId, staffId) } }
+    fun olvidarPin(comprobacion: String) = cambiar { antes -> antes.filterNot { it.pin == comprobacion } }
+    fun olvidarTodas() = cambiar { emptyList() }
+
+    /** Tras [FALLOS_SEGUIDOS] PIN que nadie conoce no se revisa ninguno por [ESPERA_MS], tampoco el bueno: si no, la espera diría cuál es. */
+    fun debeEsperar(): Boolean = fallos().second - ahora() in 1..ESPERA_MS // con el reloj atrasado, la resta sale mayor y no espera
+
+    fun fallo() = synchronized(candado) {
+        val van = fallos().first.let { if (it >= FALLOS_SEGUIDOS) 0 else it } + 1
+        guardar(LLAVE_FALLOS, "$van|${if (van >= FALLOS_SEGUIDOS) ahora() + ESPERA_MS else 0}")
+    }
+
+    fun acierto() = synchronized(candado) { if (fallos().first > 0) guardar(LLAVE_FALLOS, "0|0") }
+
+    private fun fallos(): Pair<Int, Long> = runCatching {
+        secureStorage.getString(LLAVE_FALLOS, null)!!.split('|').let { (van, hasta) -> van.toInt() to hasta.toLong() }
+    }.getOrDefault(0 to 0L)
+
+    private fun PersonaRecordada.es(venueId: String, staffId: String) = entrada.venueId == venueId && entrada.staffId == staffId
+
+    private inline fun cambiar(como: (List<PersonaRecordada>) -> List<PersonaRecordada>) = synchronized(candado) {
+        val antes = leer()
+        val nuevas = como(antes.personas)
+        if (nuevas != antes.personas) escribir(antes.copy(personas = nuevas))
+    }
+
+    private fun leer(): Guardadas = runCatching {
+        gson.fromJson(secureStorage.getString(LLAVE, null), Guardadas::class.java)!!.also { it.sal.length + it.personas.size } // Gson deja nulos sin avisar
+    }.getOrNull() ?: Guardadas(ByteArray(16).also(SecureRandom()::nextBytes).enHexadecimal(), emptyList())
+
+    private fun escribir(que: Guardadas) = guardar(LLAVE, gson.toJson(que))
+
+    private fun guardar(llave: String, valor: String) {
+        runCatching { secureStorage.putStringDurably(llave, valor) }
+            .onFailure { Timber.w(it, "⚠️ [PersonasRecordadas] No se pudo guardar: sin internet no la va a conocer") }
+    }
+
+    private fun ByteArray.enHexadecimal() = joinToString("") { "%02x".format(it) }
+
+    private companion object {
+        const val LLAVE = "personas_recordadas"
+        const val LLAVE_FALLOS = "personas_fallos"
+        const val SUPERADMIN = "SUPERADMIN"
+        const val VUELTAS = 15_000
+        const val BITS = 256
+        const val MAXIMO = 50
+        const val TREINTA_DIAS_S = 30 * 24 * 60 * 60
+        const val FALLOS_SEGUIDOS = 3
+        const val ESPERA_MS = 30_000L
+        val gson = Gson()
+    }
+}

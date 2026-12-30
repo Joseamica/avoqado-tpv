@@ -810,8 +810,8 @@ class AuthRepositoryTest {
         // Then: Permissions cache was cleared
         verify(exactly = 1) { permissionsRepository.clearCache() }
 
-        // Then: Modules cache was cleared
-        verify(exactly = 1) { modulesRepository.clearCache() }
+        // hz:5930cb52:D1: las funciones son del negocio, no de la persona: quien entre sin internet las necesita
+        verify(exactly = 0) { modulesRepository.clearCache() }
     }
 
     // ═════════════════════════════════════════════════════════════════════════

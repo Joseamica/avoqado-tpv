@@ -54,7 +54,7 @@ class LoginViewModel @Inject constructor(
         viewModelScope.launch {
             _state.value = LoginState.Loading
 
-            val result = authRepository.loginWithPin(pin, venueId)
+            val result = authRepository.loginWithPin(pin, venueId, conMemoria = true)
 
             _state.value = when (result) {
                 is Result.Success -> {

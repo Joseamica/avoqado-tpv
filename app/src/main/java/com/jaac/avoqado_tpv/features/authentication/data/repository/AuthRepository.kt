@@ -8,9 +8,12 @@ import com.jaac.avoqado_tpv.core.printer.LogoDelTicket
 import com.jaac.avoqado_tpv.core.printer.TextosDelPie
 import com.jaac.avoqado_tpv.core.domain.models.Result
 import com.jaac.avoqado_tpv.core.domain.repository.TerminalConfigRepository
+import com.jaac.avoqado_tpv.features.authentication.data.dto.AuthResponseDto
 import com.jaac.avoqado_tpv.features.authentication.data.dto.MasterLoginRequestDto
 import com.jaac.avoqado_tpv.features.authentication.data.dto.toDomain
 import com.jaac.avoqado_tpv.features.authentication.data.dto.toDto
+import com.jaac.avoqado_tpv.features.authentication.data.local.PersonaRecordada
+import com.jaac.avoqado_tpv.features.authentication.data.local.PersonasRecordadas
 import com.jaac.avoqado_tpv.features.authentication.domain.models.AuthResponse
 import com.jaac.avoqado_tpv.features.authentication.domain.models.PinLoginRequest
 import com.jaac.avoqado_tpv.features.authentication.domain.models.RefreshTokenResponse
@@ -18,9 +21,14 @@ import com.jaac.avoqado_tpv.features.authentication.domain.models.StaffRole
 import com.jaac.avoqado_tpv.features.modules.domain.repository.ModulesRepository
 import com.jaac.avoqado_tpv.features.payment.data.repository.TpvSettingsRepository
 import com.jaac.avoqado_tpv.features.payment.domain.repository.MerchantRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
+import retrofit2.Response
 import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -39,7 +47,7 @@ import javax.inject.Singleton
  *
  * **Security Features:**
  * - Tokens encrypted in SecureStorage (AES256-GCM)
- * - PIN never stored locally (sent directly to backend)
+ * - The PIN goes to the backend; to enter without internet only a slow hash of it is kept ([PersonasRecordadas])
  * - Rate limiting on backend (10 attempts per 15 min)
  *
  * **Usage:**
@@ -72,7 +80,13 @@ class AuthRepository @Inject constructor(
     private val logoDelTicket: LogoDelTicket,
     // hz:41d22374:D2 · Codex r17: el ticket pedido en segundo plano va por su propio carril (CarrilDeFondo).
     @com.jaac.avoqado_tpv.core.di.TicketDeFondo private val apiDeFondo: ApiService = apiService,
+    private val personas: PersonasRecordadas = PersonasRecordadas(secureStorage),
 ) {
+    companion object {
+        private const val ESPERA_ANTES_DE_LA_MEMORIA_MS = 8_000L
+        private const val SOLO_QUIEN_YA_ENTRO = "Sin internet sólo entra quien ya entró antes en esta terminal con su PIN."
+        private const val ESPERA_TRAS_FALLOS = "Espera 30 segundos y vuelve a intentar."
+    }
 
     /**
      * D19 (hz:e3330e43:D19): una sola llave para entrar, salir y lo que trae una renovación. Si la cajera A toca «Cambiar
@@ -122,9 +136,10 @@ class AuthRepository @Inject constructor(
      *
      * @param pin 4-6 digit numeric PIN
      * @param venueId Venue identifier from activation
+     * @param conMemoria hz:5930cb52:D1: la pantalla del PIN; sin internet deja entrar a quien ya entró en esta terminal
      * @return Result with auth data or error
      */
-    suspend fun loginWithPin(pin: String, venueId: String): Result<AuthResponse> {
+    suspend fun loginWithPin(pin: String, venueId: String, conMemoria: Boolean = false): Result<AuthResponse> {
         return try {
             Timber.d("📡 Logging in with PIN for venue $venueId")
 
@@ -136,89 +151,149 @@ class AuthRepository @Inject constructor(
             // Regular staff PINs are 4-6 digits, master TOTP codes are 8 digits
             val isMasterLogin = pin.length == 8 && pin.all { it.isDigit() }
 
-            val response = if (isMasterLogin) {
+            if (isMasterLogin) {
                 Timber.d("🔐 Detected 8-digit code → Master TOTP login")
-                val masterRequest = MasterLoginRequestDto(
-                    totpCode = pin,
-                    serialNumber = serialNumber
-                )
-                apiService.masterLogin(venueId, masterRequest)
+                atender(apiService.masterLogin(venueId, MasterLoginRequestDto(totpCode = pin, serialNumber = serialNumber)), serialNumber)
+            } else if (conMemoria && !secureStorage.estaRetirada() && !secureStorage.sucursalSuspendida()) {
+                entrarConMemoria(pin, venueId, serialNumber)
             } else {
-                val request = PinLoginRequest(
-                    pin = pin,
-                    serialNumber = serialNumber
-                ).toDto()
-                apiService.loginWithPin(venueId, request)
+                atender(preguntarElPin(pin, venueId, serialNumber), serialNumber)
             }
-
-            if (response.isSuccessful && response.body() != null) {
-                val authDto = response.body()!!
-                val authResponse = authDto.toDomain()
-
-                // Save session to SecureStorage
-                saveSession(authResponse)
-
-                cargarAntesDeInicio(authResponse.venueId, serialNumber)
-
-                // 🛡️ Tag every Crashlytics report (fatal + non-fatal) with the active
-                // session context so Operations can filter "all errors at venue X" or
-                // "errors when user Y was using the TPV" directly from the dashboard.
-                com.jaac.avoqado_tpv.core.observability.CrashlyticsContext.setSessionContext(
-                    venueId = authResponse.venueId,
-                    staffId = authResponse.staffId,
-                    staffRole = authResponse.role.name,
-                )
-
-                Timber.d("✅ Login successful: ${authResponse.staff.displayName}")
-                Result.Success(authResponse)
-            } else {
-                Timber.w("⚠️ Login failed: HTTP ${response.code()}")
-
-                // ✅ Read backend error message from errorBody
-                val backendMessage = try {
-                    val errorBody = response.errorBody()?.string()
-                    if (errorBody != null) {
-                        val json = JSONObject(errorBody)
-                        // Try different common fields for error messages
-                        json.optString("message")
-                            .ifEmpty { json.optString("error") }
-                            .ifEmpty { json.optString("detail") }
-                            .ifEmpty { null }
-                    } else {
-                        null
-                    }
-                } catch (e: Exception) {
-                    Timber.w(e, "Failed to parse error body")
-                    null
-                }
-
-                // Fallback messages if backend doesn't provide one
-                val fallbackMessage = when (response.code()) {
-                    401 -> "PIN incorrecto. Intenta de nuevo."
-                    404 -> "Usuario no encontrado en esta sucursal."
-                    429 -> {
-                        Timber.w("⚠️ Rate limit exceeded (429) - Backend should have higher limits in DEV")
-                        "Demasiados intentos. Por favor espera un momento e intenta nuevamente.\n\n" +
-                        "ℹ️ Si estás en desarrollo, el backend debe configurar rate limits más altos para DEV."
-                    }
-                    else -> "Error al iniciar sesión. Código: ${response.code()}"
-                }
-
-                // Use backend message if available, otherwise use fallback
-                val userMessage = backendMessage ?: fallbackMessage
-                Timber.w("Error message: $userMessage")
-
-                Result.Error(ApiException.HttpError(
-                    code = response.code(),
-                    errorMessage = "Login failed: HTTP ${response.code()}",
-                    customUserMessage = userMessage
-                ))
-            }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // Network errors, JSON parsing errors, etc.
             Timber.w(e, "❌ Login failed")
             Result.Error(ApiException.NetworkError(e))
         }
+    }
+
+    private suspend fun preguntarElPin(pin: String, venueId: String, serialNumber: String) =
+        apiService.loginWithPin(venueId, PinLoginRequest(pin = pin, serialNumber = serialNumber).toDto())
+
+    /**
+     * hz:5930cb52:D1 (founder, 29-dic, «A»: igual que en el POS): manda el SERVIDOR; si no contesta en [ESPERA_ANTES_DE_LA_MEMORIA_MS], entra quien ya
+     * entró en esta terminal con ese PIN ([PersonasRecordadas]). A quien no conoce lo sigue esperando. La petición sólo pregunta: si contesta tarde, no cambia nada.
+     */
+    private suspend fun entrarConMemoria(pin: String, venueId: String, serialNumber: String): Result<AuthResponse> = coroutineScope {
+        val peticion = async {
+            try {
+                kotlin.Result.success(preguntarElPin(pin, venueId, serialNumber))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.w(e, "⚠️ El SERVIDOR no contestó el PIN")
+                kotlin.Result.failure(e)
+            }
+        }
+        val comprobacion = async(Dispatchers.Default) { personas.comprobacion(pin) }
+
+        val pronto = withTimeoutOrNull(ESPERA_ANTES_DE_LA_MEMORIA_MS) { peticion.await() }
+        if ((pronto?.getOrNull()?.code() ?: 500) >= 500 && !personas.debeEsperar()) {
+            personas.de(venueId, comprobacion.await())?.let { persona ->
+                peticion.cancel()
+                personas.acierto()
+                return@coroutineScope Result.Success(reponer(pin, persona))
+            }
+        }
+
+        val respuesta = peticion.await().getOrNull()
+        if (respuesta == null || respuesta.code() >= 500) {
+            val espera = personas.debeEsperar()
+            if (!espera) personas.fallo()
+            // Con el SERVIDOR caído se dice su error: internet sí hay.
+            return@coroutineScope if (respuesta != null) atender(respuesta, serialNumber)
+            else Result.Error(ApiException.ValidationError(if (espera) ESPERA_TRAS_FALLOS else SOLO_QUIEN_YA_ENTRO))
+        }
+        when (respuesta.code()) {
+            404 -> personas.olvidarPin(comprobacion.await()) // ese PIN ya no es de nadie
+            401, 409 -> personas.olvidarTodas() // a quien rechaza es a la terminal o a la sucursal
+        }
+        atender(respuesta, serialNumber) { entrada ->
+            // Antes de bajar sus permisos: si ahí se sabe que la dieron de baja, se le olvida.
+            if (!secureStorage.estaRetirada()) personas.recordar(comprobacion.await(), entrada)
+            personas.acierto()
+        }
+    }
+
+    /** Vuelve con SU sesión; lo demás de Inicio (cuentas de cobro, ticket, permisos) lo baja él solo al volver la red. El PIN y los permisos van antes que ella: si se apaga a la mitad, la app abre en el PIN o abre completa. */
+    private fun reponer(pin: String, persona: PersonaRecordada): AuthResponse {
+        val entrada = persona.entrada.toDomain()
+        secureStorage.saveStaffPin(pin)
+        persona.permisos?.let { permissionsRepository.reponer(entrada.venueId, entrada.staffId, it) }
+        saveSession(entrada, deMemoria = true)
+        etiquetarErrores(entrada)
+        Timber.i("🔐 Entró sin el SERVIDOR: ${entrada.staffId}")
+        // El estado del negocio, el que la terminal sabe hoy: el de aquel día puede ser viejo y LoginViewModel lo vuelve a escribir.
+        return entrada.copy(venue = entrada.venue.copy(status = secureStorage.getVenueStatus()))
+    }
+
+    // 🛡️ Tag every Crashlytics report (fatal + non-fatal) with the active session context so Operations can filter "all errors at
+    // venue X" or "errors when user Y was using the TPV" directly from the dashboard.
+    private fun etiquetarErrores(entrada: AuthResponse) = com.jaac.avoqado_tpv.core.observability.CrashlyticsContext.setSessionContext(
+        venueId = entrada.venueId,
+        staffId = entrada.staffId,
+        staffRole = entrada.role.name,
+    )
+
+    /** Lo que contestó el SERVIDOR al PIN: guarda la sesión y carga Inicio, o dice su error. [alEntrar] corre con la sesión ya guardada. */
+    private suspend fun atender(
+        response: Response<AuthResponseDto>, serialNumber: String, alEntrar: suspend (AuthResponseDto) -> Unit = {},
+    ): Result<AuthResponse> {
+        val authDto = response.body()
+        if (response.isSuccessful && authDto != null) {
+            val authResponse = authDto.toDomain()
+
+            // Save session to SecureStorage
+            saveSession(authResponse)
+            alEntrar(authDto)
+            cargarAntesDeInicio(authResponse.venueId, serialNumber)
+            etiquetarErrores(authResponse)
+
+            Timber.d("✅ Login successful: ${authResponse.staff.displayName}")
+            return Result.Success(authResponse)
+        }
+        Timber.w("⚠️ Login failed: HTTP ${response.code()}")
+
+        // ✅ Read backend error message from errorBody
+        val backendMessage = try {
+            val errorBody = response.errorBody()?.string()
+            if (errorBody != null) {
+                val json = JSONObject(errorBody)
+                // Try different common fields for error messages
+                json.optString("message")
+                    .ifEmpty { json.optString("error") }
+                    .ifEmpty { json.optString("detail") }
+                    .ifEmpty { null }
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            Timber.w(e, "Failed to parse error body")
+            null
+        }
+
+        // Fallback messages if backend doesn't provide one
+        val fallbackMessage = when (response.code()) {
+            401 -> "PIN incorrecto. Intenta de nuevo."
+            404 -> "Usuario no encontrado en esta sucursal."
+            429 -> {
+                Timber.w("⚠️ Rate limit exceeded (429) - Backend should have higher limits in DEV")
+                "Demasiados intentos. Por favor espera un momento e intenta nuevamente.\n\n" +
+                    "ℹ️ Si estás en desarrollo, el backend debe configurar rate limits más altos para DEV."
+            }
+            else -> "Error al iniciar sesión. Código: ${response.code()}"
+        }
+
+        // Use backend message if available, otherwise use fallback
+        val userMessage = backendMessage ?: fallbackMessage
+        Timber.w("Error message: $userMessage")
+
+        return Result.Error(ApiException.HttpError(
+            code = response.code(),
+            errorMessage = "Login failed: HTTP ${response.code()}",
+            customUserMessage = userMessage
+        ))
     }
 
     /**
@@ -237,7 +312,7 @@ class AuthRepository @Inject constructor(
         cargar("los ajustes") { tpvSettingsRepository.refreshSettings(venueId) } // propina, reseña y recibo del cobro
         cargar("los datos del ticket") { refrescarDatosDelNegocio(venueId) }
         cargar("los permisos") { permissionsRepository.getPermissions(forceRefresh = true) } // los botones que ve esta persona
-        // Salir las borra, y sin ellas la bienvenida sale con otros botones.
+        // Sin ellas la bienvenida sale con otros botones.
         cargar("las funciones") { modulesRepository.fetchAndCache() }
         // Trae la cuenta de AngelPay y guarda las cuentas de cobro (hz:4c6cc82a:D13), que sólo viven en memoria: sin la primera, el
         // primer cobro falla con «AngelPay requiere autenticación»; sin las otras, «Tarjeta» sale apagada hasta abrir otra vez la app.
@@ -257,18 +332,10 @@ class AuthRepository @Inject constructor(
      * - Permissions (for feature access control)
      *
      * @param authResponse Auth response from backend
+     * @param deMemoria hz:5930cb52:D1: sin internet, la entrada es la de otro día: los datos del negocio que ya tiene la terminal son más nuevos
      */
-    private fun saveSession(authResponse: AuthResponse) {
+    private fun saveSession(authResponse: AuthResponse, deMemoria: Boolean = false) {
         Timber.d("💾 Saving session to SecureStorage")
-
-        // Save tokens (D19: con la misma llave que una renovación en vuelo, y los dos en una sola escritura)
-        synchronized(sesionLock) {
-            secureStorage.saveSessionTokens(
-                authResponse.accessToken, authResponse.refreshToken,
-                firmaDeAutor = authResponse.firmaDeAutor?.let { authResponse.staffId to it },
-                firmaChecador = authResponse.firmaChecador?.let { authResponse.staffId to it },
-            )
-        }
 
         // Save auth context
         // hz:44e1b3e6:D1: si la retiraron mientras el SERVIDOR contestaba este PIN, sigue retirada; la sesión sólo sirve para subir lo guardado.
@@ -278,21 +345,33 @@ class AuthRepository @Inject constructor(
         secureStorage.saveRole(authResponse.role) // 🔐 Save role for refund authorization
         secureStorage.savePermissions(authResponse.permissions)
 
-        // Save venue info for UI (name, slug). El logo no: lo guarda sólo `refrescarDatosDelNegocio`, que corre justo después de cada PIN;
-        // con dos escritores, una respuesta atrasada de uno regresaba el logo que el otro ya había quitado (hz:23711749:D1, Codex r4 #1).
-        secureStorage.saveVenueName(authResponse.venue.name)
+        if (!deMemoria) {
+            // Save venue info for UI (name, slug). El logo no: lo guarda sólo `refrescarDatosDelNegocio`, que corre justo después de cada PIN;
+            // con dos escritores, una respuesta atrasada de uno regresaba el logo que el otro ya había quitado (hz:23711749:D1, Codex r4 #1).
+            secureStorage.saveVenueName(authResponse.venue.name)
 
-        // 📸 Save venue slug for Firebase Storage path (venues/{slug}/verifications/)
-        authResponse.venue.slug?.let { slug ->
-            secureStorage.saveVenueSlug(slug)
-            Timber.d("📸 Venue slug saved: $slug")
+            // 📸 Save venue slug for Firebase Storage path (venues/{slug}/verifications/)
+            authResponse.venue.slug?.let { slug ->
+                secureStorage.saveVenueSlug(slug)
+                Timber.d("📸 Venue slug saved: $slug")
+            }
+
+            // 🎁 Save loyalty program status (Toast/Square pattern)
+            secureStorage.saveLoyaltyActive(authResponse.loyaltyActive)
         }
-
-        // 🎁 Save loyalty program status (Toast/Square pattern)
-        secureStorage.saveLoyaltyActive(authResponse.loyaltyActive)
 
         // 🔐 Save master login flag (bypasses venue rules)
         secureStorage.saveMasterLogin(authResponse.isMasterLogin)
+
+        // Los tokens al final (hz:5930cb52:D1): si la terminal se apaga a la mitad, abre en el PIN y no con la persona a medias.
+        // Save tokens (D19: con la misma llave que una renovación en vuelo, y los dos en una sola escritura)
+        synchronized(sesionLock) {
+            secureStorage.saveSessionTokens(
+                authResponse.accessToken, authResponse.refreshToken,
+                firmaDeAutor = authResponse.firmaDeAutor?.let { authResponse.staffId to it },
+                firmaChecador = authResponse.firmaChecador?.let { authResponse.staffId to it },
+            )
+        }
 
         Timber.d("✅ Session saved: venueId=${authResponse.venueId}, staffId=${authResponse.staffId}, role=${authResponse.role}, venueSlug=${authResponse.venue.slug}, loyaltyActive=${authResponse.loyaltyActive}, isMasterLogin=${authResponse.isMasterLogin}")
     }
@@ -306,21 +385,54 @@ class AuthRepository @Inject constructor(
      * (el latido corre también sin nadie adentro), nada: queda lo guardado. Uno a la vez, y la hora se revisa ya con el candado
      * tomado (Codex r12 #2). De segundo plano: un 401 no renueva la sesión ni tapa un cobro. Inicio, el PIN y la red que vuelve
      * lo bajan una vez, aparte.
+     *
+     * hz:5930cb52:D1: y cada 15 min, haya o no alguien adentro, pregunta por las personas que esta terminal recuerda.
      */
     suspend fun alLatido(ahora: Long = System.nanoTime() / 1_000_000L) {
-        if (secureStorage.getToken() == null) return
         val venueId = secureStorage.getVenueId() ?: return
         if (!bajandoPorElLatido.compareAndSet(false, true)) return
         try {
-            if (ahora < proximaVueltaDelTicket) return
-            proximaVueltaDelTicket = ahora + 150_000L // se aparta ANTES de bajar: un latido no pide otra encima
-            refrescarDatosDelNegocio(venueId, enSegundoPlano = true)
+            if (secureStorage.getToken() != null && ahora >= proximaVueltaDelTicket) {
+                proximaVueltaDelTicket = ahora + 150_000L // se aparta ANTES de bajar: un latido no pide otra encima
+                refrescarDatosDelNegocio(venueId, enSegundoPlano = true)
+            }
+            if (ahora >= proximaVueltaDePersonas && preguntarPorLasGuardadas(venueId)) {
+                proximaVueltaDePersonas = ahora + 15 * 60_000L
+            }
         } finally {
             bajandoPorElLatido.set(false)
         }
     }
 
+    /**
+     * hz:5930cb52:D1: con la sesión de cada persona guardada, ¿sigue trabajando aquí, con ese PIN y con qué permisos? Lo que cambie vale para la siguiente
+     * vez que no haya internet; a quien está adentro no se le toca (a quien dan de baja le rechaza el SERVIDOR, como siempre: sacarla a media venta
+     * dejaba su efectivo sin subir).
+     *
+     * @return si contestaron por todas; si no, se vuelve a preguntar en el siguiente latido.
+     */
+    private suspend fun preguntarPorLasGuardadas(venueId: String): Boolean {
+        for (persona in personas.todas(venueId)) {
+            val sesion = persona.entrada.accessToken
+            val respuesta = try {
+                apiDeFondo.getStaffPermissions("Bearer $sesion", "1")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return false
+            }
+            val deHoy = respuesta.body()?.takeIf { it.success }?.data
+            when {
+                deHoy != null -> personas.confirmar(sesion, deHoy.pinVersion, deHoy.permissions, deHoy.role)
+                respuesta.code() == 401 || respuesta.code() == 403 -> personas.olvidar(sesion)
+                else -> return false
+            }
+        }
+        return true
+    }
+
     @Volatile private var proximaVueltaDelTicket = Long.MIN_VALUE
+    @Volatile private var proximaVueltaDePersonas = Long.MIN_VALUE
     private val bajandoPorElLatido = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /**
@@ -477,8 +589,8 @@ class AuthRepository @Inject constructor(
         // 🔐 Clear permissions cache
         permissionsRepository.clearCache()
 
-        // 📦 Clear modules cache
-        modulesRepository.clearCache()
+        // Las funciones no se borran (hz:5930cb52:D1): son del negocio, cada entrada con internet las baja, y sin ellas quien entre sin internet
+        // vería otra bienvenida. Al cambiar de sucursal las quita `saveVenueId`.
 
         // 🛡️ Drop the venue/staff/role custom keys so post-logout errors aren't
         // misattributed to the previous user.

@@ -8,6 +8,7 @@ import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
+import com.jaac.avoqado_tpv.core.domain.automaticos.AutomaticoDelRenglon
 import com.jaac.avoqado_tpv.core.data.network.PermisoRequeridoException
 import com.jaac.avoqado_tpv.core.data.realtime.SocketManager
 import com.jaac.avoqado_tpv.core.data.realtime.events.SocketEvent
@@ -1003,6 +1004,38 @@ class TableOrderViewModelTest {
         viewModel.cambiarCantidad(viewModel.pendingLines.value.single().lineId, 0)
 
         assertThat(viewModel.pendingLines.value).hasSize(1)
+        assertThat(viewModel.error.value).contains("Fátima Flores")
+    }
+
+    private val horaFeliz = AutomaticoDelRenglon("r1", "Hora feliz", 20.0, "firma-1", "2026-12-29T18:59:00Z")
+
+    @Test
+    fun D13_quitar_el_descuento_que_se_puso_solo_y_volver_a_ponerlo() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", version = 1))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1"))
+        val viewModel = createViewModel()
+        pendingCart.addSimple(productId = "cafe", name = "Café", unitPrice = BigDecimal("50.00"), automatico = horaFeliz)
+        val cafe = viewModel.pendingLines.value.single().lineId
+
+        viewModel.quitarAutomatico(cafe, quitar = true)
+        assertThat(viewModel.pendingLines.value.single().lineTotal).isEqualTo(BigDecimal("50.00"))
+        viewModel.quitarAutomatico(cafe, quitar = false)
+        assertThat(viewModel.pendingLines.value.single().lineTotal).isEqualTo(BigDecimal("40.00"))
+    }
+
+    @Test
+    fun D13_en_la_mesa_de_otro_mesero_no_se_quita_el_descuento() = runTest {
+        ownershipFlow.value = TablesRepository.TableOwnership(enforced = true, canManageAll = false, staffId = "yo")
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", version = 1))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(
+            OrderDetail(id = "orden-1", servedBy = OrderStaffSummary(id = "otro-mesero", firstName = "Fátima", lastName = "Flores")),
+        )
+        val viewModel = createViewModel()
+        pendingCart.addSimple(productId = "cafe", name = "Café", unitPrice = BigDecimal("50.00"), automatico = horaFeliz)
+
+        viewModel.quitarAutomatico(viewModel.pendingLines.value.single().lineId, quitar = true)
+
+        assertThat(viewModel.pendingLines.value.single().automaticoQuitado).isFalse()
         assertThat(viewModel.error.value).contains("Fátima Flores")
     }
 
@@ -3329,6 +3362,21 @@ class TableOrderViewModelTest {
         assertThat(vm.check.value?.paymentStatus).isEqualTo("PAID")
         vm.sendRound()
         coVerify(exactly = 1) { repository.addItems(any(), any(), any(), any(), any(), any()) }
+    }
+
+    /** hz:2eb4740a:D13: el SERVIDOR no pudo comprobar un descuento; se lee su texto tal cual y el renglón vuelve con su «Quitar». */
+    @Test
+    fun D13_un_descuento_que_no_se_pudo_comprobar_dice_el_texto_del_servidor() = runTest {
+        val texto = "Un descuento de esta ronda no se pudo comprobar. Quítalo y vuelve a enviarla."
+        coEvery { repository.addItems(venueId, "orden-1", any(), any(), any(), any()) } returns
+            Result.failure(BackendHttpException(statusCode = 400, message = texto, errorCode = "AUTO_DISCOUNT_INVALIDO"))
+        val vm = mesaConDosCafes()
+        pendingCart.addSimple(productId = "te", name = "Té", unitPrice = BigDecimal("50.00"), automatico = horaFeliz)
+
+        vm.sendRound()
+
+        assertThat(vm.error.value).isEqualTo(texto)
+        assertThat(vm.pendingLines.value.map { it.automatico }).containsExactly(null, horaFeliz).inOrder()
     }
 
     /** Mesas por mesero, una ronda capturada en el menú y el SERVIDOR que no contesta de quién es la mesa. */

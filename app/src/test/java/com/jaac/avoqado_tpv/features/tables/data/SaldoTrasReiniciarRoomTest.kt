@@ -56,7 +56,7 @@ class SaldoTrasReiniciarRoomTest {
         val saldo = SaldoDeMesaSinRed(outbox)
         val sesion = TableSession()
         val carrito = PendingRoundCart()
-        val repositorio = TablesRepository(api, outbox, mockk(relaxed = true), mockk(relaxed = true))
+        val repositorio = TablesRepository(api, outbox, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
         val envio = EnvioDeRondas(carrito, sesion, repositorio, outbox)
 
         suspend fun abreLaMesa() {

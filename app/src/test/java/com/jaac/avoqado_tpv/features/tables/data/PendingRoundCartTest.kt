@@ -1,6 +1,9 @@
 package com.jaac.avoqado_tpv.features.tables.data
 
 import com.google.common.truth.Truth.assertThat
+import com.google.gson.Gson
+import com.jaac.avoqado_tpv.core.domain.automaticos.AutomaticoDelRenglon
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.AutoDiscountRequest
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuModifier
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuModifierGroup
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuProduct
@@ -500,6 +503,135 @@ class PendingRoundCartTest {
         assertThat(linea.catalogAt).isEqualTo(AYER)
     }
 
+    // endregion
+
+    // region — el descuento que se pone solo (hz:2eb4740a:D13)
+
+    private val feliz = AutomaticoDelRenglon("r1", "Hora feliz", 20.0, "firma-1", "2026-12-25T18:59:00Z")
+
+    private fun cafe(automatico: AutomaticoDelRenglon? = feliz) = cart.addSimple("cafe", "Café", BigDecimal("50.00"), HOY, automatico)
+    private fun linea() = cart.lines.value.single()
+
+    @Test
+    fun D13_el_importe_ya_va_rebajado_y_se_redondea_una_vez_por_renglon() {
+        cart.addSimple("te", "Té", BigDecimal("33.33"), automatico = feliz.copy(porcentaje = 12.5))
+        assertThat(linea().lineTotal).isEqualTo(BigDecimal("29.16"))
+
+        cart.updateQuantity(linea().lineId, 3)
+
+        // 12.5 % de $99.99 = $12.50. Pieza por pieza serían $12.51.
+        assertThat(linea().lineTotal).isEqualTo(BigDecimal("87.49"))
+        assertThat(linea().importeCompleto).isEqualTo(BigDecimal("99.99"))
+        assertThat(cart.total).isEqualTo(BigDecimal("87.49"))
+    }
+
+    @Test
+    fun D13_los_extras_tambien_se_rebajan() {
+        cart.addWithModifiers("cafe", "Café", BigDecimal("50.00"), 2, listOf(PendingRoundCart.Modifier("m", "Avena", BigDecimal("10.00"))), automatico = feliz)
+
+        assertThat(linea().lineTotal).isEqualTo(BigDecimal("96.00"))
+        assertThat(linea().rebajaDelAutomatico).isEqualTo(2400)
+    }
+
+    /** Codex código r1 #5: los centavos daban la vuelta en un Int y la ronda valía $40,261.63. */
+    @Test
+    fun D13_un_importe_enorme_no_da_la_vuelta() {
+        cart.addSimple("caro", "Caro", BigDecimal("86000.00"), automatico = feliz)
+        cart.updateQuantity(linea().lineId, 500)
+
+        assertThat(linea().lineTotal).isEqualTo(BigDecimal("34400000.00"))
+    }
+
+    @Test
+    fun D13_dos_toques_con_la_misma_regla_son_un_renglon_y_conserva_la_hora_del_primero() {
+        cafe()
+        cafe(feliz.copy(agregadoEn = "2026-12-25T18:59:30Z"))
+
+        assertThat(linea().quantity).isEqualTo(2)
+        assertThat(linea().lineTotal).isEqualTo(BigDecimal("80.00"))
+        assertThat(linea().automatico).isEqualTo(feliz)
+    }
+
+    @Test
+    fun D13_despues_de_su_hora_o_con_otra_regla_es_otro_renglon() {
+        cafe()
+        cafe(automatico = null) // ya son las 19:01
+        cafe(feliz.copy(porcentaje = 30.0))
+        cafe(automatico = null)
+
+        assertThat(cart.lines.value.map { it.quantity to it.lineTotal }).containsExactly(
+            1 to BigDecimal("40.00"), 2 to BigDecimal("100.00"), 1 to BigDecimal("35.00"),
+        ).inOrder()
+    }
+
+    @Test
+    fun D13_quitado_la_otra_pieza_se_junta_sin_el_y_volver_a_poner_se_lo_regresa_a_las_dos() {
+        cafe()
+        cart.quitarAutomatico(linea().lineId, quitar = true)
+        assertThat(linea().lineTotal).isEqualTo(BigDecimal("50.00"))
+
+        cafe()
+        assertThat(linea().quantity).isEqualTo(2)
+        assertThat(linea().lineTotal).isEqualTo(BigDecimal("100.00"))
+
+        cart.quitarAutomatico(linea().lineId, quitar = false)
+        assertThat(linea().lineTotal).isEqualTo(BigDecimal("80.00"))
+        assertThat(linea().automatico).isEqualTo(feliz)
+    }
+
+    @Test
+    fun D13_una_pieza_sin_regla_no_se_junta_con_una_a_la_que_se_le_quito() {
+        cafe()
+        cart.quitarAutomatico(linea().lineId, quitar = true)
+        cafe(automatico = null)
+
+        assertThat(cart.lines.value.map { it.quantity }).containsExactly(1, 1)
+    }
+
+    @Test
+    fun D13_quitar_es_solo_de_ese_renglon_y_la_cantidad_conserva_la_regla() {
+        cafe()
+        cart.addSimple("te", "Té", BigDecimal("30.00"), HOY, feliz)
+        val (cafe, te) = cart.lines.value.map { it.lineId }
+
+        cart.quitarAutomatico(cafe, quitar = true)
+        cart.updateQuantity(te, 5)
+        cart.updateQuantity(cafe, 2)
+
+        assertThat(cart.lines.value.map { Triple(it.automatico, it.automaticoQuitado, it.lineTotal) }).containsExactly(
+            Triple(feliz, true, BigDecimal("100.00")), Triple(feliz, false, BigDecimal("120.00")),
+        ).inOrder()
+    }
+
+    @Test
+    fun D13_si_el_menu_nuevo_baja_el_precio_la_rebaja_sale_del_nuevo() {
+        cafe()
+        cart.ponerAlDia(emptySet(), listOf(menu("cafe", "40.00", HOY)))
+
+        assertThat(linea().lineTotal).isEqualTo(BigDecimal("32.00"))
+        assertThat(linea().automatico).isEqualTo(feliz)
+    }
+
+    @Test
+    fun D13_la_ronda_dice_su_firma_y_su_hora_solo_si_de_verdad_rebaja() {
+        cart.ensureOrder("A")
+        cafe()
+        cart.addSimple("te", "Té", BigDecimal("30.00"), automatico = feliz)
+        cart.quitarAutomatico(cart.lines.value.last().lineId, quitar = true)
+        cart.addSimple("dulce", "Dulce", BigDecimal("1.00"), automatico = feliz.copy(porcentaje = 0.01))
+        cart.addSimple("pan", "Pan", BigDecimal("20.00"))
+
+        val items = cart.apartar("A")!!.items
+
+        assertThat(items.map { it.autoDiscount })
+            .containsExactly(AutoDiscountRequest("firma-1", "2026-12-25T18:59:00Z"), null, null, null).inOrder()
+        assertThat(items.map { it.displayedUnitPrice }).containsExactly(5000, 3000, 100, 2000).inOrder()
+        // Sin descuento, el renglón viaja como lo mandaba la versión anterior.
+        assertThat(Gson().toJson(items.last())).isEqualTo("""{"productId":"pan","quantity":1,"displayedUnitPrice":2000}""")
+    }
+
+    // endregion
+
     private fun menu(id: String, precio: String, hora: String? = null, extra: String? = null) = MenuProduct(
         id = id, name = id, price = BigDecimal(precio), catalogAt = hora,
         modifierGroups = listOfNotNull(extra?.let { MenuModifierGroup("g", "Leche", modifiers = listOf(MenuModifier("m", "Avena", BigDecimal(it)))) }),
@@ -509,6 +641,4 @@ class PendingRoundCartTest {
         const val AYER = "2026-12-24T18:00:00.000Z"
         const val HOY = "2026-12-25T18:00:00.000Z"
     }
-
-    // endregion
 }

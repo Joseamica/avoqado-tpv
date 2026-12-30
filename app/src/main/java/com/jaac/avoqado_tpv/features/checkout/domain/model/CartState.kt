@@ -82,6 +82,10 @@ data class CartState(
             .filter { it.type is CartItemType.ProductItem }
             .sumOf { it.totalPriceCents }
 
+    /** hz:2eb4740a:D13: en $0.00 sólo por los descuentos que se ponen solos: nadie regaló nada, así que no es una cortesía. */
+    val enCeroPorAutomatico: Boolean
+        get() = totalCents == 0 && discountCents == 0 && items.none { it.isCortesia } && items.any { it.automaticoVigente != null }
+
     val hayDescuentoAMano: Boolean
         get() = manualDiscountPercent != null || manualDiscountFixedCents > 0
 
@@ -143,7 +147,13 @@ data class CartState(
         manualDiscountFixedCents = 0, manualDiscountPercent = null, manualDiscountReason = null, manualDiscountSource = null,
     )
 
-    val subtotalDisplay: String get() = formatCents(subtotalCents)
+    /** Completo, como los renglones de la hoja y como el papel: lo que se rebajó solo va aparte ([rebajasQueSePusieronSolas]). */
+    val subtotalDisplay: String get() = formatCents(subtotalCents + items.sumOf { it.rebajaAutomaticaCents })
+
+    /** hz:2eb4740a:D13: «Hora feliz» y su importe, juntos los que se llaman igual. */
+    val rebajasQueSePusieronSolas: Map<String, String>
+        get() = items.filter { it.rebajaAutomaticaCents > 0 }.groupBy { it.automaticoVigente?.nombre.orEmpty() }
+            .mapValues { (_, suyos) -> formatCents(suyos.sumOf { it.rebajaAutomaticaCents }) }
     val discountDisplay: String get() = formatCents(discountCents)
     val taxDisplay: String get() = formatCents(taxCents)
     val totalDisplay: String get() = formatCents(totalCents)
@@ -183,6 +193,11 @@ private fun formatCents(cents: Int): String =
  */
 private fun Discount.calculateDiscountCents(subtotalCents: Int): Int {
     if (subtotalCents <= 0) return 0
+    // hz:2eb4740a:D13: el cupón se calcula en el SERVIDOR en punto flotante y sin esto salían centavos distintos: 19.9 % de $55.00 son $10.94.
+    if (!couponCode.isNullOrBlank() && type == DiscountType.PERCENTAGE) {
+        val tope = maxDiscountAmount?.let { Math.round(it.toDouble() * 100) } ?: Long.MAX_VALUE
+        return Math.round(subtotalCents * value.toDouble() / 100).coerceAtMost(tope).coerceIn(0, subtotalCents.toLong()).toInt()
+    }
     val subtotal = BigDecimal(subtotalCents).divide(BigDecimal(100), 2, RoundingMode.HALF_UP)
     val amountUnits = calculateAmount(subtotal)
     val amountCents = amountUnits.multiply(BigDecimal(100)).setScale(0, RoundingMode.HALF_UP).toInt()

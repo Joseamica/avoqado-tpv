@@ -50,7 +50,7 @@ class TablesRepositoryOpenTableTest {
     fun setUp() {
         clearMocks(api, outbox)
         coEvery { outbox.enqueue(any(), any(), any(), any()) } returns "intent-id"
-        repo = TablesRepository(api, outbox, permissions, mockk(relaxed = true))
+        repo = TablesRepository(api, outbox, permissions, mockk(relaxed = true), mockk(relaxed = true))
     }
 
     @Test

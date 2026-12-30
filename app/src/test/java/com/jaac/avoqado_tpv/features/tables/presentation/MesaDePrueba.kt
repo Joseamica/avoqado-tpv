@@ -129,7 +129,7 @@ internal class MesaDePrueba {
         every { it.getStaffId() } returns "staff-1"
     }
     val outbox = SyncOutbox(dao, api, secureStorage, shiftRepository = legacyShiftBoundaryFixture(), tableSession = session)
-    val repository = TablesRepository(api, outbox, mockk<PermissionsRepository>(relaxed = true), mockk(relaxed = true))
+    val repository = TablesRepository(api, outbox, mockk<PermissionsRepository>(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
     val saldos = SaldoDeMesaSinRed(outbox)
     val coordinador = TableSyncCoordinator(outbox, session, pendingCart)
     /** El PIN del gerente: mientras no se diga otra cosa, esta persona no lo necesita. */

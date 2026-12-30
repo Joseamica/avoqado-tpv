@@ -9,10 +9,15 @@ import com.jaac.avoqado_tpv.features.checkout.data.ImpresoraDeVentaGuardada
 import com.jaac.avoqado_tpv.features.checkout.domain.model.ExtraDeTicket
 import com.jaac.avoqado_tpv.features.checkout.domain.model.RenglonDeTicket
 import com.jaac.avoqado_tpv.features.checkout.domain.model.VentaLocal
+import com.jaac.avoqado_tpv.features.checkout.domain.descuentoParaImprimir
+import com.jaac.avoqado_tpv.features.checkout.domain.descuentosParaImprimir
+import com.jaac.avoqado_tpv.features.checkout.domain.renglonesParaImprimir
+import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPayTicketBuilder
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
+import java.math.BigDecimal
 
 /** Renderer real hasta IPrinter, sin red ni SDK nativo. No acredita papel físico. */
 class TicketDeVentaGuardadaTest {
@@ -102,5 +107,25 @@ class TicketDeVentaGuardadaTest {
         val papel = papelDe(venta.copy(venueId = "venue-B"))
         assertThat(papel).doesNotContain("BOU010101AA1")
         assertThat(papel).doesNotContain("Boutique SA de CV")
+    }
+
+    /** hz:2eb4740a:D13 · Un café de $50 con 20 %: a precio completo, «Hora feliz» aparte y el total cobrado. En las dos marcas. */
+    private val conHoraFeliz = venta.copy(totalCents = 4000, renglones = listOf(
+        RenglonDeTicket("linea-1", "Cafe", 1, 4000, 5000, emptyList(), null, descuentoAutomatico = "Hora feliz", descuentoAutomaticoCents = 1000)))
+
+    @Test fun `el papel de la PAX trae el descuento que se puso solo con su nombre`() = runTest {
+        val papel = papelDe(conHoraFeliz)
+        assertThat(papel).containsMatch("Cafe +\\$50.00")
+        assertThat(papel).containsMatch("Hora feliz: +-\\$10.00 MXN")
+        assertThat(papel).contains("TOTAL: $40.00")
+    }
+
+    @Test fun `el papel de la Nexgo trae el descuento que se puso solo con su nombre`() {
+        val ticket = AngelPayTicketBuilder().buildPaymentTicket(
+            amount = BigDecimal("40.00"), tipAmount = BigDecimal.ZERO, authCode = "EFECTIVO", referenceNumber = null, venueName = "Boutique",
+            staffName = null, orderNumber = null, orderItems = renglonesParaImprimir(conHoraFeliz), discountAmount = descuentoParaImprimir(conHoraFeliz),
+            descuentos = descuentosParaImprimir(conHoraFeliz), isCash = true,
+        )
+        assertThat((ticket.header + ticket.body + ticket.footer).map { "${it.left} ${it.right}" }).containsAtLeast("1 x Cafe $50.00 MXN", "Subtotal $50.00 MXN", "Hora feliz -$10.00 MXN").inOrder()
     }
 }

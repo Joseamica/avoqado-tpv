@@ -1,5 +1,7 @@
 package com.jaac.avoqado_tpv.features.tables.data.api.dto
 
+import com.google.gson.annotations.SerializedName
+
 /**
  * Una línea de ronda a agregar — espejo de `addOrderItemsSchema.body.items[]`
  * (`avoqado-server src/schemas/tpv.schema.ts:314`).
@@ -41,6 +43,14 @@ data class AddOrderItemRequest(
     val displayedUnitPrice: Int? = null,
     val displayedModifierPrices: Map<String, Int>? = null,
     val catalogAt: String? = null,
+    /** El descuento que la terminal le puso solo (hz:2eb4740a:D13). Los precios de arriba siguen completos: la rebaja la calcula el SERVIDOR. */
+    @SerializedName("autoDiscount") val autoDiscount: AutoDiscountRequest? = null,
+)
+
+/** La [firma] de la regla, tal como la mandó el SERVIDOR, y su hora al agregar el producto (ISO-8601): con eso comprueba que sí le tocaba. */
+data class AutoDiscountRequest(
+    @SerializedName("firma") val firma: String,
+    @SerializedName("addedAt") val addedAt: String,
 )
 
 /**

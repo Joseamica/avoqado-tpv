@@ -8,6 +8,7 @@ import com.jaac.avoqado_tpv.core.data.local.dao.ProductCategoryDao
 import com.jaac.avoqado_tpv.core.data.local.dao.ProductDao
 import com.jaac.avoqado_tpv.core.domain.models.ApiException
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
+import com.jaac.avoqado_tpv.features.checkout.sinAutomaticos
 import com.jaac.avoqado_tpv.features.checkout.VentaSinRedEnMemoria
 import com.jaac.avoqado_tpv.features.checkout.data.ActiveCartState
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItem
@@ -157,6 +158,7 @@ class CheckoutDescuentoDelClienteTest {
                 io.mockk.every { contarConProblema(any()) } returns MutableStateFlow(0)
             },
             autorizacionDeGerente = autorizacion,
+            ponAutomaticos = sinAutomaticos(),
             permissionsRepository = permisos,
         )
     }

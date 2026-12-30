@@ -134,6 +134,32 @@ class ReciboDelEfectivoTest {
         assertThat(ticketDelEfectivo(recibo("141.50", vieja.copy(discountAmount = BigDecimal.ZERO))).descuentos).isEmpty()
     }
 
+    /** hz:2eb4740a:D13: cada producto rebajado trae su «Hora feliz»; en el papel es un solo renglón con la suma. */
+    @Test
+    fun D13_el_papel_junta_los_descuentos_del_mismo_nombre() {
+        val sinTarjeta = cuenta.copy(
+            tarjeta = null, discountAmount = BigDecimal("21.00"),
+            orderDiscounts = listOf(
+                OrderDiscountLine("d1", "Hora feliz", BigDecimal("9.00"), itemId = "i1"),
+                OrderDiscountLine("d2", "Cliente frecuente", BigDecimal("7.50")),
+                OrderDiscountLine("d3", "Hora feliz", BigDecimal("4.50"), itemId = "i2"),
+            ),
+        )
+        val conTarjeta = cuenta.copy(
+            tarjeta = TarjetaDeLaCuenta(
+                total = cuenta.total,
+                renglones = sinTarjeta.orderDiscounts.map { RenglonDeLaTarjeta("DESCUENTO", it.id, it.name, -it.amount) },
+            ),
+        )
+
+        for (una in listOf(sinTarjeta, conTarjeta)) {
+            assertThat(ticketDelEfectivo(recibo("141.50", una)).descuentos).containsExactly(
+                DescuentoConNombre("Hora feliz", BigDecimal("13.50")),
+                DescuentoConNombre("Cliente frecuente", BigDecimal("7.50")),
+            ).inOrder()
+        }
+    }
+
     @Test
     fun D4_dos_toques_a_Imprimir_sacan_un_solo_papel_y_despues_se_puede_repetir() = runTest {
         val saliendo = CompletableDeferred<Result<Unit>>()

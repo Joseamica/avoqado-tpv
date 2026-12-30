@@ -423,6 +423,7 @@ class AuthRepository @Inject constructor(
         for (persona in personas.todas(venueId)) {
             val sesion = persona.entrada.accessToken
             val turno = personas.turno()
+            val rechazos = permissionsRepository.rechazosDe(venueId, persona.entrada.staffId)
             val respuesta = try {
                 apiDeFondo.getStaffPermissions("Bearer $sesion", "1")
             } catch (e: CancellationException) {
@@ -432,7 +433,9 @@ class AuthRepository @Inject constructor(
             }
             val deHoy = respuesta.body()?.takeIf { it.success }?.data
             when {
-                deHoy != null -> personas.confirmar(sesion, deHoy.pinVersion, deHoy.permissions, deHoy.role, turno)
+                deHoy != null -> if (personas.confirmar(sesion, deHoy.pinVersion, deHoy.permissions, deHoy.role, turno)) {
+                    permissionsRepository.bajoOtraLista(venueId, persona.entrada.staffId, rechazos)
+                }
                 respuesta.code() == 401 || respuesta.code() == 403 -> personas.olvidar(sesion)
                 else -> return false
             }
@@ -550,6 +553,7 @@ class AuthRepository @Inject constructor(
     suspend fun comprobarMiPin(): kotlin.Result<Unit> {
         val sesion = secureStorage.getRefreshToken()
         val venueId = secureStorage.getVenueId()
+        val staffId = secureStorage.getStaffId()
         val pin = secureStorage.getStaffPin()
         val serialNumber = secureStorage.getSerialNumber()
         if (venueId == null || pin == null || serialNumber == null) return kotlin.Result.failure(Exception("Sal y vuelve a entrar con tu PIN."))
@@ -557,11 +561,14 @@ class AuthRepository @Inject constructor(
         return try {
             val response = apiService.loginWithPin(venueId, PinLoginRequest(pin = pin, serialNumber = serialNumber).toDto())
             val nueva = response.body()?.toDomain()
+            // Lo que contesta aquí vale también para la próxima vez que no haya internet (hz:5930cb52:D1).
+            if (staffId != null && (response.code() == 404 || (nueva != null && nueva.staffId != staffId))) personas.olvidarA(venueId, staffId)
             when {
                 response.isSuccessful && nueva != null -> {
-                    if (nueva.staffId != secureStorage.getStaffId() || nueva.venueId != venueId) return yaNoEsSuyo
+                    if (nueva.staffId != staffId || nueva.venueId != venueId) return yaNoEsSuyo
                     // Si salió mientras tanto, esta respuesta no la vuelve a meter.
                     if (!siSigueLaSesion(sesion) { saveSession(nueva) }) return kotlin.Result.failure(deOtraSesion().exception)
+                    response.body()?.let(personas::renovar)
                     kotlin.Result.success(Unit)
                 }
                 response.code() == 404 -> yaNoEsSuyo

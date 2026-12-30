@@ -100,14 +100,14 @@ class PermissionsRepository @Inject constructor(
             val owner = dueno(venueId, staffId) ?: return
             synchronized(revocadas) {
                 marcarRevocada(secureStorage, owner)
-                runCatching {
-                    val cachedOwner = secureStorage.getString(CACHE_KEY_PERMISSIONS, null)?.substringBefore(SEPARADOR_DUENO)
-                    if (cachedOwner == owner) {
-                        secureStorage.remove(CACHE_KEY_PERMISSIONS)
-                        secureStorage.remove(CACHE_KEY_TIMESTAMP)
-                    }
-                }
+                runCatching { borrarListaDe(secureStorage, owner) }
             }
+        }
+
+        private fun borrarListaDe(secureStorage: SecureStorage, owner: String) {
+            if (secureStorage.getString(CACHE_KEY_PERMISSIONS, null)?.substringBefore(SEPARADOR_DUENO) != owner) return
+            secureStorage.remove(CACHE_KEY_PERMISSIONS)
+            secureStorage.remove(CACHE_KEY_TIMESTAMP)
         }
 
         private fun listaGuardada(secureStorage: SecureStorage): Set<String>? {
@@ -264,9 +264,24 @@ class PermissionsRepository @Inject constructor(
         duenoRevocado.split('|').let { (venueId, staffId) -> personas.olvidarA(venueId, staffId) }
     }
 
+    /** Para el latido (hz:5930cb52:D1): se pide antes de preguntar por esa persona y se entrega en [bajoOtraLista]. */
+    fun rechazosDe(venueId: String, staffId: String): Long = revisionDeRevocacion(secureStorage, dueno(venueId, staffId))
+
     /**
-     * hz:5930cb52:D1: entra sin internet alguien que esta terminal recuerda: su última lista vuelve a ser la guardada, con su dueño. Si un 403 se la quitó
-     * en este proceso, sigue sin valer ([listaGuardada]). Sin hora: en cuanto haya red se baja la de hoy.
+     * El latido trajo la lista de hoy de esa persona: un rechazo anterior a la pregunta ya no la invalida la próxima vez que entre. La que ese rechazo quitó
+     * no vuelve: si sigue en el disco se borra antes de levantar la marca.
+     */
+    fun bajoOtraLista(venueId: String, staffId: String, rechazosAlPreguntar: Long) {
+        val owner = dueno(venueId, staffId) ?: return
+        synchronized(revocadas) {
+            if (!estaRevocada(secureStorage, owner) || revisionDeRevocacion(secureStorage, owner) != rechazosAlPreguntar) return
+            runCatching { borrarListaDe(secureStorage, owner) }.onSuccess { levantarRevocacion(secureStorage, owner) }
+        }
+    }
+
+    /**
+     * hz:5930cb52:D1: entra sin internet alguien que esta terminal recuerda: su última lista vuelve a ser la guardada, con su dueño. Si un rechazo se la quitó
+     * en este proceso, sigue sin valer hasta que baje otra ([bajoOtraLista]). Sin hora: en cuanto haya red se baja la de hoy.
      */
     fun reponer(venueId: String, staffId: String, permisos: Collection<String>) {
         secureStorage.putString(CACHE_KEY_PERMISSIONS, dueno(venueId, staffId) + SEPARADOR_DUENO + permisos.joinToString(","))

@@ -67,6 +67,11 @@ class PersonasRecordadas @Inject constructor(private val secureStorage: SecureSt
         else lasDemas + PersonaRecordada(comprobacion, vence, sinDatosDeContacto, permisos)
     }
 
+    /** El SERVIDOR volvió a aceptar el PIN de quien ya está adentro (al checar): su sesión, su puesto y sus 30 días son los de hoy. */
+    fun renovar(entrada: AuthResponseDto) = synchronized(candado) {
+        todas(entrada.venueId).find { it.es(entrada.venueId, entrada.staffId) }?.let { recordar(it.pin, entrada) }
+    }
+
     /** La lista que acaba de bajar quien está adentro. Vacía = la dieron de baja. No alarga sus 30 días. */
     fun permisosDeHoy(venueId: String, staffId: String, permisos: Collection<String>, puesto: String, turno: Long) =
         cambiar { antes -> antes.mapNotNull { if (it.es(venueId, staffId) && it.esLoUltimo(turno)) it.conLoDeHoy(permisos, puesto) else it } }
@@ -74,16 +79,22 @@ class PersonasRecordadas @Inject constructor(private val secureStorage: SecureSt
     /**
      * Lo que el SERVIDOR contestó por la sesión [accessToken], que puede llegar tarde: si esa persona ya volvió a entrar con internet, no toca nada.
      * Con otra [pinVersion] le cambiaron el PIN: el que se recuerda ya no es el suyo. Guardada sin versión (SERVIDOR anterior), se queda con ésta.
+     *
+     * @return si esa lista es la que quedó.
      */
-    fun confirmar(accessToken: String, pinVersion: String?, permisos: Collection<String>, puesto: String, turno: Long) = cambiar { antes ->
-        antes.mapNotNull {
-            when {
-                it.entrada.accessToken != accessToken -> it
-                it.entrada.pinVersion != null && it.entrada.pinVersion != pinVersion -> null
-                !it.esLoUltimo(turno) -> it
-                else -> it.conLoDeHoy(permisos, puesto)?.let { hoy -> hoy.copy(entrada = hoy.entrada.copy(pinVersion = pinVersion)) }
+    fun confirmar(accessToken: String, pinVersion: String?, permisos: Collection<String>, puesto: String, turno: Long): Boolean {
+        var quedo = false
+        cambiar { antes ->
+            antes.mapNotNull {
+                when {
+                    it.entrada.accessToken != accessToken -> it
+                    it.entrada.pinVersion != null && it.entrada.pinVersion != pinVersion -> null
+                    !it.esLoUltimo(turno) -> it
+                    else -> it.conLoDeHoy(permisos, puesto)?.let { hoy -> hoy.copy(entrada = hoy.entrada.copy(pinVersion = pinVersion)) }.also { quedo = true }
+                }
             }
         }
+        return quedo
     }
 
     private fun PersonaRecordada.conLoDeHoy(permisos: Collection<String>, puesto: String): PersonaRecordada? =

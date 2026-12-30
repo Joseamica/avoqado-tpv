@@ -500,5 +500,63 @@ class EntrarSinInternetTest {
         assertTrue(recuerdaA("1234"))
     }
 
+    // ── Las otras puertas por las que el SERVIDOR dice algo de ella (Codex r3) ──
+
+    /** Adentro con internet, con su PIN guardado como lo deja LoginViewModel. */
+    private suspend fun estaAdentro(quien: String, pin: String, suyos: List<String>) {
+        elPinContesta { Response.success(entrada(quien)) }; losPermisosSon { lista(quien, suyos) }
+        assertTrue(teclea(pin) is Result.Success)
+        almacen.saveStaffPin(pin)
+    }
+
+    @Test
+    fun `P1 al checar, el SERVIDOR vuelve a aceptar su PIN y sin internet entra con ese puesto y esa sesion`() = runTest {
+        estaAdentro("ana", "1234", listOf("orders:read"))
+        elPinContesta { Response.success(entrada("ana", "ADMIN", vuelta = 2)) }
+        assertTrue(repo.comprobarMiPin().isSuccess)
+        repo.logout()
+        sinRed(); teclea("1234")
+        assertEquals("ADMIN", almacen.getRole()?.name)
+        assertEquals("token-ana-2", almacen.getToken())
+        assertEquals(setOf("orders:read"), permisos.ultimaListaGuardada())
+    }
+
+    @Test
+    fun `P1 si al checar el SERVIDOR dice que ese PIN ya no es suyo, sin internet ya no entra`() = runTest {
+        for (contesta in listOf(rechaza<AuthResponseDto>(404), Response.success(entrada("beto")))) {
+            estaAdentro("ana", "1234", listOf("orders:read"))
+            elPinContesta { contesta }
+            assertTrue(repo.comprobarMiPin().isFailure)
+            repo.logout()
+            assertFalse(recuerdaA("1234"))
+        }
+    }
+
+    @Test
+    fun `P1 tras un permiso rechazado, la lista que el latido baja despues si vale sin internet`() = runTest {
+        estaAdentro("ana", "1234", listOf("tpv-orders:comp", "tables:pay-any"))
+        PermissionsRepository.invalidarListaTrasRechazo(almacen, VENUE, "ana")
+        deFondoContesta("ana") { lista("ana", listOf("tables:pay-any")) }
+        repo.alLatido(ahora = 0L)
+        assertNull(permisos.ultimaListaGuardada()) // a quien está adentro no se le toca
+        repo.logout()
+        sinRed(); teclea("1234")
+        assertEquals(setOf("tables:pay-any"), permisos.ultimaListaGuardada())
+    }
+
+    @Test
+    fun `P1 una lista pedida antes del rechazo no lo levanta aunque llegue despues`() = runTest {
+        estaAdentro("ana", "1234", listOf("tpv-orders:comp", "tables:pay-any"))
+        val vieja = CompletableDeferred<Response<StaffPermissionsResponse>>()
+        deFondoContesta("ana") { vieja.await() }
+        val latido = async { repo.alLatido(ahora = 0L) }
+        runCurrent()
+        PermissionsRepository.invalidarListaTrasRechazo(almacen, VENUE, "ana")
+        vieja.complete(lista("ana", listOf("tpv-orders:comp", "tables:pay-any"))); latido.await()
+        repo.logout()
+        sinRed(); teclea("1234")
+        assertNull(permisos.ultimaListaGuardada())
+    }
+
     private companion object { const val VENUE = "venue-1" }
 }

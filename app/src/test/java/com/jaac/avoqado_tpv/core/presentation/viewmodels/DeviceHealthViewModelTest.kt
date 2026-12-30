@@ -614,7 +614,7 @@ class DeviceHealthViewModelTest {
         every { paymentQueueRepository.observarAprobadosPorSubir() } returns aprobados
         paymentQueueStateManager.refreshPaymentCounts(pendingCount = 0, failedCount = 1)
         val viewModel = createViewModel()
-        fakeSimulatedAlerts.value = listOf(DeviceAlert.BatteryCritical(5))
+        fakeSimulatedAlerts.value = setOf(DeviceAlert.BatteryCritical(5))
         assertThat(viewModel.activeAlerts.value.map { it.type })
             .containsExactly(DeviceAlertType.PENDING_PAYMENTS, DeviceAlertType.BATTERY_CRITICAL).inOrder()
 

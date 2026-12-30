@@ -7,6 +7,8 @@ import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.domain.TerminalConfig
 import com.jaac.avoqado_tpv.core.domain.models.Result
 import com.jaac.avoqado_tpv.core.printer.PrinterManager
+import com.jaac.avoqado_tpv.features.cobropropio.TextosDeLaDevolucion
+import com.jaac.avoqado_tpv.features.payment.data.InitializationManager
 import com.jaac.avoqado_tpv.features.payment.domain.processor.ProcessorType
 import com.jaac.avoqado_tpv.features.payment.domain.processor.RefundLocation
 import com.jaac.avoqado_tpv.features.payment.data.repository.RefundRecorder
@@ -16,6 +18,7 @@ import com.jaac.avoqado_tpv.features.payments.domain.models.PaymentStatus
 import com.jaac.avoqado_tpv.features.payments.domain.models.ResultadoLigaRecibo
 import com.jaac.avoqado_tpv.features.payments.domain.repository.PaymentRepository
 import com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository
+import com.jaac.avoqado_tpv.features.refund.presentation.ImportePedido
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -72,6 +75,8 @@ class PaymentsViewModel @Inject constructor(
     private val clock: java.time.Clock = java.time.Clock.systemUTC(),
     /** 📒 Dice si un pago tiene una devolución de AngelPay por confirmar o registrar. `null` en pruebas que no lo usan. */
     private val recordAngelPayRefundUseCase: com.jaac.avoqado_tpv.features.payment.domain.usecase.RecordAngelPayRefundUseCase? = null,
+    /** Dice si aquí cobra el motor propio, que sólo devuelve ventas completas. `null` en pruebas que no lo usan. */
+    private val initializationManager: InitializationManager? = null,
 ) : ViewModel() {
 
     // 📒 Pagos con una devolución que ya salió hacia AngelPay y no se ha confirmado (o que se aprobó y falta registrarla).
@@ -143,6 +148,13 @@ class PaymentsViewModel @Inject constructor(
      */
     private val _canProcessRefund = MutableStateFlow(false)
     val canProcessRefund: StateFlow<Boolean> = _canProcessRefund.asStateFlow()
+
+    /** Sube con cada pago que alguien abre aquí: lo que busca la caja sólo se enseña si nadie abrió otro mientras tanto (hz:15ec4b14:D7). */
+    private var aperturas = 0
+
+    /** Lo que pidió la caja del pago que SÍ se abrió aquí, y cuánto se le había reembolsado entonces. */
+    private class Abierto(val paymentId: String, val reembolsado: BigDecimal, val pedido: ImportePedido)
+    private var abiertoPorLaCaja: Abierto? = null
 
     // Payment selected for refund (to be passed to navigation)
     private val _paymentForRefund = MutableStateFlow<Payment?>(null)
@@ -670,10 +682,15 @@ class PaymentsViewModel @Inject constructor(
      * Opens bottom sheet with full payment details and refund option.
      */
     fun showPaymentDetail(payment: Payment) {
+        aperturas++
+        mostrarDetalle(payment)
+        viewModelScope.launch { revisarDevolucionPorConfirmar(payment.id) }
+    }
+
+    private fun mostrarDetalle(payment: Payment) {
         Timber.d("📋 [PaymentsViewModel] Showing payment detail: ${payment.id}")
         _selectedPaymentForDetail.value = payment
         _showPaymentDetailSheet.value = true
-        viewModelScope.launch { revisarDevolucionPorConfirmar(payment.id) }
     }
 
     /**
@@ -682,9 +699,20 @@ class PaymentsViewModel @Inject constructor(
      *
      * [deLaCaja]: siempre se le pregunta al SERVIDOR. Con «Pagos» abierto de antes, la lista trae el cobro de hace rato: sin lo que la caja ya
      * devolvió, o sin el número de Blumon que llegó después (visto en la PAX, 30-dic). La lista sólo vale con un SERVIDOR anterior, que ignora
-     * el filtro.
+     * el filtro y contesta otro pago; si contesta que no hay ninguno, aquí ya no se puede ver.
+     *
+     * Mientras se busca, quien usa la terminal pudo abrir otro pago o salir de «Pagos» ([sigueAlFrente]): entonces no se le quita lo que tiene
+     * enfrente ni se dice que se abrió. [pedido] sólo queda ligado al pago si se abrió.
      */
-    fun abrirPorId(paymentId: String, deLaCaja: Boolean = false, contestar: (motivo: String?) -> Unit = {}) {
+    fun abrirPorId(
+        paymentId: String,
+        deLaCaja: Boolean = false,
+        pedido: ImportePedido? = null,
+        sigueAlFrente: () -> Boolean = { true },
+        contestar: (motivo: String?) -> Unit = {},
+    ) {
+        val turno = ++aperturas
+        if (deLaCaja) abiertoPorLaCaja = null
         viewModelScope.launch {
             val enLaLista = when (val actual = _state.value) {
                 is PaymentsState.Success -> actual.payments
@@ -694,15 +722,30 @@ class PaymentsViewModel @Inject constructor(
             val pago = enLaLista?.takeIf { !deLaCaja } ?: run {
                 val resultado = paymentRepository.getPaymentHistory(secureStorage.getVenueId().orEmpty(), 1, 1, paymentId = paymentId)
                 if (resultado !is Result.Success) return@launch contestar(NO_SE_PUDO_BUSCAR)
-                resultado.data.payments.firstOrNull { it.id == paymentId } ?: enLaLista ?: return@launch contestar(NO_ESTA_ESE_PAGO)
+                val pagos = resultado.data.payments
+                pagos.firstOrNull { it.id == paymentId } ?: enLaLista?.takeIf { pagos.isNotEmpty() } ?: return@launch contestar(NO_ESTA_ESE_PAGO)
             }
             _canProcessRefund.value = permissionsRepository.hasPermission("payments:refund")
             revisarDevolucionPorConfirmar(paymentId)
-            showPaymentDetail(pago)
+            if (turno != aperturas || !sigueAlFrente()) return@launch contestar(ABRIERON_OTRA_COSA)
+            mostrarDetalle(pago)
             val puede = getRefundAvailability(pago)
-            contestar(if (puede.canRefund) null else puede.reason ?: "Este pago no se puede reembolsar en esta terminal.")
+            val motivo = when {
+                !puede.canRefund -> puede.reason ?: "Este pago no se puede reembolsar en esta terminal."
+                !_canProcessRefund.value -> SIN_PERMISO // el detalle se ve, pero sin «Reembolsar»
+                else -> null
+            }
+            if (motivo == null && pedido != null) abiertoPorLaCaja = Abierto(pago.id, pago.refundedAmount ?: BigDecimal.ZERO, pedido)
+            contestar(motivo)
         }
     }
+
+    /**
+     * Lo que eligió la caja para [payment], si aquí se abrió para eso y desde entonces no se le reembolsó nada más. Sobrevive a cerrar el detalle o a
+     * una tarjeta que no se leyó; se olvida con la siguiente solicitud de la caja.
+     */
+    fun importeDeLaCaja(payment: Payment): ImportePedido? =
+        abiertoPorLaCaja?.takeIf { it.paymentId == payment.id && (payment.refundedAmount ?: BigDecimal.ZERO) <= it.reembolsado }?.pedido
 
     /** ¿Este pago tiene una devolución de AngelPay por confirmar o registrar? Se lee al abrir su detalle (por pago). */
     private suspend fun revisarDevolucionPorConfirmar(paymentId: String) {
@@ -754,6 +797,7 @@ class PaymentsViewModel @Inject constructor(
         _showPaymentDetailSheet.value = false
         _selectedPaymentForDetail.value = null
 
+        aperturas++
         // Set payment for refund (triggers navigation)
         _paymentForRefund.value = payment
     }
@@ -844,15 +888,17 @@ class PaymentsViewModel @Inject constructor(
             )
         }
 
-        val baseReason = payment.getNonRefundableReason()
-        return RefundAvailability(
-            canRefund = payment.isRefundable(),
-            reason = baseReason,
-        )
+        // El motor propio sólo cancela la venta completa: con una parte ya devuelta (aunque fuera como saldo a favor) se niega al confirmar.
+        val reason = payment.getNonRefundableReason() ?: TextosDeLaDevolucion.YA_TIENE_UNO.takeIf {
+            (payment.refundedAmount ?: BigDecimal.ZERO).signum() > 0 && initializationManager?.lectorDelMotor() == true
+        }
+        return RefundAvailability(canRefund = reason == null, reason = reason)
     }
 
     private companion object {
         const val NO_ESTA_ESE_PAGO = "La terminal no encontró ese pago. Puede ser que quien la está usando no pueda ver los cobros de los demás."
+        const val ABRIERON_OTRA_COSA = "En la terminal abrieron otra cosa mientras buscaba ese pago. Inténtalo otra vez."
+        const val SIN_PERMISO = "Quien está usando la terminal no tiene permiso para reembolsar. Que entre alguien que sí pueda e inténtalo otra vez."
         const val NO_SE_PUDO_BUSCAR = "La terminal no pudo cargar ese pago. Revisa su conexión e inténtalo otra vez."
     }
 

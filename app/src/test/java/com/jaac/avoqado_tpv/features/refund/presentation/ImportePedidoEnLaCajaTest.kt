@@ -1,18 +1,10 @@
 package com.jaac.avoqado_tpv.features.refund.presentation
 
 import android.app.Application
-import androidx.compose.material3.Text
+import android.os.Bundle
 import androidx.compose.ui.semantics.SemanticsNode
-import androidx.navigation.NavBackStackEntry
-import androidx.navigation.NavHostController
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.rememberNavController
+import androidx.lifecycle.SavedStateHandle
 import com.google.common.truth.Truth.assertThat
-import com.jaac.avoqado_tpv.core.presentation.navigation.NavRoute
-import com.jaac.avoqado_tpv.features.payments.domain.models.Payment
-import com.jaac.avoqado_tpv.features.payments.domain.models.PaymentMethod
-import com.jaac.avoqado_tpv.features.payments.domain.models.PaymentStatus
 import com.jaac.avoqado_tpv.features.tables.presentation.TAMANO_DE_LA_TERMINAL
 import com.jaac.avoqado_tpv.features.tables.presentation.apagado
 import com.jaac.avoqado_tpv.features.tables.presentation.cerrarPantallas
@@ -123,48 +115,16 @@ class ImportePedidoEnLaCajaTest {
         }
     }
 
-    // ---- De «Pagos» a la confirmación, cableado como en `AppNavigation`.
-
-    private lateinit var nav: NavHostController
-    private lateinit var pagos: NavBackStackEntry
-
-    private fun abrirPagos(solicitud: String, importe: Long?, propina: Int?) {
-        nav.navigate(NavRoute.Payments.createRoute("p1", solicitud, importe, propina)) { launchSingleTop = true }
-        esperar()
-    }
-
-    private fun alReembolsar(id: String = "p1", reembolsado: String? = null): ImportePedido? {
-        val pago = Payment(
-            id = id, orderId = "o1", orderNumber = "120", venueId = "v1", amount = BigDecimal("100.00"), tipAmount = BigDecimal("20.00"),
-            totalAmount = BigDecimal("120.00"), method = PaymentMethod.CARD, processedBy = null, createdAt = Instant.EPOCH,
-            status = PaymentStatus.COMPLETED, tableName = null, refundedAmount = reembolsado?.let(::BigDecimal),
-        )
-        ImportePedido.pasarALaConfirmacion(pagos, pago, pagos.savedStateHandle)
-        return ImportePedido.de(pagos.savedStateHandle)
-    }
-
+    /** Cuándo vale el importe se prueba en `HojaDelPagoTrasDevolverTest`; aquí, que llega igual de la ruta a la confirmación. */
     @Test
-    fun `P1 el importe vale para ese pago y hasta que se le reembolse algo, y otra solicitud trae el suyo`() {
-        nodos {
-            nav = rememberNavController()
-            NavHost(nav, startDestination = "inicio") {
-                composable("inicio") { Text("Inicio") }
-                composable(NavRoute.Payments.route, NavRoute.Payments.argumentos) { pagos = it; Text("Pagos") }
-            }
-        }
-        abrirPagos("s1", importe = 5_000, propina = 0)
-        val cincuenta = ImportePedido(BigDecimal("50.00"), 0)
+    fun `el importe llega entero de la ruta a la confirmacion, y sin importe se borra el anterior`() {
+        val confirmacion = SavedStateHandle()
+        val ruta = Bundle().apply { putString("importe", "1250"); putString("propina", "0") }
 
-        assertThat(alReembolsar()).isEqualTo(cincuenta)
-        assertThat(alReembolsar(id = "otro")).isNull()
-        // No leyó la tarjeta o salió con «Atrás»: el importe sigue siendo el de la caja.
-        assertThat(alReembolsar()).isEqualTo(cincuenta)
-        assertThat(alReembolsar(reembolsado = "50.00")).isNull()
+        ImportePedido.pasar(ImportePedido.deLaRuta(ruta), confirmacion)
+        assertThat(ImportePedido.de(confirmacion)).isEqualTo(ImportePedido(BigDecimal("12.50"), 0))
 
-        abrirPagos("s2", importe = 1_250, propina = null)
-        assertThat(alReembolsar(reembolsado = "50.0")).isEqualTo(ImportePedido(BigDecimal("12.50"), null))
-
-        abrirPagos("s3", importe = null, propina = null)
-        assertThat(alReembolsar(reembolsado = "50.00")).isNull()
+        ImportePedido.pasar(ImportePedido.deLaRuta(Bundle()), confirmacion)
+        assertThat(ImportePedido.de(confirmacion)).isNull()
     }
 }

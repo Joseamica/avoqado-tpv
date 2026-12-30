@@ -14,6 +14,7 @@ import com.jaac.avoqado_tpv.core.domain.models.Result
 import com.jaac.avoqado_tpv.core.presentation.navigation.NavRoute
 import com.jaac.avoqado_tpv.core.presentation.navigation.SafeNavigationHelper
 import com.jaac.avoqado_tpv.core.presentation.navigation.salirDeLaDevolucion
+import com.jaac.avoqado_tpv.features.payment.data.InitializationManager
 import com.jaac.avoqado_tpv.features.payment.data.repository.RefundRecorder
 import com.jaac.avoqado_tpv.features.payments.domain.models.PaginatedPayments
 import com.jaac.avoqado_tpv.features.payments.domain.models.Payment
@@ -21,6 +22,7 @@ import com.jaac.avoqado_tpv.features.payments.domain.models.PaymentMethod
 import com.jaac.avoqado_tpv.features.payments.domain.models.PaymentStatus
 import com.jaac.avoqado_tpv.features.payments.domain.repository.PaymentRepository
 import com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository
+import com.jaac.avoqado_tpv.features.refund.presentation.ImportePedido
 import com.jaac.avoqado_tpv.features.tables.presentation.TAMANO_DE_LA_TERMINAL
 import com.jaac.avoqado_tpv.features.tables.presentation.cerrarPantallas
 import com.jaac.avoqado_tpv.features.tables.presentation.esperar
@@ -60,6 +62,11 @@ class HojaDelPagoTrasDevolverTest {
     /** Lo que contesta el SERVIDOR al buscar un pago por su id. */
     private var porId: suspend (String) -> Result<PaginatedPayments> = { Result.Success(PaginatedPayments(emptyList(), 0, 1, 1)) }
     private val aLaCaja = mutableListOf<Pair<String, String?>>()
+    /** Con cuánto se le dijo a la caja que abrió cada solicitud. */
+    private val abrioCon = mutableMapOf<String, Long?>()
+    private var paraDevolver: ImportePedido? = null
+    private var conElMotor = false
+    private val permisos = mockk<PermissionsRepository> { coEvery { hasPermission(any()) } returns true }
     private lateinit var pagos: PaymentsViewModel
     private lateinit var nav: NavHostController
     private lateinit var devolucion: NavBackStackEntry
@@ -68,14 +75,16 @@ class HojaDelPagoTrasDevolverTest {
     fun cerrar() = cerrarPantallas()
 
     /** La ruta de «Pagos» y la de la devolución, cableadas como en `AppNavigation`; se abre como «Ver en Pagos». */
-    private fun abrirDesdeVerEnPagos() {
+    private fun abrirDesdeVerEnPagos(seVe: Boolean = true) {
         val repositorio = mockk<PaymentRepository>()
         coEvery { repositorio.getPaymentHistory(any(), any(), any(), any(), any(), any(), any()) } coAnswers {
             arg<String?>(6)?.let { porId(it) } ?: contesta()
         }
         val datos = mockk<SecureStorage>(relaxed = true) { every { getVenueId() } returns "v1"; every { getSerialNumber() } returns "" }
-        val permisos = mockk<PermissionsRepository> { coEvery { hasPermission(any()) } returns true }
-        pagos = PaymentsViewModel(repositorio, datos, permisos, mockk(relaxed = true), Clock.fixed(ahora, ZoneOffset.UTC))
+        val lector = mockk<InitializationManager> { every { lectorDelMotor() } answers { conElMotor } }
+        pagos = PaymentsViewModel(
+            repositorio, datos, permisos, mockk(relaxed = true), Clock.fixed(ahora, ZoneOffset.UTC), initializationManager = lector,
+        )
         nodos {
             nav = rememberNavController()
             NavHost(nav, startDestination = "inicio") {
@@ -87,8 +96,13 @@ class HojaDelPagoTrasDevolverTest {
                         onRefundRefreshConsumed = { entrada.savedStateHandle.remove<Boolean>("refreshAfterRefund") },
                         autoOpenPaymentId = entrada.arguments?.getString("autoOpenPaymentId"),
                         autoOpenSolicitud = entrada.arguments?.getString("solicitud"),
-                        onRespuestaALaCaja = { solicitud, motivo -> aLaCaja += solicitud to motivo },
-                        onNavigateToRefund = { nav.navigate("devolucion") },
+                        autoOpenImporte = ImportePedido.deLaRuta(entrada.arguments),
+                        sigueAlFrente = { nav.currentBackStackEntry?.id == entrada.id },
+                        onRespuestaALaCaja = { solicitud, motivo, importe ->
+                            aLaCaja += solicitud to motivo
+                            if (motivo == null) abrioCon[solicitud] = importe?.centavos
+                        },
+                        onNavigateToRefund = { _, pedido -> paraDevolver = pedido; nav.navigate("devolucion") },
                     )
                 }
                 composable("devolucion") { devolucion = it; Text("Confirmar reembolso") }
@@ -96,11 +110,11 @@ class HojaDelPagoTrasDevolverTest {
         }
         nav.navigate(NavRoute.Payments.createRoute(autoOpenPaymentId = "p1"))
         esperar()
-        assertThat(laHoja()).isEqualTo(pago)
+        assertThat(laHoja()).isEqualTo(pago.takeIf { seVe })
     }
 
-    private fun entrarADevolver() {
-        pagos.initiateRefund(pago)
+    private fun entrarADevolver(cual: Payment = pago) {
+        pagos.initiateRefund(cual)
         esperar()
         assertThat(nav.currentDestination?.route).isEqualTo("devolucion")
     }
@@ -137,6 +151,7 @@ class HojaDelPagoTrasDevolverTest {
         esperar()
         assertThat(laHoja()).isNull()
 
+        porId = { hay(pago) }
         nav.navigate(NavRoute.Payments.createRoute(autoOpenPaymentId = "p1", solicitud = "caja 2/&")) { launchSingleTop = true }
         esperar()
         assertThat(laHoja()).isEqualTo(pago)
@@ -145,10 +160,12 @@ class HojaDelPagoTrasDevolverTest {
 
     // ---- hz:15ec4b14:D7: «Abierta en la terminal» se contestaba antes de saber si el pago estaba enfrente.
 
-    private fun laCajaPide(id: String) {
-        nav.navigate(NavRoute.Payments.createRoute(autoOpenPaymentId = id, solicitud = "s-$id", importe = 500)) { launchSingleTop = true }
+    private fun laCajaPide(id: String, importe: Long? = 500, solicitud: String = "s-$id") {
+        nav.navigate(NavRoute.Payments.createRoute(autoOpenPaymentId = id, solicitud = solicitud, importe = importe)) { launchSingleTop = true }
         esperar()
     }
+
+    private fun hay(vararg cuales: Payment) = Result.Success(PaginatedPayments(cuales.toList(), cuales.size, 1, 1))
 
     @Test
     fun `P1 un pago que no esta entre los ultimos se busca, y hasta tenerlo enfrente se le contesta a la caja`() {
@@ -200,6 +217,140 @@ class HojaDelPagoTrasDevolverTest {
         esperar()
         assertThat(laHoja()).isEqualTo(pago)
         assertThat(aLaCaja).containsExactly("s-p1" to null, "otra vez" to null)
+    }
+
+    /** Codex r1 #3: le quitaron el permiso de ver los cobros de los demás y la lista de hace rato todavía lo traía. */
+    @Test
+    fun `P1 si el SERVIDOR contesta que no hay ese pago, no se abre la copia de la lista`() {
+        abrirDesdeVerEnPagos()
+        pagos.dismissPaymentDetail()
+        laCajaPide("p1")
+        assertThat(laHoja()).isNull()
+        assertThat(aLaCaja.single().second).startsWith("La terminal no encontró ese pago.")
+    }
+
+    // ---- Codex r1 #2: la búsqueda terminaba cuando ya había otra cosa enfrente, y la caja leía «Abierta».
+
+    @Test
+    fun `P1 si mientras lo busca abren otro pago, ese se queda y la caja lo sabe`() {
+        abrirDesdeVerEnPagos()
+        val busqueda = CompletableDeferred<Result<PaginatedPayments>>()
+        porId = { busqueda.await() }
+        laCajaPide("ayer")
+        pagos.showPaymentDetail(pago)
+
+        busqueda.complete(hay(pago.copy(id = "ayer")))
+        esperar()
+        assertThat(laHoja()).isEqualTo(pago)
+        assertThat(aLaCaja.single().second).startsWith("En la terminal abrieron otra cosa")
+        entrarADevolver()
+        assertThat(paraDevolver).isNull()
+    }
+
+    @Test
+    fun `P1 si mientras lo busca pasan a otra pantalla, no se dice que se abrio`() {
+        abrirDesdeVerEnPagos()
+        pagos.dismissPaymentDetail()
+        val busqueda = CompletableDeferred<Result<PaginatedPayments>>()
+        porId = { busqueda.await() }
+        laCajaPide("ayer")
+        nav.navigate("devolucion")
+        esperar()
+
+        busqueda.complete(hay(pago.copy(id = "ayer")))
+        esperar()
+        assertThat(laHoja()).isNull()
+        assertThat(aLaCaja.single().second).startsWith("En la terminal abrieron otra cosa")
+    }
+
+    @Test
+    fun `P1 dos solicitudes seguidas - la primera que llega tarde no reemplaza a la segunda ni contesta con su importe`() {
+        abrirDesdeVerEnPagos()
+        val busquedas = listOf("a", "b").associateWith { CompletableDeferred<Result<PaginatedPayments>>() }
+        porId = { busquedas.getValue(it).await() }
+        laCajaPide("a", importe = 100)
+        laCajaPide("b", importe = 200)
+
+        busquedas.getValue("b").complete(hay(pago.copy(id = "b")))
+        busquedas.getValue("a").complete(hay(pago.copy(id = "a")))
+        esperar()
+        assertThat(laHoja()?.id).isEqualTo("b")
+        assertThat(aLaCaja.first { it.first == "s-a" }.second).startsWith("En la terminal abrieron otra cosa")
+        assertThat(abrioCon).containsExactly("s-b", 200L)
+    }
+
+    // ---- Codex r1 #1: un importe que la terminal no abrió reaparecía después, con la propina que ya no cabía.
+
+    @Test
+    fun `P1 el importe de la caja solo vale para el pago que se abrio con el, y hasta que se le reembolse algo mas`() {
+        abrirDesdeVerEnPagos()
+        val conCuatro = pago.copy(refundedAmount = BigDecimal("4.00"))
+        porId = { hay(conCuatro) }
+        laCajaPide("p1")
+        val cinco = ImportePedido(BigDecimal("5.00"), null)
+
+        assertThat(pagos.importeDeLaCaja(conCuatro)).isEqualTo(cinco)
+        assertThat(pagos.importeDeLaCaja(conCuatro.copy(id = "otro"))).isNull()
+        // La tarjeta no se leyó y salió con «Atrás»: sigue siendo el de la caja.
+        entrarADevolver(conCuatro)
+        assertThat(paraDevolver).isEqualTo(cinco)
+        nav.popBackStack()
+        esperar()
+        assertThat(pagos.importeDeLaCaja(conCuatro)).isEqualTo(cinco)
+        assertThat(pagos.importeDeLaCaja(conCuatro.copy(refundedAmount = BigDecimal("6.00")))).isNull()
+
+        // La siguiente solicitud trae lo suyo, aunque sea «todo lo que queda».
+        laCajaPide("p1", importe = null, solicitud = "todo")
+        assertThat(pagos.importeDeLaCaja(conCuatro)).isNull()
+        assertThat(abrioCon).containsExactly("s-p1", 500L, "todo", null)
+    }
+
+    @Test
+    fun `P1 lo que la terminal rechazo no reaparece al abrir ese pago a mano`() {
+        abrirDesdeVerEnPagos()
+        porId = { Result.Error(com.jaac.avoqado_tpv.core.domain.models.ApiException.NetworkError(java.io.IOException("sin red"))) }
+        laCajaPide("p1")
+        assertThat(aLaCaja.single().second).startsWith("La terminal no pudo cargar ese pago.")
+
+        pagos.showPaymentDetail(pago)
+        entrarADevolver()
+        assertThat(paraDevolver).isNull()
+    }
+
+    /** Codex r1 #6: el motor propio sólo devuelve ventas completas y lo decía hasta confirmar. */
+    @Test
+    fun `P1 con el motor propio, un cobro con una parte devuelta no se abre y dice por que`() {
+        org.junit.Assume.assumeTrue(BuildConfig.ENABLE_PAX_SDK)
+        conElMotor = true
+        abrirDesdeVerEnPagos()
+        porId = { hay(pago.copy(refundedAmount = BigDecimal("4.00"))) }
+        laCajaPide("p1", importe = null)
+        assertThat(aLaCaja.single().second).isEqualTo("Esta venta ya tiene un reembolso. Con tarjeta sólo se puede reembolsar completa.")
+
+        porId = { hay(pago) }
+        laCajaPide("p1", importe = null, solicitud = "completa")
+        assertThat(aLaCaja.last()).isEqualTo("completa" to null)
+    }
+
+    @Test
+    fun `P1 si quien usa la terminal no puede reembolsar, la caja lo sabe`() {
+        abrirDesdeVerEnPagos()
+        porId = { hay(pago) }
+        coEvery { permisos.hasPermission("payments:refund") } returns false
+        laCajaPide("p1")
+        assertThat(aLaCaja.single().second).startsWith("Quien está usando la terminal no tiene permiso para reembolsar.")
+        assertThat(pagos.importeDeLaCaja(pago)).isNull()
+    }
+
+    @Test
+    fun `Ver en Pagos que no lo encuentra lo abre en cuanto aparece en la lista`() {
+        enElServidor = pago.copy(id = "otro")
+        abrirDesdeVerEnPagos(seVe = false)
+
+        enElServidor = pago
+        pagos.refresh()
+        esperar()
+        assertThat(laHoja()).isEqualTo(pago)
     }
 
     @Test

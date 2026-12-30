@@ -2662,15 +2662,16 @@ fun AppNavigation(
                 },
                 autoOpenPaymentId = autoOpenPaymentId,
                 autoOpenSolicitud = backStackEntry.arguments?.getString("solicitud"),
-                onRespuestaALaCaja = { solicitud, motivo ->
-                    val importe = backStackEntry.arguments?.getString("importe")?.toLongOrNull()
-                    if (motivo == null) socketManager.emitTerminalRefundResult(solicitud, "opened", amountCents = importe)
+                autoOpenImporte = ImportePedido.deLaRuta(backStackEntry.arguments),
+                sigueAlFrente = { navController.currentBackStackEntry?.id == backStackEntry.id },
+                onRespuestaALaCaja = { solicitud, motivo, importe ->
+                    if (motivo == null) socketManager.emitTerminalRefundResult(solicitud, "opened", amountCents = importe?.centavos)
                     else socketManager.emitTerminalRefundResult(solicitud, "rejected", motivo)
                 },
                 onBack = {
                     navController.safePopBackStack()
                 },
-                onNavigateToRefund = { payment: Payment ->
+                onNavigateToRefund = { payment: Payment, pedido ->
                     // Store payment data in savedStateHandle for RefundConfirmationScreen
                     navController.currentBackStackEntry?.savedStateHandle?.apply {
                         set("paymentId", payment.id)
@@ -2694,7 +2695,7 @@ fun AppNavigation(
                         set("paymentVenueId", payment.venueId)
                         // AngelPay transaction reference for post-operations auto-refund.
                         set("referenceNumber", payment.referenceNumber ?: "")
-                        ImportePedido.pasarALaConfirmacion(backStackEntry, payment, this)
+                        ImportePedido.pasar(pedido, this)
                     }
                     navController.navigate(NavRoute.RefundConfirmation.createRoute(payment.id))
                 }

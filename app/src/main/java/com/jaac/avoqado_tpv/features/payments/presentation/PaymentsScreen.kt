@@ -37,6 +37,7 @@ import com.jaac.avoqado_tpv.features.payments.domain.models.StaffSummary
 import com.jaac.avoqado_tpv.features.payments.presentation.components.CardBrandIcon
 import com.jaac.avoqado_tpv.features.payments.presentation.components.PaymentDetailBottomSheet
 import com.jaac.avoqado_tpv.features.payment.domain.model.OrderNumberFormatter
+import com.jaac.avoqado_tpv.features.refund.presentation.ImportePedido
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.ZoneId
@@ -68,10 +69,14 @@ fun PaymentsScreen(
     autoOpenPaymentId: String? = null,
     /** Quién la pidió esta vez: la caja puede volver a pedir el MISMO pago, y entonces se abre otra vez. */
     autoOpenSolicitud: String? = null,
-    /** Sólo si lo pidió la caja: null = el pago quedó enfrente y se puede reembolsar; si no, por qué. */
-    onRespuestaALaCaja: (solicitud: String, motivo: String?) -> Unit = { _, _ -> },
+    /** Cuánto eligió la caja; null = todo lo que queda. */
+    autoOpenImporte: ImportePedido? = null,
+    /** ¿«Pagos» sigue enfrente? El pago se busca en el SERVIDOR, y mientras tanto pudieron abrir otra pantalla encima. */
+    sigueAlFrente: () -> Boolean = { true },
+    /** Sólo si lo pidió la caja: null = el pago quedó enfrente (con ese importe) y se puede reembolsar; si no, por qué. */
+    onRespuestaALaCaja: (solicitud: String, motivo: String?, importe: ImportePedido?) -> Unit = { _, _, _ -> },
     onBack: () -> Unit = {},
-    onNavigateToRefund: (Payment) -> Unit = {},
+    onNavigateToRefund: (Payment, ImportePedido?) -> Unit = { _, _ -> },
     /** D20: «Por revisar», debajo de la barra de arriba, para que se vea aunque el historial no cargue sin red. */
     encabezado: @Composable () -> Unit = {},
 ) {
@@ -98,7 +103,7 @@ fun PaymentsScreen(
     // Handle refund navigation
     LaunchedEffect(paymentForRefund) {
         paymentForRefund?.let { payment ->
-            onNavigateToRefund(payment)
+            onNavigateToRefund(payment, viewModel.importeDeLaCaja(payment))
             viewModel.clearRefundNavigation()
         }
     }
@@ -124,7 +129,11 @@ fun PaymentsScreen(
         // Si la lista no cargó, «Ver en Pagos» espera a «Reintentar»; a la caja se le contesta de una vez.
         if (state is PaymentsState.Loading || state is PaymentsState.Error && autoOpenSolicitud == null) return@LaunchedEffect
         autoOpenedKey = estaVez
-        viewModel.abrirPorId(pid, deLaCaja = autoOpenSolicitud != null) { motivo -> autoOpenSolicitud?.let { onRespuestaALaCaja(it, motivo) } }
+        viewModel.abrirPorId(pid, deLaCaja = autoOpenSolicitud != null, pedido = autoOpenImporte, sigueAlFrente = sigueAlFrente) { motivo ->
+            if (autoOpenSolicitud != null) onRespuestaALaCaja(autoOpenSolicitud, motivo, autoOpenImporte)
+            // «Ver en Pagos» que no lo encontró: se abre cuando aparezca en la lista, como siempre.
+            else if (!viewModel.showPaymentDetailSheet.value && sigueAlFrente()) autoOpenedKey = null
+        }
     }
 
     var showFilterDialog by remember { mutableStateOf(false) }

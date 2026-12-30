@@ -263,6 +263,7 @@ class HomeViewModel @Inject constructor(
     private val _isAttendanceLoading = MutableStateFlow(true)
     val isAttendanceLoading: StateFlow<Boolean> = _isAttendanceLoading.asStateFlow()
     private var lecturaDeAsistencia: Job? = null
+    @Volatile private var yaSeLeyo = false
     @Volatile private var firmaPedida = false
 
     private val initStartTime = System.currentTimeMillis()
@@ -470,14 +471,16 @@ class HomeViewModel @Inject constructor(
                 if (primeroLoDeAqui) {
                     val ultima = _asistencia.value
                     val deAqui = colaDeChecadas.loQueSabe(venueId, staffId, ultima.sinConexion)
-                    // Tras un «no» del SERVIDOR, lo guardado puede apagar los botones (acaba de salir), nunca volver a encenderlos.
-                    if (ultima.error == null || ultima.sinConexion || deAqui.turno == null) publicar(deAqui) else if (!deFondo) _isAttendanceLoading.value = true
+                    // Antes de la primera respuesta, o tras un «no» del SERVIDOR, lo guardado puede apagar los botones (acaba de salir), nunca encenderlos.
+                    val puedeEncender = yaSeLeyo && (ultima.error == null || ultima.sinConexion)
+                    if (puedeEncender || deAqui.turno == null) publicar(deAqui) else if (!deFondo) _isAttendanceLoading.value = true
                 }
                 val leida = colaDeChecadas.asistencia(venueId, staffId) { timeEntryRepository.findActiveEntryForStaff(venueId, staffId, deFondo) }
                 if (!isActive) return@launch
                 // Un «no» del SERVIDOR a una lectura que nadie pidió deja el turno que se veía. Sin conexión sí se publica: la tarjeta lo dice.
                 val noContestoDelTurno = deFondo && leida.error != null && !leida.sinConexion
                 publicar(if (noContestoDelTurno) leida.copy(turno = _asistencia.value.turno) else leida)
+                yaSeLeyo = true
                 if (!leida.sinConexion && (settings.requireClockInToLogin || leida.turno != null)) pedirFirmaDelChecador()
                 Timber.d("⏱ [Attendance] Turno: ${leida.turno?.status ?: "ninguno"} | sin conexión: ${leida.sinConexion} | por enviar: ${leida.porEnviar}")
             } catch (e: CancellationException) {

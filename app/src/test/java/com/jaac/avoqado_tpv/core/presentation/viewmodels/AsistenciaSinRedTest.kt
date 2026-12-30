@@ -400,6 +400,23 @@ class AsistenciaSinRedTest {
         assertThat(vm.isAttendanceLoading.value).isFalse()
     }
 
+    /** Codex r5 #2: al abrir Inicio, la checada de otra persona avisaba y encendía «Cobrar» con un turno que la terminal todavía no comprobaba. */
+    @Test
+    fun `P1 antes de la primera respuesta lo guardado no enciende los botones aunque avise la fila`() {
+        dao.filas[VENUE to STAFF] = guardada(status = "CLOCKED_IN")
+        val contestan = kotlinx.coroutines.CompletableDeferred<kotlin.Result<TimeEntry?>>().also(sinContestar::add)
+        val lecturas = java.util.concurrent.atomic.AtomicInteger()
+        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } coAnswers { lecturas.incrementAndGet(); contestan.await() }
+        val vm = crearVm()
+        esperarA { lecturas.get() == 1 }
+        cola.quitar("la de otra persona")
+        esperarA { lecturas.get() == 2 }
+        assertThat(motivo(vm)).isEqualTo("Cargando…")
+        contestan.complete(kotlin.Result.failure(ApiException.HttpError(403, "sin permiso")))
+        esperarAsistencia(vm)
+        assertThat(motivo(vm)).isEqualTo("Registra tu entrada")
+    }
+
     /** hz:47a60776:D2: a quien ya estaba adentro al actualizarse la app le falta la firma. Se pide sola, y sólo donde se checa. */
     @Test
     fun `la firma del checador se pide sola al abrir Inicio si falta, y no en un negocio que no checa`() {

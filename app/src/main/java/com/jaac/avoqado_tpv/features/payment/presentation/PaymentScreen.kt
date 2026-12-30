@@ -78,7 +78,6 @@ import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoLoadingOverlay
 import com.jaac.avoqado_tpv.core.presentation.components.consumirToques
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTextField
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTopBar
-import com.jaac.avoqado_tpv.core.presentation.components.LineaDeRebaja
 import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
 import com.jaac.avoqado_tpv.features.cobropropio.BotonReiniciar
 import com.jaac.avoqado_tpv.features.cobropropio.TextosDeLaDevolucion
@@ -96,6 +95,7 @@ import com.jaac.avoqado_tpv.features.payment.presentation.components.PaymentAppr
 import com.jaac.avoqado_tpv.features.payment.presentation.components.WhatsAppReceiptDialog
 import com.jaac.avoqado_tpv.features.verification.data.ProofSlot
 import com.jaac.avoqado_tpv.features.verification.presentation.mensajeDePruebaDeVenta
+import com.jaac.avoqado_tpv.core.util.CurrencyFormatter
 import com.jaac.avoqado_tpv.core.util.importeConDosDecimales
 import com.jaac.avoqado_tpv.features.verification.presentation.VerificationScreen
 import com.jaac.avoqado_tpv.features.verification.presentation.proofOfSaleMessage
@@ -965,7 +965,7 @@ fun PaymentScreen(
                                 orderId = currentState.orderId ?: orderId,  // en cola, el éxito todavía no trae la cuenta (hz:59bd10f3:D2)
                                 orderNumber = currentState.orderNumber,
                                 orderItems = currentState.orderItems,
-                                descuentos = TotalesDelCobro.descuentosDelDetalle(currentState),
+                                debajoDelDetalle = TotalesDelCobro.debajoDelDetalle(currentState),
                                 tableId = tableId,
                                 // hz:59bd10f3:D2: lo dice el SERVIDOR; si todavía no contó este cobro, «Cobrar mesa».
                                 remainingBalance = currentState.remainingBalance ?: cobroDeMesa?.quedaPorPagar?.invoke(),
@@ -1806,7 +1806,7 @@ private fun PaymentSuccessContent(
     orderId: String? = null,  // 🆕 Order ID (for determining if this is an order payment)
     orderNumber: String? = null,  // 🆕 Order number (for display)
     orderItems: List<com.jaac.avoqado_tpv.features.ordering.domain.OrderItem>? = null,  // 🆕 Order items (for displaying itemized receipt)
-    descuentos: List<com.jaac.avoqado_tpv.features.payment.domain.model.DescuentoConNombre> = emptyList(),
+    debajoDelDetalle: List<Pair<String, java.math.BigDecimal>> = emptyList(),
     tableId: String? = null,  // 🆕 Table ID (for clearing table post-payment)
     remainingBalance: java.math.BigDecimal? = null,  // ⭐ NEW: Amount left to pay (for split payments)
     /** La calificación ya pagado, con su QR: ocupa el lugar del QR y su texto. Recibe la liga del ticket. */
@@ -2891,8 +2891,20 @@ private fun PaymentSuccessContent(
                 }
 
                 // hz:2eb4740a:D13: los productos van a precio completo; sin esto no cuadraban con lo cobrado.
-                descuentos.forEach {
-                    LineaDeRebaja(it.nombre, it.monto.movePointRight(2).toLong(), Modifier.padding(vertical = 4.dp))
+                debajoDelDetalle.forEach { (nombre, importe) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(text = nombre, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        Text(
+                            text = (if (importe.signum() < 0) "−" else "") + CurrencyFormatter.format(importe.abs()),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))

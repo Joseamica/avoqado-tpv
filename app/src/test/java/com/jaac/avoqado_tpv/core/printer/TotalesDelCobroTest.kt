@@ -234,23 +234,24 @@ class TotalesDelCobroTest {
             id = total, orderId = "o", productId = "p", productName = "Café", productSku = null, quantity = 1, unitPrice = d(total), totalPrice = d(total),
             notes = null, isCortesia = cortesia, kitchenStatus = KitchenStatus.PENDING, createdAt = Instant.EPOCH, sentToKitchenAt = null,
         )
-        fun detalle(cobrado: String, descuento: String?, renglones: List<OrderItem>, delRecibo: List<DescuentoConNombre>? = null, propina: String? = null) =
-            TotalesDelCobro.descuentosDelDetalle(
+        fun detalle(cobrado: String, descuento: String?, renglones: List<OrderItem>, delRecibo: List<DescuentoConNombre>? = null, propina: String? = null, cargo: String? = null) =
+            TotalesDelCobro.debajoDelDetalle(
                 PaymentState.Success(
                     authCode = "EFECTIVO", amount = cobrado, tipAmount = propina, orderItems = renglones, discountAmount = descuento,
-                    receipt = delRecibo?.let { PaymentReceipt("p", "", "", d(cobrado), BigDecimal.ZERO, descuentos = it) },
+                    receipt = delRecibo?.let { PaymentReceipt("p", "", "", d(cobrado), BigDecimal.ZERO, descuentos = it, cargo = cargo?.let(::d)) },
                 ),
-            ).map { "${it.nombre} ${it.monto.toPlainString()}" }
+            ).map { (nombre, importe) -> "$nombre ${importe.toPlainString()}" }
         val feliz = DescuentoConNombre("Hora feliz", d("20.00"))
         val conCortesia = listOf(producto("100.00"), producto("50.00", cortesia = true))
 
         // «Cobrar»: $100 con 20 % y otro de $50 regalado. Restaba también los $50 y daba $30 de $80 cobrados.
-        assertEquals(listOf("Hora feliz 20.00"), detalle("80.00", "70.00", conCortesia, listOf(DescuentoConNombre("Cortesía", d("50.00")), feliz)))
+        assertEquals(listOf("Hora feliz -20.00"), detalle("80.00", "70.00", conCortesia, listOf(DescuentoConNombre("Cortesía", d("50.00")), feliz)))
         assertEquals(emptyList<String>(), detalle("100.00", "50.00", conCortesia, listOf(DescuentoConNombre("Cortesía", d("50.00")))))
-        // Sin recibo todavía: el importe, sin su nombre. Con propina, igual.
-        assertEquals(listOf("Descuento 20.00"), detalle("90.00", "20.00", listOf(producto("100.00")), propina = "10.00"))
+        // Sin recibo todavía: el importe, sin su nombre. La propina y el cargo también se dicen: todo suma lo cobrado (r3 #1).
+        assertEquals(listOf("Descuento -20.00", "Propina 10.00"), detalle("90.00", "20.00", listOf(producto("100.00")), propina = "10.00"))
+        assertEquals(listOf("Hora feliz -20.00", "Cargo 8.00"), detalle("88.00", "20.00", listOf(producto("100.00")), listOf(feliz), cargo = "8.00"))
         // Mesas: la cortesía se guarda en $0 y no viene en el descuento.
-        assertEquals(listOf("Hora feliz 20.00"), detalle("80.00", "20.00", listOf(producto("100.00"), producto("0.00", cortesia = true)), listOf(feliz)))
+        assertEquals(listOf("Hora feliz -20.00"), detalle("80.00", "20.00", listOf(producto("100.00"), producto("0.00", cortesia = true)), listOf(feliz)))
         // Un abono, o una venta sin descuento: sólo los productos.
         assertEquals(emptyList<String>(), detalle("40.00", "20.00", listOf(producto("100.00")), listOf(feliz)))
         assertEquals(emptyList<String>(), detalle("100.00", null, listOf(producto("100.00"))))

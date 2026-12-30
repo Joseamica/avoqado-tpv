@@ -248,10 +248,9 @@ class CobroDeVentaLocalTest {
         val exito = vm.state.value as PaymentState.Success
         assertThat(exito.receipt).isNull()
         assertThat(exito.orderItems!!.single().totalPrice).isEqualTo(BigDecimal("125.00"))
-        assertThat(com.jaac.avoqado_tpv.core.printer.TotalesDelCobro.descuentosDelDetalle(exito))
-            .containsExactly(com.jaac.avoqado_tpv.features.payment.domain.model.DescuentoConNombre("Hora feliz", BigDecimal("25.00")))
+        assertThat(com.jaac.avoqado_tpv.core.printer.TotalesDelCobro.debajoDelDetalle(exito)).containsExactly("Hora feliz" to BigDecimal("-25.00"))
         val pantalla = java.io.File("src/main/java/com/jaac/avoqado_tpv/features/payment/presentation/PaymentScreen.kt").readText()
-        assertThat(pantalla).contains("descuentos = TotalesDelCobro.descuentosDelDetalle(currentState)")
+        assertThat(pantalla).contains("debajoDelDetalle = TotalesDelCobro.debajoDelDetalle(currentState)")
     }
 
     @Test fun `fallar al agendar no borra la fila ni cambia su exito local por error`() = runTest {

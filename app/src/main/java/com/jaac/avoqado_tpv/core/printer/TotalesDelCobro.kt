@@ -40,19 +40,21 @@ object TotalesDelCobro {
     }
 
     /**
-     * hz:2eb4740a:D13: lo que «Ver detalles de la venta» resta debajo de los productos: lo mismo que el papel, sin la cortesía, que ahí ya se ve
-     * en $0.00 (la de «Cobrar» se guarda a precio completo, con su descuento aparte). Si algo no cuadra, sólo los productos.
+     * hz:2eb4740a:D13: si la venta trae descuento, lo que «Ver detalles de la venta» dice debajo de los productos para que sumen lo cobrado, con
+     * su signo: lo mismo que el papel, sin la cortesía, que ahí ya se ve en $0.00 (la de «Cobrar» se guarda a precio completo, con su descuento
+     * aparte). Sin descuento, o si algo no cuadra, nada: sólo los productos, como siempre.
      */
-    fun descuentosDelDetalle(cobro: PaymentState.Success): List<DescuentoConNombre> = runCatching {
+    fun debajoDelDetalle(cobro: PaymentState.Success): List<Pair<String, BigDecimal>> = runCatching {
         fun dinero(texto: String?) = texto?.toBigDecimalOrNull() ?: BigDecimal.ZERO
         val renglones = cobro.orderItems.orEmpty()
         val papel = desdeLoCobrado(
             dinero(cobro.amount), dinero(cobro.tipAmount), dinero(cobro.discountAmount), renglones.map { it.totalPrice }, cobro.receipt?.cargo ?: BigDecimal.ZERO,
         )
-        descuentosDelPapel(
+        val rebajas = descuentosDelPapel(
             papel.copy(descuento = papel.descuento - renglones.filter { it.isCortesia }.sumOf { it.totalPrice }),
             (cobro.receipt?.descuentos ?: cobro.descuentos)?.filterNot { it.nombre == "Cortesía" },
-        )
+        ).map { it.nombre to it.monto.negate() }
+        if (rebajas.isEmpty()) rebajas else rebajas + listOf("Cargo" to papel.cargo, "Propina" to papel.propina).filter { it.second.signum() > 0 }
     }.getOrDefault(emptyList())
 
     /** Lo que imprime la PAX antes del divisor y el TOTAL, en el orden de las apps: Subtotal → Descuento → Cargo → leyenda → Propina. */

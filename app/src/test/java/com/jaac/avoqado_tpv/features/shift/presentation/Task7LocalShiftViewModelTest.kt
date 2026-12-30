@@ -110,16 +110,37 @@ class Task7LocalShiftViewModelTest {
     /** hz:ce2d6088:D1 (PAX, 30-dic): con el servidor colgado, Caja se quedaba 31 s en «Cargando» antes de ofrecer «Abrir caja». */
     @Test fun `si el latido cae mientras se pregunta por la caja, se ofrece abrirla a los 5 s`() = runTest {
         sinNadaGuardado()
-        coEvery { repo.getCurrentShift("venue") } coAnswers { kotlinx.coroutines.awaitCancellation() }
+        var enVuelo = 0
+        coEvery { repo.getCurrentShift("venue") } coAnswers { enVuelo++; try { kotlinx.coroutines.awaitCancellation() } finally { enVuelo-- } }
         val vm = vm(); runCurrent()
         testScheduler.advanceTimeBy(20_000); runCurrent()
         assertThat(vm.state.value).isEqualTo(ShiftState.Loading) // con el latido bien manda el tiempo límite de la red
         latido.updateState(hasInternet = true, hasServer = false); runCurrent()
         testScheduler.advanceTimeBy(4_999); runCurrent()
-        assertThat(vm.state.value).isEqualTo(ShiftState.Loading) // nunca se ofrece con la pregunta en vuelo (Codex r2)
+        assertThat(vm.state.value).isEqualTo(ShiftState.Loading)
         testScheduler.advanceTimeBy(2); runCurrent()
         assertThat((vm.state.value as ShiftState.Error).canOpenLocally).isTrue()
+        assertThat(enVuelo).isEqualTo(0) // con el botón a la vista no queda ninguna respuesta por llegar (Codex r2 #1)
         assertThat(vm.isInitialLoading.value).isFalse()
+        // Con el latido ya caído, los 5 s cuentan desde que se pregunta.
+        vm.loadCurrentShift(); runCurrent()
+        assertThat(vm.state.value).isEqualTo(ShiftState.Loading)
+        testScheduler.advanceTimeBy(5_001); runCurrent()
+        assertThat((vm.state.value as ShiftState.Error).canOpenLocally).isTrue()
+    }
+
+    /** Si la caída del latido volviera a preguntar por la caja, «Abrir caja» saldría otra vez con el PIN de la apertura a medias. */
+    @Test fun `si el latido cae mientras se abre la caja, no se vuelve a preguntar por ella`() = runTest {
+        sinNadaGuardado()
+        coEvery { repo.getCurrentShift("venue") } returns Result.Success(null)
+        coEvery { repo.openShift(any(), any(), any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+        val vm = vm(); runCurrent()
+        vm.openShift(100.0); runCurrent()
+        assertThat(vm.state.value).isEqualTo(ShiftState.Loading)
+        latido.updateState(hasInternet = true, hasServer = false); runCurrent()
+        testScheduler.advanceTimeBy(6_000); runCurrent()
+        assertThat(vm.state.value).isEqualTo(ShiftState.Loading)
+        coVerify(exactly = 1) { repo.getCurrentShift("venue") }
     }
 
     /** hz:ce2d6088:D1 (PAX, 30-dic): apagar «Usar caja» en Configuración dejaba el Inicio pidiendo abrirla hasta reiniciar la app. */

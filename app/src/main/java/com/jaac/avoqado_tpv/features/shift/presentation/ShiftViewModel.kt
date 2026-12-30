@@ -25,11 +25,15 @@ import com.jaac.avoqado_tpv.features.shift.domain.CashReconciliationAction
 import com.jaac.avoqado_tpv.features.shift.domain.Shift
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.selects.select
 import timber.log.Timber
 import java.math.BigDecimal
 import javax.inject.Inject
@@ -137,10 +141,10 @@ class ShiftViewModel @Inject constructor(
     // lectura de la caja sin respuesta (N86, 23-sep-2026: arrancar sin servidor dejaba «Sin turno de caja» con la caja
     // abierta y guardada). `isOffline` es la suma; cada fuente escribe la suya. Un «WiFi disponible» de Android no borra
     // una caja que no contestó; un latido que SÍ contestó la borra (es el servidor contestando) y la vuelve a pedir.
-    private var sinRed = false
+    private val sinRed = MutableStateFlow(false)
     private var servidorSinContestar = false
     private fun publicarSinConexion() {
-        _isOffline.value = sinRed || servidorSinContestar
+        _isOffline.value = sinRed.value || servidorSinContestar
     }
 
     // Cached shift info for offline display
@@ -204,8 +208,8 @@ class ShiftViewModel @Inject constructor(
             var escriturasVistas = connectionStateManager.latido.value.escrituras
             connectionStateManager.latido.collect { latido ->
                 val wasOffline = _isOffline.value
-                val antes = sinRed
-                sinRed = if (latido.escrituras == 0L) {
+                val antes = sinRed.value
+                sinRed.value = if (latido.escrituras == 0L) {
                     // Antes del primer latido, el `true/true` del manager es un supuesto del arranque: decide lo que
                     // Android validó, como antes de D13 (un WiFi sin salida no cuenta; Codex r1 #1).
                     connectivityObserver.getCurrentNetworkStatus() == NetworkStatus.Unavailable
@@ -214,11 +218,11 @@ class ShiftViewModel @Inject constructor(
                 escriturasVistas = latido.escrituras
                 if (elLatidoContesto) servidorSinContestar = false
                 publicarSinConexion()
-                if (sinRed && !antes) {
+                if (sinRed.value && !antes) {
                     Timber.w("⚠️ [ShiftViewModel] Latido sin conexión - loading cached shift state")
                     loadCachedShiftInfo()
-                    // La pregunta por la caja iba sin tope, o ya había fallado con el latido sano: se repite con el tope (Codex r2 #3).
-                    if (!_cerrandoCaja.value && (_state.value is ShiftState.Loading || _state.value is ShiftState.Error)) loadCurrentShift()
+                    // Caja había fallado con el latido sano y sólo ofrecía «Reintentar» (Codex r2 #3).
+                    if (!_cerrandoCaja.value && (_state.value as? ShiftState.Error)?.canOpenLocally == false) loadCurrentShift()
                 } else if (wasOffline && !_isOffline.value) {
                     Timber.i("✅ [ShiftViewModel] El latido contestó - clearing cached info")
                     _cachedShiftInfo.value = null
@@ -396,6 +400,20 @@ class ShiftViewModel @Inject constructor(
     fun loadCurrentShift() { loadCaja(refreshing = false) }
     fun refresh() { loadCaja(refreshing = true) }
 
+    /**
+     * Mientras el latido contesta manda el tiempo límite de la red. Desde que cae, antes o a media pregunta, quedan 5 s: con el
+     * servidor colgado Caja se quedaba 31 s en «Cargando» antes de ofrecer «Abrir caja» (PAX, hz:ce2d6088:D1). La pregunta se corta:
+     * nunca queda una respuesta en vuelo con ese botón a la vista (Codex r2 #1).
+     */
+    private suspend fun preguntarPorLaCaja(venueId: String): Result<com.jaac.avoqado_tpv.features.shift.domain.Shift?> = coroutineScope {
+        val pregunta = async { shiftRepository.getCurrentShift(venueId) }
+        val tope = async { sinRed.first { it }; delay(TOPE_SIN_CONEXION_MS) }
+        select<Result<com.jaac.avoqado_tpv.features.shift.domain.Shift?>> {
+            pregunta.onAwait { it }
+            tope.onAwait { Result.Error(ApiException.NetworkError(java.io.IOException("Sin respuesta en $TOPE_SIN_CONEXION_MS ms"))) }
+        }.also { pregunta.cancel(); tope.cancel() }
+    }
+
     /** Room primero; cada suspensión conserva venue, actor, token y dueño de esta lectura. */
     private fun loadCaja(refreshing: Boolean) {
         // «Usar caja» pudo cambiar en Configuración o en el panel: el Inicio lo leía una sola vez (hz:ce2d6088:D1). El ajuste del
@@ -427,11 +445,7 @@ class ShiftViewModel @Inject constructor(
                 _localCaja.value = local?.let { CajaLocalPresentation(it.row, it.summary) }
                 if (local != null) publishShift(local.shift, priorHistory)
                 else if (legacyFallback != null) publishShift(legacyFallback, priorHistory)
-                // Con el latido ya caído no se espera el tiempo límite de la red (31 s en la PAX con el servidor colgado) para ofrecer
-                // «Abrir caja». Se corta la pregunta en vez de adelantarse: nunca hay una respuesta en vuelo con el botón a la vista.
-                val result = if (!sinRed) shiftRepository.getCurrentShift(venueId)
-                    else withTimeoutOrNull(TOPE_SIN_CONEXION_MS) { shiftRepository.getCurrentShift(venueId) }
-                        ?: Result.Error(ApiException.NetworkError(java.io.IOException("Sin respuesta en $TOPE_SIN_CONEXION_MS ms")))
+                val result = preguntarPorLaCaja(venueId)
                 if (!vigente()) return@launch
                 when (result) {
                     is Result.Success -> {
@@ -463,7 +477,7 @@ class ShiftViewModel @Inject constructor(
                         if (local == null && legacyFallback == null) _state.value = ShiftState.Error(
                             translateError(result.exception), canOpenLocally = result.exception.servidorNoContesto ||
                                 // El Inicio ya dice «Sin conexión» por el latido: un 5xx no es una negativa (hz:ce2d6088:D1).
-                                (sinRed && (result.exception as? ApiException.HttpError)?.code in 500..599))
+                                (sinRed.value && (result.exception as? ApiException.HttpError)?.code in 500..599))
                         _isInitialLoading.value = false
                     }
                 }

@@ -721,8 +721,6 @@ class CheckoutDescuentoDelClienteTest {
 
     @Test
     fun `tras guardar una venta en 0 pesos con Cecilia elegida su descuento vuelve al soltarse la venta`() = runTest {
-        // Con internet, sólo quien no puede crear ventas la guarda en la terminal: los demás cierran su cuenta en el SERVIDOR (hz:20bf198f:D7).
-        coEvery { permisos.hasPermission("orders:create") } returns false
         val vm = createViewModel()
         vm.selectCustomer(cecilia)
         vm.quitarDescuentoDelCliente()
@@ -739,8 +737,8 @@ class CheckoutDescuentoDelClienteTest {
     }
 
     @Test
-    fun `un importe de cortesia con cliente cierra su cuenta en el servidor a su nombre`() = runTest {
-        // hz:20bf198f:D7: se guardaba en la terminal aunque hubiera SERVIDOR; con productos ya iba así.
+    fun `un importe de cortesia con cliente se guarda en la terminal a su nombre, con su ticket`() = runTest {
+        // hz:20bf198f:D7 (Codex r1 #5): ya llevaba al cliente. Mandarlo en línea le quitaba «Imprimir ticket».
         val vm = createViewModel()
         vm.selectCustomer(ana)
         vm.addCustomAmount("Servicio", 5000)
@@ -748,8 +746,9 @@ class CheckoutDescuentoDelClienteTest {
 
         val payload = vm.prepareForPayment().getOrThrow()
 
-        assertTrue("Salió $payload", payload is PaymentNavigationPayload.CompletedFreeCart)
-        coVerify(exactly = 1) { orderRepository.createOrderWithItems("venue-1", match { it.customerId == ana.id }) }
+        assertTrue("Salió $payload", payload is PaymentNavigationPayload.VentaEnCeroGuardada)
+        assertTrue((payload as PaymentNavigationPayload.VentaEnCeroGuardada).venta.pedidoJson.contains("\"customerId\":\"${ana.id}\""))
+        coVerify(exactly = 0) { orderRepository.createOrderWithItems(any(), any()) }
         vm.viewModelScope.cancel()
     }
 

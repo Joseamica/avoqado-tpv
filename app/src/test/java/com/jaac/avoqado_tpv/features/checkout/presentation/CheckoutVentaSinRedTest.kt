@@ -2529,6 +2529,18 @@ class CheckoutVentaSinRedTest {
         vm.viewModelScope.cancel()
     }
 
+    @Test fun `D7 si la lista guardada dice que no, se pregunta - el permiso recien dado no pierde al cliente`() = runTest {
+        every { permissions.ultimaListaGuardada() } returns setOf("payments:create")
+        coEvery { permissions.hasPermission("orders:create") } returns true // el dueño se lo acaba de dar
+        coEvery { orderRepository.createOrderWithItems(any(), any()) } returns Result.success(orden())
+        val vm = viewModel()
+        vm.addCustomAmount("Servicio", 5_000)
+        vm.selectCustomer(cliente())
+
+        assertTrue(vm.prepareForPayment().getOrThrow() is PaymentNavigationPayload.Order)
+        vm.viewModelScope.cancel()
+    }
+
     @Test fun `D7 sin permiso de crear ventas, el importe con cliente se cobra como cobro rapido`() = runTest {
         coEvery { permissions.hasPermission("orders:create") } returns false
         val vm = viewModel()

@@ -463,8 +463,10 @@ class ColaDeChecadas @Inject constructor(
         val reintento = ahora + esperaAntesDeReintentar(f.intentos + 1)
         val quedo: Checada? = when (r) {
             is RespuestaDeChecada.Subio -> memoria.withLock {
-                // Mientras se mandaba, la lista ya la trajo ([yaLasTiene]) con lo que pasó después: esta respuesta es más vieja.
-                if (dao.porLlave(f.llave) == null) return@withLock Checada.Registrada
+                // Mientras se mandaba, la lista ya la trajo ([yaLasTiene]). Un turno que alguna de las dos vio terminado, ya no se abre.
+                if (!r.yaTerminada && dao.porLlave(f.llave) == null) return@withLock Checada.Registrada
+                // Nombró uno que ya había cerrado en otro aparato: el SERVIDOR cerró el que tenía abierto. Ninguno de los dos sigue.
+                if (f.tipo == SALIDA && f.timeEntryId != null) apuntar(f)
                 // En este orden, por si la app muere a la mitad: primero el turno que se recuerda (una salida que ya lo nombra no cierra otro) y al final
                 // se suelta la fila, que si no vuelve a subir con su llave.
                 apuntar(f.copy(timeEntryId = r.timeEntryId, ocurrioAt = r.hora?.toEpochMilli() ?: f.ocurrioAt), yaTerminada = r.yaTerminada)

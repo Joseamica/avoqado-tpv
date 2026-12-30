@@ -701,6 +701,29 @@ class ColaDeChecadasTest {
         assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno).isNull()
     }
 
+    /** Codex r10 #1: aquí la lista es la vieja. La enseñó abierta, salió en la tablet, y la respuesta del reintento ya dice que acabó. */
+    @Test fun `P1 si la respuesta dice que ese turno ya acabo, no sigue TRABAJANDO aunque la lista lo haya traido abierto`() = prueba {
+        contesta = { throw IOException("se perdió la respuesta") }
+        val cola = cola().also { it.start() }
+        cola.checar(entrada())
+        val llega = CompletableDeferred<Unit>()
+        contesta = { llega.await(); si(it, """, "repetida": true, "yaTerminada": true, "hora": "2026-12-28T15:00:00.000Z"""") }
+        advanceTimeBy(5 * 60_000)
+        cola.asistencia("v1", "ana") { con(turno("turno-k1", 9).copy(llaveEntrada = "k1")) }
+        llega.complete(Unit)
+        runCurrent()
+        assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno).isNull()
+    }
+
+    /** Codex r10 #2: nombró el turno de la mañana, que ya había cerrado en la tablet; el SERVIDOR cerró el que tenía abierto. */
+    @Test fun `P1 si la salida cerro otro turno que el que nombraba, no queda TRABAJANDO en el de la mañana`() = prueba {
+        val cola = cola()
+        cola.asistencia("v1", "ana") { con(turno("de-la-mañana", 8)) }
+        contesta = { Response.success("""{"timeEntryId":"de-la-tarde"}""".toResponseBody()) }
+        cola.checar(salida().queCierra("de-la-mañana"))
+        assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno).isNull()
+    }
+
     /** Codex r9 #5 */
     @Test fun `si la lista ya trae la entrada mientras su persona espera, le dice que quedo registrada`() = prueba {
         contesta = { delay(5_000); throw IOException("se perdió la respuesta") }

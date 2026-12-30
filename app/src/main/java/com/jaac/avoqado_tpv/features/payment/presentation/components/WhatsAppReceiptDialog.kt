@@ -372,7 +372,7 @@ fun WhatsAppReceiptDialog(
                                 )
                                 Icon(
                                     imageVector = Icons.Default.ArrowDropDown,
-                                    contentDescription = "Seleccionar pais",
+                                    contentDescription = "Seleccionar país",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp),
                                 )
@@ -453,7 +453,7 @@ fun WhatsAppReceiptDialog(
 
                     // Digit counter
                     Text(
-                        text = "${phoneDigits.length}/${selectedCountry.digits} digitos",
+                        text = "${phoneDigits.length}/${selectedCountry.digits} dígitos",
                         style = MaterialTheme.typography.labelSmall,
                         color = if (isValidPhone) WhatsAppGreen
                         else MaterialTheme.colorScheme.onSurfaceVariant,

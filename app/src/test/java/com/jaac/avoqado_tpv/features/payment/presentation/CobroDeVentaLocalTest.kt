@@ -238,6 +238,21 @@ class CobroDeVentaLocalTest {
         assertThat(fila()!!.exitoMostrado).isTrue()
     }
 
+    /** hz:2eb4740a:D13 (Codex código r1 #1): «Ver detalles de la venta» decía $125.00 de una venta cobrada en $100.00. */
+    @Test fun `sin red el exito trae el nombre del descuento que se puso solo, como el papel`() = runTest {
+        val conAutomatico = venta.copy(renglones = venta.renglones.map { it.copy(brutoCents = 12500, descuentoAutomatico = "Hora feliz", descuentoAutomaticoCents = 2500) })
+        seleccionar(conAutomatico)
+        vm.processCashPayment("100.00")
+        esperarFinal()
+
+        val exito = vm.state.value as PaymentState.Success
+        assertThat(exito.receipt).isNull()
+        assertThat(exito.orderItems!!.single().totalPrice).isEqualTo(BigDecimal("125.00"))
+        assertThat(com.jaac.avoqado_tpv.core.printer.TotalesDelCobro.debajoDelDetalle(exito)).containsExactly("Hora feliz" to BigDecimal("-25.00"))
+        val pantalla = java.io.File("src/main/java/com/jaac/avoqado_tpv/features/payment/presentation/PaymentScreen.kt").readText()
+        assertThat(pantalla).contains("debajoDelDetalle = TotalesDelCobro.debajoDelDetalle(currentState)")
+    }
+
     @Test fun `fallar al agendar no borra la fila ni cambia su exito local por error`() = runTest {
         every { PaymentSyncScheduler.runNow(any()) } throws IllegalStateException("WorkManager no disponible")
         vm.processCashPayment("100.00")

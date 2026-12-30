@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.ordering.data.dto
 
+import com.google.gson.JsonElement
 import com.google.gson.annotations.JsonAdapter
 import com.google.gson.annotations.SerializedName
 import com.jaac.avoqado_tpv.core.data.network.variantes.OpcionDeVarianteDto
@@ -289,7 +290,11 @@ data class ProductsResponse(
 
     // Hora del SERVIDOR (ISO) tomada ANTES de leer los productos; opcional (un server viejo no la manda). Se copia a cada producto.
     @SerializedName("catalogAt")
-    val catalogAt: String? = null
+    val catalogAt: String? = null,
+
+    // Los descuentos que se ponen solos (hz:2eb4740a:D13), sin convertir: una regla ilegible no debe tumbar el menú. Un server viejo no los manda.
+    @SerializedName("automaticos")
+    val automaticos: JsonElement? = null,
 )
 
 /**

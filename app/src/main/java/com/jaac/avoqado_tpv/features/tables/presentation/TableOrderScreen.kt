@@ -66,16 +66,21 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.jaac.avoqado_tpv.core.domain.automaticos.AutomaticoDelRenglon
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoButton
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoFullScreenLoading
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoSecondaryButton
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTopBar
+import com.jaac.avoqado_tpv.core.presentation.components.DescuentoDelRenglon
+import com.jaac.avoqado_tpv.core.presentation.components.LineaDeRebaja
 import com.jaac.avoqado_tpv.core.presentation.systemui.ImmersiveSystemUiEffect
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
@@ -90,6 +95,7 @@ import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeExtras
 import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeExtrasEnviados
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
+import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDiscountLine
 import com.jaac.avoqado_tpv.features.tables.domain.model.nombre
 import com.jaac.avoqado_tpv.features.tables.domain.model.personas
 import com.jaac.avoqado_tpv.features.tables.domain.model.pesos
@@ -354,6 +360,7 @@ fun TableOrderScreen(
         onAddProducts = onAddProducts,
         onSendRound = viewModel::sendRound,
         onCantidad = viewModel::cambiarCantidad,
+        onQuitarAutomatico = viewModel::quitarAutomatico,
         onRetryLoad = viewModel::loadCheck,
         onActualizar = viewModel::actualizarCuenta,
         onNavigateToCheckout = irACobrar,
@@ -586,6 +593,8 @@ internal fun TableOrderScreenContent(
     onSendRound: () -> Unit,
     /** «−», «+» y «Quitar» de lo que falta por enviar: el renglón y cuántos quedan (0 = se quita). */
     onCantidad: (String, Int) -> Unit = { _, _ -> },
+    /** «Quitar» (true) y «Volver a poner» del descuento automático de ese renglón. */
+    onQuitarAutomatico: (String, Boolean) -> Unit = { _, _ -> },
     onRetryLoad: () -> Unit,
     onNavigateToCheckout: () -> Unit,
     /** D86 (Codex r6 #3): vuelve a leer la cuenta cuando hay rondas «Por sincronizar» de una mesa del SERVIDOR. */
@@ -647,8 +656,9 @@ internal fun TableOrderScreenContent(
     val esperaElEnvio = isSending && pendingLines.isEmpty()
 
     Scaffold(
-        // Al quitar un producto, el de abajo sube a su lugar; «Enviar ronda» se vuelve «Cobrar», y se prende al saberse de quién es la mesa.
-        modifier = modifier.sinDobleToque(pendingLines.map { it.lineId } to puedeEditar),
+        // Al quitar un producto, el de abajo sube a su lugar; el «Quitar» de su descuento se vuelve «Volver a poner»; «Enviar ronda» se vuelve
+        // «Cobrar», y se prende al saberse de quién es la mesa.
+        modifier = modifier.sinDobleToque(pendingLines.map { it.lineId to it.automaticoQuitado } to puedeEditar),
         topBar = {
             Column {
                 AvoqadoTopBar(
@@ -745,7 +755,12 @@ internal fun TableOrderScreenContent(
                     if (pendingLines.isNotEmpty()) {
                         item(key = "pending-header") { SectionHeader("Por enviar") }
                         items(pendingLines, key = { "pending-${it.lineId}" }) { line ->
-                            PendingLineRow(line = line, seEdita = puedeEditar && !isSending, onCantidad = { onCantidad(line.lineId, it) })
+                            PendingLineRow(
+                                line = line,
+                                seEdita = puedeEditar && !isSending,
+                                onCantidad = { onCantidad(line.lineId, it) },
+                                onQuitarAutomatico = { onQuitarAutomatico(line.lineId, it) },
+                            )
                         }
                     }
 
@@ -776,7 +791,7 @@ internal fun TableOrderScreenContent(
                                 SectionHeader(roundLabel(round.sentAt, rounds.size - index, zonaDelNegocio))
                             }
                             items(round.items, key = { "sent-${it.id}" }) { orderItem ->
-                                SentItemRow(item = orderItem)
+                                SentItemRow(orderItem, check?.orderDiscounts.orEmpty().filter { it.itemId == orderItem.id })
                             }
                         }
                     }
@@ -824,7 +839,7 @@ private fun LazyListScope.yaMandadas(titulo: String, lineas: List<PendingRoundCa
             onActualizar?.let { androidx.compose.material3.TextButton(onClick = it) { Text("Actualizar") } }
         }
     }
-    items(lineas, key = { "mandada-${it.lineId}" }) { QueuedLineRow(line = it) }
+    items(lineas, key = { "mandada-${it.lineId}" }) { PendingLineRow(line = it, seEdita = false, onCantidad = {}) }
 }
 
 /** Lo que se ve es sólo lo de esta terminal: la cuenta no ha llegado. Al releerse sola cambia la rueda, no el alto del renglón. */
@@ -880,44 +895,52 @@ internal fun cuentaSinCargar(sinConexion: Boolean, puedeEditar: Boolean): String
     else -> "Sin conexión: esta cuenta se ve cuando vuelva la conexión."
 }
 
-/** Lo que falta por enviar. Mientras no se manda a cocina, la cantidad se corrige y el producto se quita aquí mismo. */
+/**
+ * Lo que falta por enviar. Mientras no se manda a cocina, la cantidad se corrige y el producto o su descuento automático se quitan aquí
+ * mismo; lo que ya va en camino o en la cola (![seEdita]) sólo se lee.
+ */
 @Composable
-internal fun PendingLineRow(line: PendingRoundCart.Line, seEdita: Boolean, onCantidad: (Int) -> Unit) {
+internal fun PendingLineRow(
+    line: PendingRoundCart.Line,
+    seEdita: Boolean,
+    onCantidad: (Int) -> Unit,
+    onQuitarAutomatico: (Boolean) -> Unit = {},
+) {
+    val automatico = line.automatico?.takeIf { line.rebajaDelAutomatico > 0 }
     LineRowCard(
         name = line.name,
         // Con «− n +» debajo, la cantidad ya no se repite en el nombre.
         quantity = line.quantity.takeIf { !seEdita },
-        total = line.lineTotal,
+        // Completo: su descuento se lee en el renglón de abajo.
+        total = line.importeCompleto,
         modifiersLabel = etiquetaDeExtras(line.modifiers.map { it.id to it.name }),
         trailingBadge = null,
+        descuento = automatico?.let {
+            { DescuentoDelRenglon(it, line.rebajaDelAutomatico, line.automaticoQuitado, line.name, onQuitarAutomatico.takeIf { seEdita }) }
+        },
         controles = if (!seEdita) null else {
-            { CantidadPorEnviar(line.name, line.quantity, onCantidad) }
+            { CantidadPorEnviar(line.name, line.quantity, onCantidad, quitar = if (automatico == null) "Quitar" else "Quitar producto") }
         },
     )
 }
 
 @Composable
-private fun CantidadPorEnviar(nombre: String, cantidad: Int, onCantidad: (Int) -> Unit) {
+private fun CantidadPorEnviar(
+    nombre: String,
+    cantidad: Int,
+    onCantidad: (Int) -> Unit,
+    /** «Quitar producto» cuando arriba hay otro «Quitar», el de su descuento. */
+    quitar: String,
+) {
     Row(modifier = Modifier.fillMaxWidth().padding(top = Spacing.Space1), verticalAlignment = Alignment.CenterVertically) {
         MasMenos(cantidad, onCantidad, menos = "Uno menos de $nombre", mas = "Uno más de $nombre", puedeMenos = cantidad > 1)
         Spacer(Modifier.weight(1f))
-        TextButton(onClick = { onCantidad(0) }) { Text("Quitar") }
+        TextButton(onClick = { onCantidad(0) }, modifier = Modifier.semantics { contentDescription = "Quitar $nombre" }) { Text(quitar) }
     }
 }
 
 @Composable
-private fun QueuedLineRow(line: PendingRoundCart.Line) {
-    LineRowCard(
-        name = line.name,
-        quantity = line.quantity,
-        total = line.lineTotal,
-        modifiersLabel = etiquetaDeExtras(line.modifiers.map { it.id to it.name }),
-        trailingBadge = null,
-    )
-}
-
-@Composable
-private fun SentItemRow(item: OrderDetailItem) {
+private fun SentItemRow(item: OrderDetailItem, descuentos: List<OrderDiscountLine>) {
     LineRowCard(
         name = item.nombre,
         quantity = item.quantity,
@@ -926,6 +949,10 @@ private fun SentItemRow(item: OrderDetailItem) {
         modifiersLabel = listOfNotNull(etiquetaDeExtrasEnviados(item.modifiers), item.notes?.trim()?.ifBlank { null }?.let { "Nota: $it" })
             .joinToString("\n").ifBlank { null },
         trailingBadge = if (item.isCortesia) "Cortesía" to MaterialTheme.avoqadoColors.statusInfo else null,
+        // Sólo se lee: se quita en el resumen de «Cobrar».
+        descuento = if (descuentos.isEmpty()) null else {
+            { Column { descuentos.forEach { LineaDeRebaja(it.name.ifBlank { "Descuento" }, it.amount.movePointRight(2).toLong()) } } }
+        },
     )
 }
 
@@ -938,6 +965,7 @@ private fun LineRowCard(
     total: BigDecimal?,
     modifiersLabel: String?,
     trailingBadge: Pair<String, Color>?,
+    descuento: (@Composable () -> Unit)? = null,
     controles: (@Composable () -> Unit)? = null,
 ) {
     Card(
@@ -976,6 +1004,7 @@ private fun LineRowCard(
                 }
                 total?.let { Text(text = pesos(it), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold) }
             }
+            descuento?.invoke()
             controles?.invoke()
         }
     }
@@ -1492,7 +1521,10 @@ private fun TableOrderScreenPorEnviarPreview() {
             isSending = false,
             sendTakingLong = false,
             pendingLines = listOf(
-                PendingRoundCart.Line(productId = "p1", name = "Agua mineral", unitPrice = BigDecimal("30.00"), quantity = 2),
+                PendingRoundCart.Line(
+                    productId = "p1", name = "Agua mineral", unitPrice = BigDecimal("30.00"), quantity = 2,
+                    automatico = AutomaticoDelRenglon("r1", "Hora feliz", 20.0, firma = "", agregadoEn = ""),
+                ),
                 PendingRoundCart.Line(
                     productId = "p2",
                     name = "Hamburguesa Clásica con queso y tocino",
@@ -1532,8 +1564,8 @@ private fun TableOrderScreenConDescuentosPreview() {
                     OrderDetailItem(id = "i2", productName = "Agua de jamaica", quantity = 1, unitPrice = BigDecimal("30.00"), total = BigDecimal("30.00"), sentToKitchenAt = "2026-12-12T09:22:00Z"),
                 ),
                 orderDiscounts = listOf(
-                    com.jaac.avoqado_tpv.features.tables.domain.model.OrderDiscountLine(id = "d1", name = "Mesero PIN", amount = BigDecimal("5.00")),
-                    com.jaac.avoqado_tpv.features.tables.domain.model.OrderDiscountLine(id = "d2", name = "10 % de la casa", amount = BigDecimal("8.50")),
+                    OrderDiscountLine(id = "d1", name = "Hora feliz", amount = BigDecimal("5.00"), itemId = "i1"),
+                    OrderDiscountLine(id = "d2", name = "10 % de la casa", amount = BigDecimal("8.50")),
                 ),
             ),
             isLoadingCheck = false,

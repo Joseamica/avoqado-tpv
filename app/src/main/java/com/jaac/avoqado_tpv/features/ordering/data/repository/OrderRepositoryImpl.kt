@@ -24,6 +24,7 @@ import com.jaac.avoqado_tpv.features.ordering.domain.OrderRepository
 import com.jaac.avoqado_tpv.features.ordering.domain.OrderStatus
 import com.jaac.avoqado_tpv.features.ordering.domain.OrderType
 import com.jaac.avoqado_tpv.features.ordering.domain.TpvCreateOrderWithItemsRequest
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.AutoDiscountRequest
 import com.jaac.avoqado_tpv.features.tables.domain.PreciosCambiaronException
 import com.jaac.avoqado_tpv.features.tables.domain.model.CambioDePrecio
 import kotlinx.coroutines.Dispatchers
@@ -288,6 +289,7 @@ class OrderRepositoryImpl @Inject constructor(
                         displayedUnitPrice = item.displayedUnitPrice,
                         displayedModifierPrices = item.displayedModifierPrices,
                         catalogAt = item.catalogAt,
+                        autoDiscount = item.automatico?.let { AutoDiscountRequest(it.firma, it.agregadoEn) },
                     )
                 },
                 staffId = request.staffId,
@@ -372,8 +374,9 @@ class OrderRepositoryImpl @Inject constructor(
                     // D5: con cupón, la razón del SERVIDOR ya viene para la cajera (venció, se agotó, este cliente ya lo usó, cambió de valor).
                     // D1: con un descuento del catálogo sólo pasa el aviso de que cambió (el resto viene en inglés o no es para ella).
                     // hz:a66e7173:D8: con `code` EXTRAS_FUERA_DE_REGLA el SERVIDOR dice qué extra no cumple el límite de su grupo.
+                    // hz:2eb4740a:D13: con AUTO_DISCOUNT_INVALIDO, que quite el descuento que no pudo comprobar.
                     400 -> when {
-                        codigoDelRechazo(cuerpo) == "EXTRAS_FUERA_DE_REGLA" -> mensajeDelCuponRechazado(cuerpo)
+                        codigoDelRechazo(cuerpo) in setOf("EXTRAS_FUERA_DE_REGLA", "AUTO_DISCOUNT_INVALIDO") -> mensajeDelCuponRechazado(cuerpo)
                         request.couponCode != null -> mensajeDelCuponRechazado(cuerpo)
                         request.orderDiscountId != null -> mensajeDelCuponRechazado(cuerpo)?.takeIf { it.startsWith("El descuento «") }
                         else -> null

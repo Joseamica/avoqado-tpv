@@ -1023,6 +1023,12 @@ class TableOrderViewModel @Inject constructor(
         pendingCart.updateQuantity(lineId, cantidad)
     }
 
+    /** «Quitar» y «Volver a poner» del descuento automático de un renglón de «Por enviar» (hz:2eb4740a:D13): sin permiso ni PIN, como la cantidad. */
+    fun quitarAutomatico(lineId: String, quitar: Boolean) {
+        if (blockedByOwnership() || esperaSaberDeQuienEs.value) return
+        pendingCart.quitarAutomatico(lineId, quitar)
+    }
+
     /** Lo que se le dice al mesero si sigue viendo la cuenta de la ronda que acaba de terminar. */
     private fun alTerminarUnaRonda(termino: EnvioDeRondas.Termino) {
         val session = tableSession.current()?.takeIf { it.orderId == termino.cuenta } ?: return

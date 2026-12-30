@@ -16,17 +16,17 @@ private val gson = Gson()
 data class RenglonDeCuenta(val id: String, val nombre: String, val cantidad: Int, val parteCents: Long?, val combo: String? = null)
 
 /**
- * hz:14c40593:D5: la cuenta tal como está antes de separarla. [sinAjustes] = sin descuentos, cargos ni IVA aparte. [cobrable] = se sabe
- * cuánto debe cada parte: si no, se separa igual, pero las dos esperan a la conexión para cobrarse. [version] = la de la lectura del SERVIDOR
- * de la que salen esos importes.
+ * hz:14c40593:D5: la cuenta tal como está antes de separarla. [sinAjustes] = sin cargos, IVA aparte ni más descuentos que los de UN solo
+ * producto (hz:2eb4740a:D13), que no cambian lo que se le agregue. [cobrable] = se sabe cuánto debe cada parte: si no, se separa igual,
+ * pero las dos esperan a la conexión para cobrarse. [version] = la de la lectura del SERVIDOR de la que salen esos importes.
  */
 data class CuentaParaSeparar(val renglones: List<RenglonDeCuenta>, val sinAjustes: Boolean, val cobrable: Boolean, val version: Int? = null)
 
 /** La cuenta que se leyó del SERVIDOR, lista para separarse. */
 internal fun OrderDetail.paraSeparar(cobrable: Boolean) = CuentaParaSeparar(
     renglones = items.map { RenglonDeCuenta(it.id, it.productName ?: "Producto", it.quantity, it.parteCents, it.orderPromotionId) },
-    sinAjustes = orderDiscounts.isEmpty() && serviceCharges.isEmpty() && discountAmount.signum() == 0 && serviceChargeAmount.signum() == 0 &&
-        total.compareTo(subtotal) == 0,
+    sinAjustes = orderDiscounts.all { it.itemId != null } && orderDiscounts.sumOf { it.amount }.compareTo(discountAmount) == 0 &&
+        serviceCharges.isEmpty() && serviceChargeAmount.signum() == 0 && total.compareTo(subtotal - discountAmount) == 0,
     cobrable = cobrable,
     version = version,
 )

@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.jaac.avoqado_tpv.core.data.local.CatalogoGuardado
 import com.jaac.avoqado_tpv.core.data.local.ProductoGuardado
+import com.jaac.avoqado_tpv.core.domain.automaticos.AutomaticoDelRenglon
+import com.jaac.avoqado_tpv.core.domain.automaticos.PonAutomaticos
 import com.jaac.avoqado_tpv.core.domain.variantes.EntradaDeCatalogo
 import com.jaac.avoqado_tpv.core.domain.variantes.Familia
 import com.jaac.avoqado_tpv.features.tables.domain.avisoDeCambioDePrecio
@@ -79,6 +81,7 @@ class TableMenuViewModel @Inject constructor(
     /** D86: el catálogo que la terminal ya guarda, para pedir sin red. */
     private val catalogoGuardado: CatalogoGuardado,
     private val conexion: ConnectionStateManager,
+    private val ponAutomaticos: PonAutomaticos,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(TableMenuUiState())
@@ -248,14 +251,29 @@ class TableMenuViewModel @Inject constructor(
      */
     fun productoVigente(id: String): MenuProduct? = _uiState.value.products.firstOrNull { it.id == id }
 
+    /** El descuento que se le pone solo a [product] en este momento (hz:2eb4740a:D13). La hoja de extras lo pide UNA vez, al abrirse. */
+    fun automaticoDe(product: MenuProduct): AutomaticoDelRenglon? =
+        ponAutomaticos.para(product.id, product.categoryId, product.catalogAt)
+
     /** Tap simple — solo para productos SIN grupos de modificadores. */
     fun addSimple(product: MenuProduct) {
         if (_uiState.value.esElGuardado) delGuardado += product.id
-        pendingCart.addSimple(productId = product.id, name = product.name, unitPrice = product.price, catalogAt = product.catalogAt)
+        pendingCart.addSimple(
+            productId = product.id,
+            name = product.name,
+            unitPrice = product.price,
+            catalogAt = product.catalogAt,
+            automatico = automaticoDe(product),
+        )
     }
 
-    /** Alta desde el sheet de modificadores. */
-    fun addWithModifiers(product: MenuProduct, quantity: Int, selected: List<PendingRoundCart.Modifier>) {
+    /** Alta desde el sheet de modificadores, con el descuento que esa hoja enseñó ([automatico]) aunque su hora ya haya pasado. */
+    fun addWithModifiers(
+        product: MenuProduct,
+        quantity: Int,
+        selected: List<PendingRoundCart.Modifier>,
+        automatico: AutomaticoDelRenglon? = automaticoDe(product),
+    ) {
         if (_uiState.value.esElGuardado) delGuardado += product.id
         pendingCart.addWithModifiers(
             productId = product.id,
@@ -264,6 +282,7 @@ class TableMenuViewModel @Inject constructor(
             quantity = quantity,
             modifiers = selected,
             catalogAt = product.catalogAt,
+            automatico = automatico,
         )
     }
 }

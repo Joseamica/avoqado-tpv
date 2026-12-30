@@ -44,6 +44,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.jaac.avoqado_tpv.core.domain.automaticos.AutomaticoDelRenglon
+import com.jaac.avoqado_tpv.core.presentation.components.LineaDeRebaja
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.features.checkout.domain.alternarExtra
 import com.jaac.avoqado_tpv.features.checkout.domain.dejaRepetir
@@ -86,6 +88,8 @@ fun ProductDetailSheet(
     onClose: () -> Unit,
     onAddToCart: (List<SelectedModifier>) -> Unit,
     modifier: Modifier = Modifier,
+    /** hz:2eb4740a:D13: el que se le puso solo al abrir la ficha: el mismo que entra al tocar «Agregar». */
+    automatico: AutomaticoDelRenglon? = null,
 ) {
     // Una entrada por cada vez que se eligió una opción («Verde ×2» = dos entradas): así entra al carrito y así viaja al SERVIDOR.
     // La hoja nunca cambia de producto sola: si el catálogo lo cambia, `CheckoutScreen` la cierra y avisa (Codex r2 #1 y #2).
@@ -97,6 +101,7 @@ fun ProductDetailSheet(
     val modifierTotalCents = elegidos.sumOf { it.priceInCents }
     val totalCents = basePriceCents + modifierTotalCents
     val formattedTotal = "$${String.format(java.util.Locale.US, "%,.2f", totalCents / 100.0)}"
+    val rebajaCents = automatico?.rebajaCents(totalCents.toLong()) ?: 0
 
     // Groups sorted by displayOrder — same order the UI renders them.
     val orderedGroups = remember(product.id) {
@@ -173,6 +178,7 @@ fun ProductDetailSheet(
             }
         }
 
+        if (automatico != null && rebajaCents > 0) LineaDeRebaja(automatico.etiqueta, rebajaCents, Modifier.padding(top = 12.dp))
         // Footer — smart button.
         // - When all required groups satisfied: filled "Agregar al carrito $X.XX"
         // - When not: outlined "Selecciona [groupName] ↓" that scrolls to it.
@@ -207,7 +213,7 @@ fun ProductDetailSheet(
         ) {
             if (canAdd) {
                 Text(
-                    text = "Agregar al carrito $formattedTotal",
+                    text = "Agregar al carrito $${String.format(java.util.Locale.US, "%,.2f", (totalCents - rebajaCents) / 100.0)}",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,

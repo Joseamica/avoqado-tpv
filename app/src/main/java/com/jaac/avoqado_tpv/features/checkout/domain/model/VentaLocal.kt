@@ -1,5 +1,7 @@
 package com.jaac.avoqado_tpv.features.checkout.domain.model
 
+import com.google.gson.annotations.SerializedName
+
 /**
  * 💵 «Cobrar» sin red: una venta armada en la terminal que se guarda como UNA fila de `pending_payments` y sube sola después.
  *
@@ -37,6 +39,9 @@ data class RenglonDeTicket(
     val brutoCents: Int,
     val extras: List<ExtraDeTicket>,
     val nota: String?,
+    /** hz:2eb4740a:D13: el descuento que se puso solo y lo que rebajó (ya restado en [totalCents]). Nulos sin él y en lo guardado antes. */
+    @SerializedName("descuentoAutomatico") val descuentoAutomatico: String? = null,
+    @SerializedName("descuentoAutomaticoCents") val descuentoAutomaticoCents: Int? = null,
 )
 
 /** Un extra (modificador) elegido en un renglón. [tipo] es `ModifierType.name`. */

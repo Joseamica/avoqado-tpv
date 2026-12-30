@@ -145,7 +145,7 @@ class CatalogoGuardadoTest {
             ),
         )
 
-        val resultado = CatalogoGuardado(ProductRepositoryImpl(api), db.productDao()).refrescar("v1")
+        val resultado = CatalogoGuardado(ProductRepositoryImpl(api, mockk(relaxed = true)), db.productDao()).refrescar("v1")
 
         assertThat(resultado.getOrThrow().map { it.catalogAt }).containsExactly("2026-10-20T18:00:00.000Z", "2026-10-20T18:00:00.000Z")
         val guardados = db.productDao().getAllProducts("v1").associateBy { it.productId }
@@ -162,7 +162,7 @@ class CatalogoGuardadoTest {
             Gson().fromJson("""{"message":"ok","correlationId":"x","data":[${productoJson("p-1", "null")}]}""", ProductsResponse::class.java),
         )
 
-        CatalogoGuardado(ProductRepositoryImpl(api), db.productDao()).refrescar("v1")
+        CatalogoGuardado(ProductRepositoryImpl(api, mockk(relaxed = true)), db.productDao()).refrescar("v1")
 
         assertThat(db.productDao().getAllProducts("v1").single().catalogAt).isNull()
     }
@@ -238,7 +238,7 @@ class CatalogoGuardadoTest {
         val api = mockk<ApiService>()
         coEvery { api.getProducts("v1", null) } returns
             Response.success(Gson().fromJson("""{"message":"ok","correlationId":"x","data":[${productos.joinToString()}]}""", ProductsResponse::class.java))
-        return CatalogoGuardado(ProductRepositoryImpl(api), db.productDao()).apply { refrescar("v1").getOrThrow() }
+        return CatalogoGuardado(ProductRepositoryImpl(api, mockk(relaxed = true)), db.productDao()).apply { refrescar("v1").getOrThrow() }
     }
 
     private fun productoJson(id: String, gtin: String) = """{

@@ -5,6 +5,7 @@ import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.printer.PrinterManager
 import com.jaac.avoqado_tpv.core.util.VenueTimeZone
 import com.jaac.avoqado_tpv.features.checkout.domain.descuentoParaImprimir
+import com.jaac.avoqado_tpv.features.checkout.domain.descuentosParaImprimir
 import com.jaac.avoqado_tpv.features.checkout.domain.model.VentaLocal
 import com.jaac.avoqado_tpv.features.checkout.domain.renglonesParaImprimir
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPaySdkGateway
@@ -92,6 +93,7 @@ class ImpresoraDeVentaGuardada @Inject constructor(
                 orderNumber = null,
                 orderItems = renglonesParaImprimir(venta),
                 discountAmount = descuentoParaImprimir(venta).toPlainString(),
+                descuentos = descuentosParaImprimir(venta),
                 autofacturaAvailable = recibo?.autofacturaAvailable == true,
                 ventaGuardadaSinConexion = recibo == null,
                 textosDelPie = secureStorage.textosDelPie(venta.venueId), // hz:41d22374:D2, como los fiscales
@@ -130,6 +132,7 @@ class ImpresoraDeVentaGuardada @Inject constructor(
                     appVersionName = BuildConfig.VERSION_NAME,
                     orderItems = renglones,
                     discountAmount = descuento,
+                    descuentos = descuentosParaImprimir(venta),
                     isCash = true,
                     ventaGuardadaSinConexion = recibo == null,
                     textosDelPie = secureStorage.textosDelPie(venta.venueId), // hz:41d22374:D2, como los fiscales

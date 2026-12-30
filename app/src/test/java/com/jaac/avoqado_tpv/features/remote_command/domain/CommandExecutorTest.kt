@@ -20,6 +20,7 @@ import com.jaac.avoqado_tpv.features.self_update.data.AvoqadoUpdateRepository
 import com.jaac.avoqado_tpv.features.self_update.domain.UpdateRequestManager
 import io.mockk.*
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import javax.inject.Provider
 import org.junit.After
@@ -80,7 +81,8 @@ class CommandExecutorTest {
         mockHeartbeatRepository = mockk(relaxed = true)
 
         coEvery { retiroDeTerminal.yaSubio() } returns true
-        coEvery { mockHeartbeatRepository.permitCommand(any(), any()) } returns com.jaac.avoqado_tpv.core.domain.models.Result.Success(true)
+        coEvery { retiroDeTerminal.avisoSiGuarda() } returns null
+        coEvery { mockHeartbeatRepository.permitCommand(any(), any(), any()) } returns com.jaac.avoqado_tpv.core.domain.models.Result.Success(true)
         // Setup secure storage to return test terminal ID
         every { mockSecureStorage.getSerialNumber() } returns testTerminalId
 
@@ -232,13 +234,26 @@ class CommandExecutorTest {
             assertThat(espera.status).isEqualTo(TpvCommandResultStatus.DEFERRED)
             assertThat(espera.message).isEqualTo(MOTIVO_PENDIENTES)
         }
-        coVerify(exactly = 0) { mockHeartbeatRepository.permitCommand(any(), any()) }
+        coVerify(exactly = 0) { mockHeartbeatRepository.permitCommand(any(), any(), any()) }
         verify(exactly = 0) { mockSecureStorage.clearAll() }
         assertThat(commandExecutor.execute(createCommand(TpvCommandType.RESTART).copy(commandId = "d1-restart")).message).isNotEqualTo(MOTIVO_PENDIENTES)
 
         coEvery { retiroDeTerminal.yaSubio() } returns true
         commandExecutor.execute(createCommand(TpvCommandType.FACTORY_RESET).copy(commandId = "d1-FACTORY_RESET"))
         verify(exactly = 1) { mockSecureStorage.clearAll() }
+    }
+
+    /**
+     * hz:f41aa8e2:D2 (Codex r6): sin nadie adentro, `yaSubio()` no espera lo que ya nadie puede subir. Repetir un traslado sólo se pide cuando la terminal
+     * no guarda nada: con algo guardado el SERVIDOR contesta como siempre y «Activar Terminal» lo sigue diciendo.
+     */
+    @Test fun `P1 D2 solo pide repetir un traslado si no guarda nada`() = runTest {
+        commandExecutor.execute(createCommand(TpvCommandType.FACTORY_RESET).copy(commandId = "limpia"))
+        coVerify(exactly = 1) { mockHeartbeatRepository.permitCommand("limpia", testTerminalId, true) }
+
+        coEvery { retiroDeTerminal.avisoSiGuarda() } returns "Esta terminal tiene 1 cobro"
+        commandExecutor.execute(createCommand(TpvCommandType.FACTORY_RESET).copy(commandId = "guarda"))
+        coVerify(exactly = 1) { mockHeartbeatRepository.permitCommand("guarda", testTerminalId, false) }
     }
 
     /**
@@ -511,7 +526,7 @@ class CommandExecutorTest {
     /** Se ocupó mientras se pedía el permiso (red): tampoco. */
     @Test fun `P1 si el motor empieza a cobrar mientras se pide el permiso no reinicia`() = runTest {
         siguienteArranque(SiguienteArranque.REINICIAR)
-        coEvery { mockHeartbeatRepository.permitCommand(any(), any()) } coAnswers {
+        coEvery { mockHeartbeatRepository.permitCommand(any(), any(), any()) } coAnswers {
             every { motorDelProceso.estaOcupado() } returns true
             com.jaac.avoqado_tpv.core.domain.models.Result.Success(true)
         }
@@ -704,7 +719,7 @@ class CommandExecutorTest {
             """[{"a":{"commandId":"rara","type":"ORDEN_QUE_NO_EXISTE"},"b":true,"d":false}]""")
         listos("lock-9" to "LOCK")
         commandExecutor.recoverPending()
-        coVerify(exactly = 0) { mockHeartbeatRepository.permitCommand("rara", any()) }
+        coVerify(exactly = 0) { mockHeartbeatRepository.permitCommand("rara", any(), any()) }
         coVerify(exactly = 0) { mockHeartbeatRepository.sendCommandAck("rara", any(), any()) }
         verify(exactly = 1) { mockLockScreenManager.lock(any(), any(), any()) }
         acusoFinal("lock-9")
@@ -778,6 +793,81 @@ class CommandExecutorTest {
         commandExecutor.recoverPending()
         verify(exactly = 1) { mockLockScreenManager.lock(any(), any(), any()) }
         acusoFinal("lock-2")
+    }
+
+    /** Lo que deja un borrado de fábrica en el proceso anterior: el recibo guardado y sin mandar. */
+    private fun reciboDeBorrado() = CommandInbox(mockSecureStorage).run {
+        val borrado = createCommand(TpvCommandType.FACTORY_RESET).copy(commandId = "migra-1")
+        remember(borrado); begin(borrado.commandId); complete(borrado.commandId, CommandResult.success("Borrado completado"))
+    }
+
+    /**
+     * hz:f41aa8e2:D2: la terminal ya se pasó de sucursal y está en «Ingresa tu PIN». Si no avisa desde ahí, el panel sigue en «Migrando…» hasta que
+     * alguien entre. Primero se presenta (el SERVIDOR sólo apunta la sesión nueva en `commandsReady`) y luego entrega el recibo.
+     */
+    @Test
+    fun `P1 D2 en el PIN la terminal recien pasada se presenta y luego entrega su recibo`() = runTest {
+        listos("lock-5" to "LOCK"); acusesComoElRepositorio(); reciboDeBorrado()
+        CommandExecutionWindow.setRoute("login")
+        commandExecutor.recoverPending()
+        coVerifyOrder {
+            mockHeartbeatRepository.commandsReady(testTerminalId)
+            mockHeartbeatRepository.sendCommandAck("migra-1", testTerminalId, match { it.status == TpvCommandResultStatus.SUCCESS })
+        }
+        // Una orden nueva que llegue ahí espera a Inicio, como siempre; y sin recibos por entregar ya no vuelve a preguntar.
+        verify(exactly = 0) { mockLockScreenManager.lock(any(), any(), any()) }
+        sinAcuseFinal("lock-5")
+        commandExecutor.recoverPending()
+        coVerify(exactly = 1) { mockHeartbeatRepository.commandsReady(any()) }
+    }
+
+    /** Codex r1 #2: las dos que corren en cualquier pantalla. En el PIN sólo se entregan recibos: ni se leen ni se contestan hasta Inicio. */
+    @Test
+    fun `P1 D2 en el PIN no se procesa ninguna orden nueva, tampoco UNLOCK ni el cambio de motor`() = runTest {
+        acusesComoElRepositorio(); reciboDeBorrado()
+        CommandInbox(mockSecureStorage).apply {
+            remember(createCommand(TpvCommandType.UNLOCK).copy(commandId = "unlock-pin"))
+            remember(createCommand(TpvCommandType.RESTART, payload = mapOf("motivo" to "MOTOR_DE_COBRO")).copy(commandId = "motor-pin"))
+        }
+        listos()
+        CommandExecutionWindow.setRoute("login")
+        commandExecutor.recoverPending()
+        acusoFinal("migra-1")
+        coVerify(exactly = 0) { motorDelProceso.prepararElSiguienteArranque(any()) }
+        coVerify(exactly = 0) { mockHeartbeatRepository.permitCommand(any(), any(), any()) }
+        verify(exactly = 0) { mockLockScreenManager.unlock() }
+    }
+
+    /**
+     * Codex r1 #1: la orden que llega en vivo corre en el alcance de Inicio, y al borrarse la activación la app cierra Inicio antes de que pase el
+     * segundo de espera. Si eso cancela el reinicio, el mismo proceso sigue vivo con el recibo de un borrado que no terminó.
+     */
+    @Test
+    fun `P1 D2 el borrado reinicia la app aunque se cierre la pantalla que lo pidio`() = runTest {
+        var cerrada = false
+        commandExecutor.stopProcess = { cerrada = true }
+        val inicio = launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            commandExecutor.execute(createCommand(TpvCommandType.FACTORY_RESET).copy(commandId = "en-vivo"))
+        }
+        every { mockSecureStorage.clearAll() } answers { inicio.cancel() }
+        inicio.join()
+        verify(exactly = 1) { mockSecureStorage.clearAll() }
+        assertThat(CommandInbox(mockSecureStorage).previousResult("en-vivo")?.status).isEqualTo(TpvCommandResultStatus.SUCCESS)
+        assertThat(cerrada).isTrue()
+    }
+
+    /** Un recibo entregado sin haberse presentado deja la orden terminada con la sesión vieja: el panel ya no saldría de «Migrando…». */
+    @Test
+    fun `P1 D2 si no se pudo presentar, guarda el recibo para la siguiente vuelta`() = runTest {
+        acusesComoElRepositorio(); reciboDeBorrado()
+        coEvery { mockHeartbeatRepository.commandsReady(any()) } returns com.jaac.avoqado_tpv.core.domain.models.Result.Error(
+            com.jaac.avoqado_tpv.core.domain.models.ApiException.NetworkError(java.io.IOException("sin red")))
+        CommandExecutionWindow.setRoute("login")
+        commandExecutor.recoverPending()
+        sinAcuseFinal("migra-1")
+        listos()
+        commandExecutor.recoverPending()
+        acusoFinal("migra-1")
     }
 
     @Test

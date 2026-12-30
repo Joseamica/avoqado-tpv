@@ -26,10 +26,12 @@ import com.jaac.avoqado_tpv.features.self_update.domain.UpdateRequestManager
 import com.jaac.avoqado_tpv.features.self_update.domain.UpdateRequestResult
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.time.Instant
 import javax.inject.Inject
@@ -96,34 +98,36 @@ class CommandExecutor @Inject constructor(
         // D665: con el candado puesto el velo ya no deja volver a Inicio tocando, así que la recuperación también corre fuera
         // de Inicio. Ahí `execute` sólo aplica UNLOCK (y LOCK sobre el candado ya puesto); lo demás queda DEFERRED, guardado y
         // sin acuse final, hasta volver a Inicio. Los recibos ya guardados (un LOCK cuyo acuse se perdió) se reenvían igual.
-        if (!CommandExecutionWindow.isSafe() && !lockScreenManager.isCurrentlyLocked()) return
+        // hz:f41aa8e2:D2: la que se borró o reinició por una orden abre en el PIN con su recibo sin mandar; si esperara a que alguien entre, el
+        // panel seguiría en «Migrando…». Ahí sólo entrega recibos: las órdenes nuevas esperan a Inicio.
+        val soloRecibos = !CommandExecutionWindow.isSafe() && !lockScreenManager.isCurrentlyLocked()
+        if (soloRecibos && !(CommandExecutionWindow.enElPin() && hayReciboPorEntregar())) return
         if (!recoveryMutex.tryLock()) return
         try {
             val repository = heartbeatRepositoryProvider.get()
             val serial = secureStorage.getSerialNumber() ?: return
             do {
                 val ready = repository.commandsReady(serial)
+                // Primero se presenta y luego entrega recibos: con el recibo de un traslado pero sin la sesión nueva, que sólo se apunta en
+                // `commandsReady`, el SERVIDOR no lo da por terminado.
+                if (ready !is com.jaac.avoqado_tpv.core.domain.models.Result.Success) return
                 var acknowledged = true
-                if (ready is com.jaac.avoqado_tpv.core.domain.models.Result.Success) {
-                    for (dto in ready.data) {
-                        val command = dto.toTpvCommand()
-                        if (command == null) {
-                            if (repository.sendCommandAck(dto.commandId, serial, CommandResult.rejected("Comando no soportado por esta app"))
-                                !is com.jaac.avoqado_tpv.core.domain.models.Result.Success) acknowledged = false
-                        } else if (!recordar(command)) acknowledged = false
-                    }
+                for (dto in ready.data) {
+                    val command = dto.toTpvCommand()
+                    if (command == null) {
+                        if (repository.sendCommandAck(dto.commandId, serial, CommandResult.rejected("Comando no soportado por esta app"))
+                            !is com.jaac.avoqado_tpv.core.domain.models.Result.Success) acknowledged = false
+                    } else if (!recordar(command)) acknowledged = false
                 }
                 // Restore receipts, including an ACK lost before the previous process died.
                 for (command in commandInbox.pending()) {
-                    val receipt = commandInbox.previousResult(command.commandId)
-                    if (receipt != null || ready is com.jaac.avoqado_tpv.core.domain.models.Result.Success) {
-                        if (repository.sendCommandAck(command.commandId, serial, receipt ?: execute(command))
-                            !is com.jaac.avoqado_tpv.core.domain.models.Result.Success) acknowledged = false
-                    } else acknowledged = false
+                    val recibo = commandInbox.previousResult(command.commandId)
+                    if (recibo == null && soloRecibos) continue
+                    if (repository.sendCommandAck(command.commandId, serial, recibo ?: execute(command))
+                        !is com.jaac.avoqado_tpv.core.domain.models.Result.Success) acknowledged = false
                 }
                 // Drain bounded pages only after progress; a busy/offline TPV waits for its next event.
-            } while (ready is com.jaac.avoqado_tpv.core.domain.models.Result.Success && ready.data.size == 10 &&
-                acknowledged && CommandExecutionWindow.isSafe())
+            } while (ready.data.size == 10 && acknowledged && CommandExecutionWindow.isSafe())
 
         } catch (e: CancellationException) {
             throw e
@@ -132,6 +136,14 @@ class CommandExecutor @Inject constructor(
             // ilegible no puede cerrar la app; se reintenta en el siguiente despertar.
             Timber.e(e, "❌ [$TAG] La recuperación de comandos falló; se reintenta en el siguiente evento")
         } finally { recoveryMutex.unlock() }
+    }
+
+    /** Fuera del `try` de [recoverPending], que la llaman `launch` sin captura: una bandeja que no se puede leer no cierra la app. */
+    private fun hayReciboPorEntregar(): Boolean = try {
+        commandInbox.pending().any { commandInbox.previousResult(it.commandId) != null }
+    } catch (e: Exception) {
+        Timber.e(e, "❌ [$TAG] No se pudo leer la bandeja de comandos")
+        false
     }
 
     /**
@@ -285,9 +297,10 @@ class CommandExecutor @Inject constructor(
             com.jaac.avoqado_tpv.features.remote_command.data.model.TpvCommandResultStatus.DEFERRED, "La terminal está ocupada")
         try {
         run {
+            val noGuardaNada = retiroDeTerminal.avisoSiGuarda() == null // hz:f41aa8e2:D2: ver [HeartbeatRepository.permitCommand]
             val serial = secureStorage.getSerialNumber() ?: return@withLock CommandResult(
                 com.jaac.avoqado_tpv.features.remote_command.data.model.TpvCommandResultStatus.DEFERRED, "Identidad de terminal pendiente")
-            when (val permit = kotlinx.coroutines.withTimeoutOrNull(10_000L) { heartbeatRepositoryProvider.get().permitCommand(command.commandId, serial) }) {
+            when (val permit = kotlinx.coroutines.withTimeoutOrNull(10_000L) { heartbeatRepositoryProvider.get().permitCommand(command.commandId, serial, resumeMigration = noGuardaNada) }) {
                 is com.jaac.avoqado_tpv.core.domain.models.Result.Error -> return@withLock CommandResult(
                     com.jaac.avoqado_tpv.features.remote_command.data.model.TpvCommandResultStatus.DEFERRED, "Pendiente de conexión para autorizar el comando")
                 is com.jaac.avoqado_tpv.core.domain.models.Result.Success -> if (!permit.data) {
@@ -1208,15 +1221,19 @@ class CommandExecutor @Inject constructor(
             Timber.w("✅ [$TAG] Factory reset completed - terminal will restart")
 
             recordSelfDestructiveResult(command, CommandResult.success("Borrado completado; evidencia financiera conservada"))
-            // Delay then restart
-            delay(1000)
-            val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
-            intent?.addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
-            // hz:4583764e:D4: en el negocio nuevo, quién usa el lector lo decide su configuración, no la marca que dejó el anterior. Va
-            // al final: el motor podría volver a anotarse mientras la app espera para cerrarse.
-            LectorDelProceso(context).anotarParaElSiguiente(DuenoDelLector.SDK)
-            stopProcess()
+            // hz:f41aa8e2:D2: ya sin activación, la app cierra Inicio en este segundo, y con él el alcance de la orden que llegó en vivo. Lo borrado
+            // no se deshace: el reinicio termina aunque lo cancelen, o el proceso viejo seguiría vivo con el recibo de un borrado a medias.
+            withContext(NonCancellable) {
+                // Delay then restart
+                delay(1000)
+                val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
+                intent?.addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+                // hz:4583764e:D4: en el negocio nuevo, quién usa el lector lo decide su configuración, no la marca que dejó el anterior. Va
+                // al final: el motor podría volver a anotarse mientras la app espera para cerrarse.
+                LectorDelProceso(context).anotarParaElSiguiente(DuenoDelLector.SDK)
+                stopProcess()
+            }
 
             return CommandResult.success("Factory reset completed")
         } catch (e: Exception) {

@@ -34,6 +34,7 @@ import com.jaac.avoqado_tpv.core.remotepayment.DecisionDelVinculo
 import com.jaac.avoqado_tpv.core.printer.PrinterManager
 import com.jaac.avoqado_tpv.features.authentication.data.repository.AuthRepository
 import com.jaac.avoqado_tpv.features.payment.data.api.PaymentApiService
+import com.jaac.avoqado_tpv.features.ordering.domain.Customer
 import com.jaac.avoqado_tpv.features.payment.data.dto.SendReceiptRequest
 import com.jaac.avoqado_tpv.features.payment.data.dto.SendWhatsAppReceiptRequest
 import com.jaac.avoqado_tpv.features.payment.data.ledger.CercaDeSolicitud
@@ -5532,7 +5533,7 @@ class AngelPayPaymentViewModel @Inject constructor(
     private val _sendReceiptMessage = MutableStateFlow<String?>(null)
     val sendReceiptMessage: StateFlow<String?> = _sendReceiptMessage.asStateFlow()
 
-    fun sendReceiptByEmail(email: String) {
+    fun sendReceiptByEmail(email: String?, cliente: Customer? = null) {
         val currentState = _state.value
         if (currentState !is AngelPayPaymentState.Success) {
             _sendReceiptMessage.value = "Error: No hay pago completado"
@@ -5547,14 +5548,14 @@ class AngelPayPaymentViewModel @Inject constructor(
         if (!_isSendingReceipt.compareAndSet(false, true)) return // dos toques seguidos mandan un solo ticket
         viewModelScope.launch {
             try {
-                val request = SendReceiptRequest(recipientEmail = email)
+                val request = SendReceiptRequest(recipientEmail = email, recipientCustomerId = cliente?.id.takeIf { email == null })
                 val response = paymentApiService.sendReceipt(
                     venueId = venueId,
                     paymentId = receipt.paymentId,
                     request = request,
                 )
                 if (response.isSuccessful && response.body()?.success == true) {
-                    _sendReceiptMessage.value = "✓ Ticket enviado a $email"
+                    _sendReceiptMessage.value = if (email != null) "✓ Ticket enviado a $email" else "✓ Ticket enviado al correo de ${cliente?.displayName}"
                 } else {
                     _sendReceiptMessage.value = response.body()?.message ?: "No se pudo enviar el ticket. Revisa el correo o intenta más tarde."
                 }
@@ -5566,7 +5567,7 @@ class AngelPayPaymentViewModel @Inject constructor(
         }
     }
 
-    fun sendReceiptByWhatsApp(phone: String) {
+    fun sendReceiptByWhatsApp(phone: String?, cliente: Customer? = null) {
         val currentState = _state.value
         if (currentState !is AngelPayPaymentState.Success) {
             _sendReceiptMessage.value = "Error: No hay pago completado"
@@ -5581,7 +5582,7 @@ class AngelPayPaymentViewModel @Inject constructor(
         if (!_isSendingReceipt.compareAndSet(false, true)) return // dos toques seguidos mandan un solo ticket
         viewModelScope.launch {
             try {
-                val request = SendWhatsAppReceiptRequest(recipientPhone = phone)
+                val request = SendWhatsAppReceiptRequest(recipientPhone = phone, recipientCustomerId = cliente?.id.takeIf { phone == null })
                 val response = paymentApiService.sendReceiptWhatsApp(
                     venueId = venueId,
                     paymentId = receipt.paymentId,
@@ -5840,6 +5841,18 @@ class AngelPayPaymentViewModel @Inject constructor(
             ?.takeIf { it.id == orderId }
         Timber.i("🖨️ [AngelPay] D15: renglones de la cuenta para el ticket=${cuenta?.items?.size ?: "sin cuenta"}")
         return cuenta
+    }
+
+    /**
+     * hz:20bf198f:D8: a quién se le vendió, para no volver a escribir su correo o su teléfono al mandar el ticket. null = la venta no tiene
+     * cliente, no hay red o tardó: se escribe a mano, como antes. No espera a nadie: el recibo ya está en la pantalla.
+     */
+    suspend fun clienteDeLaVenta(orderId: String?): Customer? {
+        val repo = orderRepository ?: return null
+        val venueId = cachedVenueId ?: return null
+        if (orderId.isNullOrBlank() || isSerializedSale || connectionStateManager.servidorMudo()) return null
+        val clientes = withTimeoutOrNull(TOPE_CUENTA_DEL_TICKET_MS) { repo.getOrderCustomers(venueId, orderId).getOrNull() }.orEmpty()
+        return (clientes.firstOrNull { it.isPrimary } ?: clientes.singleOrNull())?.customer
     }
 
     // ── Crypto (B4Bit) ────────────────────────────────────────────────

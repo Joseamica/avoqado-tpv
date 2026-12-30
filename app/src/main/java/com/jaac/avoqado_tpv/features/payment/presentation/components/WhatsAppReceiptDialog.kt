@@ -124,6 +124,7 @@ fun WhatsAppReceiptDialog(
     onSearchCustomer: (String) -> Unit = {},
     onLoadRecentCustomers: () -> Unit = {},
     onResetSearch: () -> Unit = {},
+    clienteDeLaVenta: Customer? = null,
 ) {
     var phoneDigits by remember { mutableStateOf("") }
     var selectedCountry by remember { mutableStateOf(COUNTRY_CODES.first()) }
@@ -131,6 +132,15 @@ fun WhatsAppReceiptDialog(
     var searchQuery by remember { mutableStateOf("") }
     var elegido by remember { mutableStateOf<Customer?>(null) }
     val telefonoOculto = elegido?.contactoOculto?.telefono == true
+    // Puede llegar con la ventana ya abierta: nunca pisa a quien ya eligieron ni lo que ya escribieron.
+    LaunchedEffect(clienteDeLaVenta) {
+        if (clienteDeLaVenta != null && elegido == null && phoneDigits.isEmpty()) {
+            elegido = clienteDeLaVenta
+            val (pais, digitos) = ladaYDigitos(clienteDeLaVenta.phone)
+            selectedCountry = pais
+            phoneDigits = digitos
+        }
+    }
 
     val isValidPhone = phoneDigits.length == selectedCountry.digits
 
@@ -331,7 +341,7 @@ fun WhatsAppReceiptDialog(
 
                     // ── Unified phone input row ──────────────────────
                     Text(
-                        text = if (showCustomerSearch) "O escribe el número" else "Número de teléfono",
+                        text = if (showCustomerSearch) "O escribe el número" else elegido?.let(::deQuienEsLaVenta) ?: "Número de teléfono",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

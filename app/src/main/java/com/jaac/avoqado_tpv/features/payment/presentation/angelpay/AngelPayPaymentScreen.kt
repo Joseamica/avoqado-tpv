@@ -39,6 +39,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.produceState
+import com.jaac.avoqado_tpv.features.ordering.domain.Customer
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -488,6 +490,10 @@ fun AngelPayPaymentScreen(
             val successState = state as? AngelPayPaymentState.Success
             if (successState != null) {
                 LaunchedEffect(successState.referenceNumber) { viewModel.marcarExitoDeVentaLocalMostrado() }
+                val conTicket = pagoDelTicket(successState) != null
+                val clienteDeLaVenta by produceState<Customer?>(null, successState.orderId, conTicket) {
+                    value = if (conTicket) viewModel.clienteDeLaVenta(successState.orderId) else null
+                }
                 val isPrinting by viewModel.isPrinting.collectAsStateWithLifecycle()
                 val isUploadingProofOfSale by viewModel.isUploadingProofOfSale.collectAsStateWithLifecycle()
                 val proofOfSaleComplete by viewModel.proofOfSaleComplete.collectAsStateWithLifecycle()
@@ -504,6 +510,7 @@ fun AngelPayPaymentScreen(
                     onSendReceiptEmail = viewModel::sendReceiptByEmail,
                     onSendReceiptWhatsApp = viewModel::sendReceiptByWhatsApp,
                     isSendingReceipt = isSendingReceipt,
+                    clienteDeLaVenta = clienteDeLaVenta,
                     // 📸 Serialized (SIM) sale — post-payment proof-of-sale, mirrors Blumon.
                     // isSerializedFlow false for a normal payment → success screen is
                     // byte-identical to before (QR always shown).

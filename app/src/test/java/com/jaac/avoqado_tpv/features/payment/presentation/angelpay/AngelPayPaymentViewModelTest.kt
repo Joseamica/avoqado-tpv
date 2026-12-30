@@ -7870,6 +7870,40 @@ class AngelPayPaymentViewModelTest {
         coVerify(exactly = 1) { ordenes.getOrder("v1", "orden-1") }
     }
 
+    // hz:20bf198f:D8: a quién mandarle el ticket sin volver a escribirlo.
+    private fun clienteEnLaCuenta(id: String, primario: Boolean) = com.jaac.avoqado_tpv.features.ordering.domain.OrderCustomer(
+        id = "oc-$id", orderId = "orden-1", customerId = id, isPrimary = primario, addedAt = java.time.LocalDateTime.now(),
+        customer = com.jaac.avoqado_tpv.features.ordering.domain.Customer(id, id, null, null, null, 0, 0, BigDecimal.ZERO, null),
+    )
+
+    @Test fun `D8 el ticket sale para quien compro, y sin saberlo con certeza se escribe a mano`() = runTest(testDispatcher) {
+        org.junit.Assume.assumeFalse(com.jaac.avoqado_tpv.BuildConfig.ENABLE_PAX_SDK)
+        val ordenes = mockk<com.jaac.avoqado_tpv.features.ordering.domain.OrderRepository>()
+        coEvery { ordenes.getOrder(any(), any()) } returns Result.success(cuentaDeMesa())
+        val casos = listOf(
+            Result.success(listOf(clienteEnLaCuenta("beto", false), clienteEnLaCuenta("ana", true))) to "ana",
+            Result.success(listOf(clienteEnLaCuenta("beto", false))) to "beto",
+            Result.success(listOf(clienteEnLaCuenta("beto", false), clienteEnLaCuenta("caro", false))) to null, // ¿cuál? No se adivina
+            Result.success(emptyList<com.jaac.avoqado_tpv.features.ordering.domain.OrderCustomer>()) to null,
+            Result.failure<List<com.jaac.avoqado_tpv.features.ordering.domain.OrderCustomer>>(java.io.IOException("sin red")) to null,
+        )
+        ticketDeTarjeta(ordenes, "orden-1") { vm ->
+            casos.forEach { (contesta, quien) ->
+                coEvery { ordenes.getOrderCustomers("v1", "orden-1") } returns contesta
+                assertThat(vm.clienteDeLaVenta("orden-1")?.id).isEqualTo(quien)
+            }
+            assertThat(vm.clienteDeLaVenta(null)).isNull() // Pago rápido
+        }
+        coVerify(exactly = casos.size) { ordenes.getOrderCustomers(any(), any()) }
+    }
+
+    @Test fun `D8 con el servidor mudo no se le pregunta por el cliente`() = runTest(testDispatcher) {
+        org.junit.Assume.assumeFalse(com.jaac.avoqado_tpv.BuildConfig.ENABLE_PAX_SDK)
+        val ordenes = mockk<com.jaac.avoqado_tpv.features.ordering.domain.OrderRepository>()
+        ticketDeTarjeta(ordenes, "orden-1", servidorMudoAlImprimir = true) { vm -> assertThat(vm.clienteDeLaVenta("orden-1")).isNull() }
+        coVerify(exactly = 0) { ordenes.getOrderCustomers(any(), any()) }
+    }
+
     @Test fun `D15 un pago rapido con tarjeta no pide ninguna cuenta y su ticket sale igual que antes`() = runTest(testDispatcher) {
         org.junit.Assume.assumeFalse(com.jaac.avoqado_tpv.BuildConfig.ENABLE_PAX_SDK)
         val ordenes = mockk<com.jaac.avoqado_tpv.features.ordering.domain.OrderRepository>()

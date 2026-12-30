@@ -57,6 +57,8 @@ import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt
 import com.jaac.avoqado_tpv.features.payment.presentation.components.ReceiptPerforation
 import com.jaac.avoqado_tpv.features.payment.presentation.components.ReceiptTicketBackground
+import com.jaac.avoqado_tpv.features.ordering.domain.Customer
+import com.jaac.avoqado_tpv.features.payment.presentation.EmailReceiptDialog
 import com.jaac.avoqado_tpv.features.payment.presentation.components.WhatsAppReceiptDialog
 import com.jaac.avoqado_tpv.features.payment.presentation.components.receiptChromeFill
 import com.jaac.avoqado_tpv.features.payment.presentation.letraDeLosBotonesDelTicket
@@ -96,8 +98,10 @@ fun AngelPaySuccessContent(
     onPrintReceipt: () -> Unit,
     /** hz:7a1c7b0b:D2: el ticket sigue en camino (espera la cuenta o la impresora): el botón dice «Imprimiendo…» y no se puede tocar. */
     isPrinting: Boolean = false,
-    onSendReceiptEmail: (String) -> Unit = {},
-    onSendReceiptWhatsApp: (String) -> Unit = {},
+    onSendReceiptEmail: (String?, Customer?) -> Unit = { _, _ -> },
+    onSendReceiptWhatsApp: (String?, Customer?) -> Unit = { _, _ -> },
+    /** hz:20bf198f:D8: a quién se le vendió, con su correo y su teléfono (o «oculto») ya puestos para mandarle el ticket. */
+    clienteDeLaVenta: Customer? = null,
     isSendingReceipt: Boolean = false,
     onNavigateHome: () -> Unit,
     /**
@@ -731,16 +735,18 @@ fun AngelPaySuccessContent(
         }
     }
 
-    // ── Email dialog (simple inline for AngelPay — no customer search) ──
+    // ── Correo: la ventana de la PAX, sin buscador ──
     if (showEmailDialog) {
-        AngelPayEmailDialog(
+        EmailReceiptDialog(
             onDismiss = { showEmailDialog = false },
-            onSend = { email ->
+            onSend = { email, cliente ->
                 porWhatsApp = false
-                onSendReceiptEmail(email)
+                onSendReceiptEmail(email, cliente)
                 showEmailDialog = false
             },
             isLoading = isSendingReceipt,
+            showCustomerSearch = false,
+            clienteDeLaVenta = clienteDeLaVenta,
         )
     }
 
@@ -748,13 +754,14 @@ fun AngelPaySuccessContent(
     if (showWhatsAppDialog) {
         WhatsAppReceiptDialog(
             onDismiss = { showWhatsAppDialog = false },
-            onSend = { phone, _ ->
+            onSend = { phone, cliente ->
                 porWhatsApp = true
-                phone?.let(onSendReceiptWhatsApp) // la Nexgo no busca clientes: siempre va escrito
+                onSendReceiptWhatsApp(phone, cliente)
                 showWhatsAppDialog = false
             },
             isLoading = isSendingReceipt,
             showCustomerSearch = false, // sin buscador detrás, el campo no encontraba a nadie (hz:20bf198f:D4)
+            clienteDeLaVenta = clienteDeLaVenta,
         )
     }
 
@@ -843,78 +850,6 @@ fun AngelPaySuccessContent(
                 confirmText = "Cerrar",
                 retakeText = "Retomar",
             )
-        }
-    }
-}
-
-/**
- * Simple email dialog for AngelPay (no customer search).
- */
-@Composable
-private fun AngelPayEmailDialog(
-    onDismiss: () -> Unit,
-    onSend: (String) -> Unit,
-    isLoading: Boolean,
-) {
-    var email by remember { mutableStateOf("") }
-    val isValid = email.contains("@") && email.contains(".")
-
-    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
-        androidx.compose.material3.Card(
-            modifier = Modifier.fillMaxWidth(0.9f),
-            shape = MaterialTheme.shapes.large,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Email,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(40.dp),
-                )
-                Text(
-                    text = "Enviar ticket",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                )
-                androidx.compose.material3.OutlinedTextField(
-                    value = email,
-                    onValueChange = { email = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Correo electrónico") },
-                    placeholder = { Text("ejemplo@correo.com") },
-                    singleLine = true,
-                    enabled = !isLoading,
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Email,
-                        imeAction = androidx.compose.ui.text.input.ImeAction.Done,
-                    ),
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
-                ) {
-                    androidx.compose.material3.TextButton(onClick = onDismiss, enabled = !isLoading) {
-                        Text("Cancelar")
-                    }
-                    Button(onClick = { onSend(email.trim()) }, enabled = isValid && !isLoading) {
-                        if (isLoading) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                strokeWidth = 2.dp,
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                        }
-                        Text(if (isLoading) "Enviando..." else "Enviar")
-                    }
-                }
-            }
         }
     }
 }

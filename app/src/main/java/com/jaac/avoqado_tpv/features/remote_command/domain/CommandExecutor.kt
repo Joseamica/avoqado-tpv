@@ -11,6 +11,7 @@ import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.manager.LockScreenManager
 import com.jaac.avoqado_tpv.core.util.VenueTimeZone
 import com.jaac.avoqado_tpv.core.data.manager.MaintenanceManager
+import com.jaac.avoqado_tpv.features.cuentas.data.CuentasPorSubir
 import com.jaac.avoqado_tpv.features.cobropropio.DuenoDelLector
 import com.jaac.avoqado_tpv.features.cobropropio.LectorDelProceso
 import com.jaac.avoqado_tpv.features.cobropropio.MotorDelProceso
@@ -259,7 +260,10 @@ class CommandExecutor @Inject constructor(
                     // registrador. Reiniciar o actualizar no la borran (la recuperación al arrancar los retoma), y una versión nueva
                     // puede ser justo el arreglo de un folio que el SERVIDOR rechaza. Sin `CONCILIAR`: no tiene salida en el aparato.
                     ((command.type == TpvCommandType.FACTORY_RESET || command.type == TpvCommandType.REMOTE_ACTIVATE) &&
-                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { db.libretaDao().contarSinRegistrador() } > 0)
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            // hz:ec8ddb18:D3: un «Pagar después» sin subir sólo vive aquí. Actualizar o reiniciar no lo borra.
+                            db.libretaDao().contarSinRegistrador() + CuentasPorSubir.sinRegistrar(context)
+                        } > 0)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 true // A storage error cannot grant permission to discard financial evidence.

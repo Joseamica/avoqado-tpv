@@ -158,6 +158,7 @@ interface AppNavigationEntryPoint {
     fun declaracionDesdeElAviso(): com.jaac.avoqado_tpv.features.payment.data.ledger.DeclaracionDesdeElAviso
     fun socketManager(): com.jaac.avoqado_tpv.core.data.realtime.SocketManager
     fun vigiaDeFolios(): com.jaac.avoqado_tpv.features.onlineorders.data.VigiaDeFolios
+    fun cuentasPorSubir(): com.jaac.avoqado_tpv.features.cuentas.data.CuentasPorSubir
     fun cobroConSaldo(): com.jaac.avoqado_tpv.features.giftcards.data.CobroConSaldoRepository
     fun recordAngelPayRefundUseCase(): com.jaac.avoqado_tpv.features.payment.domain.usecase.RecordAngelPayRefundUseCase
     fun paymentStateProvider(): com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.PaymentStateProvider
@@ -1529,7 +1530,9 @@ fun AppNavigation(
             // 🔧 Loading overlay for SDK initialization
             Box(modifier = Modifier.fillMaxSize()) {
             val estadoDeFolios by vigiaDeFolios.estado.collectAsStateWithLifecycle()
+            val cuentasPorSubir by remember { kioskEntryPoint.cuentasPorSubir().deEstaSucursal }.collectAsStateWithLifecycle(emptyList())
             WelcomeScreen(
+                cuentasPorSubir = cuentasPorSubir,
                 onRefreshConnection = { connectionViewModel.forceCheck() },
                 estadoDeFolios = estadoDeFolios,
                 onNavigateToFolios = { navController.navigate(NavRoute.PorPagar.route) { launchSingleTop = true } },
@@ -1744,6 +1747,12 @@ fun AppNavigation(
                     }
                     Timber.i("🧾 [Cuentas] Cobro de la cuenta ${cuenta.id}: falta ${cuenta.falta}")
                     navController.navigate(getPaymentRoute())
+                },
+                onRegresarACobrar = {
+                    // En lugar de la lista: «Atrás» sale al Inicio, como desde «Cobrar».
+                    if (navController.currentDestination?.route == NavRoute.CuentasPorCobrar.route) {
+                        navController.navigate(NavRoute.Checkout.route) { popUpTo(NavRoute.CuentasPorCobrar.route) { inclusive = true } }
+                    }
                 },
             )
         }

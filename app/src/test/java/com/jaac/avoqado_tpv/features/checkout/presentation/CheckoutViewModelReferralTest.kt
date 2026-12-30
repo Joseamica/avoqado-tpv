@@ -552,10 +552,12 @@ class CheckoutViewModelReferralTest {
         viewModel.viewModelScope.cancel()
     }
 
+    private val rechazo422 = com.jaac.avoqado_tpv.core.domain.models.ApiException.HttpError(422, "422", "422")
+
     @Test
     fun `D15 Pagar después mientras valida - la respuesta que llega después no cambia el carrito`() = runTest {
         val viewModel = createViewModel()
-        coEvery { orderRepository.createOrderWithItems(any(), any(), any()) } returns Result.failure(IllegalStateException("422"))
+        coEvery { orderRepository.createOrderWithItems(any(), any(), any()) } returns Result.failure(rechazo422)
         val respuesta = validandoLento(viewModel)
 
         assertTrue(viewModel.createPayLaterOrder().isFailure)
@@ -751,7 +753,7 @@ class CheckoutViewModelReferralTest {
 
     @Test
     fun `D16 cobrar o Pagar después mientras valida - el cupón no cambia el carrito que ya viajó`() = runTest {
-        coEvery { orderRepository.createOrderWithItems(any(), any(), any()) } returns Result.failure(IllegalStateException("422"))
+        coEvery { orderRepository.createOrderWithItems(any(), any(), any()) } returns Result.failure(rechazo422)
         listOf<suspend (CheckoutViewModel) -> Result<*>>({ it.prepareForPayment() }, { it.createPayLaterOrder() }).forEach { mandar ->
             val viewModel = createViewModel()
             val enCamino = aplicandoLento(viewModel)

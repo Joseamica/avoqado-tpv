@@ -319,7 +319,9 @@ class ColaDeChecadas @Inject constructor(
         } finally {
             yaLeContestan = esperando.remove(nueva.llave) == null // si no, ya no hay nadie enfrente
         }
-        return quedo ?: (if (yaLeContestan) espera.await() else null) ?: Checada.Guardada(sinRed)
+        return quedo ?: (if (yaLeContestan) espera.await() else null)
+            ?: if (runCatching { dao.porLlave(nueva.llave) == null }.getOrDefault(false)) Checada.Registrada // la encontró la lista ([yaLasTiene])
+            else Checada.Guardada(sinRed)
     }
 
     /**
@@ -366,6 +368,7 @@ class ColaDeChecadas @Inject constructor(
             val suyo = turnos.firstOrNull { it.llaveEntrada == f.llave } ?: continue
             turnoDe[f.llave] = suyo.id
             dao.ponerTurno(f.llave, suyo.id)
+            confirmadas++
             soltar(f)
         }
     }
@@ -460,6 +463,8 @@ class ColaDeChecadas @Inject constructor(
         val reintento = ahora + esperaAntesDeReintentar(f.intentos + 1)
         val quedo: Checada? = when (r) {
             is RespuestaDeChecada.Subio -> memoria.withLock {
+                // Mientras se mandaba, la lista ya la trajo ([yaLasTiene]) con lo que pasó después: esta respuesta es más vieja.
+                if (dao.porLlave(f.llave) == null) return@withLock Checada.Registrada
                 // En este orden, por si la app muere a la mitad: primero el turno que se recuerda (una salida que ya lo nombra no cierra otro) y al final
                 // se suelta la fila, que si no vuelve a subir con su llave.
                 apuntar(f.copy(timeEntryId = r.timeEntryId, ocurrioAt = r.hora?.toEpochMilli() ?: f.ocurrioAt), yaTerminada = r.yaTerminada)

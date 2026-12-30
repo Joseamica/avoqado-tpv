@@ -29,6 +29,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
@@ -554,6 +555,20 @@ class ColaDeChecadasTest {
         assertThat(db.cachedTimeEntryDao().leer("v1", "ana")?.entryId).isEqualTo("t9")
     }
 
+    /** Codex r9 #6: la primera la trajo y la quitó de la fila; la segunda se contestó antes de que subiera. */
+    @Test fun `P1 una lista vacia que se cruzo no borra la entrada que la otra ya trajo`() = prueba {
+        contesta = { throw IOException("se perdió la respuesta") }
+        val cola = cola()
+        cola.checar(entrada())
+        val laTiene = con(turno("turno-k1", 9).copy(llaveEntrada = "k1"))
+        val primera = async { cola.asistencia("v1", "ana") { delay(2_000); laTiene } }
+        runCurrent()
+        var vez = 0
+        val segunda = async { cola.asistencia("v1", "ana") { if (++vez > 1) laTiene else { delay(5_000); SIN_TURNO } } }
+        assertThat(primera.await().turno?.id).isEqualTo("turno-k1")
+        assertThat(segunda.await().turno?.id).isEqualTo("turno-k1")
+    }
+
     @Test fun `P1 una entrada repetida no pisa lo que la terminal ya sabe`() = prueba {
         val cola = cola()
         cola.asistencia("v1", "ana") { con(turno("otro", 10)) } // salió y volvió a entrar en otro aparato
@@ -669,6 +684,31 @@ class ColaDeChecadasTest {
         val terminado = turno("turno-k1", 9).copy(status = TimeEntryStatus.CLOCKED_OUT, llaveEntrada = "k1")
         assertThat(cola.asistencia("v1", "ana") { con(terminado) }.run { listOf(turno, porEnviar) }).isEqualTo(listOf(null, false))
         assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno).isNull()
+    }
+
+    /** Codex r9 #1: el reintento la encontró abierta, pero su respuesta llegó después de que la lista ya la enseñó terminada en la tablet. */
+    @Test fun `P1 la respuesta atrasada de una entrada no revive su turno`() = prueba {
+        contesta = { throw IOException("se perdió la respuesta") }
+        val cola = cola().also { it.start() }
+        cola.checar(entrada())
+        val llega = CompletableDeferred<Unit>()
+        contesta = { llega.await(); si(it, """, "repetida": true, "hora": "2026-12-28T15:00:00.000Z"""") }
+        advanceTimeBy(5 * 60_000)
+        assertThat(llegaron).hasSize(2)
+        cola.asistencia("v1", "ana") { con(turno("turno-k1", 9).copy(status = TimeEntryStatus.CLOCKED_OUT, llaveEntrada = "k1")) }
+        llega.complete(Unit)
+        runCurrent()
+        assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno).isNull()
+    }
+
+    /** Codex r9 #5 */
+    @Test fun `si la lista ya trae la entrada mientras su persona espera, le dice que quedo registrada`() = prueba {
+        contesta = { delay(5_000); throw IOException("se perdió la respuesta") }
+        val cola = cola()
+        val checada = async { cola.checar(entrada()) }
+        advanceTimeBy(1_000)
+        cola.asistencia("v1", "ana") { con(turno("turno-k1", 9).copy(llaveEntrada = "k1")) }
+        assertThat(checada.await()).isEqualTo(Checada.Registrada)
     }
 
     /** Codex r8 #3: salió en la tablet, que sigue sin internet, y volvió a entrar aquí. El SERVIDOR todavía enseña el turno de la mañana. */

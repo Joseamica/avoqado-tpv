@@ -338,6 +338,7 @@ fun WelcomeScreen(
         isAttendanceLoading = isAttendanceLoading,
         onChecar = onChecar,
         alPreguntarPorLaChecada = viewModel::ponerAlDiaLasFotos,
+        zonaDelNegocio = viewModel.zonaDelNegocio,
         onAvisoLeido = viewModel::entendido,
         onNavigateToMessages = onNavigateToMessages,
         onNavigateToTrainings = onNavigateToTrainings,
@@ -568,6 +569,7 @@ internal fun WelcomeScreenContent(
     isAttendanceLoading: Boolean = false,  // ⏱ Loading state for attendance
     onChecar: (accion: String, turno: String) -> Unit = { _, _ -> },
     alPreguntarPorLaChecada: suspend () -> Unit = {},
+    zonaDelNegocio: java.time.ZoneId = com.jaac.avoqado_tpv.core.util.VenueTimeZone.MEXICO,
     onAvisoLeido: (llave: String) -> Unit = {},
     onNavigateToMessages: () -> Unit = {},  // 📨 Navigate to Messages screen
     onNavigateToTrainings: () -> Unit = {},  // 🎓 Navigate to Trainings screen
@@ -1118,6 +1120,7 @@ internal fun WelcomeScreenContent(
                                 asistencia = asistencia,
                                 isLoading = isAttendanceLoading,
                                 onChecar = onChecar,
+                                zona = zonaDelNegocio,
                                 alPreguntar = alPreguntarPorLaChecada
                             )
                         }

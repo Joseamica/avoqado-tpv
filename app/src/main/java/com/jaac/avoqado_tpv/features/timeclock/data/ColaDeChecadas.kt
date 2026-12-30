@@ -7,10 +7,12 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.jaac.avoqado_tpv.core.data.firebase.UnreadablePhotoException
 import com.jaac.avoqado_tpv.core.data.firebase.VerificationUploadManager
+import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.local.dao.CachedTimeEntryDao
 import com.jaac.avoqado_tpv.core.data.local.dao.dejaSinSaberLaAsistencia
 import com.jaac.avoqado_tpv.core.data.local.entities.CachedTimeEntryEntity
 import com.jaac.avoqado_tpv.core.location.LocationResult
+import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.ConnectivityObserver
 import com.jaac.avoqado_tpv.core.util.NetworkStatus
 import com.jaac.avoqado_tpv.core.util.VenueTimeZone
@@ -32,6 +34,10 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -198,6 +204,8 @@ class ColaDeChecadas @Inject constructor(
     private val subidor: VerificationUploadManager,
     private val recuerdo: CachedTimeEntryDao,
     private val red: ConnectivityObserver,
+    private val conexion: ConnectionStateManager,
+    private val secureStorage: SecureStorage,
     @ApplicationContext private val context: Context,
 ) {
     internal var reloj: () -> Long = System::currentTimeMillis
@@ -233,11 +241,14 @@ class ColaDeChecadas @Inject constructor(
 
     private val carpeta get() = File(context.filesDir, "checadas")
 
-    /** Desde el arranque del proceso: sube al volver la red y cada minuto. */
+    /** Desde el arranque del proceso: sube al volver la red, cuando Avoqado vuelve a contestar (la red puede volver antes que él) y cada minuto. */
     fun start() {
         if (!arrancada.compareAndSet(false, true)) return
         alcance.launch { seguro { barrerFotosSinDueno() } }
-        alcance.launch { seguro { red.observe().collect { if (it == NetworkStatus.Available) seguro { dao.soltarEsperas(); subirTodo() } } } }
+        alcance.launch {
+            val contesta = conexion.connectionState.map { it.isFullyConnected }.distinctUntilChanged().drop(1)
+            seguro { merge(red.observe().map { it == NetworkStatus.Available }, contesta).collect { if (it) seguro { dao.soltarEsperas(); subirTodo() } } }
+        }
         alcance.launch {
             while (isActive) {
                 delay(PULSO_MS)
@@ -314,19 +325,27 @@ class ColaDeChecadas @Inject constructor(
                         sinConexion -> loRecordado(venueId, staffId)
                         else -> null
                     }
-                    val filas = dao.pendientesDe(staffId)
-                    val atoradas = atoradas(filas)
-                    val suyas = filas.filter { it.venueId == venueId && it.llave !in atoradas }
-                    return Asistencia(
-                        turno = suyas.fold(base, ::trasChecar).takeUnless { it != null && sinConexion && turnoAcabado(it.clockInTime, ahoraLocal()) },
-                        sinConexion = sinConexion,
-                        porEnviar = suyas.isNotEmpty(),
-                        aviso = dao.avisoDe(venueId, staffId)?.let(::aviso),
-                        error = error,
-                    )
+                    return conLoGuardado(venueId, staffId, base, sinConexion).copy(error = error)
                 }
             }
         }
+    }
+
+    /** Lo que esta terminal sabe del turno de [staffId], sin preguntarle a nadie. [sinConexion]: lo que decía la tarjeta. */
+    suspend fun loQueSabe(venueId: String, staffId: String, sinConexion: Boolean): Asistencia =
+        memoria.withLock { conLoGuardado(venueId, staffId, loRecordado(venueId, staffId), sinConexion) }
+
+    /** [base] más lo que esa persona checó aquí y sigue por subir. */
+    private suspend fun conLoGuardado(venueId: String, staffId: String, base: TimeEntry?, sinConexion: Boolean): Asistencia {
+        val filas = dao.pendientesDe(staffId)
+        val atoradas = atoradas(filas)
+        val suyas = filas.filter { it.venueId == venueId && it.llave !in atoradas }
+        return Asistencia(
+            turno = suyas.fold(base, ::trasChecar).takeUnless { it != null && sinConexion && turnoAcabado(it.clockInTime, ahoraLocal()) },
+            sinConexion = sinConexion,
+            porEnviar = suyas.isNotEmpty(),
+            aviso = dao.avisoDe(venueId, staffId)?.let(::aviso),
+        )
     }
 
     /** Fuera de la terminal: su persona ya leyó qué pasó con ella. */
@@ -397,8 +416,8 @@ class ColaDeChecadas @Inject constructor(
             is RespuestaDeChecada.Subio -> memoria.withLock {
                 // La fila se suelta al final: si la app muere antes, vuelve a subir con su llave y nada de esto se hace dos veces.
                 if (f.tipo == ENTRADA) dao.ponerTurno(f.llave, r.timeEntryId)
-                // Una repetida, o una que chocó y entró tarde, es de antes de lo que la terminal ya sabe.
-                if (f.tipo != ENTRADA || (!r.repetida && f.primerChoqueEn == null)) {
+                // Una que chocó y entró tarde es de antes de lo que la terminal ya sabe.
+                if (f.tipo != ENTRADA || f.primerChoqueEn == null) {
                     val antes = loRecordado(f.venueId, f.staffId)
                     val despues = trasChecar(antes, f.copy(timeEntryId = r.timeEntryId))
                     if (despues !== antes) recordar(f.venueId, f.staffId, despues)
@@ -452,7 +471,7 @@ class ColaDeChecadas @Inject constructor(
         return (monotono() - tocada).takeIf { it >= 0 }
     }
 
-    private fun local(ms: Long): LocalDateTime = LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), VenueTimeZone.MEXICO)
+    private fun local(ms: Long): LocalDateTime = LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), VenueTimeZone.get(secureStorage))
     private fun ahoraLocal() = local(reloj())
 
     /** El turno que queda después de esa checada. Una entrada no tapa otra que empezó después; una salida sólo tapa el turno que cierra. */
@@ -462,7 +481,8 @@ class ColaDeChecadas @Inject constructor(
             f.tipo == ENTRADA && turno?.clockInTime?.isAfter(cuando) == true -> turno
             f.tipo == ENTRADA -> entrada(f.venueId, f.staffId, f.timeEntryId ?: (LOCAL + f.llave), cuando, TimeEntryStatus.CLOCKED_IN)
             turno == null -> null
-            f.timeEntryId != null -> turno.takeUnless { it.id == f.timeEntryId }
+            // También por la llave de su entrada: si se apaga a media confirmación, la salida ya trae el id y la entrada sigue aquí con la suya.
+            f.timeEntryId != null -> turno.takeUnless { it.id == f.timeEntryId || it.id == LOCAL + f.llaveEntrada }
             else -> turno.takeIf { it.clockInTime.isAfter(cuando) }
         }
     }

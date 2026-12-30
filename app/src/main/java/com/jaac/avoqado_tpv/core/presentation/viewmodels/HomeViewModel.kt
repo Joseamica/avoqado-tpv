@@ -55,6 +55,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -453,12 +454,13 @@ class HomeViewModel @Inject constructor(
      * - Gate action buttons when clock-in is required
      *
      * [deFondo] = nadie la pidió ([ponerAlDiaLaAsistencia]): no dice «Cargando…» y, si falla, deja lo que se veía.
+     * [primeroLoDeAqui] = mientras el SERVIDOR contesta, enseña lo que ya sabe la terminal, sin «Cargando…».
      */
-    private fun fetchAttendanceState(deFondo: Boolean = false): Job {
+    private fun fetchAttendanceState(deFondo: Boolean = false, primeroLoDeAqui: Boolean = false): Job {
         lecturaDeAsistencia?.cancel() // si llegara al final, una respuesta vieja taparía la salida que se acaba de registrar
         return viewModelScope.launch(Dispatchers.IO) {
             try {
-                if (!deFondo) _isAttendanceLoading.value = true
+                if (!deFondo && !primeroLoDeAqui) _isAttendanceLoading.value = true
                 val venueId = secureStorage.getVenueId() ?: return@launch
                 val staffId = secureStorage.getStaffId() ?: return@launch
 
@@ -466,12 +468,12 @@ class HomeViewModel @Inject constructor(
                 val settings = tpvSettingsRepository.getCurrentSettings()
                 _requireClockInToLogin.value = settings.requireClockInToLogin
 
+                if (primeroLoDeAqui) publicar(colaDeChecadas.loQueSabe(venueId, staffId, _asistencia.value.sinConexion))
                 val leida = colaDeChecadas.asistencia(venueId, staffId) { timeEntryRepository.findActiveEntryForStaff(venueId, staffId, deFondo) }
                 if (!isActive) return@launch
                 // Un «no» del SERVIDOR a una lectura que nadie pidió deja el turno que se veía. Sin conexión sí se publica: la tarjeta lo dice.
                 val noContestoDelTurno = deFondo && leida.error != null && !leida.sinConexion
-                _asistencia.value = if (noContestoDelTurno) leida.copy(turno = _asistencia.value.turno) else leida
-                _clockInTime.value = _asistencia.value.turno?.let { "Desde las ${it.clockInTime.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))}" }
+                publicar(if (noContestoDelTurno) leida.copy(turno = _asistencia.value.turno) else leida)
                 Timber.d("⏱ [Attendance] Turno: ${leida.turno?.status ?: "ninguno"} | sin conexión: ${leida.sinConexion} | por enviar: ${leida.porEnviar}")
             } catch (e: CancellationException) {
                 throw e // la cortó una lectura más nueva: no es un error
@@ -483,13 +485,29 @@ class HomeViewModel @Inject constructor(
         }.also { lecturaDeAsistencia = it }
     }
 
+    private fun publicar(asistencia: Asistencia) {
+        _asistencia.value = asistencia
+        _clockInTime.value = asistencia.turno?.let { "Desde las ${it.clockInTime.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))}" }
+    }
+
+    /** La hora de las checadas y el cronómetro de la tarjeta. */
+    val zonaDelNegocio: java.time.ZoneId get() = com.jaac.avoqado_tpv.core.util.VenueTimeZone.get(secureStorage)
+
     /**
      * hz:47a60776:D2: sin su firma, lo que checara sin internet no se podría mandar. Le falta a quien ya estaba adentro cuando se actualizó la app:
-     * se pide de fondo, para que no lo descubra el día que se caiga la red.
+     * se pide de fondo, para que no lo descubra el día que se caiga la red. Donde la entrada es opcional, sólo a quien tiene turno abierto.
      */
     private fun pedirFirmaDelChecador() {
-        if (!tpvSettingsRepository.getCurrentSettings().requireClockInToLogin || secureStorage.getFirmaChecador() != null) return
-        viewModelScope.launch(Dispatchers.IO) { authRepository.comprobarMiPin() }
+        if (secureStorage.getFirmaChecador() != null) return
+        val lectura = lecturaDeAsistencia
+        viewModelScope.launch(Dispatchers.IO) {
+            if (!tpvSettingsRepository.getCurrentSettings().requireClockInToLogin) {
+                lectura?.join()
+                isAttendanceLoading.first { !it } // si la cortó otra más nueva
+                if (_asistencia.value.turno == null) return@launch
+            }
+            authRepository.comprobarMiPin()
+        }
     }
 
     /** Al abrir «¿Registrar tu salida?»: tras un turno largo, la terminal puede no saber que el negocio ya pide foto. Sin red vale lo guardado. */
@@ -504,10 +522,10 @@ class HomeViewModel @Inject constructor(
      * 🔄 Refresh Attendance State
      *
      * Public method to re-fetch attendance status after returning
-     * from TimeclockScreen (clock-in/out).
+     * from TimeclockScreen (clock-in/out). Con el SERVIDOR lento, Inicio no deja vender a quien acaba de leer «Salida guardada».
      */
     fun refreshAttendance() {
-        fetchAttendanceState()
+        fetchAttendanceState(primeroLoDeAqui = true)
     }
 
     /**

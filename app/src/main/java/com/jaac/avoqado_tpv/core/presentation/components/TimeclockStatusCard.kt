@@ -36,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
+import com.jaac.avoqado_tpv.core.util.VenueTimeZone
 import com.jaac.avoqado_tpv.features.timeclock.data.Asistencia
 import com.jaac.avoqado_tpv.features.timeclock.data.HORA_DE_LA_CHECADA
 import com.jaac.avoqado_tpv.features.timeclock.data.laHora
@@ -45,6 +46,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Duration
 import java.time.LocalDateTime
+import java.time.ZoneId
 
 /** Lo que se está preguntando, con el turno que la persona vio al tocar. */
 private data class PreguntaDeChecada(val accion: String, val turno: String, val mensaje: String)
@@ -64,6 +66,7 @@ fun TimeclockStatusCard(
     isLoading: Boolean,
     onChecar: (accion: String, turno: String) -> Unit,
     modifier: Modifier = Modifier,
+    zona: ZoneId = VenueTimeZone.MEXICO,
     alPreguntar: suspend () -> Unit = {}
 ) {
     var pregunta by remember { mutableStateOf<PreguntaDeChecada?>(null) }
@@ -154,7 +157,7 @@ fun TimeclockStatusCard(
                     Spacer(modifier = Modifier.weight(1f))
 
                     // Real-time elapsed timer
-                    ElapsedTimer(startTime = turno.clockInTime)
+                    ElapsedTimer(startTime = turno.clockInTime, zona = zona)
                 } else {
                     // Not clocked in
                     Icon(
@@ -220,7 +223,7 @@ private fun RenglonDeAsistencia(texto: String, boton: String, color: Color, onCl
     ) {
         Text(
             text = texto,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).padding(vertical = 8.dp),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -279,13 +282,12 @@ fun ConfirmarChecada(accion: String, mensaje: String, alPreguntar: suspend () ->
  * Shows format HH:MM:SS in monospace font.
  */
 @Composable
-private fun ElapsedTimer(startTime: LocalDateTime) {
-    val venueZone = remember { com.jaac.avoqado_tpv.core.util.VenueTimeZone.MEXICO }
+private fun ElapsedTimer(startTime: LocalDateTime, zona: ZoneId) {
     var elapsedSeconds by remember { mutableLongStateOf(0L) }
 
-    LaunchedEffect(startTime) {
+    LaunchedEffect(startTime, zona) {
         while (true) {
-            val now = LocalDateTime.now(venueZone)
+            val now = LocalDateTime.now(zona)
             val duration = Duration.between(startTime, now)
             elapsedSeconds = duration.seconds.coerceAtLeast(0)
             delay(1000)

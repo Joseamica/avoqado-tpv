@@ -12,5 +12,5 @@ internal fun colaSinPendientes(recuerdo: CachedTimeEntryDao, ahora: () -> Long):
         coEvery { avisoDe(any(), any()) } returns null
         coEvery { porLlave(any()) } returns null
     }
-    return ColaDeChecadas(nada, mockk(), mockk(), recuerdo, mockk(relaxed = true), mockk(relaxed = true)).apply { reloj = ahora }
+    return ColaDeChecadas(nada, mockk(), mockk(), recuerdo, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true)).apply { reloj = ahora }
 }

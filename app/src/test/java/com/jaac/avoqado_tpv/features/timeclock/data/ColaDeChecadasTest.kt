@@ -8,10 +8,13 @@ import com.google.common.truth.Truth.assertWithMessage
 import com.jaac.avoqado_tpv.core.data.firebase.UnreadablePhotoException
 import com.jaac.avoqado_tpv.core.data.firebase.VerificationUploadManager
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
+import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.domain.models.ApiException
 import com.jaac.avoqado_tpv.core.location.LocationResult
+import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.ConnectivityObserver
 import com.jaac.avoqado_tpv.core.util.NetworkStatus
+import com.jaac.avoqado_tpv.core.util.VenueTimeZone
 import com.jaac.avoqado_tpv.features.timeclock.data.local.ChecadaPendienteEntity
 import com.jaac.avoqado_tpv.features.timeclock.data.local.ChecadasPendientesDao
 import com.jaac.avoqado_tpv.features.timeclock.data.local.ENTRADA
@@ -65,6 +68,8 @@ class ColaDeChecadasTest {
         every { observe() } returns hay
         every { getCurrentNetworkStatus() } answers { hay.value }
     }
+    private val conexion = ConnectionStateManager()
+    private val guardado = mockk<SecureStorage>(relaxed = true) { every { getVenueTimezone() } returns null }
     private val subidor = mockk<VerificationUploadManager>()
 
     /** Lo que llegó al SERVIDOR, y qué contesta a cada una. */
@@ -85,12 +90,13 @@ class ColaDeChecadasTest {
     private var llaves = 0
 
     @Before fun abrir() {
+        VenueTimeZone.invalidateCache()
         // En el mismo hilo: con el reloj de las pruebas, los 12 s de espera no se adelantan a la base.
         db = Room.inMemoryDatabaseBuilder(context, AvoqadoDatabase::class.java).allowMainThreadQueries()
             .setQueryExecutor(Runnable::run).setTransactionExecutor(Runnable::run).build()
     }
 
-    @After fun cerrar() { db.close(); File(context.filesDir, "checadas").deleteRecursively() }
+    @After fun cerrar() { db.close(); File(context.filesDir, "checadas").deleteRecursively(); VenueTimeZone.invalidateCache() }
 
     // ───────────── Con internet ─────────────
 
@@ -198,6 +204,20 @@ class ColaDeChecadasTest {
         assertThat(dao.contarQueBajarDeVersionBorraria()).isEqualTo(0)
     }
 
+    /** PAX, 29-dic: la SIM entró un segundo antes que el WiFi, no llegaba al SERVIDOR, y la checada esperó 2 min 34 s con el internet bueno. */
+    @Test fun `P1 en cuanto Avoqado vuelve a contestar sube, sin esperar su reintento`() = prueba {
+        contesta = { throw IOException("Connection refused") }
+        val cola = cola().also { it.start() }
+        cola.checar(entrada())
+        advanceTimeBy(10 * 60_000)
+        conexion.updateState(hasInternet = true, hasServer = false)
+        runCurrent()
+        contesta = { si(it) }
+        conexion.updateState(hasInternet = true, hasServer = true)
+        runCurrent()
+        assertThat(dao.contarQueBajarDeVersionBorraria()).isEqualTo(0)
+    }
+
     @Test fun `P1 con el SERVIDOR colgado la persona espera 12 s y se va`() = prueba {
         contesta = { awaitCancellation() }
         assertThat(cola().checar(entrada())).isEqualTo(Checada.Guardada(sinRed = false))
@@ -263,6 +283,25 @@ class ColaDeChecadasTest {
         assertThat(cola.asistencia("v1", "ana") { SIN_TURNO }.aviso).isNull()
         advanceTimeBy(PLAZO_DE_UN_CHOQUE_MS + 16 * 60_000)
         assertThat(cola.asistencia("v1", "ana") { SIN_TURNO }.aviso!!.texto).endsWith("no se registró. Ya tienes una entrada abierta.")
+    }
+
+    /** Codex r1 #1: entró en la tablet, repitió la entrada aquí sin internet y su única salida nombraba a esa entrada que nunca existió. */
+    @Test fun `P1 cuando la entrada de mas pasa a revision, su salida sube sin nombrarla y cierra el turno bueno`() = prueba {
+        hay.value = NetworkStatus.Unavailable
+        val cola = cola().also { it.start() }
+        cola.checar(entrada())
+        cola.checar(salida().copy(llaveEntrada = "k1"))
+        contesta = {
+            when {
+                it.tipo == ENTRADA -> no(409, """{"code":"YA_TIENE_ENTRADA","message":"Ya tienes una entrada abierta."}""")
+                it.llaveEntrada != null -> no(404, """{"code":"ENTRADA_NO_ENCONTRADA","message":"No encontramos esa entrada."}""")
+                else -> si(it)
+            }
+        }
+        hay.value = NetworkStatus.Available
+        advanceTimeBy(PLAZO_DE_UN_CHOQUE_MS + 32 * 60_000)
+        assertThat(llegaron.last { it.tipo == SALIDA }.run { listOf(llave, timeEntryId, llaveEntrada) }).isEqualTo(listOf("k2", null, null))
+        assertThat(dao.pendientesDe("ana")).isEmpty()
     }
 
     // ───────────── Fotos y ubicación ─────────────
@@ -382,10 +421,50 @@ class ColaDeChecadasTest {
 
     @Test fun `P1 una entrada repetida no pisa lo que la terminal ya sabe`() = prueba {
         val cola = cola()
-        cola.asistencia("v1", "ana") { Result.success(turno("otro", 8)) }
+        cola.asistencia("v1", "ana") { Result.success(turno("otro", 10)) } // salió y volvió a entrar en otro aparato
         contesta = { si(it, """, "repetida": true""") }
         cola.checar(entrada())
         assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno?.id).isEqualTo("otro")
+    }
+
+    /** Codex r1 #3 */
+    @Test fun `P1 confirmada hasta la segunda vez, y otra vez sin red, la terminal sigue sabiendo que trabaja`() = prueba {
+        contesta = { throw IOException("se perdió la respuesta") }
+        val cola = cola().also { it.start() }
+        cola.checar(entrada())
+        contesta = { si(it, """, "repetida": true""") }
+        advanceTimeBy(2 * 60_000)
+        assertThat(dao.contarQueBajarDeVersionBorraria()).isEqualTo(0)
+        assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno?.id).isEqualTo("turno-k1")
+    }
+
+    /** Codex r1 #6 */
+    @Test fun `P1 si la terminal se apaga a media confirmacion, la salida sigue tapando su entrada`() = prueba {
+        hay.value = NetworkStatus.Unavailable
+        val cola = cola()
+        cola.checar(entrada())
+        cola.checar(salida().copy(llaveEntrada = "k1"))
+        dao.ponerTurno("k1", "turno-k1") // y se apaga antes de soltar la entrada
+        assertThat(cola().asistencia("v1", "ana") { SIN_RED }.turno).isNull()
+    }
+
+    /** Codex r1 #5: lo que Inicio enseña mientras el SERVIDOR contesta. */
+    @Test fun `P1 lo que sabe la terminal ya trae lo que se acaba de checar, sin preguntarle a nadie`() = prueba {
+        val cola = cola()
+        cola.asistencia("v1", "ana") { Result.success(turno("t0", 8)) }
+        assertThat(cola.loQueSabe("v1", "ana", false).turno?.id).isEqualTo("t0")
+        hay.value = NetworkStatus.Unavailable
+        cola.checar(salida().copy(timeEntryId = "t0"))
+        assertThat(cola.loQueSabe("v1", "ana", false).run { listOf(turno, porEnviar) }).isEqualTo(listOf(null, true))
+    }
+
+    /** Codex r1 #7 */
+    @Test fun `P1 la hora es la del negocio, no la del centro`() = prueba {
+        every { guardado.getVenueTimezone() } returns "America/Cancun"
+        hay.value = NetworkStatus.Unavailable
+        val cola = cola()
+        cola.checar(entrada())
+        assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno?.clockInTime).isEqualTo(LocalDateTime.of(2026, 12, 28, 10, 0))
     }
 
     @Test fun `P1 una salida solo quita el turno que cerro`() = prueba {
@@ -450,7 +529,7 @@ class ColaDeChecadasTest {
     private val colas = mutableListOf<ColaDeChecadas>()
 
     private fun TestScope.cola(dao: ChecadasPendientesDao = this@ColaDeChecadasTest.dao) =
-        ColaDeChecadas(dao, api, subidor, db.cachedTimeEntryDao(), red, context).also {
+        ColaDeChecadas(dao, api, subidor, db.cachedTimeEntryDao(), red, conexion, guardado, context).also {
             it.alcance = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
             it.reloj = { alas9 + currentTime + corrido }
             it.monotono = { currentTime + if (arranque == 1) 50_000 else 0 }

@@ -133,7 +133,7 @@ class TimeclockViewModel @Inject constructor(
         ).let { if (esSalida) it.queCierra(turno) else it }
         val ajustes = tpvSettingsRepository.getCurrentSettings()
         val conUbicacion = if (esSalida) ajustes.requireDepositPhoto else ajustes.requireClockInPhoto
-        val ahora = LocalDateTime.now(VenueTimeZone.MEXICO)
+        val ahora = LocalDateTime.now(VenueTimeZone.get(secureStorage))
         _state.value = TimeclockState.Processing(REGISTRANDO)
         viewModelScope.launch {
             _state.value = try {

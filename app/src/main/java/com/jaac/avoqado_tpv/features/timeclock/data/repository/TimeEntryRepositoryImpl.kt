@@ -1,7 +1,9 @@
 package com.jaac.avoqado_tpv.features.timeclock.data.repository
 
+import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.network.ApiService
 import com.jaac.avoqado_tpv.core.domain.models.ApiException
+import com.jaac.avoqado_tpv.core.util.VenueTimeZone
 import com.jaac.avoqado_tpv.features.timeclock.data.dto.toDomain
 import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntry
 import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntryStatus
@@ -16,7 +18,8 @@ import javax.inject.Singleton
 
 @Singleton
 class TimeEntryRepositoryImpl @Inject constructor(
-    private val apiService: ApiService
+    private val apiService: ApiService,
+    private val secureStorage: SecureStorage,
 ) : TimeEntryRepository {
 
     override suspend fun findActiveEntryForStaff(
@@ -36,7 +39,7 @@ class TimeEntryRepositoryImpl @Inject constructor(
             )
 
             if (response.isSuccessful) {
-                val entries = response.body()?.data?.map { it.toDomain() } ?: emptyList()
+                val entries = response.body()?.data?.map { it.toDomain(VenueTimeZone.get(secureStorage)) } ?: emptyList()
                 val activeEntry = entries.firstOrNull { it.status == TimeEntryStatus.CLOCKED_IN || it.status == TimeEntryStatus.ON_BREAK }
                 Timber.i("✅ Active entry for staff: ${activeEntry?.id ?: "none"}")
                 Result.success(activeEntry)

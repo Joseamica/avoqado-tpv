@@ -7,6 +7,7 @@ import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.Transaction
 
 const val ENTRADA = "ENTRADA"
 const val SALIDA = "SALIDA"
@@ -83,7 +84,17 @@ interface ChecadasPendientesDao {
     suspend fun ponerTurno(llaveEntrada: String, timeEntryId: String)
 
     @Query("UPDATE checadas_pendientes SET por_revisar = 1, codigo = :codigo, mensaje = :mensaje WHERE llave = :llave")
-    suspend fun aRevision(llave: String, codigo: String, mensaje: String)
+    suspend fun marcarEnRevision(llave: String, codigo: String, mensaje: String)
+
+    @Query("UPDATE checadas_pendientes SET llave_entrada = NULL WHERE llave_entrada = :llave")
+    suspend fun soltarEntrada(llave: String)
+
+    /** La SALIDA que nombraba a esa ENTRADA sube sin nombrarla, y el SERVIDOR busca la del turno: si no, buscaría una que nunca existió. Como en el POS. */
+    @Transaction
+    suspend fun aRevision(llave: String, codigo: String, mensaje: String) {
+        marcarEnRevision(llave, codigo, mensaje)
+        soltarEntrada(llave)
+    }
 
     @Query("UPDATE checadas_pendientes SET proximo_intento_en = 0 WHERE por_revisar = 0")
     suspend fun soltarEsperas()

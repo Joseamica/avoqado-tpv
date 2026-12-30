@@ -242,7 +242,7 @@ class AsistenciaSinRedTest {
         val vm = crearVm()
         runBlocking { withTimeout(10_000) { preguntada.await() } }
 
-        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF) } returns kotlin.Result.success(null) // ya salió
+        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } returns kotlin.Result.success(null) // ya salió
         vm.refreshAttendance()
         esperarAsistencia(vm)
         vieja.complete(kotlin.Result.success(entrada(id = "te-1", status = TimeEntryStatus.CLOCKED_IN, clockIn = LocalDateTime.of(2026, 10, 21, 9, 30))))
@@ -250,6 +250,23 @@ class AsistenciaSinRedTest {
 
         assertThat(vm.asistencia.value.turno).isNull()
         assertThat(dao.filas).isEmpty()
+    }
+
+    /** Codex r1 #5: con el SERVIDOR colgado, Inicio dejaba entrar a «Cobrar» a quien acababa de leer «Salida guardada». */
+    @Test
+    fun `P1 al volver del checador Inicio enseña lo que sabe la terminal sin esperar al SERVIDOR`() {
+        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } returns kotlin.Result.success(trabajando)
+        val vm = crearVm()
+        esperarAsistencia(vm)
+        assertThat(canWork(vm)).isTrue()
+
+        val colgado = kotlinx.coroutines.CompletableDeferred<kotlin.Result<TimeEntry?>>().also(sinContestar::add)
+        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } coAnswers { colgado.await() }
+        dao.filas.clear() // la fila de checadas ya anotó su salida
+        vm.refreshAttendance()
+        esperarA { motivo(vm) == "Registra tu entrada" }
+        assertThat(vm.clockInTime.value).isNull()
+        assertThat(vm.isAttendanceLoading.value).isFalse() // y no se queda en «Cargando asistencia…»
     }
 
     /** hz:784afc7f:D3: Inicio pregunta solo cada 15 s; lo que se marcó en la tablet se ve sin deslizar y sin que nada parpadee. */
@@ -352,6 +369,16 @@ class AsistenciaSinRedTest {
         coVerify(exactly = 1) { authRepository.comprobarMiPin() }
     }
 
+    /** Codex r1 #8 */
+    @Test
+    fun `la firma tambien se pide donde la entrada es opcional, si la persona tiene turno abierto`() {
+        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } returns kotlin.Result.success(trabajando)
+        every { secureStorage.getFirmaChecador() } returns null
+        pideLaEntrada(false)
+        crearVm()
+        coVerify(timeout = 10_000, exactly = 1) { authRepository.comprobarMiPin() }
+    }
+
     /** Codex r1 #4: el dueño lo cambia en Ajustes de la terminal o en el panel; el Inicio no vuelve a nacer. */
     @Test
     fun `si el negocio empieza a pedir la entrada el Inicio se entera, y si deja de pedirla ya no pregunta`() {
@@ -390,7 +417,7 @@ class AsistenciaSinRedTest {
     // ─────────────── TimeEntryRepositoryImpl: qué falla es «sin red» ───────────────
 
     private val api: ApiService = mockk()
-    private val repo by lazy { TimeEntryRepositoryImpl(api) }
+    private val repo by lazy { TimeEntryRepositoryImpl(api, secureStorage) }
 
     @Test
     fun `repositorio - un IOException o un timeout es NetworkError y servidorNoContesto`() = runBlocking {
@@ -421,6 +448,26 @@ class AsistenciaSinRedTest {
                 Response.error(codigo, "".toResponseBody())
             val falla = repo.findActiveEntryForStaff(VENUE, STAFF).exceptionOrNull()
             assertThat((falla as ApiException).servidorNoContesto).isFalse()
+        }
+    }
+
+    /** hz:47a60776:D2, Codex r1 #7 */
+    @Test
+    fun `repositorio - la hora de entrada es la del negocio`() = runBlocking {
+        com.jaac.avoqado_tpv.core.util.VenueTimeZone.invalidateCache()
+        every { secureStorage.getVenueTimezone() } returns "America/Cancun"
+        val dto = mockk<com.jaac.avoqado_tpv.features.timeclock.data.dto.TimeEntryDto>(relaxed = true) {
+            every { clockInTime } returns "2026-10-21T15:30:00Z"
+            every { clockOutTime } returns null
+            every { status } returns "CLOCKED_IN"
+            every { totalHours } returns null
+        }
+        coEvery { api.getMyTimeEntries(any(), any(), any(), any(), any(), any()) } returns
+            Response.success(TimeEntriesListResponseDto(success = true, data = listOf(dto), meta = null))
+        try {
+            assertThat(repo.findActiveEntryForStaff(VENUE, STAFF).getOrThrow()?.clockInTime).isEqualTo(LocalDateTime.of(2026, 10, 21, 10, 30))
+        } finally {
+            com.jaac.avoqado_tpv.core.util.VenueTimeZone.invalidateCache()
         }
     }
 

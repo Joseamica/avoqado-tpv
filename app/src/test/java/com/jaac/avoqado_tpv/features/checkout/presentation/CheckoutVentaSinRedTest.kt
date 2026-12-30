@@ -1163,6 +1163,7 @@ class CheckoutVentaSinRedTest {
         assertTrue(vm.prepareForPayment().isFailure)
         assertEquals(1, aparato.carritos.size)
         vm.removeItem(delProducto)
+        vm.selectCustomer(null) // hz:20bf198f:D7: con cliente ya no es puro importe: lleva su cuenta
 
         assertTrue(vm.prepareForPayment().getOrThrow() is PaymentNavigationPayload.Fast)
 
@@ -2472,5 +2473,54 @@ class CheckoutVentaSinRedTest {
             assertEquals(0, enviados.last().discount.signum())
             vm.viewModelScope.cancel()
         }
+    }
+
+    // ─────────────────────────────────────────────────────────────────────
+    // hz:20bf198f:D7 — un importe tecleado con cliente lleva cuenta: el cobro rápido lo perdía (sin puntos ni historial)
+    // ─────────────────────────────────────────────────────────────────────
+
+    @Test fun `D7 solo importes con cliente crea su cuenta con ese cliente`() = runTest {
+        val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
+        coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados)) } returns Result.success(orden())
+        val vm = viewModel()
+        vm.addCustomAmount("Servicio", 5_000)
+        vm.selectCustomer(cliente())
+
+        val payload = vm.prepareForPayment().getOrThrow()
+
+        assertTrue("Se esperaba Order y salió $payload", payload is PaymentNavigationPayload.Order)
+        assertEquals("c-1", enviados.single().customerId)
+        assertEquals("Servicio", enviados.single().items.single().name)
+        assertEquals(false, enviados.single().payLater)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `D7 si el servidor no contesta, el segundo Cobrar sigue con la misma llave y el mismo cliente, nunca un cobro rapido`() = runTest {
+        val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
+        coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados)) } returns Result.failure(error503)
+        val vm = viewModel()
+        vm.addCustomAmount("Servicio", 5_000)
+        vm.selectCustomer(cliente())
+
+        val primera = ventaDe(vm.prepareForPayment().getOrThrow())
+        // La cajera regresa con «Atrás» y la terminal ya sabe que no hay SERVIDOR: la cuenta del primer toque pudo haberse creado.
+        connectionStateManager.setServerConnected(false)
+        val segunda = ventaDe(vm.prepareForPayment().getOrThrow())
+
+        assertEquals(enviados.single().externalId, primera.llave)
+        assertEquals(primera.llave, segunda.llave)
+        assertEquals("c-1", pedido(segunda).get("customerId").asString)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `D7 sin permiso de crear ventas, el importe con cliente se cobra como cobro rapido`() = runTest {
+        coEvery { permissions.hasPermission("orders:create") } returns false
+        val vm = viewModel()
+        vm.addCustomAmount("Servicio", 5_000)
+        vm.selectCustomer(cliente())
+
+        assertTrue(vm.prepareForPayment().getOrThrow() is PaymentNavigationPayload.Fast)
+        coVerify(exactly = 0) { orderRepository.createOrderWithItems(any(), any()) }
+        vm.viewModelScope.cancel()
     }
 }

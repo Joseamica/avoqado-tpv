@@ -720,6 +720,8 @@ class CheckoutDescuentoDelClienteTest {
 
     @Test
     fun `tras guardar una venta en 0 pesos con Cecilia elegida su descuento vuelve al soltarse la venta`() = runTest {
+        // Con internet, sólo quien no puede crear ventas la guarda en la terminal: los demás cierran su cuenta en el SERVIDOR (hz:20bf198f:D7).
+        coEvery { permisos.hasPermission("orders:create") } returns false
         val vm = createViewModel()
         vm.selectCustomer(cecilia)
         vm.quitarDescuentoDelCliente()
@@ -732,6 +734,21 @@ class CheckoutDescuentoDelClienteTest {
         assertTrue(vm.cartState.value.isEmpty)
         assertEquals(diez.comoDescuento(), vm.cartState.value.orderDiscount)
         assertTrue(vm.cartState.value.descuentoEsDelCliente)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `un importe de cortesia con cliente cierra su cuenta en el servidor a su nombre`() = runTest {
+        // hz:20bf198f:D7: se guardaba en la terminal aunque hubiera SERVIDOR; con productos ya iba así.
+        val vm = createViewModel()
+        vm.selectCustomer(ana)
+        vm.addCustomAmount("Servicio", 5000)
+        vm.applyCortesiaToItem(vm.cartState.value.items.single().id, "Cortesía")
+
+        val payload = vm.prepareForPayment().getOrThrow()
+
+        assertTrue("Salió $payload", payload is PaymentNavigationPayload.CompletedFreeCart)
+        coVerify(exactly = 1) { orderRepository.createOrderWithItems("venue-1", match { it.customerId == ana.id }) }
         vm.viewModelScope.cancel()
     }
 
@@ -885,7 +902,7 @@ class CheckoutDescuentoDelClienteTest {
     }
 
     // ─────────────────────────────────────────────────────────────────────
-    // 8-9 · importes tecleados crean orden; un cliente sin descuento, como hoy
+    // 8-9 · importes tecleados con cliente crean orden, con o sin descuento
     // ─────────────────────────────────────────────────────────────────────
 
     @Test
@@ -903,7 +920,7 @@ class CheckoutDescuentoDelClienteTest {
     }
 
     @Test
-    fun `9 un cliente sin descuento no cambia nada - importes van por cobro rapido`() = runTest {
+    fun `9 un cliente sin descuento no cambia el total - sus importes tambien llevan cuenta`() = runTest {
         val vm = createViewModel()
         vm.addCustomAmount("Importe", 10000)
 
@@ -914,8 +931,9 @@ class CheckoutDescuentoDelClienteTest {
         assertFalse(vm.cartState.value.descuentoEsDelCliente)
         assertEquals(10000, vm.cartState.value.totalCents)
         assertNull(vm.avisoDescuentoDelCliente.value)
-        assertTrue(vm.prepareForPayment().getOrThrow() is PaymentNavigationPayload.Fast)
-        coVerify(exactly = 0) { orderRepository.createOrderWithItems(any(), any()) }
+        // hz:20bf198f:D7: iba por cobro rápido, que no lleva al cliente: sus puntos y su historial se perdían.
+        assertTrue(vm.prepareForPayment().getOrThrow() is PaymentNavigationPayload.Order)
+        coVerify(exactly = 1) { orderRepository.createOrderWithItems("venue-1", match { it.customerId == ana.id }) }
         vm.viewModelScope.cancel()
     }
 

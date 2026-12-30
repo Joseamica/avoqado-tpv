@@ -368,7 +368,7 @@ class ColaDeChecadas @Inject constructor(
             val suyo = turnos.firstOrNull { it.llaveEntrada == f.llave } ?: continue
             turnoDe[f.llave] = suyo.id
             dao.ponerTurno(f.llave, suyo.id)
-            if (suyo.isClockedIn) dao.esDeElla(f.llave, suyo.id)
+            if (suyo.isClockedIn && f.primerChoqueEn != null) dao.esDeElla(f.llave, suyo.id)
             confirmadas++
             soltar(f)
         }
@@ -472,24 +472,25 @@ class ColaDeChecadas @Inject constructor(
                 if (f.tipo == ENTRADA) {
                     turnoDe[f.llave] = r.timeEntryId
                     dao.ponerTurno(f.llave, r.timeEntryId)
-                    if (!r.yaTerminada) dao.esDeElla(f.llave, r.timeEntryId)
+                    // Sólo si había chocado: si no, la pantalla ya enseñaba su turno y la salida que siga ya dice de cuál es.
+                    if (!r.yaTerminada && f.primerChoqueEn != null) dao.esDeElla(f.llave, r.timeEntryId)
                 }
                 confirmadas++
                 if (r.salidaNoUsada) aRevision(f, SALIDA_NO_USADA, r.hora.toString()) else Checada.Registrada.also { soltar(f) }
             }
-            is RespuestaDeChecada.Rechazada -> {
+            is RespuestaDeChecada.Rechazada -> memoria.withLock {
                 // Ese turno ya acabó: no se sigue recordando abierto. Sin saber cuál es, no se quita ninguno.
                 val turno = f.timeEntryId ?: r.timeEntryId
-                if (r.codigo == "YA_TIENE_SALIDA" && turno != null) memoria.withLock { apuntar(f.copy(timeEntryId = turno)); confirmadas++ }
-                // Se adelantó a la entrada que tocó justo antes, que chocaba: es de ésa.
-                val suEntrada = if (r.codigo != "YA_TIENE_SALIDA") null else dao.pendientesDe(f.staffId).takeWhile { it.llave != f.llave }
-                    .lastOrNull { it.venueId == f.venueId }?.takeIf { it.tipo == ENTRADA }
+                if (r.codigo == "YA_TIENE_SALIDA" && turno != null) { apuntar(f.copy(timeEntryId = turno)); confirmadas++ }
+                // Mientras viajaba, la lista trajo su entrada ([yaLasTiene]) y ya nombra otro turno: sale otra vez con ése.
+                if (runCatching { dao.porLlave(f.llave) }.getOrNull()?.let { it.timeEntryId != f.timeEntryId } == true) return null
+                // Puede ser de la entrada que tocó justo antes y que sigue chocando: hasta saberlo se reintenta tal cual ([ChecadasPendientesDao.esDeElla]).
+                val puedeSerDeLaDeAntes = r.codigo == "YA_TIENE_SALIDA" && dao.sigueAUnaEntrada(f.llave)
                 val desde = f.primerChoqueEn?.takeIf { it <= ahora } ?: ahora // en el futuro: la anotó un reloj adelantado
                 // Con la persona enfrente se le dice ahí mismo, y lo que ya se le dijo no se vuelve a mandar. Salvo que su entrada pueda venir en
                 // camino: eso no es un error suyo.
-                val seLeDice = conPersona && !(r.codigo == "ENTRADA_NO_ENCONTRADA" && f.timeEntryId == null)
-                if (suEntrada != null) null.also { dao.esperarA(f.llave, suEntrada.llave) }
-                else if (r.definitivo || seLeDice || ahora - desde >= PLAZO_DE_UN_CHOQUE_MS) aRevision(f, r.codigo, r.mensaje)
+                val seLeDice = r.definitivo || conPersona && !(r.codigo == "ENTRADA_NO_ENCONTRADA" && f.timeEntryId == null)
+                if ((seLeDice && !puedeSerDeLaDeAntes) || ahora - desde >= PLAZO_DE_UN_CHOQUE_MS) aRevision(f, r.codigo, r.mensaje)
                 else null.also { dao.aplazar(f.llave, reintento, desde, r.codigo, r.mensaje) }
             }
             is RespuestaDeChecada.SinSaber -> {

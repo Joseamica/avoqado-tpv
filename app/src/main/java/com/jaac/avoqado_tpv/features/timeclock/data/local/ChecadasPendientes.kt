@@ -52,6 +52,11 @@ data class ChecadaPendienteEntity(
     val mensaje: String? = null,
 )
 
+/** La checada que esa persona tocó aquí justo antes, aunque ya esté en revisión. */
+private const val LA_DE_ANTES =
+    "(SELECT e.llave FROM checadas_pendientes e WHERE e.staff_id = checadas_pendientes.staff_id AND " +
+        "e.venue_id = checadas_pendientes.venue_id AND e.rowid < checadas_pendientes.rowid ORDER BY e.rowid DESC LIMIT 1)"
+
 /** `rowid` = el orden en que se tocaron, aunque alguien mueva la hora. */
 @Dao
 interface ChecadasPendientesDao {
@@ -84,19 +89,21 @@ interface ChecadasPendientesDao {
     suspend fun ponerTurno(llaveEntrada: String, timeEntryId: String)
 
     /**
-     * El SERVIDOR tiene abierto el turno de esa ENTRADA: la SALIDA que su persona tocó enseguida aquí es de él, aunque mientras chocaba la pantalla
-     * le enseñara el anterior. La de más adelante no: ya es de otro turno.
+     * El SERVIDOR por fin aceptó esa ENTRADA, que chocaba: la SALIDA que su persona tocó enseguida aquí es de ella, aunque la pantalla le enseñara el
+     * turno anterior, y sale ya. La de más adelante no: es de otro turno.
      */
     @Query(
-        "UPDATE checadas_pendientes SET time_entry_id = :timeEntryId, llave_entrada = NULL WHERE tipo = 'SALIDA' AND por_revisar = 0 AND :entrada = " +
-            "(SELECT e.llave FROM checadas_pendientes e WHERE e.staff_id = checadas_pendientes.staff_id AND " +
-            "e.venue_id = checadas_pendientes.venue_id AND e.rowid < checadas_pendientes.rowid ORDER BY e.rowid DESC LIMIT 1)",
+        "UPDATE checadas_pendientes SET time_entry_id = :timeEntryId, llave_entrada = NULL, proximo_intento_en = 0, primer_choque_en = NULL " +
+            "WHERE tipo = 'SALIDA' AND por_revisar = 0 AND :entrada = $LA_DE_ANTES",
     )
     suspend fun esDeElla(entrada: String, timeEntryId: String)
 
-    /** Esa SALIDA sube detrás de esa ENTRADA. */
-    @Query("UPDATE checadas_pendientes SET time_entry_id = NULL, llave_entrada = :entrada WHERE llave = :llave")
-    suspend fun esperarA(llave: String, entrada: String)
+    /** ¿Esa SALIDA va justo detrás de una ENTRADA que sigue por subir? */
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM checadas_pendientes WHERE llave = :salida AND $LA_DE_ANTES IN " +
+            "(SELECT k.llave FROM checadas_pendientes k WHERE k.tipo = 'ENTRADA' AND k.por_revisar = 0))",
+    )
+    suspend fun sigueAUnaEntrada(salida: String): Boolean
 
     @Query("UPDATE checadas_pendientes SET por_revisar = 1, codigo = :codigo, mensaje = :mensaje WHERE llave = :llave")
     suspend fun marcarEnRevision(llave: String, codigo: String, mensaje: String)

@@ -731,19 +731,66 @@ class ColaDeChecadasTest {
     }
 
     /** Codex r11 #3: la entrada que choca no la detiene, y la salida llega primero al turno de la mañana, que la tablet ya cerró. */
-    @Test fun `P1 una salida que se adelanto a su entrada espera por ella, no se da por rechazada`() = prueba {
+    @Test fun `P1 una salida que se adelanto a su entrada se reintenta, no se da por rechazada`() = prueba {
         val cola = conLaEntradaChocada()
         contesta = {
-            if (it.tipo == ENTRADA) no(503, "") else no(409, """{"code":"YA_TIENE_SALIDA","message":"Ya tiene salida.","details":{"timeEntryId":"de-la-mañana"}}""")
+            if (it.tipo == ENTRADA) no(503, "") else yaTieneSalida()
         }
         hay.value = NetworkStatus.Available
         runCurrent()
         assertThat(cola.checar(salida().queCierra("de-la-mañana"))).isEqualTo(Checada.Guardada(sinRed = false))
         assertThat(cola.asistencia("v1", "ana") { SIN_RED }.run { listOf(turno, porEnviar, aviso) }).isEqualTo(listOf(null, true, null))
-        contesta = { si(it) }
+        contesta = { if (it.timeEntryId == "de-la-mañana") yaTieneSalida() else si(it) }
         advanceTimeBy(20 * 60_000)
         assertThat(llegaron.takeLast(2).map { it.tipo to it.timeEntryId }).isEqualTo(listOf(ENTRADA to null, SALIDA to "turno-k1"))
         assertThat(dao.contarQueBajarDeVersionBorraria()).isEqualTo(0)
+    }
+
+    private fun yaTieneSalida() = no(409, """{"code":"YA_TIENE_SALIDA","message":"Ya tiene salida.","details":{"timeEntryId":"de-la-mañana"}}""")
+
+    /** Codex r12 #1: el SERVIDOR aceptó la entrada y se perdió la respuesta; su salida iba en camino nombrando el turno de la mañana. */
+    @Test fun `P1 si la lista trae su entrada mientras su salida viaja, el rechazo del turno anterior ya no cuenta`() = prueba {
+        val cola = conLaEntradaChocada()
+        val llega = CompletableDeferred<Unit>()
+        contesta = {
+            when {
+                it.tipo == ENTRADA -> throw IOException("se perdió la respuesta")
+                it.timeEntryId == "de-la-mañana" -> { llega.await(); yaTieneSalida() }
+                else -> si(it)
+            }
+        }
+        hay.value = NetworkStatus.Available
+        runCurrent()
+        val marcada = async { cola.checar(salida().queCierra("de-la-mañana")) }
+        runCurrent()
+        cola.asistencia("v1", "ana") { con(turno("turno-k1", 9).copy(llaveEntrada = "k1")) }
+        llega.complete(Unit)
+        runCurrent()
+        assertThat(marcada.await()).isNotInstanceOf(Checada.ConAviso::class.java)
+        assertThat(llegaron.takeLast(2).map { it.timeEntryId }).isEqualTo(listOf("de-la-mañana", "turno-k1"))
+        assertThat(dao.contarQueBajarDeVersionBorraria()).isEqualTo(0)
+    }
+
+    /** Codex r12 #2: subía sin decir de qué turno era, y el SERVIDOR cerraba el que estuviera abierto a esa hora. */
+    @Test fun `P1 si su entrada al final no se acepta, la salida conserva el turno que nombraba`() = prueba {
+        val cola = conLaEntradaChocada()
+        contesta = { if (it.tipo == ENTRADA) no(409, """{"code":"YA_TIENE_ENTRADA","message":"Ya tienes una entrada abierta."}""") else yaTieneSalida() }
+        hay.value = NetworkStatus.Available
+        runCurrent()
+        cola.checar(salida().queCierra("de-la-mañana"))
+        advanceTimeBy(72 * 3_600_000L)
+        assertThat(llegaron.filter { it.tipo == SALIDA }.map { it.timeEntryId }.toSet()).isEqualTo(setOf("de-la-mañana"))
+        assertThat(dao.contar("v1", porRevisar = true)).isEqualTo(2)
+    }
+
+    /** Codex r12 #3: tocó «Entrada» otra vez, se la rechazaron enfrente, y luego marcó su salida. */
+    @Test fun `P1 una salida no espera a una entrada si en medio hay otra en revision`() = prueba {
+        val cola = conLaEntradaChocada()
+        contesta = { if (it.tipo == ENTRADA) no(409, """{"code":"YA_TIENE_ENTRADA","message":"Ya tienes una entrada abierta."}""") else yaTieneSalida() }
+        hay.value = NetworkStatus.Available
+        runCurrent()
+        assertThat(cola.checar(entrada())).isInstanceOf(Checada.ConAviso::class.java)
+        assertThat(cola.checar(salida().queCierra("de-la-mañana"))).isInstanceOf(Checada.ConAviso::class.java)
     }
 
     /** Dirección r3: después de esa salida entró en la tablet, y aquí marcó también la salida de ese turno. */

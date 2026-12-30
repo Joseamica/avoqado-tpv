@@ -635,6 +635,36 @@ class ColaDeChecadasTest {
         assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno?.clockInTime).isEqualTo(LocalDateTime.of(2026, 12, 28, 9, 0))
     }
 
+    /** Codex r5 #1: se perdió la respuesta de la entrada, salió a descanso en la tablet y la terminal ya lo había leído. */
+    @Test fun `P1 la confirmacion tardia de una entrada no termina el descanso que la terminal ya conoce`() = prueba {
+        contesta = { throw IOException("se perdió la respuesta") }
+        val cola = cola().also { it.start() }
+        cola.checar(entrada())
+        cola.asistencia("v1", "ana") { Result.success(turno("turno-k1", 9).copy(status = TimeEntryStatus.ON_BREAK)) }
+        contesta = { si(it, """, "repetida": true, "hora": "2026-12-28T15:00:00.000Z"""") }
+        advanceTimeBy(2 * 60_000)
+        assertThat(dao.contarQueBajarDeVersionBorraria()).isEqualTo(0)
+        assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno?.status).isEqualTo(TimeEntryStatus.ON_BREAK)
+    }
+
+    /** Codex r5 #3: con «¿Registrar tu salida?» abierta subió su entrada (ya terminada) y la terminal supo del turno que abrió en la tablet. */
+    @Test fun `P1 la salida de una entrada que subio con la pregunta abierta no tapa el turno de hoy`() = prueba {
+        hay.value = NetworkStatus.Unavailable
+        val cola = cola().also { it.start() }
+        cola.checar(entrada())
+        contesta = { si(it, """, "repetida": true, "yaTerminada": true""") }
+        hay.value = NetworkStatus.Available
+        runCurrent()
+        corrido = 3 * 3_600_000L
+        cola.asistencia("v1", "ana") { Result.success(turno("tablet", 11)) }
+        hay.value = NetworkStatus.Unavailable
+        cola.checar(salida().queCierra("local:k1"))
+        assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno?.id).isEqualTo("tablet")
+        hay.value = NetworkStatus.Available
+        runCurrent()
+        assertThat(llegaron.last().run { listOf(tipo, timeEntryId, llaveEntrada) }).isEqualTo(listOf(SALIDA, "turno-k1", null))
+    }
+
     /** Codex r1 #6 */
     @Test fun `P1 si la terminal se apaga a media confirmacion, la salida sigue tapando su entrada`() = prueba {
         hay.value = NetworkStatus.Unavailable

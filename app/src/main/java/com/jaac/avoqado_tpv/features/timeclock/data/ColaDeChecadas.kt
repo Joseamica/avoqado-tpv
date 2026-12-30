@@ -240,6 +240,9 @@ class ColaDeChecadas @Inject constructor(
     /** Quien está enfrente de cada checada. El que la saca de aquí le contesta, siempre: `null` = todavía no se sabe, sube sola. */
     private val esperando = ConcurrentHashMap<String, CompletableDeferred<Checada?>>()
 
+    /** Las entradas que subieron desde que arrancó la app: su llave y el turno que contestó el SERVIDOR. */
+    private val turnoDe = ConcurrentHashMap<String, String>()
+
     /** Leer y escribir lo que la terminal recuerda, junto con su fila: de uno en uno. */
     private val memoria = Mutex()
     @Volatile private var confirmadas = 0
@@ -297,6 +300,8 @@ class ColaDeChecadas @Inject constructor(
                 borrarFotos(fila)
                 throw e
             }
+            // Su entrada pudo subir con «¿Registrar tu salida?» abierta: la nombra por su id, como las salidas que ya estaban guardadas.
+            seguro { fila.llaveEntrada?.let { k -> turnoDe[k]?.let { dao.ponerTurno(k, it) } } }
             alcance.launch {
                 try {
                     if (ubicacion != null) seguro { ubicar(fila.llave, ubicacion) }
@@ -440,7 +445,10 @@ class ColaDeChecadas @Inject constructor(
         val quedo: Checada? = when (r) {
             is RespuestaDeChecada.Subio -> memoria.withLock {
                 // La fila se suelta al final: si la app muere antes, vuelve a subir con su llave y nada de esto se hace dos veces.
-                if (f.tipo == ENTRADA) dao.ponerTurno(f.llave, r.timeEntryId)
+                if (f.tipo == ENTRADA) {
+                    turnoDe[f.llave] = r.timeEntryId
+                    dao.ponerTurno(f.llave, r.timeEntryId)
+                }
                 apuntar(f.copy(timeEntryId = r.timeEntryId, ocurrioAt = r.hora?.toEpochMilli() ?: f.ocurrioAt), yaTerminada = r.yaTerminada)
                 confirmadas++
                 if (r.salidaNoUsada) aRevision(f, SALIDA_NO_USADA, r.hora.toString()) else Checada.Registrada.also { soltar(f) }
@@ -516,11 +524,14 @@ class ColaDeChecadas @Inject constructor(
     private fun local(ms: Long): LocalDateTime = LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), VenueTimeZone.get(secureStorage))
     private fun ahoraLocal() = local(reloj())
 
-    /** El turno que queda después de esa checada. Una entrada no tapa otra que empezó después; una salida sólo tapa el turno que cierra. */
+    /**
+     * El turno que queda después de esa checada. Una entrada no tapa otra que empezó después, ni lo que ya se sabe de ese mismo turno (pudo salir a
+     * descanso en otro aparato); una salida sólo tapa el turno que cierra.
+     */
     private fun trasChecar(turno: TimeEntry?, f: ChecadaPendienteEntity): TimeEntry? {
         val cuando = local(f.ocurrioAt)
         return when {
-            f.tipo == ENTRADA && turno?.clockInTime?.isAfter(cuando) == true -> turno
+            f.tipo == ENTRADA && turno != null && (turno.id == f.timeEntryId || turno.clockInTime.isAfter(cuando)) -> turno
             f.tipo == ENTRADA -> entrada(f.venueId, f.staffId, f.timeEntryId ?: (LOCAL + f.llave), cuando, TimeEntryStatus.CLOCKED_IN)
             turno == null -> null
             // El que nombra, por su id o por la llave de su entrada (si se apaga a media confirmación, la salida ya trae el id y la entrada sigue

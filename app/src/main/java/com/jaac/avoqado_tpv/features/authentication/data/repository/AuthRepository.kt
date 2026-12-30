@@ -26,6 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import retrofit2.Response
@@ -157,7 +158,10 @@ class AuthRepository @Inject constructor(
             } else if (conMemoria && !secureStorage.estaRetirada() && !secureStorage.sucursalSuspendida()) {
                 entrarConMemoria(pin, venueId, serialNumber)
             } else {
-                atender(preguntarElPin(pin, venueId, serialNumber), serialNumber)
+                // Suspendida hasta donde sabe la terminal, nadie entra de memoria; pero si el SERVIDOR la acepta, ya opera y se le recuerda.
+                atender(preguntarElPin(pin, venueId, serialNumber), serialNumber) {
+                    if (conMemoria) recordar(venueId, withContext(Dispatchers.Default) { personas.comprobacion(pin) }, it)
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -209,13 +213,15 @@ class AuthRepository @Inject constructor(
             404 -> personas.olvidarPin(comprobacion.await()) // ese PIN ya no es de nadie
             401, 409 -> personas.olvidarTodas() // a quien rechaza es a la terminal o a la sucursal
         }
-        atender(respuesta, serialNumber) { entrada ->
-            // Antes de bajar sus permisos: si ahí se sabe que la dieron de baja, se le olvida.
-            if (!secureStorage.estaRetirada()) personas.recordar(comprobacion.await(), entrada)
-            // Y si la red se cae antes de bajarlos, vale su última lista.
-            personas.de(venueId, comprobacion.await())?.permisos?.let { permissionsRepository.reponer(venueId, entrada.staffId, it) }
-            personas.acierto()
-        }
+        atender(respuesta, serialNumber) { recordar(venueId, comprobacion.await(), it) }
+    }
+
+    /** El SERVIDOR la aceptó. Va antes de bajar sus permisos: si ahí se sabe que la dieron de baja, se le olvida. */
+    private fun recordar(venueId: String, comprobacion: String, entrada: AuthResponseDto) {
+        if (!secureStorage.estaRetirada()) personas.recordar(comprobacion, entrada)
+        // Y si la red se cae antes de bajarlos, vale su última lista.
+        personas.de(venueId, comprobacion)?.permisos?.let { permissionsRepository.reponer(venueId, entrada.staffId, it) }
+        personas.acierto()
     }
 
     /** Vuelve con SU sesión; lo demás de Inicio (cuentas de cobro, ticket) lo baja él solo al volver la red; los permisos, como siempre, al volver a esa pantalla. El PIN y los permisos van antes que ella: si se apaga a la mitad, la app abre en el PIN o abre completa. */
@@ -416,6 +422,7 @@ class AuthRepository @Inject constructor(
     private suspend fun preguntarPorLasGuardadas(venueId: String): Boolean {
         for (persona in personas.todas(venueId)) {
             val sesion = persona.entrada.accessToken
+            val turno = personas.turno()
             val respuesta = try {
                 apiDeFondo.getStaffPermissions("Bearer $sesion", "1")
             } catch (e: CancellationException) {
@@ -425,7 +432,7 @@ class AuthRepository @Inject constructor(
             }
             val deHoy = respuesta.body()?.takeIf { it.success }?.data
             when {
-                deHoy != null -> personas.confirmar(persona, deHoy.pinVersion, deHoy.permissions, deHoy.role)
+                deHoy != null -> personas.confirmar(sesion, deHoy.pinVersion, deHoy.permissions, deHoy.role, turno)
                 respuesta.code() == 401 || respuesta.code() == 403 -> personas.olvidar(sesion)
                 else -> return false
             }

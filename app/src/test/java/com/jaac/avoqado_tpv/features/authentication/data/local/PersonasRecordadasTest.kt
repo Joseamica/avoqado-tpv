@@ -41,10 +41,9 @@ class PersonasRecordadasTest {
     /** Entra con internet y baja su lista. */
     private fun entra(staffId: String, pin: String, venueId: String = "venue-1", token: String = "token-$staffId") {
         personas.recordar(personas.comprobacion(pin), entrada(staffId, venueId, token))
-        personas.permisosDeHoy(venueId, staffId, listOf("orders:read"), "WAITER")
+        personas.permisosDeHoy(venueId, staffId, listOf("orders:read"), "WAITER", personas.turno())
     }
 
-    private fun guardada(staffId: String) = personas.todas("venue-1").first { it.entrada.staffId == staffId }
     private fun quien(pin: String, venueId: String = "venue-1") = abrir().let { it.de(venueId, it.comprobacion(pin)) }
 
     @Test
@@ -101,7 +100,7 @@ class PersonasRecordadasTest {
         entra("ana", "1234")
         entra("beto", "5678")
         reloj += 29 * dia
-        personas.permisosDeHoy("venue-1", "ana", listOf("tpv-payments:create"), "CASHIER")
+        personas.permisosDeHoy("venue-1", "ana", listOf("tpv-payments:create"), "CASHIER", personas.turno())
 
         assertEquals(listOf("tpv-payments:create"), quien("1234")?.permisos)
         assertEquals("CASHIER", quien("1234")?.entrada?.role)
@@ -113,7 +112,7 @@ class PersonasRecordadasTest {
     @Test
     fun `P1 una lista vacia es que la dieron de baja, se olvida`() {
         entra("ana", "1234")
-        personas.permisosDeHoy("venue-1", "ana", emptyList(), "WAITER")
+        personas.permisosDeHoy("venue-1", "ana", emptyList(), "WAITER", personas.turno())
         assertNull(quien("1234"))
     }
 
@@ -128,9 +127,9 @@ class PersonasRecordadasTest {
     @Test
     fun `P1 confirmar, con otra version del PIN o sin permisos se olvida, y si sigue igual se queda con lo de hoy`() {
         entra("ana", "1111"); entra("beto", "2222"); entra("caro", "3333")
-        personas.confirmar(guardada("ana"), "sv-ana:2", listOf("orders:read"), "WAITER")
-        personas.confirmar(guardada("beto"), "sv-beto:1", emptyList(), "WAITER")
-        personas.confirmar(guardada("caro"), "sv-caro:1", listOf("tpv-payments:create"), "CASHIER")
+        personas.confirmar("token-ana", "sv-ana:2", listOf("orders:read"), "WAITER", personas.turno())
+        personas.confirmar("token-beto", "sv-beto:1", emptyList(), "WAITER", personas.turno())
+        personas.confirmar("token-caro", "sv-caro:1", listOf("tpv-payments:create"), "CASHIER", personas.turno())
 
         assertNull(quien("1111"))
         assertNull(quien("2222"))
@@ -141,33 +140,38 @@ class PersonasRecordadasTest {
     @Test
     fun `P1 una respuesta vieja no pisa a quien ya volvio a entrar con internet`() {
         entra("ana", "1234", token = "vieja")
-        val alPreguntar = guardada("ana")
         entra("ana", "1234", token = "nueva")
-        personas.permisosDeHoy("venue-1", "ana", listOf("tpv-payments:create"), "CASHIER")
-        personas.confirmar(alPreguntar, "sv-ana:1", listOf("orders:read"), "WAITER")
-        personas.confirmar(alPreguntar, "sv-ana:9", listOf("orders:read"), "WAITER")
-        assertEquals(listOf("tpv-payments:create"), quien("1234")?.permisos)
+        personas.confirmar("vieja", "sv-ana:1", listOf("tpv-payments:create"), "CASHIER", personas.turno())
+        personas.confirmar("vieja", "sv-ana:9", listOf("tpv-payments:create"), "CASHIER", personas.turno())
+        assertEquals(listOf("orders:read"), quien("1234")?.permisos)
     }
 
     @Test
-    fun `P1 una lista que bajo mientras se preguntaba es mas nueva que la respuesta, y un PIN cambiado se olvida igual`() {
-        entra("ana", "1234")
-        val alPreguntar = guardada("ana")
-        personas.permisosDeHoy("venue-1", "ana", listOf("orders:read", "tpv-payments:create"), "CASHIER") // Inicio, con la misma sesión
-        personas.confirmar(alPreguntar, "sv-ana:1", listOf("orders:read"), "WAITER")
-        assertEquals(listOf("orders:read", "tpv-payments:create"), quien("1234")?.permisos)
+    fun `P1 entre Inicio y el latido manda la consulta que empezo despues, y un PIN cambiado se olvida igual`() {
+        entra("ana", "1234"); entra("beto", "5678")
+        val delLatido = personas.turno()
+        val deInicio = personas.turno()
+        val nueva = listOf("orders:read", "tpv-payments:create")
+        personas.permisosDeHoy("venue-1", "ana", nueva, "CASHIER", deInicio)
+        personas.confirmar("token-ana", "sv-ana:1", listOf("orders:read"), "WAITER", delLatido)
+        assertEquals(nueva, quien("1234")?.permisos)
         assertEquals("CASHIER", quien("1234")?.entrada?.role)
-        personas.confirmar(alPreguntar, "sv-ana:2", listOf("orders:read"), "WAITER")
+        personas.confirmar("token-ana", "sv-ana:2", listOf("orders:read"), "WAITER", delLatido)
         assertNull(quien("1234"))
+
+        personas.confirmar("token-beto", "sv-beto:1", nueva, "CASHIER", deInicio)
+        personas.permisosDeHoy("venue-1", "beto", listOf("orders:read"), "WAITER", delLatido)
+        personas.permisosDeHoy("venue-1", "beto", emptyList(), "WAITER", delLatido) // una baja vieja, ya deshecha
+        assertEquals(nueva, quien("5678")?.permisos)
     }
 
     @Test
     fun `guardada con un SERVIDOR sin version, se queda con la primera que llega`() {
         personas.recordar(personas.comprobacion("1234"), entrada("ana").copy(pinVersion = null))
-        personas.confirmar(guardada("ana"), null, listOf("orders:read"), "WAITER")
-        personas.confirmar(guardada("ana"), "sv-ana:4", listOf("orders:read"), "WAITER")
+        personas.confirmar("token-ana", null, listOf("orders:read"), "WAITER", personas.turno())
+        personas.confirmar("token-ana", "sv-ana:4", listOf("orders:read"), "WAITER", personas.turno())
         assertEquals("sv-ana:4", quien("1234")?.entrada?.pinVersion)
-        personas.confirmar(guardada("ana"), "sv-ana:5", listOf("orders:read"), "WAITER")
+        personas.confirmar("token-ana", "sv-ana:5", listOf("orders:read"), "WAITER", personas.turno())
         assertNull(quien("1234"))
     }
 

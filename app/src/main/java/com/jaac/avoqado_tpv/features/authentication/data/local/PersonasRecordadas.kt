@@ -6,6 +6,7 @@ import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.features.authentication.data.dto.AuthResponseDto
 import timber.log.Timber
 import java.security.SecureRandom
+import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 import javax.inject.Inject
@@ -29,6 +30,18 @@ data class PersonaRecordada(
 class PersonasRecordadas @Inject constructor(private val secureStorage: SecureStorage) {
     internal var ahora: () -> Long = System::currentTimeMillis
     private val candado = Any() // leer-cambiar-escribir, de uno en uno
+
+    // Inicio y el latido preguntan lo mismo, cada uno por su lado: vale la consulta que EMPEZÓ después, llegue cuando llegue. En memoria: ninguna sobrevive a la app.
+    private val turnos = AtomicLong()
+    private val ultimoTurno = HashMap<String, Long>()
+
+    /** Se pide justo antes de preguntar los permisos de alguien, y se entrega con la respuesta. */
+    fun turno(): Long = turnos.incrementAndGet()
+
+    private fun PersonaRecordada.esLoUltimo(turno: Long): Boolean {
+        val quien = "${entrada.venueId}|${entrada.staffId}"
+        return (turno > (ultimoTurno[quien] ?: 0L)).also { if (it) ultimoTurno[quien] = turno }
+    }
 
     private data class Guardadas(@SerializedName("sal") val sal: String, @SerializedName("personas") val personas: List<PersonaRecordada>)
 
@@ -55,20 +68,19 @@ class PersonasRecordadas @Inject constructor(private val secureStorage: SecureSt
     }
 
     /** La lista que acaba de bajar quien está adentro. Vacía = la dieron de baja. No alarga sus 30 días. */
-    fun permisosDeHoy(venueId: String, staffId: String, permisos: Collection<String>, puesto: String) =
-        cambiar { antes -> antes.mapNotNull { if (it.es(venueId, staffId)) it.conLoDeHoy(permisos, puesto) else it } }
+    fun permisosDeHoy(venueId: String, staffId: String, permisos: Collection<String>, puesto: String, turno: Long) =
+        cambiar { antes -> antes.mapNotNull { if (it.es(venueId, staffId) && it.esLoUltimo(turno)) it.conLoDeHoy(permisos, puesto) else it } }
 
     /**
-     * Lo que el SERVIDOR contestó por [persona], como estaba guardada al preguntar. Puede llegar tarde: si ya volvió a entrar con internet, o mientras
-     * tanto bajó otra lista, lo guardado es más nuevo y no se toca.
+     * Lo que el SERVIDOR contestó por la sesión [accessToken], que puede llegar tarde: si esa persona ya volvió a entrar con internet, no toca nada.
      * Con otra [pinVersion] le cambiaron el PIN: el que se recuerda ya no es el suyo. Guardada sin versión (SERVIDOR anterior), se queda con ésta.
      */
-    fun confirmar(persona: PersonaRecordada, pinVersion: String?, permisos: Collection<String>, puesto: String) = cambiar { antes ->
+    fun confirmar(accessToken: String, pinVersion: String?, permisos: Collection<String>, puesto: String, turno: Long) = cambiar { antes ->
         antes.mapNotNull {
             when {
-                it.entrada.accessToken != persona.entrada.accessToken -> it
+                it.entrada.accessToken != accessToken -> it
                 it.entrada.pinVersion != null && it.entrada.pinVersion != pinVersion -> null
-                it.permisos != persona.permisos -> it
+                !it.esLoUltimo(turno) -> it
                 else -> it.conLoDeHoy(permisos, puesto)?.let { hoy -> hoy.copy(entrada = hoy.entrada.copy(pinVersion = pinVersion)) }
             }
         }

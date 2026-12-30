@@ -457,5 +457,48 @@ class EntrarSinInternetTest {
         assertEquals(setOf("orders:read", "tpv-payments:create"), permisos.ultimaListaGuardada())
     }
 
+    @Test
+    fun `P1 lo que el latido pregunto despues de Inicio es mas nuevo aunque la vuelta empezara antes`() = runTest {
+        entroYSalio("ana", "1234")
+        elPinContesta { Response.success(entrada("beto")) }; losPermisosSon { lista("beto", listOf("orders:read")) }
+        teclea("5678")
+        val deAna = CompletableDeferred<Response<StaffPermissionsResponse>>()
+        deFondoContesta("ana") { deAna.await() }
+        deFondoContesta("beto") { lista("beto", listOf("orders:read", "tpv-payments:create", "tables:pay-any")) }
+        val latido = async { repo.alLatido(ahora = 0L) }
+        runCurrent() // la vuelta ya empezó y espera a Ana
+        losPermisosSon { lista("beto", listOf("orders:read", "tpv-payments:create")) }
+        permisos.getPermissions(forceRefresh = true)
+        deAna.complete(lista("ana", listOf("orders:read"))); latido.await()
+        repo.logout()
+        sinRed(); teclea("5678")
+        assertEquals(setOf("orders:read", "tpv-payments:create", "tables:pay-any"), permisos.ultimaListaGuardada())
+    }
+
+    @Test
+    fun `P1 una respuesta de Inicio que llega tarde no pisa lo que el latido supo despues`() = runTest {
+        elPinContesta { Response.success(entrada("ana")) }; losPermisosSon { lista("ana", listOf("orders:read")) }
+        teclea("1234")
+        val vieja = CompletableDeferred<Response<StaffPermissionsResponse>>()
+        coEvery { api.getStaffPermissions(any(), any()) } coAnswers { vieja.await() }
+        val inicio = async { permisos.getPermissions(forceRefresh = true) }
+        runCurrent()
+        deFondoContesta("ana") { lista("ana", listOf("orders:read", "tpv-payments:create")) }
+        repo.alLatido(ahora = 0L)
+        vieja.complete(lista("ana", listOf("orders:read"))); inicio.await()
+        repo.logout()
+        sinRed(); teclea("1234")
+        assertEquals(setOf("orders:read", "tpv-payments:create"), permisos.ultimaListaGuardada())
+    }
+
+    @Test
+    fun `P1 si el SERVIDOR la acepta cuando la terminal todavia creia suspendida la sucursal, se le recuerda`() = runTest {
+        almacen.guardarSucursalSuspendida(VENUE)
+        entroYSalio("ana", "1234")
+        assertFalse(recuerdaA("1234"))
+        almacen.guardarSucursalSuspendida(null) // el siguiente latido
+        assertTrue(recuerdaA("1234"))
+    }
+
     private companion object { const val VENUE = "venue-1" }
 }

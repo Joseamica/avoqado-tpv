@@ -178,6 +178,7 @@ class PermissionsRepository @Inject constructor(
         Timber.d("🔐 Fetching permissions from backend (forceRefresh=$forceRefresh)")
         val sesionAlPedir = duenoDeLaSesion(secureStorage)
         val revisionAlPedir = revisionDeRevocacion(secureStorage, sesionAlPedir)
+        val turno = personas.turno()
         return try {
             val response = apiService.getStaffPermissions()
 
@@ -206,7 +207,7 @@ class PermissionsRepository @Inject constructor(
                         cachePermissions(permissions, duenoDeLaLista)
                     }
                     // hz:5930cb52:D1: con ésta entra esa persona la próxima vez que no haya internet; vacía = la dieron de baja.
-                    personas.permisosDeHoy(permissionsData.venueId, permissionsData.staffId, permissions, permissionsData.role)
+                    personas.permisosDeHoy(permissionsData.venueId, permissionsData.staffId, permissions, permissionsData.role, turno)
                 } catch (e: Exception) {
                     // 🔴 Codex r11 (P2-2): la descarga SÍ trajo la lista vigente; lo que falló fue guardarla. No es «sin red»: la
                     // lista vieja del disco ya no vale (podría conservar un permiso que el servidor acaba de quitar).

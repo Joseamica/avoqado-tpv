@@ -2525,6 +2525,7 @@ class CheckoutVentaSinRedTest {
         vm.selectCustomer(cliente())
 
         assertTrue(vm.prepareForPayment().getOrThrow() is PaymentNavigationPayload.Order)
+        coVerify(exactly = 0) { permissions.hasPermission("orders:create") } // también pregunta al servidor si la lista ya caducó
         vm.viewModelScope.cancel()
     }
 

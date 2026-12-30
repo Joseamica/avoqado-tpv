@@ -691,9 +691,8 @@ internal fun WelcomeScreenContent(
     // sin servidor decía «Sin turno de caja» y apagaba Cobrar con la caja abierta y guardada).
     val hasOpenShift = turnoPermiteVender(currentShift, isOffline, cachedShiftInfo)
     val canOperate = hasOpenShift || !isShiftSystemEnabled // Unlock if disabled
-    // Sin conexión y sin turno conocido el motivo es la conexión, no la caja: «Abre la caja primero»
-    // mandaba a una pantalla que tampoco puede abrirla sin servidor.
-    val motivoSinTurno = if (isOffline) "Sin conexión" else "Abre la caja primero"
+    // También sin conexión: la caja se abre en el aparato y sube sola (hz:ce2d6088:D1).
+    val motivoSinTurno = "Abre la caja primero"
 
     // ⏱ Attendance gating: require clock-in before operational buttons
     val motivoSinEntrada = motivoDeAsistencia(currentTimeEntry?.status, requireClockInToLogin, leyendo = isAttendanceLoading)

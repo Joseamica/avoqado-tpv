@@ -58,7 +58,7 @@ import java.time.format.DateTimeFormatter
  * 1. **Online + Shift Open**: Green checkmark, staff name, sales
  * 2. **Online + No Shift**: Red warning, "Sin turno activo", tap to open
  * 3. **Offline + Cache**: Orange cloud-off, "Último estado conocido (hace X min)"
- * 4. **Offline + No Cache**: Orange question, "Estado desconocido"
+ * 4. **Offline + No Cache**: Orange question, "Sin caja abierta en este aparato", tap to open (works offline too)
  *
  * **Usage:**
  * ```kotlin
@@ -278,7 +278,7 @@ private fun OnlineShiftBanner(
  *
  * Displays cached shift info with "Último estado conocido" when offline — sin red en el aparato O
  * con el servidor sin contestar. Un turno ABIERTO guardado deja vender en efectivo sin conexión
- * (`turnoPermiteVender`); abrir o cerrar la caja sí necesita al servidor.
+ * (`turnoPermiteVender`); con uno cerrado, la caja se puede abrir: se guarda en el aparato y sube sola.
  */
 @Composable
 private fun OfflineCachedBanner(
@@ -349,7 +349,7 @@ private fun OfflineCachedBanner(
                     }
 
                     Text(
-                        text = "Sin conexión · último estado conocido ($minutesText)",
+                        text = if (cachedInfo.isOpen) "Sin conexión · último estado conocido ($minutesText)" else ABRIR_SIN_CONEXION,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.avoqadoColors.offlineOrange // Orange to match icon
                     )
@@ -360,11 +360,11 @@ private fun OfflineCachedBanner(
     }
 }
 
+private const val ABRIR_SIN_CONEXION = "Sin conexión · toca para abrir la caja"
+
 /**
- * Offline Unknown Banner - No cached data available
- *
- * Shows when device is offline and no cached shift data exists.
- * This typically happens on first launch without network.
+ * Sin conexión y sin ninguna caja guardada (terminal nueva, cambiada de sucursal, o el servidor había dicho «sin caja»). Otro aparato
+ * puede tener una abierta: por eso no dice «Caja cerrada». La caja se abre también sin conexión (hz:ce2d6088:D1).
  */
 @Composable
 private fun OfflineUnknownBanner(
@@ -400,7 +400,7 @@ private fun OfflineUnknownBanner(
                 // Question mark icon (orange)
                 Icon(
                     imageVector = Icons.AutoMirrored.Outlined.HelpOutline,
-                    contentDescription = "Estado desconocido",
+                    contentDescription = null,
                     tint = MaterialTheme.avoqadoColors.offlineOrange, // Darker orange
                     modifier = Modifier.size(24.dp)
                 )
@@ -410,7 +410,7 @@ private fun OfflineUnknownBanner(
                 // Unknown state info
                 Column {
                     Text(
-                        text = "Estado desconocido",
+                        text = "Sin caja abierta en este aparato",
                         style = MaterialTheme.typography.bodyMedium.copy(
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 14.sp
@@ -419,7 +419,7 @@ private fun OfflineUnknownBanner(
                     )
 
                     Text(
-                        text = "Sin conexión al servidor",
+                        text = ABRIR_SIN_CONEXION,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.avoqadoColors.offlineOrange
                     )

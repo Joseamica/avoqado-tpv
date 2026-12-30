@@ -1,0 +1,89 @@
+package com.jaac.avoqado_tpv.core.presentation.components
+
+import android.app.Application
+import android.content.ComponentName
+import androidx.activity.ComponentActivity
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
+import com.google.common.truth.Truth.assertThat
+import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
+import com.jaac.avoqado_tpv.features.shift.presentation.CachedShiftInfo
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.rules.RuleChain
+import org.junit.rules.TestRule
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.io.File
+
+/**
+ * hz:ce2d6088:D1. La caja se abre también sin internet, pero el Inicio decía «Estado desconocido · Sin conexión al servidor» y apagaba
+ * los botones de venta con «Sin conexión»: parecía que no se podía vender.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, application = Application::class, sdk = [28], qualifiers = "w360dp-h640dp-xhdpi")
+class FranjaDeCajaSinRedTest {
+    private val compose = createAndroidComposeRule<ComponentActivity>()
+
+    // Sin manifiesto en las pruebas, la actividad de Compose se registra a mano ANTES de que la regla la abra.
+    @get:Rule
+    val reglas: TestRule = RuleChain.outerRule(object : ExternalResource() {
+        override fun before() {
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            shadowOf(app.packageManager).addActivityIfNotPresent(ComponentName(app, ComponentActivity::class.java))
+        }
+    }).around(compose)
+
+    private var toques = 0
+
+    private fun pintar(ultima: CachedShiftInfo?) {
+        compose.setContent {
+            AvoqadoTheme {
+                // La letra de la app vive en los recursos y estas pruebas no los cargan.
+                MaterialTheme(typography = Typography()) {
+                    ShiftStatusBanner(shift = null, isOffline = true, cachedInfo = ultima, onClick = { toques++ })
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `sin internet y sin caja guardada dice que se toca para abrirla`() {
+        pintar(null)
+        compose.onNodeWithText("Sin caja abierta en este aparato").assertIsDisplayed()
+        compose.onNodeWithText("Sin conexión · toca para abrir la caja").assertIsDisplayed().performClick()
+        assertThat(toques).isEqualTo(1)
+    }
+
+    @Test
+    fun `sin internet, si lo ultimo que se supo es una caja cerrada, tambien`() {
+        pintar(CachedShiftInfo(isOpen = false, staffName = "", cachedMinutesAgo = 5))
+        compose.onNodeWithText("Caja cerrada").assertIsDisplayed()
+        compose.onNodeWithText("Sin conexión · toca para abrir la caja").assertIsDisplayed()
+    }
+
+    @Test
+    fun `con una caja abierta guardada no pide abrir otra`() {
+        pintar(CachedShiftInfo(isOpen = true, staffName = "", cachedMinutesAgo = 5))
+        compose.onNodeWithText("Caja abierta").assertIsDisplayed()
+        compose.onNodeWithText("Sin conexión · último estado conocido (hace 5 min)").assertIsDisplayed()
+        compose.onNodeWithText("Sin conexión · toca para abrir la caja").assertDoesNotExist()
+    }
+
+    /** `WelcomeScreenContent` pide Hilt y aquí no se puede pintar: se lee la fuente, como en `RecuadroPorPagarCableadoTest`. */
+    @Test
+    fun `sin caja, los botones de venta dicen que se abra la caja, tambien sin internet`() {
+        val inicio = File("src/main/java/com/jaac/avoqado_tpv/core/presentation/screens/WelcomeScreen.kt").readText()
+        assertThat(inicio).contains("val motivoSinTurno = \"Abre la caja primero\"")
+        // Pago rápido, Mesas y Cobrar (que comparte su motivo con Cuentas por cobrar).
+        assertThat(Regex("!canOperate -> motivoSinTurno").findAll(inicio).count()).isEqualTo(3)
+    }
+}

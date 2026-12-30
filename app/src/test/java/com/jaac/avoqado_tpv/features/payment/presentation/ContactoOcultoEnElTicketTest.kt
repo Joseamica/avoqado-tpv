@@ -21,6 +21,7 @@ import com.jaac.avoqado_tpv.features.tables.presentation.TAMANO_DE_LA_TERMINAL
 import com.jaac.avoqado_tpv.features.tables.presentation.apagado
 import com.jaac.avoqado_tpv.features.tables.presentation.cerrarPantallas
 import com.jaac.avoqado_tpv.features.tables.presentation.dice
+import com.jaac.avoqado_tpv.features.tables.presentation.laListaDesplegada
 import com.jaac.avoqado_tpv.features.tables.presentation.laVentanaAhora
 import com.jaac.avoqado_tpv.features.tables.presentation.nodos
 import com.jaac.avoqado_tpv.features.tables.presentation.queSeTocan
@@ -191,7 +192,7 @@ class ContactoOcultoEnElTicketTest {
         val llega = androidx.compose.runtime.mutableStateOf<Customer?>(null)
         nodos(enVentana = true) { WhatsAppReceiptDialog(onDismiss = {}, onSend = alEnviar, showCustomerSearch = false, clienteDeLaVenta = llega.value) }
         boton("+52").tocar()
-        boton("EE.UU.").tocar()
+        laListaDesplegada().queSeTocan().first { it.dice("\uD83C\uDDFA\uD83C\uDDF8  EE.UU. (+1)") }.tocar()
         llega.value = beto // sin teléfono: ponía México otra vez
         escribir("3050001111")
         boton("Enviar ticket").tocar()

@@ -64,7 +64,7 @@ class AsistenciaSinRedTest {
 
     private val testDispatcher = UnconfinedTestDispatcher()
     private val creados = mutableListOf<HomeViewModel>()
-    private val sinContestar = mutableListOf<kotlinx.coroutines.CompletableDeferred<kotlin.Result<TimeEntry?>>>()
+    private val sinContestar = mutableListOf<kotlinx.coroutines.CompletableDeferred<kotlin.Result<List<TimeEntry>>>>()
 
     private lateinit var secureStorage: SecureStorage
     private val authRepository = mockk<com.jaac.avoqado_tpv.features.authentication.data.repository.AuthRepository>(relaxed = true)
@@ -140,7 +140,7 @@ class AsistenciaSinRedTest {
     @Test
     fun `sin red con entrada guardada CLOCKED_IN ⇒ canWork true`() {
         dao.filas[VENUE to STAFF] = guardada(entryId = "te-1", status = "CLOCKED_IN", clockIn = "2026-10-21T09:30:00")
-        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF) } returns sinRed()
+        coEvery { timeEntryRepository.ultimosTurnos(VENUE, STAFF) } returns sinRed()
 
         val vm = crearVm()
         esperarAsistencia(vm)
@@ -157,7 +157,7 @@ class AsistenciaSinRedTest {
     fun `sin red el servidor que responde 503 o 524 también cuenta como sin red`() {
         dao.filas[VENUE to STAFF] = guardada(status = "CLOCKED_IN")
         for (codigo in listOf(500, 502, 503, 504, 520, 524, 527)) {
-            coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF) } returns
+            coEvery { timeEntryRepository.ultimosTurnos(VENUE, STAFF) } returns
                 kotlin.Result.failure(ApiException.HttpError(codigo, "borde"))
             val vm = crearVm()
             esperarAsistencia(vm)
@@ -167,7 +167,7 @@ class AsistenciaSinRedTest {
 
     @Test
     fun `sin red sin entrada guardada ⇒ como hoy`() {
-        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF) } returns sinRed()
+        coEvery { timeEntryRepository.ultimosTurnos(VENUE, STAFF) } returns sinRed()
 
         val vm = crearVm()
         esperarAsistencia(vm)
@@ -180,7 +180,7 @@ class AsistenciaSinRedTest {
     @Test
     fun `con red sin entrada ⇒ borra la guardada`() {
         dao.filas[VENUE to STAFF] = guardada(status = "CLOCKED_IN")
-        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF) } returns kotlin.Result.success(null)
+        coEvery { timeEntryRepository.ultimosTurnos(VENUE, STAFF) } returns con()
 
         val vm = crearVm()
         esperarAsistencia(vm)
@@ -191,8 +191,8 @@ class AsistenciaSinRedTest {
 
     @Test
     fun `con red con entrada ⇒ la guarda para la siguiente vez sin red`() {
-        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF) } returns
-            kotlin.Result.success(entrada(id = "te-9", status = TimeEntryStatus.ON_BREAK, clockIn = LocalDateTime.of(2026, 10, 21, 8, 5)))
+        coEvery { timeEntryRepository.ultimosTurnos(VENUE, STAFF) } returns
+            con(entrada(id = "te-9", status = TimeEntryStatus.ON_BREAK, clockIn = LocalDateTime.of(2026, 10, 21, 8, 5)))
 
         val vm = crearVm()
         esperarAsistencia(vm)
@@ -203,7 +203,7 @@ class AsistenciaSinRedTest {
         assertThat(fila?.clockInTime).isEqualTo("2026-10-21T08:05-06:00")
 
         // y esa fila se lee de vuelta tal cual cuando ya no hay red
-        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF) } returns sinRed()
+        coEvery { timeEntryRepository.ultimosTurnos(VENUE, STAFF) } returns sinRed()
         val sinRedVm = crearVm()
         esperarAsistencia(sinRedVm)
         assertThat(sinRedVm.asistencia.value.turno?.status).isEqualTo(TimeEntryStatus.ON_BREAK)
@@ -214,7 +214,7 @@ class AsistenciaSinRedTest {
     @Test
     fun `otra persona en la terminal ⇒ no usa la entrada guardada ajena`() {
         dao.filas[VENUE to "staff-ajena"] = guardada(status = "CLOCKED_IN").copy(staffId = "staff-ajena")
-        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF) } returns sinRed()
+        coEvery { timeEntryRepository.ultimosTurnos(VENUE, STAFF) } returns sinRed()
 
         val vm = crearVm()
         esperarAsistencia(vm)
@@ -226,7 +226,7 @@ class AsistenciaSinRedTest {
     @Test
     fun `otro negocio ⇒ no usa la entrada guardada de un negocio anterior`() {
         dao.filas["venue-anterior" to STAFF] = guardada(status = "CLOCKED_IN").copy(venueId = "venue-anterior")
-        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF) } returns sinRed()
+        coEvery { timeEntryRepository.ultimosTurnos(VENUE, STAFF) } returns sinRed()
 
         val vm = crearVm()
         esperarAsistencia(vm)
@@ -236,16 +236,16 @@ class AsistenciaSinRedTest {
 
     @Test
     fun `P1 una lectura vieja que llega al final no tapa la salida que se acaba de registrar`() {
-        val vieja = kotlinx.coroutines.CompletableDeferred<kotlin.Result<TimeEntry?>>()
+        val vieja = kotlinx.coroutines.CompletableDeferred<kotlin.Result<List<TimeEntry>>>()
         val preguntada = kotlinx.coroutines.CompletableDeferred<Unit>()
-        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF) } coAnswers { preguntada.complete(Unit); vieja.await() }
+        coEvery { timeEntryRepository.ultimosTurnos(VENUE, STAFF) } coAnswers { preguntada.complete(Unit); vieja.await() }
         val vm = crearVm()
         runBlocking { withTimeout(10_000) { preguntada.await() } }
 
-        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } returns kotlin.Result.success(null) // ya salió
+        coEvery { timeEntryRepository.ultimosTurnos(VENUE, STAFF, any()) } returns con() // ya salió
         vm.refreshAttendance()
         esperarAsistencia(vm)
-        vieja.complete(kotlin.Result.success(entrada(id = "te-1", status = TimeEntryStatus.CLOCKED_IN, clockIn = LocalDateTime.of(2026, 10, 21, 9, 30))))
+        vieja.complete(con(entrada(id = "te-1", status = TimeEntryStatus.CLOCKED_IN, clockIn = LocalDateTime.of(2026, 10, 21, 9, 30))))
         Thread.sleep(300) // corre en Dispatchers.IO de verdad: se le da tiempo de llegar
 
         assertThat(vm.asistencia.value.turno).isNull()
@@ -255,13 +255,13 @@ class AsistenciaSinRedTest {
     /** Codex r1 #5: con el SERVIDOR colgado, Inicio dejaba entrar a «Cobrar» a quien acababa de leer «Salida guardada». */
     @Test
     fun `P1 al volver del checador Inicio enseña lo que sabe la terminal sin esperar al SERVIDOR`() {
-        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } returns kotlin.Result.success(trabajando)
+        coEvery { timeEntryRepository.ultimosTurnos(VENUE, STAFF, any()) } returns con(trabajando)
         val vm = crearVm()
         esperarAsistencia(vm)
         assertThat(canWork(vm)).isTrue()
 
-        val colgado = kotlinx.coroutines.CompletableDeferred<kotlin.Result<TimeEntry?>>().also(sinContestar::add)
-        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } coAnswers { colgado.await() }
+        val colgado = kotlinx.coroutines.CompletableDeferred<kotlin.Result<List<TimeEntry>>>().also(sinContestar::add)
+        coEvery { timeEntryRepository.ultimosTurnos(VENUE, STAFF, any()) } coAnswers { colgado.await() }
         dao.filas.clear() // la fila de checadas ya anotó su salida
         vm.refreshAttendance()
         esperarA { motivo(vm) == "Registra tu entrada" }
@@ -273,14 +273,14 @@ class AsistenciaSinRedTest {
     @Test
     fun `P1 despues de un no del SERVIDOR, volver al Inicio no enseña lo guardado`() {
         dao.filas[VENUE to STAFF] = guardada(status = "CLOCKED_IN")
-        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } returns kotlin.Result.failure(ApiException.HttpError(403, "sin permiso"))
+        coEvery { timeEntryRepository.ultimosTurnos(VENUE, STAFF, any()) } returns kotlin.Result.failure(ApiException.HttpError(403, "sin permiso"))
         val vm = crearVm()
         esperarAsistencia(vm)
         val vistos = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
         val mira = kotlinx.coroutines.CoroutineScope(Dispatchers.Unconfined).launch { vm.asistencia.collect { a -> a.turno?.let { vistos += it.id } } }
         val preguntada = kotlinx.coroutines.CompletableDeferred<Unit>()
-        val colgado = kotlinx.coroutines.CompletableDeferred<kotlin.Result<TimeEntry?>>().also(sinContestar::add)
-        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } coAnswers { preguntada.complete(Unit); colgado.await() }
+        val colgado = kotlinx.coroutines.CompletableDeferred<kotlin.Result<List<TimeEntry>>>().also(sinContestar::add)
+        coEvery { timeEntryRepository.ultimosTurnos(VENUE, STAFF, any()) } coAnswers { preguntada.complete(Unit); colgado.await() }
         vm.refreshAttendance()
         runBlocking { withTimeout(10_000) { preguntada.await() } }
         assertThat(vistos).isEmpty()
@@ -291,13 +291,13 @@ class AsistenciaSinRedTest {
     /** Dirección r1: ese «no» a una lectura de fondo deja el turno que se veía; la salida recién guardada sí lo apaga. */
     @Test
     fun `P1 despues de un no del SERVIDOR, la salida recien guardada si apaga los botones`() {
-        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } returns kotlin.Result.success(trabajando)
+        coEvery { timeEntryRepository.ultimosTurnos(VENUE, STAFF, any()) } returns con(trabajando)
         val vm = crearVm()
         esperarAsistencia(vm)
         leerDeFondo(vm, kotlin.Result.failure(ApiException.HttpError(403, "sin permiso")))
         assertThat(canWork(vm)).isTrue()
-        val colgado = kotlinx.coroutines.CompletableDeferred<kotlin.Result<TimeEntry?>>().also(sinContestar::add)
-        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } coAnswers { colgado.await() }
+        val colgado = kotlinx.coroutines.CompletableDeferred<kotlin.Result<List<TimeEntry>>>().also(sinContestar::add)
+        coEvery { timeEntryRepository.ultimosTurnos(VENUE, STAFF, any()) } coAnswers { colgado.await() }
         dao.filas.clear() // la fila de checadas ya anotó su salida
         vm.refreshAttendance()
         esperarA { motivo(vm) == "Registra tu entrada" }
@@ -306,13 +306,13 @@ class AsistenciaSinRedTest {
     /** hz:784afc7f:D3: Inicio pregunta solo cada 15 s; lo que se marcó en la tablet se ve sin deslizar y sin que nada parpadee. */
     @Test
     fun `lo que se marca en la tablet llega al Inicio sin decir Cargando`() {
-        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF) } returns kotlin.Result.success(null)
+        coEvery { timeEntryRepository.ultimosTurnos(VENUE, STAFF) } returns con()
         val vm = crearVm()
         esperarAsistencia(vm)
         assertThat(motivo(vm)).isEqualTo("Registra tu entrada")
 
         for ((contesta, dice) in listOf(trabajando to null, trabajando.copy(status = TimeEntryStatus.ON_BREAK) to "Estás en descanso", trabajando to null, null to "Registra tu entrada")) {
-            assertThat(leerDeFondo(vm, kotlin.Result.success(contesta))).containsExactly(false)
+            assertThat(leerDeFondo(vm, con(contesta))).containsExactly(false)
             assertThat(motivo(vm)).isEqualTo(dice)
             assertThat(dao.filas[VENUE to STAFF]?.status).isEqualTo(contesta?.status?.name) // y es lo que dirá si luego se va la red
         }
@@ -320,13 +320,13 @@ class AsistenciaSinRedTest {
 
     @Test
     fun `si la lectura de fondo falla se queda lo que se veia, y lo guardado tambien`() {
-        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF) } returns kotlin.Result.success(trabajando)
+        coEvery { timeEntryRepository.ultimosTurnos(VENUE, STAFF) } returns con(trabajando)
         val vm = crearVm()
         esperarAsistencia(vm)
         val guardado = dao.filas.toMap()
         assertThat(guardado).isNotEmpty()
 
-        for ((falla, sinConexion) in listOf(sinRed() to true) + listOf(401, 403, 404, 429, 500, 503).map { kotlin.Result.failure<TimeEntry?>(ApiException.HttpError(it, "falla")) to (it >= 500) }) {
+        for ((falla, sinConexion) in listOf(sinRed() to true) + listOf(401, 403, 404, 429, 500, 503).map { kotlin.Result.failure<List<TimeEntry>>(ApiException.HttpError(it, "falla")) to (it >= 500) }) {
             leerDeFondo(vm, falla)
             assertThat(canWork(vm)).isTrue()
             assertThat(vm.clockInTime.value).isEqualTo("Desde las 09:30")
@@ -337,9 +337,9 @@ class AsistenciaSinRedTest {
 
     @Test
     fun `P1 la lectura de fondo no corta la que va en curso, y deslizar si la corta`() {
-        val lenta = kotlinx.coroutines.CompletableDeferred<kotlin.Result<TimeEntry?>>()
+        val lenta = kotlinx.coroutines.CompletableDeferred<kotlin.Result<List<TimeEntry>>>()
         val preguntas = java.util.concurrent.atomic.AtomicInteger()
-        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } coAnswers { preguntas.incrementAndGet(); lenta.await() }
+        coEvery { timeEntryRepository.ultimosTurnos(VENUE, STAFF, any()) } coAnswers { preguntas.incrementAndGet(); lenta.await() }
         val vm = crearVm()
         esperarA { preguntas.get() == 1 }
 
@@ -347,16 +347,16 @@ class AsistenciaSinRedTest {
         Thread.sleep(200)
         assertThat(preguntas.get()).isEqualTo(1)
 
-        lenta.complete(kotlin.Result.success(trabajando))
+        lenta.complete(con(trabajando))
         esperarAsistencia(vm)
         assertThat(canWork(vm)).isTrue()
 
         // La de fondo pregunta y se queda esperando; sale en la tablet y desliza: manda la nueva, aunque la vieja sí llegue después.
         val (vieja, _) = leerDeFondoSinRespuesta(vm)
-        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF) } returns kotlin.Result.success(null)
+        coEvery { timeEntryRepository.ultimosTurnos(VENUE, STAFF) } returns con()
         vm.refreshDashboard()
         esperarA { vm.asistencia.value.turno == null }
-        vieja.complete(kotlin.Result.success(trabajando))
+        vieja.complete(con(trabajando))
         Thread.sleep(300)
         assertThat(motivo(vm)).isEqualTo("Registra tu entrada")
         assertThat(dao.filas).isEmpty()
@@ -365,7 +365,7 @@ class AsistenciaSinRedTest {
     /** Que una respuesta vieja no reviva una salida lo cuida la fila de checadas (`ColaDeChecadasTest`). */
     @Test
     fun `al salir del Inicio se suelta la lectura de fondo`() {
-        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF) } returns kotlin.Result.success(trabajando)
+        coEvery { timeEntryRepository.ultimosTurnos(VENUE, STAFF) } returns con(trabajando)
         val vm = crearVm()
         esperarAsistencia(vm)
         val (_, inicio) = leerDeFondoSinRespuesta(vm)
@@ -377,10 +377,10 @@ class AsistenciaSinRedTest {
     /** hz:47a60776:D2 */
     @Test
     fun `lo que sube o se quita de fondo se ve en Inicio sin esperar los 15 segundos`() {
-        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } returns kotlin.Result.success(null)
+        coEvery { timeEntryRepository.ultimosTurnos(VENUE, STAFF, any()) } returns con()
         val vm = crearVm()
         esperarAsistencia(vm)
-        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } returns kotlin.Result.success(trabajando)
+        coEvery { timeEntryRepository.ultimosTurnos(VENUE, STAFF, any()) } returns con(trabajando)
         vm.entendido("k1")
         esperarA { vm.asistencia.value.turno?.id == "te-1" }
     }
@@ -388,12 +388,12 @@ class AsistenciaSinRedTest {
     /** Codex r4 #8: la confirmación de su propia salida cortaba la lectura que apaga «Cobrar», y la que seguía esperaba al SERVIDOR. */
     @Test
     fun `P1 cuando la fila avisa que algo cambio, Inicio enseña lo que sabe la terminal sin esperar al SERVIDOR`() {
-        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } returns kotlin.Result.success(trabajando)
+        coEvery { timeEntryRepository.ultimosTurnos(VENUE, STAFF, any()) } returns con(trabajando)
         val vm = crearVm()
         esperarAsistencia(vm)
         assertThat(canWork(vm)).isTrue()
-        val colgado = kotlinx.coroutines.CompletableDeferred<kotlin.Result<TimeEntry?>>().also(sinContestar::add)
-        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } coAnswers { colgado.await() }
+        val colgado = kotlinx.coroutines.CompletableDeferred<kotlin.Result<List<TimeEntry>>>().also(sinContestar::add)
+        coEvery { timeEntryRepository.ultimosTurnos(VENUE, STAFF, any()) } coAnswers { colgado.await() }
         dao.filas.clear() // la fila de checadas ya anotó su salida
         cola.quitar("k1") // y avisa
         esperarA { motivo(vm) == "Registra tu entrada" }
@@ -404,9 +404,9 @@ class AsistenciaSinRedTest {
     @Test
     fun `P1 antes de la primera respuesta lo guardado no enciende los botones aunque avise la fila`() {
         dao.filas[VENUE to STAFF] = guardada(status = "CLOCKED_IN")
-        val contestan = kotlinx.coroutines.CompletableDeferred<kotlin.Result<TimeEntry?>>().also(sinContestar::add)
+        val contestan = kotlinx.coroutines.CompletableDeferred<kotlin.Result<List<TimeEntry>>>().also(sinContestar::add)
         val lecturas = java.util.concurrent.atomic.AtomicInteger()
-        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } coAnswers { lecturas.incrementAndGet(); contestan.await() }
+        coEvery { timeEntryRepository.ultimosTurnos(VENUE, STAFF, any()) } coAnswers { lecturas.incrementAndGet(); contestan.await() }
         val vm = crearVm()
         esperarA { lecturas.get() == 1 }
         cola.quitar("la de otra persona")
@@ -420,7 +420,7 @@ class AsistenciaSinRedTest {
     /** hz:47a60776:D2: a quien ya estaba adentro al actualizarse la app le falta la firma. Se pide sola, y sólo donde se checa. */
     @Test
     fun `la firma del checador se pide sola al abrir Inicio si falta, y no en un negocio que no checa`() {
-        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } returns kotlin.Result.success(null)
+        coEvery { timeEntryRepository.ultimosTurnos(VENUE, STAFF, any()) } returns con()
         every { secureStorage.getFirmaChecador() } returns null
         pideLaEntrada(false)
         esperarAsistencia(crearVm())
@@ -438,7 +438,7 @@ class AsistenciaSinRedTest {
     /** Codex r1 #8 */
     @Test
     fun `la firma tambien se pide donde la entrada es opcional, si la persona tiene turno abierto`() {
-        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } returns kotlin.Result.success(trabajando)
+        coEvery { timeEntryRepository.ultimosTurnos(VENUE, STAFF, any()) } returns con(trabajando)
         every { secureStorage.getFirmaChecador() } returns null
         pideLaEntrada(false)
         crearVm()
@@ -448,13 +448,13 @@ class AsistenciaSinRedTest {
     /** Codex r2 #6: la entrada se marcó en la tablet con el Inicio de la terminal ya abierto. Si no llega la firma, no se pide en cada lectura. */
     @Test
     fun `P1 la firma se pide cuando la terminal se entera del turno, y una sola vez`() {
-        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } returns kotlin.Result.success(null)
+        coEvery { timeEntryRepository.ultimosTurnos(VENUE, STAFF, any()) } returns con()
         every { secureStorage.getFirmaChecador() } returns null
         pideLaEntrada(false)
         val vm = crearVm()
         esperarAsistencia(vm)
         coVerify(exactly = 0) { authRepository.comprobarMiPin() }
-        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } returns kotlin.Result.success(trabajando)
+        coEvery { timeEntryRepository.ultimosTurnos(VENUE, STAFF, any()) } returns con(trabajando)
         vm.refreshDashboard()
         coVerify(timeout = 10_000, exactly = 1) { authRepository.comprobarMiPin() }
         pideLaEntrada(true)
@@ -465,29 +465,29 @@ class AsistenciaSinRedTest {
     /** Codex r1 #4: el dueño lo cambia en Ajustes de la terminal o en el panel; el Inicio no vuelve a nacer. */
     @Test
     fun `si el negocio empieza a pedir la entrada el Inicio se entera, y si deja de pedirla ya no pregunta`() {
-        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, any()) } returns kotlin.Result.success(null)
+        coEvery { timeEntryRepository.ultimosTurnos(VENUE, STAFF, any()) } returns con()
         pideLaEntrada(false)
         val vm = crearVm()
         esperarAsistencia(vm)
         runBlocking { vm.ponerAlDiaLaAsistencia() }
         assertThat(motivo(vm)).isNull()
-        coVerify(exactly = 0) { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, deFondo = true) }
+        coVerify(exactly = 0) { timeEntryRepository.ultimosTurnos(VENUE, STAFF, deFondo = true) }
 
         pideLaEntrada(true)
         runBlocking { vm.ponerAlDiaLaAsistencia() }
         assertThat(motivo(vm)).isEqualTo("Registra tu entrada")
-        coVerify(exactly = 1) { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, deFondo = true) }
+        coVerify(exactly = 1) { timeEntryRepository.ultimosTurnos(VENUE, STAFF, deFondo = true) }
 
         pideLaEntrada(false)
         runBlocking { vm.ponerAlDiaLaAsistencia() }
         assertThat(motivo(vm)).isNull()
-        coVerify(exactly = 1) { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, deFondo = true) }
+        coVerify(exactly = 1) { timeEntryRepository.ultimosTurnos(VENUE, STAFF, deFondo = true) }
     }
 
     @Test
     fun `un 403 del servidor es una respuesta, no un sin red ⇒ no resucita la guardada ni la borra`() {
         dao.filas[VENUE to STAFF] = guardada(status = "CLOCKED_IN")
-        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF) } returns
+        coEvery { timeEntryRepository.ultimosTurnos(VENUE, STAFF) } returns
             kotlin.Result.failure(ApiException.HttpError(403, "sin permiso"))
 
         val vm = crearVm()
@@ -506,7 +506,7 @@ class AsistenciaSinRedTest {
     fun `repositorio - un IOException o un timeout es NetworkError y servidorNoContesto`() = runBlocking {
         for (e in listOf(IOException("Unable to resolve host"), SocketTimeoutException("timeout"))) {
             coEvery { api.getMyTimeEntries(any(), any(), any(), any(), any()) } throws e
-            val falla = repo.findActiveEntryForStaff(VENUE, STAFF).exceptionOrNull()
+            val falla = repo.ultimosTurnos(VENUE, STAFF).exceptionOrNull()
             assertThat(falla).isInstanceOf(ApiException.NetworkError::class.java)
             assertThat((falla as ApiException).servidorNoContesto).isTrue()
         }
@@ -517,7 +517,7 @@ class AsistenciaSinRedTest {
         for (codigo in listOf(502, 503, 504, 520, 524, 527)) {
             coEvery { api.getMyTimeEntries(any(), any(), any(), any(), any()) } returns
                 Response.error(codigo, "".toResponseBody())
-            val falla = repo.findActiveEntryForStaff(VENUE, STAFF).exceptionOrNull()
+            val falla = repo.ultimosTurnos(VENUE, STAFF).exceptionOrNull()
             assertThat(falla).isInstanceOf(ApiException.HttpError::class.java)
             assertThat((falla as ApiException.HttpError).code).isEqualTo(codigo)
             assertThat(falla.servidorNoContesto).isTrue()
@@ -529,7 +529,7 @@ class AsistenciaSinRedTest {
         for (codigo in listOf(400, 403, 500, 501)) {
             coEvery { api.getMyTimeEntries(any(), any(), any(), any(), any()) } returns
                 Response.error(codigo, "".toResponseBody())
-            val falla = repo.findActiveEntryForStaff(VENUE, STAFF).exceptionOrNull()
+            val falla = repo.ultimosTurnos(VENUE, STAFF).exceptionOrNull()
             assertThat((falla as ApiException).servidorNoContesto).isFalse()
         }
     }
@@ -548,7 +548,7 @@ class AsistenciaSinRedTest {
         coEvery { api.getMyTimeEntries(any(), any(), any(), any(), any(), any()) } returns
             Response.success(TimeEntriesListResponseDto(success = true, data = listOf(dto), meta = null))
         try {
-            assertThat(repo.findActiveEntryForStaff(VENUE, STAFF).getOrThrow()?.clockInTime).isEqualTo(LocalDateTime.of(2026, 10, 21, 10, 30))
+            assertThat(repo.ultimosTurnos(VENUE, STAFF).getOrThrow().single().clockInTime).isEqualTo(LocalDateTime.of(2026, 10, 21, 10, 30))
         } finally {
             com.jaac.avoqado_tpv.core.util.VenueTimeZone.invalidateCache()
         }
@@ -560,7 +560,7 @@ class AsistenciaSinRedTest {
         coEvery { api.getMyTimeEntries(any(), any(), any(), any(), any(), any()) } returns
             Response.error(404, "Not Found".toResponseBody())
         for (deFondo in listOf(false, true)) {
-            val falla = repo.findActiveEntryForStaff(VENUE, STAFF, deFondo).exceptionOrNull()
+            val falla = repo.ultimosTurnos(VENUE, STAFF, deFondo).exceptionOrNull()
             assertThat((falla as ApiException.HttpError).code).isEqualTo(404)
         }
     }
@@ -571,8 +571,8 @@ class AsistenciaSinRedTest {
         val marcas = mutableListOf<String?>()
         coEvery { api.getMyTimeEntries(any(), any(), any(), any(), any(), captureNullable(marcas)) } returns
             Response.success(TimeEntriesListResponseDto(success = true, data = emptyList(), meta = null))
-        repo.findActiveEntryForStaff(VENUE, STAFF)
-        repo.findActiveEntryForStaff(VENUE, STAFF, deFondo = true)
+        repo.ultimosTurnos(VENUE, STAFF)
+        repo.ultimosTurnos(VENUE, STAFF, deFondo = true)
         assertThat(marcas).containsExactly(null, "1").inOrder()
 
         val parametro = ApiService::class.java.methods.first { it.name == "getMyTimeEntries" }.parameterAnnotations
@@ -591,11 +591,11 @@ class AsistenciaSinRedTest {
         try {
             for (codigo in listOf(401, 404, 429, 500, 503)) {
                 coEvery { api.getMyTimeEntries(any(), any(), any(), any(), any(), any()) } returns Response.error(codigo, "".toResponseBody())
-                repo.findActiveEntryForStaff(VENUE, STAFF, deFondo = true)
+                repo.ultimosTurnos(VENUE, STAFF, deFondo = true)
             }
             val preguntada = kotlinx.coroutines.CompletableDeferred<Unit>()
             coEvery { api.getMyTimeEntries(any(), any(), any(), any(), any(), any()) } coAnswers { preguntada.complete(Unit); kotlinx.coroutines.awaitCancellation() }
-            val lectura = launch(Dispatchers.IO) { repo.findActiveEntryForStaff(VENUE, STAFF, deFondo = true) }
+            val lectura = launch(Dispatchers.IO) { repo.ultimosTurnos(VENUE, STAFF, deFondo = true) }
             preguntada.await()
             lectura.cancelAndJoin()
         } finally {
@@ -608,9 +608,9 @@ class AsistenciaSinRedTest {
     fun `repositorio - 200 sin entradas activas sigue siendo exito sin entrada`() = runBlocking {
         coEvery { api.getMyTimeEntries(any(), any(), any(), any(), any()) } returns
             Response.success(TimeEntriesListResponseDto(success = true, data = emptyList(), meta = null))
-        val r = repo.findActiveEntryForStaff(VENUE, STAFF)
+        val r = repo.ultimosTurnos(VENUE, STAFF)
         assertThat(r.isSuccess).isTrue()
-        assertThat(r.getOrNull()).isNull()
+        assertThat(r.getOrThrow()).isEmpty()
     }
 
     // ───────────────────────── ayudas ─────────────────────────
@@ -672,10 +672,10 @@ class AsistenciaSinRedTest {
      * El Inicio pregunta solo y el SERVIDOR no contesta hasta que se complete lo que regresa. `NonCancellable`: como una respuesta que ya venía
      * en camino, llega aunque la lectura se haya soltado. El Job es el Inicio a la vista.
      */
-    private fun leerDeFondoSinRespuesta(vm: HomeViewModel): Pair<kotlinx.coroutines.CompletableDeferred<kotlin.Result<TimeEntry?>>, Job> {
+    private fun leerDeFondoSinRespuesta(vm: HomeViewModel): Pair<kotlinx.coroutines.CompletableDeferred<kotlin.Result<List<TimeEntry>>>, Job> {
         val preguntada = kotlinx.coroutines.CompletableDeferred<Unit>()
-        val contesta = kotlinx.coroutines.CompletableDeferred<kotlin.Result<TimeEntry?>>().also { sinContestar += it }
-        coEvery { timeEntryRepository.findActiveEntryForStaff(VENUE, STAFF, deFondo = true) } coAnswers {
+        val contesta = kotlinx.coroutines.CompletableDeferred<kotlin.Result<List<TimeEntry>>>().also { sinContestar += it }
+        coEvery { timeEntryRepository.ultimosTurnos(VENUE, STAFF, deFondo = true) } coAnswers {
             preguntada.complete(Unit)
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { contesta.await() }
         }
@@ -685,7 +685,7 @@ class AsistenciaSinRedTest {
     }
 
     /** Una lectura de fondo entera, con el SERVIDOR contestando [respuesta]. Regresa todo lo que «Cargando…» valió mientras tanto. */
-    private fun leerDeFondo(vm: HomeViewModel, respuesta: kotlin.Result<TimeEntry?>): Set<Boolean> {
+    private fun leerDeFondo(vm: HomeViewModel, respuesta: kotlin.Result<List<TimeEntry>>): Set<Boolean> {
         val cargando = java.util.concurrent.ConcurrentHashMap.newKeySet<Boolean>()
         val mira = kotlinx.coroutines.CoroutineScope(Dispatchers.Unconfined).launch { vm.isAttendanceLoading.collect { cargando += it } }
         val (contesta, inicio) = leerDeFondoSinRespuesta(vm)
@@ -699,7 +699,8 @@ class AsistenciaSinRedTest {
     private fun motivo(vm: HomeViewModel) = motivoDeAsistencia(vm.asistencia.value.turno?.status, vm.requireClockInToLogin.value, vm.isAttendanceLoading.value)
     private fun canWork(vm: HomeViewModel) = motivo(vm) == null
 
-    private fun sinRed() = kotlin.Result.failure<TimeEntry?>(ApiException.NetworkError(IOException("sin red")))
+    private fun con(vararg turnos: TimeEntry?) = kotlin.Result.success(turnos.filterNotNull())
+    private fun sinRed() = kotlin.Result.failure<List<TimeEntry>>(ApiException.NetworkError(IOException("sin red")))
 
     private fun guardada(entryId: String = "te-1", status: String, clockIn: String? = "2026-10-21T09:30:00") =
         CachedTimeEntryEntity(VENUE, STAFF, entryId, status, clockIn, cachedAt = 1_000L)

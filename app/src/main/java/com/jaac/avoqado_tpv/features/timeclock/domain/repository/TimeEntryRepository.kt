@@ -8,16 +8,15 @@ import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntry
 interface TimeEntryRepository {
 
     /**
-     * Find active time entry for a specific staff member
+     * Los últimos turnos de esa persona, abiertos y cerrados, del más nuevo al más viejo
      *
      * @param venueId Venue identifier
      * @param staffId Staff member identifier
      * @param deFondo nadie la pidió en pantalla: con la sesión vencida falla sin enseñar «Verificando sesión…»
-     * @return Result with TimeEntry if clocked in, null if not
      */
-    suspend fun findActiveEntryForStaff(
+    suspend fun ultimosTurnos(
         venueId: String,
         staffId: String,
         deFondo: Boolean = false,
-    ): Result<TimeEntry?>
+    ): Result<List<TimeEntry>>
 }

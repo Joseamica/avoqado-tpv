@@ -281,7 +281,7 @@ fun WhatsAppReceiptDialog(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 150.dp)
+                                    .heightIn(max = if (elegido == null) 150.dp else 90.dp) // con la nota de abajo, «Enviar» se salía de la terminal
                                     .verticalScroll(rememberScrollState()),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {

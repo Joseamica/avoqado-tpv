@@ -3286,7 +3286,7 @@ internal fun EmailReceiptDialog(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 180.dp)
+                            .heightIn(max = if (elegido == null) 180.dp else 90.dp) // con la nota de abajo, «Enviar» se salía de la terminal
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {

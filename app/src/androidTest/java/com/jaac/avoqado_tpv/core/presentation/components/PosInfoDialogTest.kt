@@ -89,7 +89,6 @@ class PosInfoDialogTest {
                             staffName = "Prueba local",
                             clockInTime = null,
                             currentShift = null,
-                            isShiftSystemEnabled = true,
                             isOffline = true,
                             requireClockInToLogin = true,
                             onStartPaymentWithAmount = { operationalActions++ },

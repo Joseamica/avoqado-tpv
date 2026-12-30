@@ -231,6 +231,28 @@ class CajaTrabadaSinPermisoRoomTest {
         assertThat(db.localShiftSessionDao().contar(venue)).isEqualTo(0)
     }
 
+    /** hz:ce2d6088:D1, Codex r4 H1: el tope tapaba el 403 con una falla de red, y la terminal ofrecía «Abrir caja». */
+    @Test fun `si el SERVIDOR dijo 403 y la pregunta sin cifras se cuelga, el 403 se queda`() = runTest {
+        entraCocina()
+        coEvery { api.getShiftIdentity(venue, any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+
+        val r = repo.getCurrentShift(venue, topeMs = 5_000L)
+
+        assertThat(((r as Result.Error).exception as ApiException.HttpError).code).isEqualTo(403)
+    }
+
+    @Test fun `con tope, un SERVIDOR colgado es lo mismo que no tener red`() = runTest {
+        coEvery { api.getCurrentShift(venue) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+        val sinCaja = repo.getCurrentShift(venue, topeMs = 5_000L)
+        assertThat((sinCaja as Result.Error).exception.servidorNoContesto).isTrue()
+
+        val ayer = cajaDeAyerVistaCerrada()
+        coEvery { api.getCurrentShift(venue) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+        val cerrada = repo.getCurrentShift(venue, topeMs = 5_000L).getOrThrow()!!
+        assertThat(cerrada.localShiftSessionId).isEqualTo(ayer.localSessionId)
+        assertThat(cerrada.sinConfirmar).isTrue()
+    }
+
     @Test fun `una caja de otra sucursal no se adopta`() = runTest {
         entraCocina()
         sinCifras(identidad(venueId = "otra-sucursal"))

@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.core.printer
 
+import com.jaac.avoqado_tpv.features.payment.domain.PaymentState
 import com.jaac.avoqado_tpv.features.payment.domain.model.DescuentoConNombre
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -37,6 +38,22 @@ object TotalesDelCobro {
             limpios.fold(BigDecimal.ZERO) { s, d -> s + d.monto }.compareTo(p.descuento) == 0
         return if (sirven) limpios else listOf(DescuentoConNombre("Descuento", p.descuento))
     }
+
+    /**
+     * hz:2eb4740a:D13: lo que «Ver detalles de la venta» resta debajo de los productos: lo mismo que el papel, sin la cortesía, que ahí ya se ve
+     * en $0.00 (la de «Cobrar» se guarda a precio completo, con su descuento aparte). Si algo no cuadra, sólo los productos.
+     */
+    fun descuentosDelDetalle(cobro: PaymentState.Success): List<DescuentoConNombre> = runCatching {
+        fun dinero(texto: String?) = texto?.toBigDecimalOrNull() ?: BigDecimal.ZERO
+        val renglones = cobro.orderItems.orEmpty()
+        val papel = desdeLoCobrado(
+            dinero(cobro.amount), dinero(cobro.tipAmount), dinero(cobro.discountAmount), renglones.map { it.totalPrice }, cobro.receipt?.cargo ?: BigDecimal.ZERO,
+        )
+        descuentosDelPapel(
+            papel.copy(descuento = papel.descuento - renglones.filter { it.isCortesia }.sumOf { it.totalPrice }),
+            (cobro.receipt?.descuentos ?: cobro.descuentos)?.filterNot { it.nombre == "Cortesía" },
+        )
+    }.getOrDefault(emptyList())
 
     /** Lo que imprime la PAX antes del divisor y el TOTAL, en el orden de las apps: Subtotal → Descuento → Cargo → leyenda → Propina. */
     fun renglonesPax(p: Papel, leyenda: List<String>, descuentos: List<DescuentoConNombre>? = null): List<String> = buildList {

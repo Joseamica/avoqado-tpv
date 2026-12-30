@@ -1,7 +1,13 @@
 package com.jaac.avoqado_tpv.core.printer
 
+import com.jaac.avoqado_tpv.features.ordering.domain.KitchenStatus
+import com.jaac.avoqado_tpv.features.ordering.domain.OrderItem
+import com.jaac.avoqado_tpv.features.payment.domain.PaymentState
+import com.jaac.avoqado_tpv.features.payment.domain.model.DescuentoConNombre
+import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt
 import java.io.File
 import java.math.BigDecimal
+import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -219,5 +225,34 @@ class TotalesDelCobroTest {
             TotalesDelCobro.renglonesDeNota("1x Hamburguesa\n       2x Papas — chicas"),
         )
         assertEquals(listOf("2     Pizza              $360.00"), TotalesDelCobro.renglonesDelProducto("2", "Pizza", "$360.00"))
+    }
+
+    /** hz:2eb4740a:D13 (Codex código r2 #2 y #3): lo que resta «Ver detalles de la venta», que enseña la cortesía en $0.00. */
+    @Test
+    fun `el detalle de la venta resta lo que el papel, sin la cortesia que ya va en cero`() {
+        fun producto(total: String, cortesia: Boolean = false) = OrderItem(
+            id = total, orderId = "o", productId = "p", productName = "Café", productSku = null, quantity = 1, unitPrice = d(total), totalPrice = d(total),
+            notes = null, isCortesia = cortesia, kitchenStatus = KitchenStatus.PENDING, createdAt = Instant.EPOCH, sentToKitchenAt = null,
+        )
+        fun detalle(cobrado: String, descuento: String?, renglones: List<OrderItem>, delRecibo: List<DescuentoConNombre>? = null, propina: String? = null) =
+            TotalesDelCobro.descuentosDelDetalle(
+                PaymentState.Success(
+                    authCode = "EFECTIVO", amount = cobrado, tipAmount = propina, orderItems = renglones, discountAmount = descuento,
+                    receipt = delRecibo?.let { PaymentReceipt("p", "", "", d(cobrado), BigDecimal.ZERO, descuentos = it) },
+                ),
+            ).map { "${it.nombre} ${it.monto.toPlainString()}" }
+        val feliz = DescuentoConNombre("Hora feliz", d("20.00"))
+        val conCortesia = listOf(producto("100.00"), producto("50.00", cortesia = true))
+
+        // «Cobrar»: $100 con 20 % y otro de $50 regalado. Restaba también los $50 y daba $30 de $80 cobrados.
+        assertEquals(listOf("Hora feliz 20.00"), detalle("80.00", "70.00", conCortesia, listOf(DescuentoConNombre("Cortesía", d("50.00")), feliz)))
+        assertEquals(emptyList<String>(), detalle("100.00", "50.00", conCortesia, listOf(DescuentoConNombre("Cortesía", d("50.00")))))
+        // Sin recibo todavía: el importe, sin su nombre. Con propina, igual.
+        assertEquals(listOf("Descuento 20.00"), detalle("90.00", "20.00", listOf(producto("100.00")), propina = "10.00"))
+        // Mesas: la cortesía se guarda en $0 y no viene en el descuento.
+        assertEquals(listOf("Hora feliz 20.00"), detalle("80.00", "20.00", listOf(producto("100.00"), producto("0.00", cortesia = true)), listOf(feliz)))
+        // Un abono, o una venta sin descuento: sólo los productos.
+        assertEquals(emptyList<String>(), detalle("40.00", "20.00", listOf(producto("100.00")), listOf(feliz)))
+        assertEquals(emptyList<String>(), detalle("100.00", null, listOf(producto("100.00"))))
     }
 }

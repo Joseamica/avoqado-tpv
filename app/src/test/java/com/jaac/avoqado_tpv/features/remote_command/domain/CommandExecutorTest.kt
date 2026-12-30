@@ -81,7 +81,8 @@ class CommandExecutorTest {
         mockHeartbeatRepository = mockk(relaxed = true)
 
         coEvery { retiroDeTerminal.yaSubio() } returns true
-        coEvery { mockHeartbeatRepository.permitCommand(any(), any()) } returns com.jaac.avoqado_tpv.core.domain.models.Result.Success(true)
+        coEvery { retiroDeTerminal.avisoSiGuarda() } returns null
+        coEvery { mockHeartbeatRepository.permitCommand(any(), any(), any()) } returns com.jaac.avoqado_tpv.core.domain.models.Result.Success(true)
         // Setup secure storage to return test terminal ID
         every { mockSecureStorage.getSerialNumber() } returns testTerminalId
 
@@ -233,13 +234,26 @@ class CommandExecutorTest {
             assertThat(espera.status).isEqualTo(TpvCommandResultStatus.DEFERRED)
             assertThat(espera.message).isEqualTo(MOTIVO_PENDIENTES)
         }
-        coVerify(exactly = 0) { mockHeartbeatRepository.permitCommand(any(), any()) }
+        coVerify(exactly = 0) { mockHeartbeatRepository.permitCommand(any(), any(), any()) }
         verify(exactly = 0) { mockSecureStorage.clearAll() }
         assertThat(commandExecutor.execute(createCommand(TpvCommandType.RESTART).copy(commandId = "d1-restart")).message).isNotEqualTo(MOTIVO_PENDIENTES)
 
         coEvery { retiroDeTerminal.yaSubio() } returns true
         commandExecutor.execute(createCommand(TpvCommandType.FACTORY_RESET).copy(commandId = "d1-FACTORY_RESET"))
         verify(exactly = 1) { mockSecureStorage.clearAll() }
+    }
+
+    /**
+     * hz:f41aa8e2:D2 (Codex r6): sin nadie adentro, `yaSubio()` no espera lo que ya nadie puede subir. Repetir un traslado sólo se pide cuando la terminal
+     * no guarda nada: con algo guardado el SERVIDOR contesta como siempre y «Activar Terminal» lo sigue diciendo.
+     */
+    @Test fun `P1 D2 solo pide repetir un traslado si no guarda nada`() = runTest {
+        commandExecutor.execute(createCommand(TpvCommandType.FACTORY_RESET).copy(commandId = "limpia"))
+        coVerify(exactly = 1) { mockHeartbeatRepository.permitCommand("limpia", testTerminalId, true) }
+
+        coEvery { retiroDeTerminal.avisoSiGuarda() } returns "Esta terminal tiene 1 cobro"
+        commandExecutor.execute(createCommand(TpvCommandType.FACTORY_RESET).copy(commandId = "guarda"))
+        coVerify(exactly = 1) { mockHeartbeatRepository.permitCommand("guarda", testTerminalId, false) }
     }
 
     /**
@@ -512,7 +526,7 @@ class CommandExecutorTest {
     /** Se ocupó mientras se pedía el permiso (red): tampoco. */
     @Test fun `P1 si el motor empieza a cobrar mientras se pide el permiso no reinicia`() = runTest {
         siguienteArranque(SiguienteArranque.REINICIAR)
-        coEvery { mockHeartbeatRepository.permitCommand(any(), any()) } coAnswers {
+        coEvery { mockHeartbeatRepository.permitCommand(any(), any(), any()) } coAnswers {
             every { motorDelProceso.estaOcupado() } returns true
             com.jaac.avoqado_tpv.core.domain.models.Result.Success(true)
         }
@@ -705,7 +719,7 @@ class CommandExecutorTest {
             """[{"a":{"commandId":"rara","type":"ORDEN_QUE_NO_EXISTE"},"b":true,"d":false}]""")
         listos("lock-9" to "LOCK")
         commandExecutor.recoverPending()
-        coVerify(exactly = 0) { mockHeartbeatRepository.permitCommand("rara", any()) }
+        coVerify(exactly = 0) { mockHeartbeatRepository.permitCommand("rara", any(), any()) }
         coVerify(exactly = 0) { mockHeartbeatRepository.sendCommandAck("rara", any(), any()) }
         verify(exactly = 1) { mockLockScreenManager.lock(any(), any(), any()) }
         acusoFinal("lock-9")
@@ -820,7 +834,7 @@ class CommandExecutorTest {
         commandExecutor.recoverPending()
         acusoFinal("migra-1")
         coVerify(exactly = 0) { motorDelProceso.prepararElSiguienteArranque(any()) }
-        coVerify(exactly = 0) { mockHeartbeatRepository.permitCommand(any(), any()) }
+        coVerify(exactly = 0) { mockHeartbeatRepository.permitCommand(any(), any(), any()) }
         verify(exactly = 0) { mockLockScreenManager.unlock() }
     }
 

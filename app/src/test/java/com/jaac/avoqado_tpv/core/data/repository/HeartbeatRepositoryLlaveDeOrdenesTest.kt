@@ -10,7 +10,6 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.slot
 import io.mockk.verify
 import kotlinx.coroutines.runBlocking
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -43,14 +42,15 @@ class HeartbeatRepositoryLlaveDeOrdenesTest {
     }
 
     @Test
-    fun `P1 D2 al pedir permiso dice que puede repetir un traslado, porque su borrado espera lo que falta subir`() = runBlocking {
-        val cuerpo = slot<Map<String, String>>()
-        coEvery { api.permitCommand(capture(cuerpo)) } returns Response.success(CommandPermitDto(true))
+    fun `P1 D2 el permiso dice que se puede repetir un traslado solo cuando quien lo pide lo sabe`() = runBlocking {
+        val cuerpos = mutableListOf<Map<String, String>>()
+        coEvery { api.permitCommand(capture(cuerpos)) } returns Response.success(CommandPermitDto(true))
 
-        assertEquals(Result.Success(true), repo.permitCommand("c1", serial))
+        repo.permitCommand("c1", serial, resumeMigration = true)
+        assertEquals(Result.Success(true), repo.permitCommand("c1", serial, resumeMigration = false))
 
-        assertEquals("true", cuerpo.captured["resumeMigration"])
-        assertEquals(setOf("commandId", "terminalId", "sessionId", "resumeMigration"), cuerpo.captured.keys)
+        assertEquals("true", cuerpos[0]["resumeMigration"])
+        assertEquals(setOf("commandId", "terminalId", "sessionId"), cuerpos[1].keys)
     }
 
     @Test

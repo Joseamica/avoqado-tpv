@@ -297,9 +297,10 @@ class CommandExecutor @Inject constructor(
             com.jaac.avoqado_tpv.features.remote_command.data.model.TpvCommandResultStatus.DEFERRED, "La terminal está ocupada")
         try {
         run {
+            val noGuardaNada = retiroDeTerminal.avisoSiGuarda() == null // hz:f41aa8e2:D2: ver [HeartbeatRepository.permitCommand]
             val serial = secureStorage.getSerialNumber() ?: return@withLock CommandResult(
                 com.jaac.avoqado_tpv.features.remote_command.data.model.TpvCommandResultStatus.DEFERRED, "Identidad de terminal pendiente")
-            when (val permit = kotlinx.coroutines.withTimeoutOrNull(10_000L) { heartbeatRepositoryProvider.get().permitCommand(command.commandId, serial) }) {
+            when (val permit = kotlinx.coroutines.withTimeoutOrNull(10_000L) { heartbeatRepositoryProvider.get().permitCommand(command.commandId, serial, resumeMigration = noGuardaNada) }) {
                 is com.jaac.avoqado_tpv.core.domain.models.Result.Error -> return@withLock CommandResult(
                     com.jaac.avoqado_tpv.features.remote_command.data.model.TpvCommandResultStatus.DEFERRED, "Pendiente de conexión para autorizar el comando")
                 is com.jaac.avoqado_tpv.core.domain.models.Result.Success -> if (!permit.data) {

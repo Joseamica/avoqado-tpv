@@ -315,7 +315,7 @@ class ShiftPaymentBarrierRoomTest {
             val id = dao.insert(original)
             var activeShift = shift("old-$change")
             val spy = spyk(repository)
-            coEvery { spy.getCurrentShift(any()) } answers { Result.Success(activeShift) }
+            coEvery { spy.getCurrentShift(any(), any()) } answers { Result.Success(activeShift) }
             coEvery { spy.getShiftHistory(any(), any()) } returns Result.Success(emptyList())
             val vm = viewModel(spy)
             vm.state.first { it is ShiftState.ShiftActive }
@@ -422,7 +422,7 @@ class ShiftPaymentBarrierRoomTest {
         coEvery { cache.getCachedShift("v1") } returns com.jaac.avoqado_tpv.core.data.local.entities.CachedShiftEntity(
             "T1", "v1", "OPEN", "original", "", "2026-10-28T10:00:00Z", "0", 0, 0, 1)
         var active = shift("T1")
-        coEvery { observed.getCurrentShift(any()) } answers { Result.Success(active) }
+        coEvery { observed.getCurrentShift(any(), any()) } answers { Result.Success(active) }
         coEvery { observed.getShiftHistory(any(), any()) } returns Result.Success(emptyList())
         val returned = CompletableDeferred<Result<Shift>>()
         coEvery { observed.closeShift(any(), any(), any(), any()) } coAnswers {

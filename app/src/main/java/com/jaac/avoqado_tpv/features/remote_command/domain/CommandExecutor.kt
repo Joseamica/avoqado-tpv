@@ -90,7 +90,7 @@ class CommandExecutor @Inject constructor(
 ) {
     private val executionMutex = Mutex()
     private val recoveryMutex = Mutex()
-    @Volatile private var consultasDeRepuesto = 0 // hz:f41aa8e2:D1: ver [recoverPendingOnHeartbeat]
+    private val latidos = java.util.concurrent.atomic.AtomicInteger()
 
     suspend fun recoverPending() {
         // D665: con el candado puesto el velo ya no deja volver a Inicio tocando, así que la recuperación también corre fuera
@@ -103,8 +103,6 @@ class CommandExecutor @Inject constructor(
             val serial = secureStorage.getSerialNumber() ?: return
             do {
                 val ready = repository.commandsReady(serial)
-                if ((ready as? com.jaac.avoqado_tpv.core.domain.models.Result.Error)?.exception is com.jaac.avoqado_tpv.core.domain.models.ApiException.NetworkError)
-                    consultasDeRepuesto = LATIDOS_TRAS_RESPUESTA_PERDIDA
                 var acknowledged = true
                 if (ready is com.jaac.avoqado_tpv.core.domain.models.Result.Success) {
                     for (dto in ready.data) {
@@ -137,18 +135,13 @@ class CommandExecutor @Inject constructor(
     }
 
     /**
-     * Lo que despierta [recoverPending] es cambiar de pantalla, reconectarse o el socket. En tres casos nada de eso llega y la despierta el latido:
-     * - el candado puesto (D665: el velo detiene el dedo y fuera de Inicio no hay socket);
-     * - una orden aplazada y la terminal quieta en Inicio (hz:f41aa8e2:D1: el borrado que esperó a que subiera un cobro);
-     * - se perdió la respuesta de la consulta: el SERVIDOR pudo darla por entregada y la vuelve a ofrecer a los 60 s.
-     * Fuera de ellos no hace nada: no agrega consultas al servidor.
-     * ponytail: una orden cancelada que aquí sigue aplazada por un pago rechazado se consulta en cada latido; si estorba, preguntar antes si sigue vigente.
+     * Lo que despierta [recoverPending] es cambiar de pantalla, reconectarse o el socket. Si la terminal está quieta en Inicio y ese aviso se
+     * pierde (un corte de segundos, la respuesta que traía la orden, un borrado que esperó a que subiera un cobro), nadie la vuelve a llamar.
+     * Por eso el latido pregunta uno de cada [LATIDOS_POR_CONSULTA] (hz:f41aa8e2:D1); con el candado puesto, en todos (D665: el velo detiene el
+     * dedo y fuera de Inicio no hay socket).
      */
     suspend fun recoverPendingOnHeartbeat() {
-        val deRepuesto = consultasDeRepuesto > 0
-        if (deRepuesto) consultasDeRepuesto--
-        // Una bandeja que no se deja leer no puede cerrar la app (D665 r2): cuenta como vacía.
-        if (deRepuesto || lockScreenManager.isCurrentlyLocked() || runCatching { commandInbox.pending().isNotEmpty() }.getOrDefault(false)) recoverPending()
+        if (latidos.incrementAndGet() % LATIDOS_POR_CONSULTA == 0 || lockScreenManager.isCurrentlyLocked()) recoverPending()
     }
 
     /** El `versionCode` de INSTALL_VERSION o REQUEST_UPDATE, con el mismo parseo flexible que [executeInstallVersion]. */
@@ -171,8 +164,8 @@ class CommandExecutor @Inject constructor(
     companion object {
         private const val TAG = "CommandExecutor"
 
-        /** El latido bueno va cada 30 s: cuatro pasan de los 60 s que tarda el SERVIDOR en volver a ofrecer una orden. */
-        private const val LATIDOS_TRAS_RESPUESTA_PERDIDA = 4
+        /** Cada ~2 min (el latido va cada 30 s): más que los 60 s que tarda el SERVIDOR en volver a ofrecer una orden sin acuse. */
+        private const val LATIDOS_POR_CONSULTA = 4
 
         /** El `motivo` del RESTART que manda el SERVIDOR al prender o apagar el motor propio de cobro. */
         private const val MOTIVO_MOTOR_DE_COBRO = "MOTOR_DE_COBRO"

@@ -201,20 +201,17 @@ class CommandExecutorTest {
         verify(exactly = 1) { mockContext.deleteDatabase("avoqado_auth_attempts_database") }
     }
 
-    /** hz:f41aa8e2:D1: con la terminal quieta en Inicio nada más la despierta. Sin nada aplazado ni candado, el latido no le pregunta nada al SERVIDOR. */
+    /** hz:f41aa8e2:D1: con la terminal quieta en Inicio nada más la despierta. */
     @Test fun `el latido retoma el borrado aplazado cuando ya subio lo que esperaba`() = runTest {
         coEvery { mockHeartbeatRepository.commandsReady(any()) } returns com.jaac.avoqado_tpv.core.domain.models.Result.Success(emptyList())
         coEvery { mockHeartbeatRepository.sendCommandAck(any(), any(), any()) } returns com.jaac.avoqado_tpv.core.domain.models.Result.Success(Unit)
-        commandExecutor.recoverPendingOnHeartbeat()
-        coVerify(exactly = 0) { mockHeartbeatRepository.commandsReady(any()) }
-
         coEvery { retiroDeTerminal.yaSubio() } returns false
         commandExecutor.execute(createCommand(TpvCommandType.FACTORY_RESET))
-        commandExecutor.recoverPendingOnHeartbeat()
+        repeat(4) { commandExecutor.recoverPendingOnHeartbeat() }
         verify(exactly = 0) { mockSecureStorage.clearAll() }
 
         coEvery { retiroDeTerminal.yaSubio() } returns true
-        commandExecutor.recoverPendingOnHeartbeat()
+        repeat(4) { commandExecutor.recoverPendingOnHeartbeat() }
         verify(exactly = 1) { mockSecureStorage.clearAll() }
     }
 
@@ -275,24 +272,19 @@ class CommandExecutorTest {
         }
     }
 
-    /** hz:f41aa8e2:D1 (Codex r3 #1): el SERVIDOR la dio por entregada, la respuesta se perdió y la terminal sigue quieta en Inicio con la bandeja vacía. */
-    @Test fun `si se pierde la respuesta de la consulta, los siguientes latidos la repiten y luego se callan`() = runTest {
+    /** hz:f41aa8e2:D1 (Codex r3 #1 y la PAX): si se perdió el aviso o la respuesta que traía la orden, la bandeja está vacía y sólo el latido la pide.
+     *  Uno de cada 4 (~2 min), no en todos: el SERVIDOR la vuelve a ofrecer a los 60 s. Con el candado puesto, en todos (D665). */
+    @Test fun `quieta en Inicio el latido pregunta uno de cada cuatro, y con candado en todos`() = runTest {
         coEvery { mockHeartbeatRepository.commandsReady(any()) } returns com.jaac.avoqado_tpv.core.domain.models.Result.Error(
             com.jaac.avoqado_tpv.core.domain.models.ApiException.NetworkError(java.io.IOException("respuesta perdida")))
-        commandExecutor.recoverPending()
-
-        coEvery { mockHeartbeatRepository.commandsReady(any()) } returns com.jaac.avoqado_tpv.core.domain.models.Result.Success(emptyList())
-        repeat(10) { commandExecutor.recoverPendingOnHeartbeat() }
-        coVerify(exactly = 1 + 4) { mockHeartbeatRepository.commandsReady(any()) }
-    }
-
-    /** Un rechazo con respuesta (401, 5xx) no perdió nada: repetirlo en cada latido sólo cargaría al SERVIDOR. */
-    @Test fun `una consulta rechazada no se repite en los latidos`() = runTest {
-        coEvery { mockHeartbeatRepository.commandsReady(any()) } returns com.jaac.avoqado_tpv.core.domain.models.Result.Error(
-            com.jaac.avoqado_tpv.core.domain.models.ApiException.HttpError(401, "no"))
-        commandExecutor.recoverPending()
+        repeat(3) { commandExecutor.recoverPendingOnHeartbeat() }
+        coVerify(exactly = 0) { mockHeartbeatRepository.commandsReady(any()) }
         repeat(5) { commandExecutor.recoverPendingOnHeartbeat() }
-        coVerify(exactly = 1) { mockHeartbeatRepository.commandsReady(any()) }
+        coVerify(exactly = 2) { mockHeartbeatRepository.commandsReady(any()) }
+
+        every { mockLockScreenManager.isCurrentlyLocked() } returns true
+        repeat(3) { commandExecutor.recoverPendingOnHeartbeat() }
+        coVerify(exactly = 5) { mockHeartbeatRepository.commandsReady(any()) }
     }
 
     /** I-2 (b): un aviso en `CONCILIAR` no tiene salida en el aparato: no frena ninguno de los siete por el motor. */

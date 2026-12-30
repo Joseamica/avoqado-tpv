@@ -125,6 +125,17 @@ class TimeclockStatusCardTest {
         assertThat(tocado).containsExactly("SALIDA:") // sin turno: el SERVIDOR busca el abierto
     }
 
+    /** Codex r4 #1: entró ayer aquí mismo y nadie marcó su salida. La terminal sí sabe de qué turno es. */
+    @Test
+    fun `P1 la salida de un turno que ya se dio por acabado dice cual es`() {
+        pinta(Asistencia(null, sinConexion = true, sinSalida = turno(TimeEntryStatus.CLOCKED_IN)))
+        compose.onNodeWithText("Sin registro de entrada", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Marcar salida").performClick()
+        compose.onNodeWithText("Entraste el 28 dic", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Registrar salida").performClick()
+        assertThat(tocado).containsExactly("SALIDA:t1")
+    }
+
     @Test
     fun `P1 sin conexion deja marcar la entrada de quien ya habia salido en otro aparato`() {
         pinta(Asistencia(turno(TimeEntryStatus.CLOCKED_IN), sinConexion = true))

@@ -1120,10 +1120,10 @@ internal fun WelcomeScreenContent(
                         // ═══════════════════════════════════════════════════════════════
                         // TIMECLOCK STATUS CARD
                         // Shows attendance status: clock-in/out, elapsed time
-                        // Visible when requireClockInToLogin is enabled OR user has active entry
+                        // Visible when requireClockInToLogin is enabled OR user has an entry without clock-out
                         // ═══════════════════════════════════════════════════════════════
                         asistencia.aviso?.let { aviso -> AvisoDeLaChecada(aviso.texto, onEntendido = { onAvisoLeido(aviso.llave) }) }
-                        if (requireClockInToLogin || currentTimeEntry != null) {
+                        if (requireClockInToLogin || asistencia.tieneTurno) {
                             TimeclockStatusCard(
                                 asistencia = asistencia,
                                 isLoading = isAttendanceLoading,

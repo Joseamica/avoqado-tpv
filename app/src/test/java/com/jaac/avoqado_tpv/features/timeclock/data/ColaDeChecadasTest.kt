@@ -637,10 +637,14 @@ class ColaDeChecadasTest {
 
     /** Codex r5 #1: se perdió la respuesta de la entrada, salió a descanso en la tablet y la terminal ya lo había leído. */
     @Test fun `P1 la confirmacion tardia de una entrada no termina el descanso que la terminal ya conoce`() = prueba {
+        corrido = 3_600_000L // Codex r6 #1: y tampoco mientras sigue por subir, aunque la terminal marque una hora más
         contesta = { throw IOException("se perdió la respuesta") }
         val cola = cola().also { it.start() }
         cola.checar(entrada())
-        cola.asistencia("v1", "ana") { Result.success(turno("turno-k1", 9).copy(status = TimeEntryStatus.ON_BREAK)) }
+        advanceTimeBy(15_000)
+        val enDescanso = turno("turno-k1", 9).copy(status = TimeEntryStatus.ON_BREAK)
+        assertThat(cola.asistencia("v1", "ana") { Result.success(enDescanso) }.turno?.status).isEqualTo(TimeEntryStatus.ON_BREAK)
+        assertThat(cola.asistencia("v1", "ana") { SIN_RED }.run { listOf(turno?.status, porEnviar) }).isEqualTo(listOf(TimeEntryStatus.ON_BREAK, true))
         contesta = { si(it, """, "repetida": true, "hora": "2026-12-28T15:00:00.000Z"""") }
         advanceTimeBy(2 * 60_000)
         assertThat(dao.contarQueBajarDeVersionBorraria()).isEqualTo(0)
@@ -650,7 +654,11 @@ class ColaDeChecadasTest {
     /** Codex r5 #3: con «¿Registrar tu salida?» abierta subió su entrada (ya terminada) y la terminal supo del turno que abrió en la tablet. */
     @Test fun `P1 la salida de una entrada que subio con la pregunta abierta no tapa el turno de hoy`() = prueba {
         hay.value = NetworkStatus.Unavailable
-        val cola = cola().also { it.start() }
+        val guardadas = mutableListOf<ChecadaPendienteEntity>()
+        val conRegistro = object : ChecadasPendientesDao by dao {
+            override suspend fun guardar(checada: ChecadaPendienteEntity) { guardadas += checada; dao.guardar(checada) }
+        }
+        val cola = cola(conRegistro).also { it.start() }
         cola.checar(entrada())
         contesta = { si(it, """, "repetida": true, "yaTerminada": true""") }
         hay.value = NetworkStatus.Available
@@ -660,9 +668,32 @@ class ColaDeChecadasTest {
         hay.value = NetworkStatus.Unavailable
         cola.checar(salida().queCierra("local:k1"))
         assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno?.id).isEqualTo("tablet")
+        assertThat(guardadas.last().timeEntryId).isEqualTo("turno-k1") // Codex r6 #2: de una sola vez, por si la app muere ahí
         hay.value = NetworkStatus.Available
         runCurrent()
         assertThat(llegaron.last().run { listOf(tipo, timeEntryId, llaveEntrada) }).isEqualTo(listOf(SALIDA, "turno-k1", null))
+    }
+
+    @Test fun `P1 quien salio y volvio a entrar sin internet sigue trabajando aunque el SERVIDOR todavia enseñe el turno anterior`() = prueba {
+        hay.value = NetworkStatus.Unavailable
+        val cola = cola()
+        cola.checar(salida().copy(timeEntryId = "t0"))
+        cola.checar(entrada())
+        advanceTimeBy(15_000)
+        assertThat(cola.asistencia("v1", "ana") { Result.success(turno("t0", 8)) }.turno?.id).isEqualTo("local:k2")
+    }
+
+    @Test fun `P1 la entrada de hoy manda aunque la de ayer se confirme despues`() = prueba {
+        hay.value = NetworkStatus.Unavailable
+        val cola = cola().also { it.start() }
+        cola.checar(entrada())
+        corrido = 24 * 3_600_000L // se fue sin marcar su salida y entra al día siguiente, todavía sin internet
+        cola.checar(entrada())
+        contesta = { if (it.llave == "k1") si(it) else throw IOException("se cayó otra vez") }
+        hay.value = NetworkStatus.Available
+        runCurrent()
+        hay.value = NetworkStatus.Unavailable
+        assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno?.id).isEqualTo("local:k2")
     }
 
     /** Codex r1 #6 */

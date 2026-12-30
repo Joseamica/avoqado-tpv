@@ -293,15 +293,14 @@ class ColaDeChecadas @Inject constructor(
             if (ubicacion != null) ubicando += fila.llave
             esperando[fila.llave] = espera // antes que la fila: en cuanto se guarda, el pulso la puede mandar
             try {
-                dao.guardar(fila)
+                // Si su entrada subió con «¿Registrar tu salida?» abierta, se guarda ya con su turno, como las salidas que esperaban por ella.
+                memoria.withLock { dao.guardar(fila.copy(timeEntryId = fila.timeEntryId ?: fila.llaveEntrada?.let(turnoDe::get))) }
             } catch (e: Exception) {
                 esperando -= fila.llave
                 ubicando -= fila.llave
                 borrarFotos(fila)
                 throw e
             }
-            // Su entrada pudo subir con «¿Registrar tu salida?» abierta: la nombra por su id, como las salidas que ya estaban guardadas.
-            seguro { fila.llaveEntrada?.let { k -> turnoDe[k]?.let { dao.ponerTurno(k, it) } } }
             alcance.launch {
                 try {
                     if (ubicacion != null) seguro { ubicar(fila.llave, ubicacion) }
@@ -331,6 +330,7 @@ class ColaDeChecadas @Inject constructor(
         while (true) {
             val antes = confirmadas
             val esta = lecturas.incrementAndGet()
+            val pidio = reloj()
             val leido = leer()
             memoria.withLock {
                 if (leido.isFailure || antes == confirmadas) {
@@ -339,7 +339,7 @@ class ColaDeChecadas @Inject constructor(
                     val base = when {
                         error == null && esta > (ultimaRecordada["$venueId|$staffId"] ?: 0) -> leido.getOrNull().also {
                             ultimaRecordada["$venueId|$staffId"] = esta
-                            seguro { recordar(venueId, staffId, it) }
+                            seguro { recordar(venueId, staffId, it, pidio) }
                         }
                         error == null -> loRecordado(venueId, staffId)
                         sinConexion -> loRecordado(venueId, staffId)
@@ -361,7 +361,9 @@ class ColaDeChecadas @Inject constructor(
         val atoradas = atoradas(filas)
         // Una entrada que chocó puede no existir. Una salida sí cuenta siempre: quien ya la marcó no la marca otra vez, más tarde.
         val suyas = filas.filter { it.venueId == venueId && (it.tipo == SALIDA || it.llave !in atoradas) }
-        val turno = suyas.fold(base, ::trasChecar)
+        // Si el SERVIDOR lo contestó después de esa entrada, es la suya (se perdió la respuesta, y pudo salir a descanso en la tablet) o la va a rechazar.
+        val sabidoEn = if (base == null) 0 else runCatching { recuerdo.leer(venueId, staffId)?.cachedAt }.getOrNull() ?: 0
+        val turno = suyas.fold(base) { t, f -> if (f.tipo == ENTRADA && t != null && t === base && f.ocurrioAt < sabidoEn) t else trasChecar(t, f) }
         val acabado = turno != null && sinConexion && turnoAcabado(turno.clockInTime, ahoraLocal())
         return Asistencia(
             turno = turno.takeUnless { acabado },
@@ -482,7 +484,7 @@ class ColaDeChecadas @Inject constructor(
     private suspend fun apuntar(f: ChecadaPendienteEntity, yaTerminada: Boolean = false) {
         val antes = loRecordado(f.venueId, f.staffId)
         val despues = trasChecar(antes, f)?.takeUnless { yaTerminada && it.id == f.timeEntryId }
-        if (despues !== antes) recordar(f.venueId, f.staffId, despues)
+        if (despues !== antes) recordar(f.venueId, f.staffId, despues, f.ocurrioAt)
     }
 
     // -- Lo que guarda la terminal --
@@ -548,10 +550,11 @@ class ColaDeChecadas @Inject constructor(
         }
     }.onFailure { Timber.w(it, "⚠️ [Attendance] La entrada guardada no se pudo leer") }.getOrNull()
 
-    private suspend fun recordar(venueId: String, staffId: String, turno: TimeEntry?) {
+    /** [sabidoEn]: de cuándo es. Lo que se checó después lo cambia; lo de antes, no. */
+    private suspend fun recordar(venueId: String, staffId: String, turno: TimeEntry?, sabidoEn: Long) {
         if (turno == null) return recuerdo.borrar(venueId, staffId)
         val entro = turno.clockInTime.atZone(VenueTimeZone.get(secureStorage)).toOffsetDateTime().toString()
-        recuerdo.guardar(CachedTimeEntryEntity(venueId, staffId, turno.id, turno.status.name, entro, reloj()))
+        recuerdo.guardar(CachedTimeEntryEntity(venueId, staffId, turno.id, turno.status.name, entro, sabidoEn))
     }
 
     /** Con su desfase. Hasta la 2.25 se guardaba sin él y siempre en hora del centro. */

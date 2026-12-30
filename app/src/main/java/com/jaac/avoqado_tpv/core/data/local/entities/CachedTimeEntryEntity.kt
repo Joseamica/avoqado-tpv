@@ -27,7 +27,7 @@ data class CachedTimeEntryEntity(
     @ColumnInfo(name = "clock_in_time")
     val clockInTime: String?,
 
-    /** `System.currentTimeMillis()` al guardarla. */
+    /** De cuándo es, según esta terminal: al preguntarle al SERVIDOR, o la hora de la checada que la cambió. */
     @ColumnInfo(name = "cached_at")
     val cachedAt: Long,
 )

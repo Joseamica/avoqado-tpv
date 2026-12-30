@@ -75,6 +75,7 @@ import java.time.format.DateTimeFormatter
  * @param cachedInfo Cached shift info for offline display
  * @param onClick Callback when banner is tapped (navigate to Shifts screen)
  * @param modifier Modifier for customization
+ * @param puedeAbrir Si su puesto abre la caja. Sin conexión no hay PIN de gerente que lo supla: se dice quién la abre.
  */
 @Composable
 fun ShiftStatusBanner(
@@ -84,10 +85,11 @@ fun ShiftStatusBanner(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     localCaja: com.jaac.avoqado_tpv.features.shift.presentation.CajaLocalPresentation? = null,
+    puedeAbrir: Boolean = true,
 ) {
     // Determine which UI to show based on online/offline and cached state
     when {
-        localCaja != null -> LocalCajaBanner(localCaja, isOffline, onClick, modifier)
+        localCaja != null -> LocalCajaBanner(localCaja, isOffline, puedeAbrir, onClick, modifier)
         shift?.financialTotalsKnown == false -> Card(modifier.fillMaxWidth().clickable(onClick = onClick)) {
             Column(Modifier.padding(12.dp)) {
                 Text(if (shift.status != ShiftStatus.OPEN) "Cierre pendiente de confirmar" else
@@ -99,6 +101,7 @@ fun ShiftStatusBanner(
         isOffline && cachedInfo != null -> {
             OfflineCachedBanner(
                 cachedInfo = cachedInfo,
+                puedeAbrir = puedeAbrir,
                 onClick = onClick,
                 modifier = modifier
             )
@@ -106,6 +109,7 @@ fun ShiftStatusBanner(
         // Offline without cached data: Show unknown state
         isOffline -> {
             OfflineUnknownBanner(
+                puedeAbrir = puedeAbrir,
                 onClick = onClick,
                 modifier = modifier
             )
@@ -129,6 +133,7 @@ fun ShiftStatusBanner(
 private fun LocalCajaBanner(
     caja: com.jaac.avoqado_tpv.features.shift.presentation.CajaLocalPresentation,
     isOffline: Boolean,
+    puedeAbrir: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -136,7 +141,7 @@ private fun LocalCajaBanner(
     val lines = listOfNotNull(
         "Sin conexión · guardado en este aparato".takeIf { isOffline },
         caja.notice ?: if (caja.tono == com.jaac.avoqado_tpv.features.shift.presentation.TonoDeCaja.CERRADA)
-            "Toca para abrir la caja" else caja.knownLines.firstOrNull(),
+            (if (isOffline && !puedeAbrir) "La abre un cajero o gerente" else "Toca para abrir la caja") else caja.knownLines.firstOrNull(),
     )
     Card(
         modifier = modifier.fillMaxWidth().clickable(onClick = onClick),
@@ -283,6 +288,7 @@ private fun OnlineShiftBanner(
 @Composable
 private fun OfflineCachedBanner(
     cachedInfo: CachedShiftInfo,
+    puedeAbrir: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -349,7 +355,7 @@ private fun OfflineCachedBanner(
                     }
 
                     Text(
-                        text = if (cachedInfo.isOpen) "Sin conexión · último estado conocido ($minutesText)" else ABRIR_SIN_CONEXION,
+                        text = if (cachedInfo.isOpen) "Sin conexión · último estado conocido ($minutesText)" else abrirSinConexion(puedeAbrir),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.avoqadoColors.offlineOrange // Orange to match icon
                     )
@@ -360,7 +366,8 @@ private fun OfflineCachedBanner(
     }
 }
 
-private const val ABRIR_SIN_CONEXION = "Sin conexión · toca para abrir la caja"
+private fun abrirSinConexion(puedeAbrir: Boolean) =
+    if (puedeAbrir) "Sin conexión · toca para abrir la caja" else "Sin conexión · la abre un cajero o gerente"
 
 /**
  * Sin conexión y sin ninguna caja guardada (terminal nueva, cambiada de sucursal, o el servidor había dicho «sin caja»). Otro aparato
@@ -368,6 +375,7 @@ private const val ABRIR_SIN_CONEXION = "Sin conexión · toca para abrir la caja
  */
 @Composable
 private fun OfflineUnknownBanner(
+    puedeAbrir: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -419,7 +427,7 @@ private fun OfflineUnknownBanner(
                     )
 
                     Text(
-                        text = ABRIR_SIN_CONEXION,
+                        text = abrirSinConexion(puedeAbrir),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.avoqadoColors.offlineOrange
                     )

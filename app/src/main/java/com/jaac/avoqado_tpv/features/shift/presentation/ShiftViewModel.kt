@@ -167,7 +167,6 @@ class ShiftViewModel @Inject constructor(
 
     init {
         timber.log.Timber.d("[PERF] ShiftVM.init START at ${System.currentTimeMillis()}ms")
-        refreshSettings()
         refreshShiftPermissions()
         loadCurrentShift()
         listenToConnectionRestored()
@@ -179,7 +178,7 @@ class ShiftViewModel @Inject constructor(
     /**
      * Refresh settings from SecureStorage
      */
-    fun refreshSettings() {
+    private fun refreshSettings() {
         _isShiftSystemEnabled.value = secureStorage.isShiftSystemEnabled()
         _isCashReconciliationEnabled.value = secureStorage.isCashReconciliationEnabled()
     }
@@ -395,6 +394,7 @@ class ShiftViewModel @Inject constructor(
 
     /** Room primero; cada suspensión conserva venue, actor, token y dueño de esta lectura. */
     private fun loadCaja(refreshing: Boolean) {
+        refreshSettings() // «Usar caja» pudo cambiar en Configuración o en el panel: el Inicio lo leía una sola vez (hz:ce2d6088:D1).
         val solicitud = solicitudesDeCierre.incrementAndGet()
         val epoch = gestosDePantalla.get()
         val venueId = secureStorage.getVenueId()
@@ -421,6 +421,8 @@ class ShiftViewModel @Inject constructor(
                 _localCaja.value = local?.let { CajaLocalPresentation(it.row, it.summary) }
                 if (local != null) publishShift(local.shift, priorHistory)
                 else if (legacyFallback != null) publishShift(legacyFallback, priorHistory)
+                // Ya se sabe que no hay conexión: se ofrece abrir la caja sin esperar el tiempo límite (31 s en la PAX con el servidor colgado).
+                else if (sinRed) _state.value = ShiftState.Error(translateError(ApiException.NetworkError(java.io.IOException("Sin conexión"))), canOpenLocally = true)
                 val result = shiftRepository.getCurrentShift(venueId)
                 if (!vigente()) return@launch
                 when (result) {
@@ -451,7 +453,9 @@ class ShiftViewModel @Inject constructor(
                         alNoContestarElServidor(venueId, result.exception)
                         if (!vigente()) return@launch
                         if (local == null && legacyFallback == null) _state.value = ShiftState.Error(
-                            translateError(result.exception), canOpenLocally = result.exception.servidorNoContesto)
+                            translateError(result.exception), canOpenLocally = result.exception.servidorNoContesto ||
+                                // El Inicio ya dice «Sin conexión» por el latido: un 5xx no es una negativa (hz:ce2d6088:D1).
+                                (sinRed && (result.exception as? ApiException.HttpError)?.code in 500..599))
                         _isInitialLoading.value = false
                     }
                 }
@@ -898,7 +902,6 @@ class ShiftViewModel @Inject constructor(
         gestosDePantalla.incrementAndGet()
         _localReview.value = null
         _localHistory.value = null
-        refreshSettings()
         refreshShiftPermissions()
         loadCurrentShift()
     }

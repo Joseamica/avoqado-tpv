@@ -197,6 +197,7 @@ fun WelcomeScreen(
     val isOffline by shiftViewModel.isOffline.collectAsStateWithLifecycle()
     val cachedShiftInfo by shiftViewModel.cachedShiftInfo.collectAsStateWithLifecycle()
     val localCaja by shiftViewModel.localCaja.collectAsStateWithLifecycle()
+    val puedeAbrirCaja by shiftViewModel.canOpenShift.collectAsStateWithLifecycle()
 
     // Initial loading state (shows overlay during post-login sync)
     val isInitialLoading by shiftViewModel.isInitialLoading.collectAsStateWithLifecycle()
@@ -310,6 +311,7 @@ fun WelcomeScreen(
         isOffline = isOffline,
         cachedShiftInfo = cachedShiftInfo.takeUnless { localCaja != null },
         localCaja = localCaja,
+        puedeAbrirCaja = puedeAbrirCaja,
         venueStatus = venueStatus,  // 📊 Pass venue status for banner
         salesGoals = salesGoals,  // 🎯 Pass sales goals for progress pager
         isRefreshing = isRefreshing,
@@ -544,6 +546,7 @@ internal fun WelcomeScreenContent(
     isOffline: Boolean = false,
     cachedShiftInfo: CachedShiftInfo? = null,
     localCaja: com.jaac.avoqado_tpv.features.shift.presentation.CajaLocalPresentation? = null,
+    puedeAbrirCaja: Boolean = true,
     venueStatus: VenueStatus = VenueStatus.ACTIVE,  // 📊 Venue status for banner
     salesGoals: List<ModuleSalesGoal> = emptyList(),  // 🎯 Sales goals from backend
     isRefreshing: Boolean = false,
@@ -1106,6 +1109,7 @@ internal fun WelcomeScreenContent(
                             shift = currentShift,
                             cachedShiftInfo = cachedShiftInfo,
                             localCaja = localCaja,
+                            puedeAbrirCaja = puedeAbrirCaja,
                             showShiftBanner = shouldShowShiftBanner,
                             onShiftClick = onNavigateToShifts,
                             modifier = Modifier.fillMaxWidth()

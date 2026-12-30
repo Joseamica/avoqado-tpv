@@ -73,7 +73,8 @@ class Task7LocalShiftViewModelTest {
         coEvery { it.paraPermiso(any(), any(), any(), any(), any(), any()) } returns
             com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizacion.Cancelada
     }
-    private fun vm() = ShiftViewModel(repo, storage, events, cache, connectivity, permissions, refunds, com.jaac.avoqado_tpv.core.util.ConnectionStateManager(), autorizacion).also(vms::add)
+    private val latido = com.jaac.avoqado_tpv.core.util.ConnectionStateManager()
+    private fun vm() = ShiftViewModel(repo, storage, events, cache, connectivity, permissions, refunds, latido, autorizacion).also(vms::add)
 
     @Test fun `empty local storage and network failure allow a local opening without claiming remote absence`() = runTest {
         coEvery { repo.leerCajaLocal("venue") } returns null
@@ -86,6 +87,45 @@ class Task7LocalShiftViewModelTest {
         coEvery { repo.openShift("venue", "staff", 750.0, null) } returns Result.Success(shift)
         vm.openShift(750.0); runCurrent()
         coVerify(exactly = 1) { repo.openShift("venue", "staff", 750.0, null) }
+    }
+
+    /** hz:ce2d6088:D1 (Codex r1): el Inicio decía «Sin conexión · toca para abrir la caja» y Caja sólo ofrecía «Reintentar». */
+    @Test fun `con el servidor caido un error 500 deja abrir la caja, y una negativa no`() = runTest {
+        coEvery { repo.leerCajaLocal("venue") } returns null
+        coEvery { repo.getCachedOpenShift("venue") } returns null
+        coEvery { repo.getCurrentShift("venue") } returns Result.Error(ApiException.HttpError(500, "Internal Server Error"))
+        val vm = vm(); runCurrent()
+        assertThat((vm.state.value as ShiftState.Error).canOpenLocally).isFalse() // el latido contesta: se reintenta
+        latido.updateState(hasInternet = true, hasServer = false); runCurrent()
+        vm.loadCurrentShift(); runCurrent()
+        assertThat((vm.state.value as ShiftState.Error).canOpenLocally).isTrue()
+        coEvery { repo.getCurrentShift("venue") } returns Result.Error(ApiException.HttpError(403, "Forbidden"))
+        vm.loadCurrentShift(); runCurrent()
+        assertThat((vm.state.value as ShiftState.Error).canOpenLocally).isFalse()
+    }
+
+    /** hz:ce2d6088:D1 (PAX, 30-dic): con el servidor colgado, Caja se quedaba 31 s en «Cargando» antes de ofrecer «Abrir caja». */
+    @Test fun `sin conexion conocida ofrece abrir la caja sin esperar la respuesta`() = runTest {
+        coEvery { repo.leerCajaLocal("venue") } returns null
+        coEvery { repo.getCachedOpenShift("venue") } returns null
+        val respuesta = kotlinx.coroutines.CompletableDeferred<Result<Shift?>>()
+        coEvery { repo.getCurrentShift("venue") } coAnswers { respuesta.await() }
+        val vm = vm(); runCurrent()
+        assertThat(vm.state.value).isEqualTo(ShiftState.Loading) // con conexión se espera la respuesta
+        latido.updateState(hasInternet = true, hasServer = false); runCurrent()
+        vm.loadCurrentShift(); runCurrent()
+        assertThat((vm.state.value as ShiftState.Error).canOpenLocally).isTrue()
+        respuesta.complete(Result.Success(shift)); runCurrent()
+        assertThat(vm.state.value).isInstanceOf(ShiftState.ShiftActive::class.java) // si contesta, manda la respuesta
+    }
+
+    /** hz:ce2d6088:D1 (PAX, 30-dic): apagar «Usar caja» en Configuración dejaba el Inicio pidiendo abrirla hasta reiniciar la app. */
+    @Test fun `al volver al Inicio relee si el negocio usa caja`() = runTest {
+        val vm = vm(); runCurrent()
+        assertThat(vm.isShiftSystemEnabled.value).isTrue()
+        every { storage.isShiftSystemEnabled() } returns false
+        vm.loadCurrentShift(); runCurrent()
+        assertThat(vm.isShiftSystemEnabled.value).isFalse()
     }
 
     @Test fun `empty local storage does not bypass an explicit server denial`() = runTest {

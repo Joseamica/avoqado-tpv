@@ -110,6 +110,7 @@ fun ConnectionBannerHost(
     onShiftClick: () -> Unit,
     modifier: Modifier = Modifier,
     localCaja: com.jaac.avoqado_tpv.features.shift.presentation.CajaLocalPresentation? = null,
+    puedeAbrirCaja: Boolean = true,
 ) {
     val venueSuspended = venueStatus != VenueStatus.ACTIVE
     val priority = resolveVisibleBanner(
@@ -134,6 +135,7 @@ fun ConnectionBannerHost(
             isOffline = offline,
             cachedInfo = cachedShiftInfo,
             localCaja = localCaja,
+            puedeAbrir = puedeAbrirCaja,
             onClick = onShiftClick,
             modifier = modifier,
         )

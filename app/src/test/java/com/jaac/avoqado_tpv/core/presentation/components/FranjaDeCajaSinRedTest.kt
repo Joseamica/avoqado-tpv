@@ -44,12 +44,12 @@ class FranjaDeCajaSinRedTest {
 
     private var toques = 0
 
-    private fun pintar(ultima: CachedShiftInfo?) {
+    private fun pintar(ultima: CachedShiftInfo?, puedeAbrir: Boolean = true) {
         compose.setContent {
             AvoqadoTheme {
                 // La letra de la app vive en los recursos y estas pruebas no los cargan.
                 MaterialTheme(typography = Typography()) {
-                    ShiftStatusBanner(shift = null, isOffline = true, cachedInfo = ultima, onClick = { toques++ })
+                    ShiftStatusBanner(shift = null, isOffline = true, cachedInfo = ultima, puedeAbrir = puedeAbrir, onClick = { toques++ })
                 }
             }
         }
@@ -68,6 +68,14 @@ class FranjaDeCajaSinRedTest {
         pintar(CachedShiftInfo(isOpen = false, staffName = "", cachedMinutesAgo = 5))
         compose.onNodeWithText("Caja cerrada").assertIsDisplayed()
         compose.onNodeWithText("Sin conexión · toca para abrir la caja").assertIsDisplayed()
+    }
+
+    /** Mesero o Cocina: sin internet no hay PIN de gerente, así que no se le invita a tocar (Codex r1). */
+    @Test
+    fun `a quien no puede abrir la caja le dice quien la abre`() {
+        pintar(null, puedeAbrir = false)
+        compose.onNodeWithText("Sin conexión · la abre un cajero o gerente").assertIsDisplayed()
+        compose.onNodeWithText("Sin conexión · toca para abrir la caja").assertDoesNotExist()
     }
 
     @Test

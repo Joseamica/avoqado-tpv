@@ -518,11 +518,16 @@ class MesasEnPantallaTest {
     }
 
     /** Una mesa abierta sin internet en esta terminal: [mandados], lo que ya se envió; [reabierta], la app se reinició y ya no los puede listar. */
-    private fun abiertaAqui(saldo: SaldoSinRed, mandados: List<PendingRoundCart.Line> = emptyList(), reabierta: Boolean = false) = nodos {
+    private fun abiertaAqui(
+        saldo: SaldoSinRed,
+        mandados: List<PendingRoundCart.Line> = emptyList(),
+        porEnviar: List<PendingRoundCart.Line> = emptyList(),
+        reabierta: Boolean = false,
+    ) = nodos {
         TableOrderScreenContent(
             session = TableSession.Active(tableId = "m10", tableNumber = "M10", areaName = "Salón", orderId = "local-1", isProvisional = true),
             check = null, isLoadingCheck = false, checkLoadFailed = false, isSending = false, sendTakingLong = false,
-            pendingLines = emptyList(), queuedLines = mandados, rondaSinSubir = reabierta || mandados.isNotEmpty(), saldoSinRed = saldo,
+            pendingLines = porEnviar, queuedLines = mandados, rondaSinSubir = reabierta || mandados.isNotEmpty(), saldoSinRed = saldo,
             readOnly = false, readOnlyForPayment = false, lockOwnerName = null, snackbarHostState = SnackbarHostState(), isOnline = false,
             onNavigateBack = {}, onAddProducts = {}, onSendRound = {}, onRetryLoad = {}, onNavigateToCheckout = {},
         )
@@ -538,7 +543,9 @@ class MesasEnPantallaTest {
 
         val mesas = mapOf(
             "en cero" to abiertaAqui(saldo("0.00"), listOf(crema)),
+            "en cero, con otra ronda en cero" to abiertaAqui(saldo("0.00"), listOf(crema, crema.copy(lineId = "otra"))),
             "en cero, tras reiniciar la app" to abiertaAqui(saldo("0.00"), reabierta = true),
+            "en cero, con algo por enviar" to abiertaAqui(saldo("0.00"), listOf(crema), porEnviar = listOf(corte)),
             "sin nada enviado" to abiertaAqui(saldo("0.00")),
             "ya pagada" to abiertaAqui(saldo("120.00", cobrado = "120.00"), listOf(corte)),
             "recién enviada: el saldo todavía es el de antes de esa ronda" to abiertaAqui(saldo("0.00"), listOf(crema, corte)),
@@ -547,7 +554,7 @@ class MesasEnPantallaTest {
         )
 
         assertThat(mesas.filterValues { "Esta cuenta está en \$0.00: ciérrala cuando vuelva la conexión." in it }.keys)
-            .containsExactly("en cero", "en cero, tras reiniciar la app")
+            .containsExactly("en cero", "en cero, con otra ronda en cero", "en cero, tras reiniciar la app")
         assertThat(mesas.filterValues { textos -> textos.any { it.startsWith("Cobrar") || it == "Cerrar cuenta" } }.keys).containsExactly("con saldo")
         assertThat(mesas.getValue("en gris")).contains(MESA_COBRO_POR_REVISAR)
     }

@@ -625,8 +625,9 @@ internal fun TableOrderScreenContent(
     val mandadoSinVer = queuedLines.isEmpty() && !isSending && rondaSinSubir
     val porSincronizar = queuedLines.isNotEmpty() || mandadoSinVer || totalPorCambiar
     val motivoSinPagar = if (sinSubir && (porSincronizar || deLaCola.isNotEmpty())) {
-        // hz:2eb4740a:D14: lo enviado quedó en $0.00 por sus descuentos. El saldo tarda un instante en contar la ronda que se acaba de mandar.
-        val enCero = (saldoSinRed as? SaldoSinRed.Conocido)?.rondas?.signum() == 0 && queuedLines.all { it.lineTotal.signum() == 0 }
+        // hz:2eb4740a:D14: lo enviado suma $0.00, por sus descuentos o su precio. El saldo tarda un instante en contar la ronda recién mandada.
+        val enCero = (saldoSinRed as? SaldoSinRed.Conocido)?.rondas?.signum() == 0 && pendingLines.isEmpty() &&
+            queuedLines.all { it.lineTotal.signum() == 0 }
         (saldoSinRed as? SaldoSinRed.EnGris)?.motivo ?: CUENTA_EN_CERO_SIN_RED.takeIf { enCero }
     } else {
         CUENTA_EN_CERO_SIN_RED.takeIf { regaladaCompleta && !isOnline }

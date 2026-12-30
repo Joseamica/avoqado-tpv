@@ -236,6 +236,16 @@ class ColaDeChecadasTest {
         }
     }
 
+    /** Codex r3 #6: decía «no se pudo guardar», y al repetirla borraba la foto de la que sí quedó. */
+    @Test fun `P1 una checada ya guardada no se da por perdida si despues no se puede leer`() = prueba {
+        hay.value = NetworkStatus.Unavailable
+        val noSeLee = object : ChecadasPendientesDao by dao {
+            override suspend fun porLlave(llave: String) = throw IOException("disk I/O error")
+        }
+        assertThat(cola(noSeLee).checar(entrada().copy(fotoPersona = foto()))).isEqualTo(Checada.Guardada(sinRed = true))
+        assertThat(File(dao.pendientesDe("ana").single().fotoPersona!!).exists()).isTrue()
+    }
+
     @Test fun `P1 si no se pudo guardar en la terminal, no manda nada y lo dice`() = prueba {
         val roto = object : ChecadasPendientesDao by dao {
             override suspend fun guardar(checada: ChecadaPendienteEntity) = throw IOException("disk I/O error")
@@ -341,6 +351,15 @@ class ColaDeChecadasTest {
         assertThat(dao.contarQueBajarDeVersionBorraria()).isEqualTo(0)
     }
 
+    /** Codex r3 #1: los 12 s se acaban mientras se escribe ese «no». Se le dice o se vuelve a mandar, nunca «se manda sola» sin mandarla. */
+    @Test fun `P1 un rechazo que llega justo al vencer la espera se le dice a la persona`() = prueba {
+        val discoLento = object : ChecadasPendientesDao by dao {
+            override suspend fun aRevision(llave: String, codigo: String, mensaje: String) { delay(2_000); dao.aRevision(llave, codigo, mensaje) }
+        }
+        contesta = { delay(PLAZO_ENFRENTE_MS - 1_000); no(409, """{"code":"YA_TIENE_ENTRADA","message":"Ya tienes una entrada abierta."}""") }
+        assertThat(cola(discoLento).checar(entrada())).isInstanceOf(Checada.ConAviso::class.java)
+    }
+
     /** Dirección r1: salió en la tablet sin internet y su segundo turno fue aquí. Al aceptarse ese turno, el de la tablet quedó atrás. */
     @Test fun `P1 el turno que choco y luego entro reemplaza al que recordaba la terminal`() = prueba {
         val cola = cola().also { it.start() }
@@ -364,6 +383,19 @@ class ColaDeChecadasTest {
         contesta = { no(409, """{"code":"YA_TIENE_SALIDA","message":"Esta entrada ya tiene salida."}""") }
         cola.checar(salida().copy(timeEntryId = "t0"))
         assertThat(cola.asistencia("v1", "ana") { SIN_RED }.run { listOf(turno, aviso != null) }).isEqualTo(listOf(null, true))
+    }
+
+    /** Codex r3 #5: la pregunta «¿Registrar tu salida?» se abrió antes de que subiera su entrada y sólo conoce su llave. El SERVIDOR sí dice cuál. */
+    @Test fun `P1 tambien deja de darlo por abierto si esa salida solo conocia la llave de su entrada`() = prueba {
+        val cola = cola()
+        cola.asistencia("v1", "ana") { Result.success(turno("t0", 8)) }
+        contesta = { no(409, """{"code":"YA_TIENE_SALIDA","message":"Esta entrada ya tiene salida.","details":{"timeEntryId":"t0"}}""") }
+        cola.checar(salida().copy(llaveEntrada = "k0"))
+        assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno).isNull()
+        // Uno que empezó después no se toca: el SERVIDOR habló de otro.
+        cola.asistencia("v1", "ana") { Result.success(turno("t1", 9)) }
+        cola.checar(salida().copy(llaveEntrada = "k0"))
+        assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno?.id).isEqualTo("t1")
     }
 
     // ───────────── Fotos y ubicación ─────────────
@@ -511,6 +543,22 @@ class ColaDeChecadasTest {
         assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno).isNull()
     }
 
+    /** Codex r3 #4: aceptar esa entrada ya había dejado atrás la que la terminal recordaba. */
+    @Test fun `P1 una entrada repetida ya terminada tampoco revive el turno anterior, y respeta uno posterior`() = prueba {
+        val cola = cola().also { it.start() }
+        cola.asistencia("v1", "ana") { Result.success(turno("tablet", 8)) }
+        contesta = { throw IOException("se perdió la respuesta") }
+        cola.checar(entrada())
+        contesta = { si(it, """, "repetida": true, "yaTerminada": true""") }
+        advanceTimeBy(3 * 60_000)
+        assertThat(dao.contarQueBajarDeVersionBorraria()).isEqualTo(0)
+        assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno).isNull()
+
+        cola.asistencia("v1", "ana") { Result.success(turno("tablet2", 10)) }
+        cola.checar(entrada()) // a las 9:03, y contestan que ya terminó
+        assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno?.id).isEqualTo("tablet2")
+    }
+
     /** Codex r1 #6 */
     @Test fun `P1 si la terminal se apaga a media confirmacion, la salida sigue tapando su entrada`() = prueba {
         hay.value = NetworkStatus.Unavailable
@@ -598,6 +646,18 @@ class ColaDeChecadasTest {
         val ayer = turno("t0", 9).copy(clockInTime = LocalDateTime.of(2026, 12, 27, 9, 0))
         assertThat(cola.asistencia("v1", "ana") { Result.success(ayer) }.turno?.id).isEqualTo("t0")
         assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno).isNull()
+    }
+
+    /** Codex r3 #3: entró a las 4 p. m. sin internet y sale a las 4:05 a. m.: la tarjeta sólo decía «Por enviar» y no había cómo marcar la salida. */
+    @Test fun `P1 un turno que se da por acabado sin haber subido todavia deja marcar su salida`() = prueba {
+        hay.value = NetworkStatus.Unavailable
+        corrido = 7 * 3_600_000L
+        val cola = cola()
+        cola.checar(entrada())
+        corrido += 12 * 3_600_000L + 5 * 60_000L
+        assertThat(cola.asistencia("v1", "ana") { SIN_RED }.run { listOf(turno, sinConexion, porEnviar) }).isEqualTo(listOf(null, true, false))
+        cola.checar(salida())
+        assertThat(cola.asistencia("v1", "ana") { SIN_RED }.run { listOf(turno, porEnviar) }).isEqualTo(listOf(null, true))
     }
 
     // ───────────── De quién es y hasta cuándo ─────────────

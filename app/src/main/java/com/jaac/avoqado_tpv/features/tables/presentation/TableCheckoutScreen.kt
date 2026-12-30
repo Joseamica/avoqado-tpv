@@ -110,6 +110,7 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.RenglonDeLaTarjeta
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDiscountLine
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderServiceChargeLine
+import com.jaac.avoqado_tpv.features.tables.domain.model.conSuProducto
 import com.jaac.avoqado_tpv.features.tables.domain.model.nombre
 import com.jaac.avoqado_tpv.features.tables.domain.model.pesos
 import java.math.BigDecimal
@@ -839,7 +840,7 @@ internal fun preguntaDeQuitar(pendiente: PorQuitar, check: OrderDetail?): Pregun
     else -> check.orderDiscounts.firstOrNull { it.id == pendiente.id && quitarDeLaRebaja(it, quitandoOtra = false).activo }?.let {
         // hz:80ad6cb1:D2 (paso B): lo que ese descuento de verdad rebaja hoy (una cortesía sobre un fijo rebaja menos que su importe).
         val importe = renglonDelServidor(check, "DESCUENTO", it.id)?.importe ?: -it.amount
-        PreguntaDeQuitar("¿Quitar el descuento?", "${it.name.ifBlank { "Descuento" }} · ${pesos(importe)}")
+        PreguntaDeQuitar("¿Quitar el descuento?", "${check.conSuProducto(it.name.ifBlank { "Descuento" }, it)} · ${pesos(importe)}")
     }
 }
 
@@ -955,7 +956,7 @@ internal fun CheckSummaryCard(
                     if (descuento != null) {
                         val quitar = quitarDeLaRebaja(descuento, quitandoOtra = isRemovingDiscount).takeIf { conQuitar } ?: SIN_QUITAR
                         SummaryRow(
-                            label = renglon.etiqueta,
+                            label = check.conSuProducto(renglon.etiqueta, descuento),
                             amount = renglon.importe,
                             color = MaterialTheme.avoqadoColors.statusSuccess,
                             onRemove = if (quitar.ensenaQuitar) {
@@ -1002,9 +1003,8 @@ internal fun CheckSummaryCard(
             check.orderDiscounts.forEach { discount ->
                 // D15: la rebaja fija del cobro de vales enseña su «Quitar» en gris con su nota; al tocar la fila, la razón.
                 val quitar = quitarDeLaRebaja(discount, quitandoOtra = isRemovingDiscount).takeIf { conQuitar } ?: SIN_QUITAR
-                val nombre = discount.name.ifBlank { "Descuento" }
                 SummaryRow(
-                    label = nombre,
+                    label = check.conSuProducto(discount.name.ifBlank { "Descuento" }, discount),
                     amount = -discount.amount,
                     color = MaterialTheme.avoqadoColors.statusSuccess,
                     onRemove = if (quitar.ensenaQuitar) {

@@ -11,6 +11,7 @@ import com.jaac.avoqado_tpv.features.checkout.domain.model.ReferidoDeLaVenta
 import com.jaac.avoqado_tpv.features.checkout.domain.model.RenglonDeTicket
 import com.jaac.avoqado_tpv.features.checkout.domain.model.SelectedModifier
 import com.jaac.avoqado_tpv.features.checkout.domain.model.VentaLocal
+import com.jaac.avoqado_tpv.features.checkout.horaFeliz
 import com.jaac.avoqado_tpv.features.ordering.domain.Discount
 import com.jaac.avoqado_tpv.features.ordering.domain.DiscountScope
 import com.jaac.avoqado_tpv.features.ordering.domain.DiscountType
@@ -255,5 +256,17 @@ class PedidoParaMobileTest {
         assertThat(item["displayedModifierPrices"].asJsonObject["m-1"].asInt).isEqualTo(1000)
         assertThat(renglon.extras.map { it.precioCents }).containsExactly(1000, 1000)
         assertThat(renglon.totalCents).isEqualTo(7000)
+    }
+
+    /** hz:2eb4740a:D13 */
+    @Test fun `el renglon del ticket guarda el descuento que se puso solo, y el quitado o tapado no`() {
+        val renglon = cafe().copy(automatico = horaFeliz)
+        val cart = CartState(items = listOf(renglon, renglon.copy(automaticoQuitado = true), renglon.copy(isCortesia = true)))
+
+        val ticket = renglonesDeTicket(cart, llave, emptyMap())
+
+        assertThat(ticket.map { it.descuentoAutomatico to it.descuentoAutomaticoCents })
+            .containsExactly("Hora feliz" to 2400, null to null, null to null).inOrder()
+        assertThat(ticket.map { it.totalCents to it.brutoCents }).containsExactly(9600 to 12000, 12000 to 12000, 0 to 12000).inOrder()
     }
 }

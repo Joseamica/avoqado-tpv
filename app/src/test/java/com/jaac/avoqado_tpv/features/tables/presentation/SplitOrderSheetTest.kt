@@ -108,6 +108,15 @@ class SplitOrderSheetTest {
         assertThat(laVentanaAhora().textos()).doesNotContain("Con descuentos y servicio incluidos.")
     }
 
+    /** hz:2eb4740a:D13: con sólo el descuento de un producto la cuenta es «sin ajustes», pero su importe ya no es el del menú: se explica. */
+    @Test
+    fun D13_si_un_producto_sale_rebajado_se_dice_por_que() {
+        hoja.value = HojaDeSeparar(mesa4.copy(sinAjustes = true))
+        val rebajado = OrderDetailItem("tacos", productName = "Tacos", total = BigDecimal("148.50"), chargedTotal = BigDecimal("118.80"))
+
+        assertThat(abrir(listOf(rebajado)).textos()).containsAtLeast("$118.80", "Con descuentos y servicio incluidos.")
+    }
+
     /** Un SERVIDOR de antes no reparte el total: se ven los precios de hoy y no se promete un importe. */
     @Test
     fun D5_si_no_se_sabe_la_parte_de_cada_uno_no_se_promete_el_importe() {
@@ -118,6 +127,17 @@ class SplitOrderSheetTest {
         assertThat(laVentanaAhora().textos()).doesNotContain("Con descuentos y servicio incluidos.")
         tocar("1× Refresco")
         assertThat(boton("Separar y cobrar").apagado()).isFalse()
+    }
+
+    /** hz:2eb4740a:D13: sin la parte de cada uno, por lo menos el precio ya con su descuento. */
+    @Test
+    fun D13_sin_la_parte_de_cada_uno_sale_lo_que_se_cobra_por_el_producto() {
+        hoja.value = HojaDeSeparar(mesa4.copy(renglones = mesa4.renglones.map { it.copy(parteCents = null) }))
+        val rebajado = OrderDetailItem("tacos", productName = "Tacos", total = BigDecimal("120.00"), chargedTotal = BigDecimal("96.00"))
+
+        val textos = abrir(listOf(rebajado)).textos()
+        assertThat(textos).contains("$96.00")
+        assertThat(textos).doesNotContain("$120.00")
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.payment.presentation
 
+import com.jaac.avoqado_tpv.core.printer.TotalesDelCobro
 import com.jaac.avoqado_tpv.core.printer.QrDelRecibo
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -91,9 +92,13 @@ import com.jaac.avoqado_tpv.features.payment.presentation.components.CryptoPayme
 import com.jaac.avoqado_tpv.features.payment.presentation.components.CryptoPaymentQrScreen
 import com.jaac.avoqado_tpv.features.payment.presentation.components.KioskCashConfirmationContent
 import com.jaac.avoqado_tpv.features.payment.presentation.components.PaymentApprovedScreen
+import com.jaac.avoqado_tpv.features.payment.presentation.components.AvisoDeNombreRepetido
+import com.jaac.avoqado_tpv.features.payment.presentation.components.NotaDelDestino
 import com.jaac.avoqado_tpv.features.payment.presentation.components.WhatsAppReceiptDialog
+import com.jaac.avoqado_tpv.features.payment.presentation.components.notaDelDestino
 import com.jaac.avoqado_tpv.features.verification.data.ProofSlot
 import com.jaac.avoqado_tpv.features.verification.presentation.mensajeDePruebaDeVenta
+import com.jaac.avoqado_tpv.core.util.CurrencyFormatter
 import com.jaac.avoqado_tpv.core.util.importeConDosDecimales
 import com.jaac.avoqado_tpv.features.verification.presentation.VerificationScreen
 import com.jaac.avoqado_tpv.features.verification.presentation.proofOfSaleMessage
@@ -112,6 +117,7 @@ import com.jaac.avoqado_tpv.features.payment.domain.model.OrderNumberFormatter
 // 👤 Customer search imports (for email receipt dialog)
 import com.jaac.avoqado_tpv.features.ordering.domain.Customer
 import com.jaac.avoqado_tpv.features.ordering.domain.CustomerSearchState
+import com.jaac.avoqado_tpv.features.ordering.domain.ayudaParaBuscar
 import com.jaac.avoqado_tpv.features.ordering.domain.paraCocina
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
@@ -963,6 +969,7 @@ fun PaymentScreen(
                                 orderId = currentState.orderId ?: orderId,  // en cola, el éxito todavía no trae la cuenta (hz:59bd10f3:D2)
                                 orderNumber = currentState.orderNumber,
                                 orderItems = currentState.orderItems,
+                                debajoDelDetalle = TotalesDelCobro.debajoDelDetalle(currentState),
                                 tableId = tableId,
                                 // hz:59bd10f3:D2: lo dice el SERVIDOR; si todavía no contó este cobro, «Cobrar mesa».
                                 remainingBalance = currentState.remainingBalance ?: cobroDeMesa?.quedaPorPagar?.invoke(),
@@ -1039,8 +1046,8 @@ fun PaymentScreen(
                                     viewModel.resetPayment()
                                     onNavigateToPayLaterOrders()
                                 },  // 💳 Navigate to pay-later list
-                                onSendReceipt = { porWhatsApp = false; viewModel.sendReceiptByEmail(it) },
-                                onSendReceiptWhatsApp = { porWhatsApp = true; viewModel.sendReceiptByWhatsApp(it) },
+                                onSendReceipt = { correo, cliente -> porWhatsApp = false; viewModel.sendReceiptByEmail(correo, cliente) },
+                                onSendReceiptWhatsApp = { telefono, cliente -> porWhatsApp = true; viewModel.sendReceiptByWhatsApp(telefono, cliente) },
                                 isSendingReceipt = isSendingReceipt,
                                 porWhatsApp = porWhatsApp,
                                 // 👤 Customer search for email receipt dialog
@@ -1803,6 +1810,7 @@ private fun PaymentSuccessContent(
     orderId: String? = null,  // 🆕 Order ID (for determining if this is an order payment)
     orderNumber: String? = null,  // 🆕 Order number (for display)
     orderItems: List<com.jaac.avoqado_tpv.features.ordering.domain.OrderItem>? = null,  // 🆕 Order items (for displaying itemized receipt)
+    debajoDelDetalle: List<Pair<String, java.math.BigDecimal>> = emptyList(),
     tableId: String? = null,  // 🆕 Table ID (for clearing table post-payment)
     remainingBalance: java.math.BigDecimal? = null,  // ⭐ NEW: Amount left to pay (for split payments)
     /** La calificación ya pagado, con su QR: ocupa el lugar del QR y su texto. Recibe la liga del ticket. */
@@ -1845,8 +1853,8 @@ private fun PaymentSuccessContent(
     onContinuePayment: () -> Unit = {},  // ⭐ NEW: Continue paying remaining balance
     restoLoCobraElPos: Boolean = false,  // D34: abono de un cobro del POS; lo que falta se cobra desde el POS
     onNavigateToPayLaterOrders: () -> Unit = {},  // 💳 Navigate to pay-later orders list
-    onSendReceipt: (email: String) -> Unit = {},  // 📧 Send receipt by email
-    onSendReceiptWhatsApp: (phone: String) -> Unit = {},  // 💬 Send receipt by WhatsApp
+    onSendReceipt: (email: String?, cliente: Customer?) -> Unit = { _, _ -> },  // 📧 Send receipt by email
+    onSendReceiptWhatsApp: (phone: String?, cliente: Customer?) -> Unit = { _, _ -> },  // 💬 Send receipt by WhatsApp
     isSendingReceipt: Boolean = false,  // 📧💬 Loading state for sending receipt
     porWhatsApp: Boolean = false,  // cuál de los dos se está mandando
     // 👤 Customer search for email receipt dialog
@@ -2791,6 +2799,7 @@ private fun PaymentSuccessContent(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(16.dp)
             ) {
                 // Header
@@ -2885,6 +2894,23 @@ private fun PaymentSuccessContent(
                     }
                 }
 
+                // hz:2eb4740a:D13: los productos van a precio completo; sin esto no cuadraban con lo cobrado.
+                debajoDelDetalle.forEach { (nombre, importe) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(text = nombre, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        Text(
+                            text = (if (importe.signum() < 0) "−" else "") + CurrencyFormatter.format(importe.abs()),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(16.dp))
 
                 // Print kitchen ticket button (comanda para cocina)
@@ -2929,8 +2955,8 @@ private fun PaymentSuccessContent(
     if (showEmailDialog) {
         EmailReceiptDialog(
             onDismiss = { showEmailDialog = false },
-            onSend = { email ->
-                onSendReceipt(email)
+            onSend = { email, cliente ->
+                onSendReceipt(email, cliente)
                 showEmailDialog = false
             },
             isLoading = isSendingReceipt,
@@ -2949,8 +2975,8 @@ private fun PaymentSuccessContent(
     if (showWhatsAppDialog) {
         WhatsAppReceiptDialog(
             onDismiss = { showWhatsAppDialog = false },
-            onSend = { phone ->
-                onSendReceiptWhatsApp(phone)
+            onSend = { phone, cliente ->
+                onSendReceiptWhatsApp(phone, cliente)
                 showWhatsAppDialog = false
             },
             isLoading = isSendingReceipt,
@@ -3121,7 +3147,7 @@ private fun PaymentErrorContent(
  * 6. clearFocus() on button click before action
  *
  * @param onDismiss Callback when dialog is dismissed
- * @param onSend Callback with email when user clicks "Enviar"
+ * @param onSend El correo escrito o, si es null, la ficha elegida, cuyo correo esta persona no ve (hz:e255fb63:D1)
  * @param isLoading True when sending is in progress (disables button)
  * @param customerSearchState State of customer search (Idle, Loading, Success, Error)
  * @param recentCustomers List of recent customers to show on dialog open
@@ -3131,9 +3157,9 @@ private fun PaymentErrorContent(
  * @param onResetSearch Callback to reset search state
  */
 @Composable
-private fun EmailReceiptDialog(
+internal fun EmailReceiptDialog(
     onDismiss: () -> Unit,
-    onSend: (email: String) -> Unit,
+    onSend: (email: String?, cliente: Customer?) -> Unit,
     isLoading: Boolean = false,
     showCustomerSearch: Boolean = true,
     // 👤 Customer search parameters
@@ -3145,6 +3171,8 @@ private fun EmailReceiptDialog(
     onResetSearch: () -> Unit = {}
 ) {
     var email by remember { mutableStateOf("") }
+    var elegido by remember { mutableStateOf<Customer?>(null) }
+    val correoOculto = elegido?.contactoOculto?.correo == true
     var searchQuery by remember { mutableStateOf("") }
     val emailFocusRequester = remember { FocusRequester() }
 
@@ -3280,17 +3308,17 @@ private fun EmailReceiptDialog(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 180.dp),
+                            .heightIn(max = if (elegido == null) 180.dp else 90.dp) // con la nota de abajo, «Enviar» se salía de la terminal
+                            .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         customersToShow.take(5).forEach { customer ->
                             CustomerListItem(
                                 customer = customer,
                                 onClick = {
-                                    // Auto-fill email if customer has one
-                                    customer.email?.let { customerEmail ->
-                                        email = customerEmail
-                                    }
+                                    // Siempre se cambia: sin correo a la vista, el campo se quedaba con el de la persona anterior.
+                                    elegido = customer
+                                    email = customer.email.orEmpty()
                                     searchQuery = ""
                                     onResetSearch()
                                     focusManager.clearFocus()
@@ -3308,7 +3336,7 @@ private fun EmailReceiptDialog(
                 } else if (searchQuery.length >= 2 && customerSearchState is CustomerSearchState.Success) {
                     // No results found
                     Text(
-                        text = "No se encontraron clientes",
+                        text = ayudaParaBuscar(searchQuery, recentCustomers.any { it.contactoOculto != null }) ?: "No se encontraron clientes",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 8.dp)
@@ -3355,6 +3383,7 @@ private fun EmailReceiptDialog(
                         unfocusedBorderColor = MaterialTheme.colorScheme.outline
                     )
                 )
+                NotaDelDestino(notaDelDestino(elegido, "correo", oculto = correoOculto, escrito = email))
 
                 Spacer(modifier = Modifier.height(4.dp))
 
@@ -3375,9 +3404,9 @@ private fun EmailReceiptDialog(
                     Button(
                         onClick = {
                             focusManager.clearFocus()  // ✅ STEP 7: Clear on button click
-                            onSend(email.trim())
+                            onSend(email.trim().ifEmpty { null }, elegido)
                         },
-                        enabled = email.isValidEmail() && !isLoading
+                        enabled = (email.isValidEmail() || correoOculto && email.isBlank()) && !isLoading
                     ) {
                         if (isLoading) {
                             CircularProgressIndicator(
@@ -3446,23 +3475,24 @@ private fun CustomerListItem(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 // Show email if available, otherwise phone
-                customer.email?.let { emailAddress ->
+                customer.correoVisible?.let { emailAddress ->
                     Text(
                         text = emailAddress,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary
                     )
-                } ?: customer.phone?.let { phone ->
+                } ?: customer.telefonoVisible?.let { phone ->
                     Text(
                         text = phone,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                     )
                 }
+                if (customer.nombreRepetido) AvisoDeNombreRepetido()
             }
 
             // Email indicator icon (only if customer has email)
-            if (customer.email != null) {
+            if (customer.correoVisible != null) {
                 Icon(
                     imageVector = Icons.Default.Email,
                     contentDescription = "Tiene email",

@@ -3,6 +3,7 @@ package com.jaac.avoqado_tpv.features.ordering.data.mappers
 import com.jaac.avoqado_tpv.features.ordering.data.dto.CustomerDto
 import com.jaac.avoqado_tpv.features.ordering.data.dto.CustomerGroupDto
 import com.jaac.avoqado_tpv.features.ordering.data.dto.OrderCustomerDto
+import com.jaac.avoqado_tpv.features.ordering.domain.ContactoOculto
 import com.jaac.avoqado_tpv.features.ordering.domain.Customer
 import com.jaac.avoqado_tpv.features.ordering.domain.CustomerGroup
 import com.jaac.avoqado_tpv.features.ordering.domain.DescuentoDelCliente
@@ -44,7 +45,9 @@ fun CustomerDto.toCustomer(): Customer {
                 else -> return@let null
             }
             DescuentoDelCliente(it.discountId, it.name, tipo, it.value, it.maxDiscountAmount)
-        }
+        },
+        contactoOculto = contactoOculto?.let { ContactoOculto(telefono = it.telefono == true, correo = it.correo == true) },
+        nombreRepetido = nombreRepetido == true,
     )
 }
 

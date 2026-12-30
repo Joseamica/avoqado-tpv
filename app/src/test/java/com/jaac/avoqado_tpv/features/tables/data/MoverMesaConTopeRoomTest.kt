@@ -40,7 +40,7 @@ class MoverMesaConTopeRoomTest {
         .allowMainThreadQueries()
         .build()
     private val outbox = SyncOutbox(db.syncIntentDao(), api, secureStorage, shiftRepository = com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture())
-    private val repo = TablesRepository(api, outbox, mockk<PermissionsRepository>(relaxed = true), mockk(relaxed = true))
+    private val repo = TablesRepository(api, outbox, mockk<PermissionsRepository>(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
 
     @After
     fun cerrar() = db.close()

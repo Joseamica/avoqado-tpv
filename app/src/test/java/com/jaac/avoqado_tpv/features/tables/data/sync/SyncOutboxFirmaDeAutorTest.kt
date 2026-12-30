@@ -83,7 +83,7 @@ class SyncOutboxFirmaDeAutorTest {
     fun `la cuenta que separo y cobro el mesero sin red sube con su firma, y nada de la terminal viaja`() = runBlocking<Unit> {
         var red = false
         servidor { red }
-        val repo = TablesRepository(api, outbox, mockk(relaxed = true), mockk(relaxed = true))
+        val repo = TablesRepository(api, outbox, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
         val pozole = RenglonDeCuenta("item-pozole", "Pozole", cantidad = 1, parteCents = 8_910)
         val cuenta = CuentaParaSeparar(
             listOf(RenglonDeCuenta("item-tacos", "Tacos", cantidad = 1, parteCents = 11_880), pozole), sinAjustes = false, cobrable = true,

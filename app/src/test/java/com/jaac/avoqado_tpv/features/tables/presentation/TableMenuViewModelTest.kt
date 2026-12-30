@@ -2,6 +2,8 @@ package com.jaac.avoqado_tpv.features.tables.presentation
 
 import com.jaac.avoqado_tpv.soltarMain
 import com.google.common.truth.Truth.assertThat
+import com.jaac.avoqado_tpv.core.domain.automaticos.AutomaticoDelRenglon
+import com.jaac.avoqado_tpv.core.domain.automaticos.PonAutomaticos
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
@@ -58,7 +60,10 @@ class TableMenuViewModelTest {
         deviceInfoManager = deviceInfoManager,
         catalogoGuardado = catalogoGuardado,
         conexion = conexion,
+        ponAutomaticos = ponAutomaticos,
     )
+
+    private val ponAutomaticos = mockk<PonAutomaticos> { every { para(any(), any(), any()) } returns null }
 
     private val conexion = ConnectionStateManager()
 
@@ -218,7 +223,7 @@ class TableMenuViewModelTest {
         coEvery { repository.getProducts(any()) } returns Result.failure(IOException("sin red"))
         coEvery { repository.getCategories(any()) } returns Result.failure(IOException("sin red"))
 
-        val vm = TableMenuViewModel(repository = repository, tableSession = tableSession, pendingCart = pendingCart, deviceInfoManager = deviceInfoManager, catalogoGuardado = catalogo, conexion = conexion)
+        val vm = TableMenuViewModel(repository = repository, tableSession = tableSession, pendingCart = pendingCart, deviceInfoManager = deviceInfoManager, catalogoGuardado = catalogo, conexion = conexion, ponAutomaticos = ponAutomaticos)
 
         val estado = vm.uiState.value
         assertThat(estado.products.map { it.id }).containsExactly("p1")
@@ -384,5 +389,38 @@ class TableMenuViewModelTest {
         assertThat(pendingCart.lines.value.map { it.unitPrice.toInt() to it.catalogAt }).containsExactly(
             20 to "2026-12-24T18:00:00.000Z", 22 to "2026-12-25T18:00:00.000Z", 22 to "2026-12-25T18:00:00.000Z",
         ).inOrder()
+    }
+
+    private val feliz = AutomaticoDelRenglon("r1", "Hora feliz", 20.0, "firma-1", "2026-12-29T18:59:00Z")
+
+    /** hz:2eb4740a:D13: con la hora del menú de ESE producto, no con la que se le quede al renglón. */
+    @Test
+    fun D13_el_producto_entra_con_el_descuento_de_su_menu_y_la_cuadricula_sigue_con_su_precio() = runTest {
+        val hora = "2026-12-29T18:00:00.000Z"
+        every { ponAutomaticos.para("Agua", "cat-1", hora) } returns feliz
+        coEvery { repository.getProducts(venueId) } returns Result.success(listOf(producto("Agua", "cat-1").copy(catalogAt = hora), producto("Pan", "cat-1")))
+        coEvery { repository.getCategories(venueId) } returns Result.success(emptyList())
+        val vm = createViewModel()
+
+        vm.addSimple(vm.productoVigente("Agua")!!)
+        vm.addSimple(vm.productoVigente("Pan")!!)
+
+        assertThat(pendingCart.lines.value.map { it.automatico }).containsExactly(feliz, null).inOrder()
+        assertThat(vm.productoVigente("Agua")!!.priceDisplay).isEqualTo("$45.00")
+    }
+
+    /** hz:2eb4740a:D13: la hoja se abrió a las 18:59 y se tocó «Agregar» a las 19:01, o al revés. */
+    @Test
+    fun D13_de_la_hoja_de_extras_entra_lo_que_enseno_aunque_ya_sea_otra_hora() = runTest {
+        coEvery { repository.getProducts(venueId) } returns Result.success(listOf(producto("Agua", "cat-1")))
+        coEvery { repository.getCategories(venueId) } returns Result.success(emptyList())
+        val vm = createViewModel()
+        val agua = vm.productoVigente("Agua")!!
+
+        vm.addWithModifiers(agua, 1, emptyList(), automatico = feliz)
+        every { ponAutomaticos.para(any(), any(), any()) } returns feliz
+        vm.addWithModifiers(agua, 1, emptyList(), automatico = null)
+
+        assertThat(pendingCart.lines.value.map { it.automatico }).containsExactly(feliz, null).inOrder()
     }
 }

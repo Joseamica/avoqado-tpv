@@ -1,6 +1,9 @@
 package com.jaac.avoqado_tpv.features.tables.data
 
+import com.jaac.avoqado_tpv.core.domain.automaticos.AutomaticoDelRenglon
+import com.jaac.avoqado_tpv.core.domain.automaticos.esElMismoQue
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.AddOrderItemRequest
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.AutoDiscountRequest
 import com.jaac.avoqado_tpv.features.tables.domain.enCentavos
 import com.jaac.avoqado_tpv.features.tables.domain.model.CambioDePrecio
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuProduct
@@ -9,6 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -42,6 +46,10 @@ class PendingRoundCart @Inject constructor() {
         val notes: String? = null,
         /** La hora del menú que mostró este precio y el de sus extras: se congela al tocarlo, con ellos. */
         val catalogAt: String? = null,
+        /** El descuento que se puso solo al agregarlo (hz:2eb4740a:D13). Su rebaja no se guarda: sale del precio de ahora. */
+        val automatico: AutomaticoDelRenglon? = null,
+        /** Se le dio «Quitar»: deja de rebajar hasta «Volver a poner». */
+        val automaticoQuitado: Boolean = false,
     ) {
         /**
          * Este renglón con el menú [ahora] (hz:nube0000:na9926fa): si algo bajó, el efectivo que se cobre sin red tiene que ser el nuevo; si
@@ -67,7 +75,22 @@ class PendingRoundCart @Inject constructor() {
 
         /** Precio por unidad, YA incluidos los modificadores seleccionados. */
         val effectiveUnitPrice: BigDecimal get() = unitPrice + modifiers.sumOf { it.price }
-        val lineTotal: BigDecimal get() = effectiveUnitPrice.multiply(BigDecimal(quantity))
+
+        /** Antes de su descuento automático. */
+        val importeCompleto: BigDecimal get() = effectiveUnitPrice.multiply(BigDecimal(quantity))
+
+        /** Lo que rebaja su descuento automático, esté puesto o quitado; en 0 no se enseña ni viaja. */
+        val rebajaDelAutomatico: Long get() = automatico?.rebajaCents(importeCents) ?: 0
+
+        private val importeCents: Long get() = importeCompleto.movePointRight(2).setScale(0, RoundingMode.HALF_UP).toLong()
+        private val rebajaCents: Long get() = if (automaticoQuitado) 0 else rebajaDelAutomatico
+
+        /** Lo que se cobra: el importe menos su descuento automático. */
+        val lineTotal: BigDecimal get() = if (rebajaCents == 0L) importeCompleto else BigDecimal.valueOf(importeCents - rebajaCents, 2)
+
+        /** Lo que se le dice de él al SERVIDOR: nada si está quitado o no rebaja ni un centavo. */
+        internal val autoDiscount: AutoDiscountRequest?
+            get() = automatico?.takeIf { rebajaCents > 0 }?.let { AutoDiscountRequest(it.firma, it.agregadoEn) }
     }
 
     /**
@@ -201,19 +224,27 @@ class PendingRoundCart @Inject constructor() {
 
     /**
      * Tap simple en el grid, sin modificadores — agrupa con una línea igual existente (mismo producto, sin modificadores y al MISMO precio: si
-     * el dueño lo cambió entre dos toques, el segundo es otro renglón, como en «Cobrar»).
+     * el dueño lo cambió entre dos toques, el segundo es otro renglón, como en «Cobrar»). También con la misma regla de descuento
+     * automático, aunque a ese renglón se le haya quitado: la pieza nueva sigue sin él y «Volver a poner» se lo regresa a todas.
      */
-    fun addSimple(productId: String, name: String, unitPrice: BigDecimal, catalogAt: String? = null) {
+    fun addSimple(
+        productId: String,
+        name: String,
+        unitPrice: BigDecimal,
+        catalogAt: String? = null,
+        automatico: AutomaticoDelRenglon? = null,
+    ) {
         cambiar { lineas ->
             val existing = lineas.firstOrNull {
-                it.productId == productId && it.modifiers.isEmpty() && it.notes == null && it.unitPrice.compareTo(unitPrice) == 0
+                it.productId == productId && it.modifiers.isEmpty() && it.notes == null && it.unitPrice.compareTo(unitPrice) == 0 &&
+                    it.automatico.esElMismoQue(automatico)
             }
             if (existing != null) {
                 // La más nueva de las dos horas: el SERVIDOR las manda siempre con el mismo formato ISO en UTC, así que se ordenan como texto.
                 val hora = listOfNotNull(existing.catalogAt, catalogAt).maxOrNull()
                 lineas.map { if (it.lineId == existing.lineId) it.copy(quantity = it.quantity + 1, catalogAt = hora) else it }
             } else {
-                lineas + Line(productId = productId, name = name, unitPrice = unitPrice, catalogAt = catalogAt)
+                lineas + Line(productId = productId, name = name, unitPrice = unitPrice, catalogAt = catalogAt, automatico = automatico)
             }
         }
     }
@@ -227,6 +258,7 @@ class PendingRoundCart @Inject constructor() {
         modifiers: List<Modifier>,
         notes: String? = null,
         catalogAt: String? = null,
+        automatico: AutomaticoDelRenglon? = null,
     ) {
         if (quantity < 1) return
         val nueva = Line(
@@ -237,6 +269,7 @@ class PendingRoundCart @Inject constructor() {
             modifiers = modifiers,
             notes = notes,
             catalogAt = catalogAt,
+            automatico = automatico,
         )
         cambiar { it + nueva }
     }
@@ -247,6 +280,11 @@ class PendingRoundCart @Inject constructor() {
             return
         }
         cambiar { lineas -> lineas.map { if (it.lineId == lineId) it.copy(quantity = quantity) else it } }
+    }
+
+    /** «Quitar» y «Volver a poner» del descuento automático, para todas las piezas del renglón. */
+    fun quitarAutomatico(lineId: String, quitar: Boolean) {
+        cambiar { lineas -> lineas.map { if (it.lineId == lineId) it.copy(automaticoQuitado = quitar) else it } }
     }
 
     fun remove(lineId: String) {
@@ -278,6 +316,7 @@ class PendingRoundCart @Inject constructor() {
                 displayedUnitPrice = line.unitPrice.enCentavos(),
                 displayedModifierPrices = line.modifiers.takeIf { it.isNotEmpty() && line.catalogAt != null }?.associate { it.id to it.price.enCentavos() },
                 catalogAt = line.catalogAt,
+                autoDiscount = line.autoDiscount,
             )
         }
     }

@@ -72,10 +72,6 @@ interface ChecadasPendientesDao {
     @Query("SELECT * FROM checadas_pendientes WHERE staff_id = :staffId AND por_revisar = 0 ORDER BY rowid")
     suspend fun pendientesDe(staffId: String): List<ChecadaPendienteEntity>
 
-    /** Lo último que tocó ahí y sigue aquí, aunque lo hayan rechazado. */
-    @Query("SELECT * FROM checadas_pendientes WHERE venue_id = :venueId AND staff_id = :staffId ORDER BY rowid DESC LIMIT 1")
-    suspend fun ultimaDe(venueId: String, staffId: String): ChecadaPendienteEntity?
-
     @Query("SELECT * FROM checadas_pendientes WHERE venue_id = :venueId AND staff_id = :staffId AND por_revisar = 1 ORDER BY rowid LIMIT 1")
     suspend fun avisoDe(venueId: String, staffId: String): ChecadaPendienteEntity?
 
@@ -95,6 +91,13 @@ interface ChecadasPendientesDao {
             "WHERE llave_entrada = :llaveEntrada AND por_revisar = 0",
     )
     suspend fun ponerTurno(llaveEntrada: String, timeEntryId: String)
+
+    /** Las ENTRADAS que tocó antes que [llave], que el SERVIDOR acaba de anotar: ya no hay un turno suyo que cerrar, y ninguna salida las nombra. */
+    @Query(
+        "UPDATE checadas_pendientes SET entrada_id = :timeEntryId WHERE venue_id = :venueId AND staff_id = :staffId AND tipo = 'ENTRADA' " +
+            "AND rowid < (SELECT rowid FROM checadas_pendientes WHERE llave = :llave)",
+    )
+    suspend fun lasDeAntesYaAcabaron(llave: String, venueId: String, staffId: String, timeEntryId: String)
 
     @Query("UPDATE checadas_pendientes SET por_revisar = 1, codigo = :codigo, mensaje = :mensaje WHERE llave = :llave")
     suspend fun marcarEnRevision(llave: String, codigo: String, mensaje: String)

@@ -785,6 +785,19 @@ class ColaDeChecadasTest {
         assertThat(dao.contar("v1", porRevisar = true)).isEqualTo(2)
     }
 
+    @Test fun `P1 tras una salida confirmada, la siguiente no nombra la entrada de antes, ni con la app reiniciada`() = prueba {
+        val cola = conLaEntradaChocada()
+        contesta = { if (it.tipo == ENTRADA) no(409, """{"code":"YA_TIENE_ENTRADA","message":"Ya tienes una entrada abierta."}""") else si(it) }
+        hay.value = NetworkStatus.Available
+        runCurrent()
+        assertThat(cola.checar(salida().queCierra("de-la-mañana"))).isEqualTo(Checada.Registrada)
+        assertThat(dao.pendientesDe("ana").map { it.tipo }).isEqualTo(listOf(ENTRADA))
+        for (laCola in listOf(cola, cola())) { // entró en la tablet
+            laCola.checar(salida().queCierra("de-la-tarde"))
+            assertThat(losDatos().last()).isEqualTo(listOf(SALIDA, "de-la-tarde", null, null))
+        }
+    }
+
     /** Codex r13 #4: la salida choca antes que su entrada, y a ésta le contestan 503 por días. */
     @Test fun `P1 a la salida no se le acaba el plazo mientras su entrada siga por subir`() = prueba {
         val cola = conLaEntradaChocada()
@@ -873,22 +886,23 @@ class ColaDeChecadasTest {
         assertThat(volvio.await()).isEqualTo(Checada.Registrada)
     }
 
-    /** Codex r12 #3: tocó «Entrada» otra vez, se la rechazaron enfrente, y luego marcó su salida. */
-    @Test fun `P1 una salida no nombra una entrada que ya le rechazaron, ni la que toco antes que esa`() = prueba {
+    /** Codex r12 #3, r14 #2 y r15 #1: tocó «Entrada» otra vez y se la rechazaron enfrente. Aunque lea el aviso y la app se reinicie, da lo mismo. */
+    @Test fun `P1 una entrada rechazada es como si no la hubiera tocado, la salida nombra la de antes`() = prueba {
         val cola = conLaEntradaChocada()
-        contesta = { if (it.tipo == ENTRADA) no(409, """{"code":"YA_TIENE_ENTRADA","message":"Ya tienes una entrada abierta."}""") else yaTieneSalida() }
+        contesta = { if (it.tipo == ENTRADA) no(409, """{"code":"YA_TIENE_ENTRADA","message":"Ya tienes una entrada abierta."}""") else noEsta() }
         hay.value = NetworkStatus.Available
         runCurrent()
         assertThat(cola.checar(entrada())).isInstanceOf(Checada.ConAviso::class.java)
-        // Codex r14 #2: con la terminal recién reiniciada, igual; y si ya leyó el aviso, tampoco queda la de antes.
-        assertThat(cola().checar(salida().queCierra("de-la-mañana"))).isInstanceOf(Checada.ConAviso::class.java)
-        assertThat(losDatos().last()).isEqualTo(listOf(SALIDA, "de-la-mañana", null, null))
-        dao.borrar("k3")
-        val otra = cola()
-        otra.quitar("k2")
+        suspend fun queNombra(cola: ColaDeChecadas): String? {
+            val fila = salida().queCierra("de-la-mañana")
+            cola.checar(fila)
+            return dao.porLlave(fila.llave)!!.llaveEntrada.also { dao.borrar(fila.llave) }
+        }
+        assertThat(listOf(queNombra(cola), queNombra(cola()))).isEqualTo(listOf("k1", "k1"))
+        cola.quitar("k2")
         runCurrent()
-        assertThat(otra.checar(salida().queCierra("de-la-mañana"))).isInstanceOf(Checada.ConAviso::class.java)
-        assertThat(losDatos().last()).isEqualTo(listOf(SALIDA, "de-la-mañana", null, null))
+        assertThat(dao.porLlave("k2")).isNull()
+        assertThat(listOf(queNombra(cola), queNombra(cola()))).isEqualTo(listOf("k1", "k1"))
     }
 
     /** Dirección r3: después de esa salida entró en la tablet, y aquí marcó también la salida de ese turno. */

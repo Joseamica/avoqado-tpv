@@ -360,9 +360,11 @@ data class PaymentAttemptEntity(
          * hz:15ec4b14:D11: una venta que el banco YA aprobó por el SDK y que nadie ha registrado: ni el SERVIDOR ni la cola. No es una duda, así que
          * la nombra la franja («Cobro aprobado de $X por subir») y no el aviso de cobros sin confirmar. Es la misma condición con la que la recoge la
          * recuperación ([PaymentAttemptDao.getApprovalRecoveryCandidates]). Las del motor propio (`"cobradoPor":"MOTOR"`) viven en su libreta.
+         * En la PAX, mientras el chip no termina de cerrar (`sdk_returned_at`), la tarjeta todavía puede rechazar lo que el banco aprobó: sigue en duda.
          */
         const val SQL_APROBADO_SIN_SUBIR = "(kind = 'SALE' AND state IN ('HOST_RESPONDIO','AUTORIZADO','REGISTRO_FALLIDO') " +
-            "AND (host_approved IS 1 OR state = 'AUTORIZADO') AND instr(payment_context_json, '\"cobradoPor\":\"MOTOR\"') = 0)"
+            "AND (host_approved IS 1 OR state = 'AUTORIZADO') AND instr(payment_context_json, '\"cobradoPor\":\"MOTOR\"') = 0 " +
+            "AND NOT (processor = 'BLUMON' AND state = 'HOST_RESPONDIO' AND sdk_returned_at IS NULL))"
 
         /**
          * Gemelo en Kotlin de la mitad «evidencia de dinero» de [SQL_CONTRADICCION]: los `server_outcome` con los que el

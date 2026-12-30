@@ -172,10 +172,13 @@ class DeviceHealthViewModel @Inject constructor(
         viewModelScope.launch {
             paymentQueueRepository.observarAprobadosPorSubir().collect { lista ->
                 aprobados = lista
+                val ids = lista.mapTo(mutableSetOf()) { it.id }
+                vistosDesde.keys.retainAll(ids)
+                tardanEnSubir.retainAll(ids)
                 lista.filter { vistosDesde.putIfAbsent(it.id, System.currentTimeMillis()) == null }.forEach {
                     viewModelScope.launch {
                         delay(TARDA_EN_SUBIR_MS)
-                        tardanEnSubir += it.id
+                        if (it.id in vistosDesde) tardanEnSubir += it.id
                         updateAlerts()
                     }
                 }
@@ -208,7 +211,7 @@ class DeviceHealthViewModel @Inject constructor(
      */
     fun dismissAlert(alert: DeviceAlert) {
         if (alert.priority > 2) { // Only non-critical alerts can be dismissed
-            if (alert is DeviceAlert.PendingPayments) dismissedPayments = alert else dismissedAlerts.add(alert.type)
+            if (alert is DeviceAlert.PendingPayments) dismissedPayments = alert.copy(sonLoCobrado = false) else dismissedAlerts.add(alert.type)
             updateAlerts()
             Timber.d("🏥 [DeviceHealth] Alert dismissed: ${alert.type}")
         }
@@ -406,17 +409,13 @@ class DeviceHealthViewModel @Inject constructor(
             alerts.add(DeviceAlert.SlowConnection(connectionState.latencyMs ?: 0L))
         }
 
-        // hz:15ec4b14:D11: a los 10 min el cliente ya se fue, como en el aviso verde. Con conexión sólo sale si tarda en subir (uno normal
-        // tarda 1 a 3 s) y si la cola no lo cuenta ya abajo.
+        // hz:15ec4b14:D11: las tarjetas aprobadas que siguen sólo aquí. A los 10 min el cliente ya se fue, como en el aviso verde.
         val ahora = System.currentTimeMillis()
         val recientes = aprobados.filter {
             val desde = it.desdeMillis.takeIf { hora -> hora > 0 } ?: vistosDesde[it.id] ?: ahora
             ahora - desde < AvisoDeCobrosPendientes.VENTANA_AVISO_MS
         }
         _loCobrado.value = AvisoDeCobrosPendientes.aprobadosPorSubir(recientes.map { it.totalCentavos })
-        if (alerts.none { it.esSinConexion } && recientes.any { !it.enLaCola && it.id in tardanEnSubir }) {
-            alerts.add(DeviceAlert.AprobadoPorSubir)
-        }
 
         // ══════════════════════════════════════════════════════════════════════
         // DEVICE HEALTH ALERTS (P1, P3-P6)
@@ -454,17 +453,25 @@ class DeviceHealthViewModel @Inject constructor(
         // PAYMENT QUEUE ALERTS (P4) - Pending or failed payments
         // ══════════════════════════════════════════════════════════════════════
         val queueState = paymentQueueStateManager.queueState.value
-        // Sin conexión, los cobros que esperan ya los explica su franja: «Lo cobrado se guarda y sube solo».
-        val yaLoDice = queueState.totalCount == queueState.pendingCount && alerts.any { it is DeviceAlert.NoInternet || it is DeviceAlert.ServerDown }
         val payments = DeviceAlert.PendingPayments(
             pendingCount = queueState.pendingCount,
             failedCount = queueState.failedCount,
             pendingRefundCount = queueState.pendingRefundCount,
             failedRefundCount = queueState.failedRefundCount,
+            sonLoCobrado = queueState.hasAnyPayments && queueState.pendingRefundCount == 0 && queueState.failedRefundCount == 0 &&
+                queueState.pendingCount <= recientes.count { it.enLaCola && !it.fallo } && queueState.failedCount <= recientes.count { it.fallo },
         )
+        // Sin conexión, los cobros que esperan ya los explica su franja: «Lo cobrado se guarda y sube solo», o qué tarjeta es.
+        val yaLoDice = (queueState.totalCount == queueState.pendingCount && alerts.any { it is DeviceAlert.NoInternet || it is DeviceAlert.ServerDown }) ||
+            (payments.sonLoCobrado && alerts.any { it.esSinConexion })
         // Cerrar el pendiente sólo oculta ese aviso, nunca una falla posterior.
-        if (payments != dismissedPayments) dismissedPayments = null
-        if (queueState.hasAnyPayments && !yaLoDice && payments != dismissedPayments) alerts.add(payments)
+        if (payments.copy(sonLoCobrado = false) != dismissedPayments) dismissedPayments = null
+        val seVeLaCola = queueState.hasAnyPayments && !yaLoDice && dismissedPayments == null
+        if (seVeLaCola) alerts.add(payments)
+        // hz:15ec4b14:D11: con conexión, si tarda en subir (uno normal tarda 1 a 3 s) y nadie más la está nombrando.
+        if (alerts.none { it.esSinConexion } && !(seVeLaCola && payments.sonLoCobrado) && recientes.any { it.id in tardanEnSubir }) {
+            alerts.add(DeviceAlert.AprobadoPorSubir)
+        }
 
         // ══════════════════════════════════════════════════════════════════════
         // SIMULATED ALERTS (for testing)
@@ -493,7 +500,7 @@ class DeviceHealthViewModel @Inject constructor(
             // Lowest number = highest priority. Sin conexión va antes que «Nueva versión»: sin internet no se puede bajar, y Mesas ya no
             // repite el aviso (hz:9a3fa1e1:D4). El que nombra una tarjeta ya aprobada también va arriba: la franja cerrada sólo enseña el primero.
             .sortedBy {
-                val nombraLoCobrado = it is DeviceAlert.AprobadoPorSubir || (it is DeviceAlert.PendingPayments && _loCobrado.value != null)
+                val nombraLoCobrado = it is DeviceAlert.AprobadoPorSubir || (it is DeviceAlert.PendingPayments && it.sonLoCobrado)
                 if (it.esSinConexion || it is DeviceAlert.Conectado || nombraLoCobrado) -2 else it.priority
             }
 
@@ -739,6 +746,8 @@ sealed class DeviceAlert(
         val failedCount: Int,
         val pendingRefundCount: Int = 0,
         val failedRefundCount: Int = 0,
+        /** hz:15ec4b14:D11: todo lo que cuenta son tarjetas aprobadas que la franja ya nombra. Con algo más en la cola, cada cosa conserva su aviso. */
+        val sonLoCobrado: Boolean = false,
     ) : DeviceAlert(4, DeviceAlertType.PENDING_PAYMENTS) {
         // 💸 Las devoluciones se nombran aparte (auditoría de Codex F10): «3 pagos pendientes» que en
         // realidad son devoluciones sin registrar engañan al cajero sobre qué falta en la caja.

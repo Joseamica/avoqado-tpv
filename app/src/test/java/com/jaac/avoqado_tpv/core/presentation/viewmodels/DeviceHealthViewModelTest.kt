@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -560,8 +561,8 @@ class DeviceHealthViewModelTest {
         viewModel.viewModelScope.cancel()
     }
 
-    private fun aprobado(centavos: Long, haceMs: Long, enLaCola: Boolean = false, id: String = "a") =
-        AprobadoPorSubir(id, centavos, System.currentTimeMillis() - haceMs, enLaCola)
+    private fun aprobado(centavos: Long, haceMs: Long, enLaCola: Boolean = false, id: String = "a", fallo: Boolean = false) =
+        AprobadoPorSubir(id, centavos, System.currentTimeMillis() - haceMs, enLaCola, fallo)
 
     /** hz:15ec4b14:D11: la PAX guarda lo aprobado en la libreta de su motor, que la cola de pagos no cuenta. */
     @Test
@@ -580,7 +581,7 @@ class DeviceHealthViewModelTest {
     }
 
     @Test
-    fun `con conexión sólo avisa si lo aprobado tarda en subir y no lo cuenta ya la cola`() = runTest(testDispatcher) {
+    fun `con conexión sólo avisa si lo aprobado tarda en subir, esté o no en la cola`() = runTest(testDispatcher) {
         // La hora de la libreta es la del INICIO: el cliente tardó 40 s en acercar su tarjeta (Codex plan r1).
         val aprobados = MutableStateFlow(listOf(aprobado(2_000, haceMs = 40_000)))
         every { paymentQueueRepository.observarAprobadosPorSubir() } returns aprobados
@@ -592,9 +593,40 @@ class DeviceHealthViewModelTest {
         advanceTimeBy(TARDA_EN_SUBIR_MS)
         assertThat(viewModel.activeAlerts.value).containsExactly(DeviceAlert.AprobadoPorSubir)
 
-        aprobados.value = listOf(aprobado(2_000, haceMs = 60_000, enLaCola = true, id = "cola-1")) // la cola ya tiene su aviso, «1 pago pendiente»
+        // Codex código r1 #2: ya en la cola, pero el contador sigue en 0 mientras el primer envío está colgado. Al salir del recibo, algo lo tiene que decir.
+        aprobados.value = listOf(aprobado(2_000, haceMs = 60_000, enLaCola = true, id = "cola-1"))
         advanceTimeBy(TARDA_EN_SUBIR_MS + 1)
-        assertThat(viewModel.activeAlerts.value).isEmpty()
+        assertThat(viewModel.activeAlerts.value).containsExactly(DeviceAlert.AprobadoPorSubir)
+
+        // En cuanto la cola lo cuenta, un solo aviso; si lo cierran, el de la tarjeta sigue.
+        paymentQueueStateManager.refreshPaymentCounts(pendingCount = 1, failedCount = 0)
+        runCurrent()
+        val deLaCola = DeviceAlert.PendingPayments(1, 0, sonLoCobrado = true)
+        assertThat(viewModel.activeAlerts.value).containsExactly(deLaCola)
+        viewModel.dismissAlert(deLaCola)
+        assertThat(viewModel.activeAlerts.value).containsExactly(DeviceAlert.AprobadoPorSubir)
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Codex código r1 #3: la cola tiene más que la tarjeta recién aprobada; cada cosa dice lo suyo. */
+    @Test
+    fun `el pago fallido de antes y el reembolso rechazado conservan su aviso junto al de lo aprobado`() = runTest(testDispatcher) {
+        every { paymentQueueRepository.observarAprobadosPorSubir() } returns MutableStateFlow(listOf(aprobado(2_000, haceMs = 5_000, enLaCola = true)))
+        paymentQueueStateManager.refreshPaymentCounts(pendingCount = 1, failedCount = 1)
+        val viewModel = createViewModel()
+        advanceTimeBy(TARDA_EN_SUBIR_MS + 1)
+        assertThat(viewModel.activeAlerts.value).containsExactly(DeviceAlert.AprobadoPorSubir, DeviceAlert.PendingPayments(1, 1)).inOrder()
+
+        // El contador todavía no cuenta la recién aprobada: el que falló sigue siendo el de antes.
+        paymentQueueStateManager.refreshPaymentCounts(pendingCount = 0, failedCount = 1)
+        runCurrent()
+        assertThat(viewModel.activeAlerts.value).containsExactly(DeviceAlert.AprobadoPorSubir, DeviceAlert.PendingPayments(0, 1)).inOrder()
+
+        paymentQueueStateManager.refreshPaymentCounts(pendingCount = 1, failedCount = 0)
+        paymentQueueStateManager.refreshRefundCounts(pendingRefundCount = 0, failedRefundCount = 1)
+        runCurrent()
+        assertThat(viewModel.activeAlerts.value)
+            .containsExactly(DeviceAlert.AprobadoPorSubir, DeviceAlert.PendingPayments(1, 0, failedRefundCount = 1)).inOrder()
         viewModel.viewModelScope.cancel()
     }
 
@@ -610,7 +642,7 @@ class DeviceHealthViewModelTest {
     /** La franja cerrada sólo enseña el primer aviso: lo aprobado no se queda escondido detrás de la batería (Codex plan r1). */
     @Test
     fun `lo aprobado va antes que los avisos del aparato, y sin nada que nombrar todo sigue en su orden`() = runTest(testDispatcher) {
-        val aprobados = MutableStateFlow(listOf(aprobado(2_000, haceMs = 5_000, enLaCola = true)))
+        val aprobados = MutableStateFlow(listOf(aprobado(2_000, haceMs = 5_000, enLaCola = true, fallo = true)))
         every { paymentQueueRepository.observarAprobadosPorSubir() } returns aprobados
         paymentQueueStateManager.refreshPaymentCounts(pendingCount = 0, failedCount = 1)
         val viewModel = createViewModel()

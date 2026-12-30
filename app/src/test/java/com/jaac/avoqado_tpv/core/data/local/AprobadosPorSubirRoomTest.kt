@@ -53,16 +53,18 @@ class AprobadosPorSubirRoomTest {
             ),
         )
 
-    private suspend fun delSdk(id: String, estado: String, aprobado: Boolean?, contexto: String = "{}", tipo: String = "SALE") = db.paymentAttemptDao().insert(
-        PaymentAttemptEntity(id, "v", "BLUMON", kind = tipo, state = estado, amountCents = 4_000, tipCents = 500, recordingRoute = "FAST",
-            paymentContextJson = contexto, createdAt = 400, updatedAt = 900, hostApproved = aprobado))
+    private suspend fun delSdk(
+        id: String, estado: String, aprobado: Boolean?, contexto: String = "{}", tipo: String = "SALE", procesador: String = "BLUMON", sdkTermino: Long? = null,
+    ) = db.paymentAttemptDao().insert(
+        PaymentAttemptEntity(id, "v", procesador, kind = tipo, state = estado, amountCents = 4_000, tipCents = 500, recordingRoute = "FAST",
+            paymentContextJson = contexto, createdAt = 400, updatedAt = 900, hostApproved = aprobado, sdkReturnedAt = sdkTermino))
 
     /** El aviso verde de «sin confirmar»: un aprobado no puede salir en los dos con textos que se contradicen (Codex plan r1 #4). */
     private suspend fun enDuda() = db.remotePaymentRequestDao().observePendingObligations("v").first().size
 
     @Test fun `trae lo que el banco aprobó por el SDK y todavía no llega a la cola, y deja de salir como sin confirmar`() = runBlocking<Unit> {
         delSdk("autorizado", "AUTORIZADO", aprobado = null)
-        delSdk("respondio", "HOST_RESPONDIO", aprobado = true)
+        delSdk("respondio", "HOST_RESPONDIO", aprobado = true, sdkTermino = 800)
         delSdk("fallido", "REGISTRO_FALLIDO", aprobado = true)
 
         assertThat(leidos()).containsExactly(Triple(4_500L, 400L, false), Triple(4_500L, 400L, false), Triple(4_500L, 400L, false))
@@ -81,6 +83,17 @@ class AprobadosPorSubirRoomTest {
         assertThat(enDuda()).isEqualTo(3)
     }
 
+    /** Codex código r1 #1: en la PAX el banco aprueba y después el chip todavía puede rechazar el cierre: mientras no termine, no se sabe. */
+    @Test fun `con el chip de la PAX todavía cerrando no lo llama aprobado, y la Nexgo, que no marca ese final, sí`() = runBlocking<Unit> {
+        delSdk("chip-cerrando", "HOST_RESPONDIO", aprobado = true)
+        assertThat(leidos()).isEmpty()
+        assertThat(enDuda()).isEqualTo(1)
+
+        delSdk("nexgo", "HOST_RESPONDIO", aprobado = true, procesador = "ANGELPAY")
+        assertThat(leidos()).hasSize(1)
+        assertThat(enDuda()).isEqualTo(1)
+    }
+
     private suspend fun leidos() = db.pendingPaymentDao().observarAprobadosPorSubir().first().map { Triple(it.totalCentavos, it.desdeMillis, it.enLaCola) }
 
     @Test fun `trae las tarjetas aprobadas de la cola y del motor, con propina y de la mas nueva a la mas vieja`() = runBlocking<Unit> {
@@ -92,6 +105,7 @@ class AprobadosPorSubirRoomTest {
         assertThat(leidos()).containsExactly(
             Triple(8_510L, 300L, true), Triple(30_000L, 200L, false), Triple(2_335L, 100L, true), Triple(700L, 50L, true),
         ).inOrder()
+        assertThat(db.pendingPaymentDao().observarAprobadosPorSubir().first().map { it.fallo }).containsExactly(false, false, false, true).inOrder()
     }
 
     @Test fun `no llama aprobado al efectivo, a lo ya subido, a lo rechazado ni a lo que sigue en duda`() = runBlocking<Unit> {

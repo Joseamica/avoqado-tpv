@@ -274,15 +274,16 @@ interface PendingPaymentDao {
      * efectivo), los intentos del SDK que todavía no llegan a ella y los del motor propio de la PAX, que nunca pasan por ella.
      */
     @Query("""
-        SELECT 'cola-' || id AS id, CAST(ROUND((CAST(amount AS REAL) + CAST(tip AS REAL)) * 100) AS INTEGER) AS totalCentavos, created_at AS desdeMillis, 1 AS enLaCola
+        SELECT 'cola-' || id AS id, CAST(ROUND((CAST(amount AS REAL) + CAST(tip AS REAL)) * 100) AS INTEGER) AS totalCentavos, created_at AS desdeMillis, 1 AS enLaCola,
+            sync_status = 'FAILED' AS fallo
         FROM pending_payments
         WHERE (sync_status IN ('PENDING', 'SYNCING') OR (sync_status = 'FAILED' AND permanent = 0))
           AND NOT (UPPER(reference_number) LIKE 'CASH-%' OR UPPER(COALESCE(authorization_number, '')) LIKE 'EFECTIVO%')
         UNION ALL
-        SELECT attempt_id, amount_cents + tip_cents, created_at, 0 FROM payment_attempts
+        SELECT attempt_id, amount_cents + tip_cents, created_at, 0, 0 FROM payment_attempts
         WHERE """ + com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity.SQL_APROBADO_SIN_SUBIR + """
         UNION ALL
-        SELECT attemptId, importeCentavos, COALESCE(creadoEnParedMs, 0), 0 FROM intentos
+        SELECT attemptId, importeCentavos, COALESCE(creadoEnParedMs, 0), 0, 0 FROM intentos
         WHERE operacion = 'VENTA' AND estado = 'APROBADO' AND registro = 'PENDIENTE'
         ORDER BY desdeMillis DESC
     """)
@@ -684,6 +685,6 @@ interface PendingPaymentDao {
 
 /**
  * Un cobro con tarjeta aprobado que esta terminal no ha subido ([PendingPaymentDao.observarAprobadosPorSubir]). [desdeMillis] = cuándo EMPEZÓ el cobro, no
- * cuándo se aprobó (0 = la libreta del motor no lo anotó). [enLaCola] = ya lo cuenta «N pagos pendientes».
+ * cuándo se aprobó (0 = la libreta del motor no lo anotó). [enLaCola] = lo cuenta la cola: «N pagos pendientes», o «N pagos fallidos» si [fallo] al subir.
  */
-data class AprobadoPorSubir(val id: String, val totalCentavos: Long, val desdeMillis: Long, val enLaCola: Boolean)
+data class AprobadoPorSubir(val id: String, val totalCentavos: Long, val desdeMillis: Long, val enLaCola: Boolean, val fallo: Boolean = false)

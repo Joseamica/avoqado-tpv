@@ -58,7 +58,19 @@ data class CustomerDto(
 
     /** El descuento asignado al cliente. Ausente (null) en servidores viejos y en clientes sin descuento. */
     @SerializedName("descuentoDelCliente")
-    val descuentoDelCliente: DescuentoDelClienteDto? = null
+    val descuentoDelCliente: DescuentoDelClienteDto? = null,
+
+    /** hz:e255fb63:D1. Ausente = se ve todo, o un servidor anterior. */
+    @SerializedName("contactoOculto")
+    val contactoOculto: ContactoOcultoDto? = null,
+
+    @SerializedName("nombreRepetido")
+    val nombreRepetido: Boolean? = null
+)
+
+data class ContactoOcultoDto(
+    @SerializedName("telefono") val telefono: Boolean?,
+    @SerializedName("correo") val correo: Boolean?
 )
 
 /** `type` llega como "PERCENTAGE" o "FIXED_AMOUNT"; cualquier otro valor se ignora al pasarlo al dominio. */

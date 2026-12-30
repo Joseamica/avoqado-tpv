@@ -748,12 +748,13 @@ fun AngelPaySuccessContent(
     if (showWhatsAppDialog) {
         WhatsAppReceiptDialog(
             onDismiss = { showWhatsAppDialog = false },
-            onSend = { phone ->
+            onSend = { phone, _ ->
                 porWhatsApp = true
-                onSendReceiptWhatsApp(phone)
+                phone?.let(onSendReceiptWhatsApp) // la Nexgo no busca clientes: siempre va escrito
                 showWhatsAppDialog = false
             },
             isLoading = isSendingReceipt,
+            showCustomerSearch = false, // sin buscador detrás, el campo no encontraba a nadie (hz:20bf198f:D4)
         )
     }
 

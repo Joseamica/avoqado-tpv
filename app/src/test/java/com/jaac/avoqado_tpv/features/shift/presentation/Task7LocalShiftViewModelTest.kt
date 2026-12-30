@@ -94,39 +94,61 @@ class Task7LocalShiftViewModelTest {
         coEvery { repo.getCachedOpenShift("venue") } returns null
     }
 
+    private fun ShiftViewModel.dejaAbrir() = (state.value as ShiftState.Error).sePuedeAbrirAqui(isOffline.value)
+
     /** hz:ce2d6088:D1 (Codex r1): el Inicio decía «Sin conexión · toca para abrir la caja» y Caja sólo ofrecía «Reintentar». */
-    @Test fun `con el latido caido un error 500 deja abrir la caja, y una negativa no`() = runTest {
+    @Test fun `un error 500 deja abrir la caja en cuanto cae el latido, sin volver a preguntar`() = runTest {
         sinNadaGuardado()
         coEvery { repo.getCurrentShift("venue") } returns Result.Error(ApiException.HttpError(500, "Internal Server Error"))
         val vm = vm(); runCurrent()
-        assertThat((vm.state.value as ShiftState.Error).canOpenLocally).isFalse() // el latido contesta: se reintenta
+        assertThat(vm.dejaAbrir()).isFalse() // el latido contesta: se reintenta
         latido.updateState(hasInternet = true, hasServer = false); runCurrent()
-        assertThat((vm.state.value as ShiftState.Error).canOpenLocally).isTrue()
-        coEvery { repo.getCurrentShift("venue") } returns Result.Error(ApiException.HttpError(403, "Forbidden"))
-        vm.loadCurrentShift(); runCurrent()
-        assertThat((vm.state.value as ShiftState.Error).canOpenLocally).isFalse()
+        assertThat(vm.dejaAbrir()).isTrue()
+        coVerify(exactly = 1) { repo.getCurrentShift("venue") }
     }
 
-    /** hz:ce2d6088:D1 (PAX, 30-dic): con el servidor colgado, Caja se quedaba 31 s en «Cargando» antes de ofrecer «Abrir caja». */
-    @Test fun `si el latido cae mientras se pregunta por la caja, se ofrece abrirla a los 5 s`() = runTest {
+    /** Codex r3 B1: al caer el latido se volvía a preguntar, y el error de red tapaba la negativa. */
+    @Test fun `una negativa del servidor se queda aunque despues caiga el latido`() = runTest {
+        sinNadaGuardado()
+        coEvery { repo.getCurrentShift("venue") } returnsMany listOf(
+            Result.Error(ApiException.HttpError(403, "Forbidden")), Result.Error(ApiException.NetworkError(java.io.IOException("offline"))))
+        val vm = vm(); runCurrent()
+        assertThat(vm.dejaAbrir()).isFalse()
+        latido.updateState(hasInternet = false, hasServer = false); runCurrent()
+        assertThat(vm.isOffline.value).isTrue()
+        assertThat(vm.dejaAbrir()).isFalse()
+    }
+
+    private fun servidorColgado(): () -> Int {
         sinNadaGuardado()
         var enVuelo = 0
         coEvery { repo.getCurrentShift("venue") } coAnswers { enVuelo++; try { kotlinx.coroutines.awaitCancellation() } finally { enVuelo-- } }
+        return { enVuelo }
+    }
+
+    /** hz:ce2d6088:D1 (PAX, 30-dic): con el servidor colgado, Caja se quedaba 31 s en «Cargando» antes de ofrecer «Abrir caja». */
+    @Test fun `con el servidor colgado y el latido caido, se ofrece abrir la caja a los 5 s`() = runTest {
+        val enVuelo = servidorColgado()
+        latido.updateState(hasInternet = true, hasServer = false)
         val vm = vm(); runCurrent()
-        testScheduler.advanceTimeBy(20_000); runCurrent()
-        assertThat(vm.state.value).isEqualTo(ShiftState.Loading) // con el latido bien manda el tiempo límite de la red
-        latido.updateState(hasInternet = true, hasServer = false); runCurrent()
         testScheduler.advanceTimeBy(4_999); runCurrent()
         assertThat(vm.state.value).isEqualTo(ShiftState.Loading)
         testScheduler.advanceTimeBy(2); runCurrent()
-        assertThat((vm.state.value as ShiftState.Error).canOpenLocally).isTrue()
-        assertThat(enVuelo).isEqualTo(0) // con el botón a la vista no queda ninguna respuesta por llegar (Codex r2 #1)
+        assertThat(vm.dejaAbrir()).isTrue()
+        assertThat(enVuelo()).isEqualTo(0) // con el botón a la vista no queda ninguna respuesta por llegar (Codex r2 #1)
         assertThat(vm.isInitialLoading.value).isFalse()
-        // Con el latido ya caído, los 5 s cuentan desde que se pregunta.
-        vm.loadCurrentShift(); runCurrent()
-        assertThat(vm.state.value).isEqualTo(ShiftState.Loading)
-        testScheduler.advanceTimeBy(5_001); runCurrent()
-        assertThat((vm.state.value as ShiftState.Error).canOpenLocally).isTrue()
+    }
+
+    /** Codex r3 B2: el latido puede seguir contestando cuando la pregunta por la caja ya se colgó. */
+    @Test fun `con el servidor colgado y el latido bien, a los 10 s`() = runTest {
+        val enVuelo = servidorColgado()
+        latido.updateState(hasInternet = true, hasServer = true)
+        val vm = vm(); runCurrent()
+        testScheduler.advanceTimeBy(9_999); runCurrent()
+        assertThat(vm.state.value).isEqualTo(ShiftState.Loading) // puede ser sólo una red lenta
+        testScheduler.advanceTimeBy(2); runCurrent()
+        assertThat(vm.dejaAbrir()).isTrue()
+        assertThat(enVuelo()).isEqualTo(0)
     }
 
     /** Si la caída del latido volviera a preguntar por la caja, «Abrir caja» saldría otra vez con el PIN de la apertura a medias. */
@@ -138,21 +160,17 @@ class Task7LocalShiftViewModelTest {
         vm.openShift(100.0); runCurrent()
         assertThat(vm.state.value).isEqualTo(ShiftState.Loading)
         latido.updateState(hasInternet = true, hasServer = false); runCurrent()
-        testScheduler.advanceTimeBy(6_000); runCurrent()
+        testScheduler.advanceTimeBy(11_000); runCurrent()
         assertThat(vm.state.value).isEqualTo(ShiftState.Loading)
         coVerify(exactly = 1) { repo.getCurrentShift("venue") }
     }
 
-    /** hz:ce2d6088:D1 (PAX, 30-dic): apagar «Usar caja» en Configuración dejaba el Inicio pidiendo abrirla hasta reiniciar la app. */
-    @Test fun `al volver al Inicio relee si el negocio usa caja, y el ajuste del conteo no`() = runTest {
+    /** Codex r2 #2: releerlo en cada carga borraba el importe a medio escribir en el cierre. */
+    @Test fun `el ajuste del conteo se relee al entrar a Caja, no en cada carga`() = runTest {
         every { storage.isCashReconciliationEnabled() } returns true
         val vm = vm(); runCurrent()
-        assertThat(vm.isShiftSystemEnabled.value).isTrue()
-        every { storage.isShiftSystemEnabled() } returns false
         every { storage.isCashReconciliationEnabled() } returns false
         vm.loadCurrentShift(); runCurrent()
-        assertThat(vm.isShiftSystemEnabled.value).isFalse()
-        // Cambiarlo aquí borraba el importe a medio escribir en el cierre (Codex r2 #2); se relee al entrar a Caja.
         assertThat(vm.isCashReconciliationEnabled.value).isTrue()
         vm.onShiftScreenEntered(); runCurrent()
         assertThat(vm.isCashReconciliationEnabled.value).isFalse()

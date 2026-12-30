@@ -99,8 +99,11 @@ class FranjaDeCajaSinRedTest {
         assertThat(inicio).contains("val motivoSinTurno = \"Abre la caja primero\"")
         // Pago rápido, Mesas y Cobrar (que comparte su motivo con Cuentas por cobrar).
         assertThat(Regex("!canOperate -> motivoSinTurno").findAll(inicio).count()).isEqualTo(3)
-        // El permiso de abrir llega a la franja, y es el que Inicio acaba de bajar (Codex r2 #4).
-        assertThat(inicio).contains("puedeAbrirCaja = permissions?.contains(\"tpv-shifts:create\") != false")
+        // El permiso de abrir llega a la franja, y es el que Inicio acaba de bajar (Codex r2 #4). Sin lista no se invita (Codex r3 B3).
+        assertThat(inicio).contains("puedeAbrirCaja = permissions?.contains(\"tpv-shifts:create\") == true")
+        assertThat(inicio).contains("ultimaListaGuardada()?.contains(\"tpv-shifts:create\") == true")
         assertThat(inicio).contains("puedeAbrirCaja = puedeAbrirCaja,")
+        // «Usar caja» se lee en vivo de los ajustes, sin una copia que se quede vieja (Codex r3 B4).
+        assertThat(inicio).contains("val isShiftSystemEnabled = tpvSettings.enableShifts")
     }
 }

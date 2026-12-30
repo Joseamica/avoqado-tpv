@@ -307,12 +307,12 @@ class ConnectionViewModelTest {
     fun `si faltan los ajustes de la sucursal el latido los baja, y si ya estan no`() = runTest(testDispatcher) {
         var faltan = true
         every { tpvSettingsRepository.faltanLosAjustes() } answers { faltan }
-        coEvery { tpvSettingsRepository.refreshFromTerminalConfig(any()) } coAnswers { faltan = false; kotlin.Result.success(TpvSettings.DEFAULT) }
+        coEvery { tpvSettingsRepository.refreshFromTerminalConfig(any(), any()) } coAnswers { faltan = false; kotlin.Result.success(TpvSettings.DEFAULT) }
         val viewModel = createViewModel()
         try {
             advanceTimeBy(120_000)
             coVerify(atLeast = 2) { heartbeatRepository.sendHeartbeat(any()) }
-            coVerify(exactly = 1) { tpvSettingsRepository.refreshFromTerminalConfig("TEST-SERIAL") }
+            coVerify(exactly = 1) { tpvSettingsRepository.refreshFromTerminalConfig("TEST-SERIAL", soloSiFaltan = true) }
         } finally {
             viewModel.viewModelScope.cancel()
         }

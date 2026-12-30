@@ -480,7 +480,7 @@ class ConnectionViewModel @Inject constructor(
 
                     // Terminal nueva a la que no le bajaron los ajustes al entrar: sin ellos la caja no se abre sin internet (hz:ce2d6088:D1).
                     if (tpvSettingsRepository.faltanLosAjustes()) viewModelScope.launch {
-                        tpvSettingsRepository.refreshFromTerminalConfig(deviceInfoManager.getSerialNumber())
+                        tpvSettingsRepository.refreshFromTerminalConfig(deviceInfoManager.getSerialNumber(), soloSiFaltan = true)
                     }
 
                     // Commands — ALWAYS processed, never skipped by stale guard

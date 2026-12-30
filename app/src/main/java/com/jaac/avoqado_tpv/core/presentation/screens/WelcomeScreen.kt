@@ -186,7 +186,6 @@ fun WelcomeScreen(
 
     // Shift state from ShiftViewModel
     val shiftState by shiftViewModel.state.collectAsStateWithLifecycle()
-    val isShiftSystemEnabled by shiftViewModel.isShiftSystemEnabled.collectAsStateWithLifecycle()
     val currentShift = when (val state = shiftState) {
         is com.jaac.avoqado_tpv.features.shift.presentation.ShiftState.ShiftActive -> state.shift
         is com.jaac.avoqado_tpv.features.shift.presentation.ShiftState.ShiftClosed -> state.shift
@@ -306,7 +305,6 @@ fun WelcomeScreen(
         staffName = staffName,
         clockInTime = clockInTime,
         currentShift = currentShift,
-        isShiftSystemEnabled = isShiftSystemEnabled, // Pass setting
         isOffline = isOffline,
         cachedShiftInfo = cachedShiftInfo.takeUnless { localCaja != null },
         localCaja = localCaja,
@@ -540,7 +538,6 @@ internal fun WelcomeScreenContent(
     staffName: String,
     clockInTime: String?,
     currentShift: Shift?,
-    isShiftSystemEnabled: Boolean = true, // Default true
     isOffline: Boolean = false,
     cachedShiftInfo: CachedShiftInfo? = null,
     localCaja: com.jaac.avoqado_tpv.features.shift.presentation.CajaLocalPresentation? = null,
@@ -649,6 +646,7 @@ internal fun WelcomeScreenContent(
 
     // ⚙️ TPV Settings (for kioskModeAvailable check)
     val tpvSettings by tpvSettingsRepository.settings.collectAsStateWithLifecycle()
+    val isShiftSystemEnabled = tpvSettings.enableShifts // en vivo: una copia aparte se quedaba vieja (hz:ce2d6088:D1)
 
     // 🔐 Check if user has permission to access Settings (and Kiosk Mode)
     var hasSettingsAccess by remember { mutableStateOf(false) }
@@ -658,13 +656,13 @@ internal fun WelcomeScreenContent(
         mutableStateOf(com.jaac.avoqado_tpv.features.permissions.presentation.PermisoDeCobrar.motivo(permissionsRepository.ultimaListaGuardada()))
     }
     val sucursalSuspendida = com.jaac.avoqado_tpv.features.permissions.presentation.rememberMotivoDeSucursalSuspendida()
-    // hz:ce2d6088:D1: para la franja sin internet. Sin lista conocida se invita a abrir, como con «Cobrar».
-    var puedeAbrirCaja by remember { mutableStateOf(permissionsRepository.ultimaListaGuardada()?.contains("tpv-shifts:create") != false) }
+    // hz:ce2d6088:D1: para la franja sin internet. Sin lista conocida no se invita: al abrir también pide un permiso confirmado.
+    var puedeAbrirCaja by remember { mutableStateOf(permissionsRepository.ultimaListaGuardada()?.contains("tpv-shifts:create") == true) }
     LaunchedEffect(Unit) {
         val result = permissionsRepository.getPermissions(forceRefresh = true) // Force refresh to ensure fresh permissions
         val permissions = result.getOrNull()
         sinPermisoDeCobrar = com.jaac.avoqado_tpv.features.permissions.presentation.PermisoDeCobrar.motivo(permissions)
-        puedeAbrirCaja = permissions?.contains("tpv-shifts:create") != false
+        puedeAbrirCaja = permissions?.contains("tpv-shifts:create") == true
         hasSettingsAccess = permissions?.contains("tpv-terminal:settings") ?: false
         timber.log.Timber.i("🔐 [Settings] User role: $currentUserRole, hasSettingsAccess: $hasSettingsAccess, permissions count: ${permissions?.size ?: 0}")
         if (!hasSettingsAccess && permissions != null) {

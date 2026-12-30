@@ -25,15 +25,10 @@ import com.jaac.avoqado_tpv.features.shift.domain.CashReconciliationAction
 import com.jaac.avoqado_tpv.features.shift.domain.Shift
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.selects.select
 import timber.log.Timber
 import java.math.BigDecimal
 import javax.inject.Inject
@@ -141,19 +136,15 @@ class ShiftViewModel @Inject constructor(
     // lectura de la caja sin respuesta (N86, 23-sep-2026: arrancar sin servidor dejaba «Sin turno de caja» con la caja
     // abierta y guardada). `isOffline` es la suma; cada fuente escribe la suya. Un «WiFi disponible» de Android no borra
     // una caja que no contestó; un latido que SÍ contestó la borra (es el servidor contestando) y la vuelve a pedir.
-    private val sinRed = MutableStateFlow(false)
+    private var sinRed = false
     private var servidorSinContestar = false
     private fun publicarSinConexion() {
-        _isOffline.value = sinRed.value || servidorSinContestar
+        _isOffline.value = sinRed || servidorSinContestar
     }
 
     // Cached shift info for offline display
     private val _cachedShiftInfo = MutableStateFlow<CachedShiftInfo?>(null)
     val cachedShiftInfo: StateFlow<CachedShiftInfo?> = _cachedShiftInfo.asStateFlow()
-
-    // Shift system enabled state (Settings)
-    private val _isShiftSystemEnabled = MutableStateFlow(true)
-    val isShiftSystemEnabled: StateFlow<Boolean> = _isShiftSystemEnabled.asStateFlow()
 
     // Effective server-owned capability (PRO entitlement AND explicit venue opt-in).
     private val _isCashReconciliationEnabled = MutableStateFlow(false)
@@ -174,10 +165,10 @@ class ShiftViewModel @Inject constructor(
         timber.log.Timber.d("[PERF] ShiftVM.init START at ${System.currentTimeMillis()}ms")
         refreshSettings()
         refreshShiftPermissions()
+        observeConnectivity() // antes que la caja: de ahí sale cuánto se espera su respuesta
         loadCurrentShift()
         listenToConnectionRestored()
         observeShiftChanges()
-        observeConnectivity()
         timber.log.Timber.d("[PERF] ShiftVM.init ALL LAUNCHED")
     }
 
@@ -185,7 +176,6 @@ class ShiftViewModel @Inject constructor(
      * Refresh settings from SecureStorage
      */
     fun refreshSettings() {
-        _isShiftSystemEnabled.value = secureStorage.isShiftSystemEnabled()
         _isCashReconciliationEnabled.value = secureStorage.isCashReconciliationEnabled()
     }
 
@@ -208,8 +198,8 @@ class ShiftViewModel @Inject constructor(
             var escriturasVistas = connectionStateManager.latido.value.escrituras
             connectionStateManager.latido.collect { latido ->
                 val wasOffline = _isOffline.value
-                val antes = sinRed.value
-                sinRed.value = if (latido.escrituras == 0L) {
+                val antes = sinRed
+                sinRed = if (latido.escrituras == 0L) {
                     // Antes del primer latido, el `true/true` del manager es un supuesto del arranque: decide lo que
                     // Android validó, como antes de D13 (un WiFi sin salida no cuenta; Codex r1 #1).
                     connectivityObserver.getCurrentNetworkStatus() == NetworkStatus.Unavailable
@@ -218,11 +208,9 @@ class ShiftViewModel @Inject constructor(
                 escriturasVistas = latido.escrituras
                 if (elLatidoContesto) servidorSinContestar = false
                 publicarSinConexion()
-                if (sinRed.value && !antes) {
+                if (sinRed && !antes) {
                     Timber.w("⚠️ [ShiftViewModel] Latido sin conexión - loading cached shift state")
                     loadCachedShiftInfo()
-                    // Caja había fallado con el latido sano y sólo ofrecía «Reintentar» (Codex r2 #3).
-                    if (!_cerrandoCaja.value && (_state.value as? ShiftState.Error)?.canOpenLocally == false) loadCurrentShift()
                 } else if (wasOffline && !_isOffline.value) {
                     Timber.i("✅ [ShiftViewModel] El latido contestó - clearing cached info")
                     _cachedShiftInfo.value = null
@@ -400,25 +388,8 @@ class ShiftViewModel @Inject constructor(
     fun loadCurrentShift() { loadCaja(refreshing = false) }
     fun refresh() { loadCaja(refreshing = true) }
 
-    /**
-     * Mientras el latido contesta manda el tiempo límite de la red. Desde que cae, antes o a media pregunta, quedan 5 s: con el
-     * servidor colgado Caja se quedaba 31 s en «Cargando» antes de ofrecer «Abrir caja» (PAX, hz:ce2d6088:D1). La pregunta se corta:
-     * nunca queda una respuesta en vuelo con ese botón a la vista (Codex r2 #1).
-     */
-    private suspend fun preguntarPorLaCaja(venueId: String): Result<com.jaac.avoqado_tpv.features.shift.domain.Shift?> = coroutineScope {
-        val pregunta = async { shiftRepository.getCurrentShift(venueId) }
-        val tope = async { sinRed.first { it }; delay(TOPE_SIN_CONEXION_MS) }
-        select<Result<com.jaac.avoqado_tpv.features.shift.domain.Shift?>> {
-            pregunta.onAwait { it }
-            tope.onAwait { Result.Error(ApiException.NetworkError(java.io.IOException("Sin respuesta en $TOPE_SIN_CONEXION_MS ms"))) }
-        }.also { pregunta.cancel(); tope.cancel() }
-    }
-
     /** Room primero; cada suspensión conserva venue, actor, token y dueño de esta lectura. */
     private fun loadCaja(refreshing: Boolean) {
-        // «Usar caja» pudo cambiar en Configuración o en el panel: el Inicio lo leía una sola vez (hz:ce2d6088:D1). El ajuste del
-        // conteo NO se relee aquí: cambiaría el diálogo de cierre con el importe a medio escribir (Codex r2 #2).
-        _isShiftSystemEnabled.value = secureStorage.isShiftSystemEnabled()
         val solicitud = solicitudesDeCierre.incrementAndGet()
         val epoch = gestosDePantalla.get()
         val venueId = secureStorage.getVenueId()
@@ -445,7 +416,11 @@ class ShiftViewModel @Inject constructor(
                 _localCaja.value = local?.let { CajaLocalPresentation(it.row, it.summary) }
                 if (local != null) publishShift(local.shift, priorHistory)
                 else if (legacyFallback != null) publishShift(legacyFallback, priorHistory)
-                val result = preguntarPorLaCaja(venueId)
+                // Con el servidor colgado, Caja se quedaba 31 s en «Cargando» antes de ofrecer «Abrir caja» (PAX, hz:ce2d6088:D1). Al vencer
+                // el tope se cancela la pregunta: nunca queda una respuesta en vuelo con ese botón a la vista.
+                val result = kotlinx.coroutines.withTimeoutOrNull(if (sinRed) TOPE_SIN_CONEXION_MS else TOPE_CON_CONEXION_MS) {
+                    shiftRepository.getCurrentShift(venueId)
+                } ?: Result.Error(ApiException.NetworkError(java.io.IOException("Sin respuesta a tiempo")))
                 if (!vigente()) return@launch
                 when (result) {
                     is Result.Success -> {
@@ -475,9 +450,8 @@ class ShiftViewModel @Inject constructor(
                         alNoContestarElServidor(venueId, result.exception)
                         if (!vigente()) return@launch
                         if (local == null && legacyFallback == null) _state.value = ShiftState.Error(
-                            translateError(result.exception), canOpenLocally = result.exception.servidorNoContesto ||
-                                // El Inicio ya dice «Sin conexión» por el latido: un 5xx no es una negativa (hz:ce2d6088:D1).
-                                (sinRed.value && (result.exception as? ApiException.HttpError)?.code in 500..599))
+                            translateError(result.exception), canOpenLocally = result.exception.servidorNoContesto,
+                            errorDelServidor = (result.exception as? ApiException.HttpError)?.code in 500..599)
                         _isInitialLoading.value = false
                     }
                 }
@@ -1283,8 +1257,6 @@ class ShiftViewModel @Inject constructor(
 
 /** Permisos 4d-3: el permiso de cerrar la caja de ESTA terminal (mismo nombre exacto que el SERVIDOR). */
 private const val PERMISO_CERRAR = "tpv-shifts:close"
-/** El mismo tope con que ya se pregunta por la caja del negocio antes de un cobro (`consultarCajaDelNegocio`). */
-private const val TOPE_SIN_CONEXION_MS = 5_000L
 private const val TEXTO_CAJA_SIN_SUBIR =
     "Esta caja todavía no llega al servidor. Se sube sola con conexión cuando entre alguien que pueda abrir caja; después podrás pedir el PIN de un gerente para cerrarla."
 private const val TEXTO_APERTURA_RECHAZADA =
@@ -1300,6 +1272,12 @@ private const val MOTIVO_PIN_ABRIR = "Tu puesto no puede abrir la caja. Un cajer
 internal const val TEXTO_SIN_PERMISO_DE_USAR = "Tu puesto no puede cambiar de caja. Pide a un cajero, gerente o al dueño que entre y la use."
 /** D24: el negocio tiene el PIN de gerente apagado: se dice a quién pedírselo, en vez de dejar el botón en gris. */
 internal const val TEXTO_SIN_PERMISO_DE_ABRIR = "Tu puesto no puede abrir la caja. Pide a un cajero, gerente o al dueño que entre y la abra."
+/** El mismo tope con que ya se pregunta por la caja antes de un cobro (`consultarCajaDelNegocio`). */
+private const val TOPE_SIN_CONEXION_MS = 5_000L
+
+/** Si el latido todavía contesta puede ser sólo una red lenta: se espera el doble. */
+private const val TOPE_CON_CONEXION_MS = 10_000L
+
 /** D24: lo que dice la pantalla bajo «Abrir caja» cuando el puesto no puede abrirla. */
 internal const val TEXTO_PIN_PARA_ABRIR = "Tu puesto no puede abrir la caja: un cajero, gerente o el dueño pondrá su PIN."
 internal const val TEXTO_SESION_CAMBIO_EN_LA_LISTA = "La sesión cambió mientras se leía la lista. Toca «Actualizar / enviar»."
@@ -1384,7 +1362,10 @@ sealed class ShiftState {
      *
      * @param message Translated error message for user display
      */
-    data class Error(val message: String, val canOpenLocally: Boolean = false) : ShiftState()
+    data class Error(val message: String, val canOpenLocally: Boolean = false, val errorDelServidor: Boolean = false) : ShiftState() {
+        /** Sin conexión, un error 5xx no es una negativa: el Inicio ya invita a abrir (hz:ce2d6088:D1). Un 4xx sí lo es, y se queda. */
+        fun sePuedeAbrirAqui(sinConexion: Boolean) = canOpenLocally || (errorDelServidor && sinConexion)
+    }
 }
 
 // ══════════════════════════════════════════════════════════════════════

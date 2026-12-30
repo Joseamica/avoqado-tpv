@@ -977,19 +977,6 @@ class ShiftViewModelTest {
     // ========================================
 
     @Test
-    fun `isShiftSystemEnabled reflects settings`() = runTest {
-        // Given
-        every { secureStorage.isShiftSystemEnabled() } returns false
-
-        // When
-        val viewModel = createViewModel()
-        advanceUntilIdle()
-
-        // Then
-        assertThat(viewModel.isShiftSystemEnabled.value).isFalse()
-    }
-
-    @Test
     fun `cash reconciliation effective flag reflects secure server-owned setting`() = runTest {
         every { secureStorage.isCashReconciliationEnabled() } returns true
 

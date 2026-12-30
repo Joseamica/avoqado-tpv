@@ -787,7 +787,7 @@ class ColaDeChecadasTest {
 
     @Test fun `P1 tras una salida confirmada, la siguiente no nombra la entrada de antes, ni con la app reiniciada`() = prueba {
         val cola = conLaEntradaChocada()
-        contesta = { if (it.tipo == ENTRADA) no(409, """{"code":"YA_TIENE_ENTRADA","message":"Ya tienes una entrada abierta."}""") else si(it) }
+        contesta = { if (it.tipo == ENTRADA) no(503, "") else si(it) } // pudo haber entrado: sigue por subir
         hay.value = NetworkStatus.Available
         runCurrent()
         assertThat(cola.checar(salida().queCierra("de-la-mañana"))).isEqualTo(Checada.Registrada)
@@ -903,6 +903,40 @@ class ColaDeChecadasTest {
         runCurrent()
         assertThat(dao.porLlave("k2")).isNull()
         assertThat(listOf(queNombra(cola), queNombra(cola()))).isEqualTo(listOf("k1", "k1"))
+    }
+
+    /** Ya tenía un turno de la tablet y aquí tocó «Entrada» dos veces. Reintentar la primera después de la salida abría otro turno (Codex r16 #1). */
+    @Test fun `P1 tras su salida, la entrada que chocaba ya no se reintenta, y se le dice`() = prueba {
+        val cola = conLaEntradaChocada()
+        cola.checar(salida().queCierra("de-la-mañana"))
+        var salio = false
+        contesta = {
+            if (it.tipo == ENTRADA && !salio) no(409, """{"code":"YA_TIENE_ENTRADA","message":"Ya tienes una entrada abierta."}""")
+            else si(it).also { _ -> salio = true }
+        }
+        hay.value = NetworkStatus.Available
+        advanceTimeBy(60 * 60_000)
+        assertThat(llegaron.last().tipo).isEqualTo(SALIDA)
+        val queda = cola.asistencia("v1", "ana") { SIN_TURNO }
+        assertThat(listOf(queda.turno, queda.porEnviar)).isEqualTo(listOf(null, false))
+        assertThat(queda.aviso!!.texto.plano()).isEqualTo("Tu entrada de las 9:00 a. m. no se registró. Ya tenías una entrada abierta.")
+    }
+
+    @Test fun `P1 la que tiene su propia salida por subir, o de la que no contestaron, si se reintenta`() = prueba {
+        val cola = conLaEntradaChocada()
+        cola.checar(salida()) // k2, la salida de k1
+        val k3 = salida().queCierra("otro")
+        cola.checar(k3)
+        contesta = { if (it.llave == "k3") si(it) else no(409, """{"code":"YA_TIENE_ENTRADA","message":"Ya tienes una entrada abierta."}""") }
+        hay.value = NetworkStatus.Available
+        runCurrent()
+        assertThat(dao.pendientesDe("ana").map { it.llave }).isEqualTo(listOf("k1", "k2"))
+
+        dao.borrar("k2")
+        contesta = { if (it.tipo == SALIDA) si(it) else throw IOException("se perdió la respuesta") } // pudo haber entrado
+        dao.soltarEsperas()
+        cola.checar(salida().queCierra("otro"))
+        assertThat(dao.pendientesDe("ana").map { it.llave }).isEqualTo(listOf("k1"))
     }
 
     /** Dirección r3: después de esa salida entró en la tablet, y aquí marcó también la salida de ese turno. */

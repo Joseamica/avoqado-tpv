@@ -500,6 +500,7 @@ class ColaDeChecadas @Inject constructor(
                 } else {
                     apuntar(f.copy(entradaId = r.timeEntryId)) // el que cerró; y el que nombraba, si no era ése, ya había terminado
                     dao.lasDeAntesYaAcabaron(f.llave, f.venueId, f.staffId, r.timeEntryId)
+                    yaNoSeReintentan(f)
                 }
                 confirmadas++
                 if (r.salidaNoUsada) aRevision(f, SALIDA_NO_USADA, r.hora.toString()) else Checada.Registrada.also { soltar(f) }
@@ -526,6 +527,15 @@ class ColaDeChecadas @Inject constructor(
         }
         _cambios.tryEmit(Unit)
         return quedo
+    }
+
+    /**
+     * Las entradas que tocó antes de esa salida, sin otra en medio, y que el SERVIDOR rechazó porque ya había una abierta: eran de ese turno.
+     * Mandarlas otra vez, ya cerrado, abriría uno nuevo.
+     */
+    private suspend fun yaNoSeReintentan(salida: ChecadaPendienteEntity) {
+        dao.pendientesDe(salida.staffId).filter { it.venueId == salida.venueId }.takeWhile { it.llave != salida.llave }.takeLastWhile { it.tipo != SALIDA }
+            .filter { it.codigo == "YA_TIENE_ENTRADA" }.forEach { dao.aRevision(it.llave, it.codigo.orEmpty(), "Ya tenías una entrada abierta.") }
     }
 
     private suspend fun aRevision(f: ChecadaPendienteEntity, codigo: String, mensaje: String): Checada {

@@ -216,7 +216,7 @@ class AuthRepository @Inject constructor(
         }
     }
 
-    /** Vuelve con SU sesión; lo demás de Inicio (cuentas de cobro, ticket, permisos) lo baja él solo al volver la red. El PIN y los permisos van antes que ella: si se apaga a la mitad, la app abre en el PIN o abre completa. */
+    /** Vuelve con SU sesión; lo demás de Inicio (cuentas de cobro, ticket) lo baja él solo al volver la red; los permisos, como siempre, al volver a esa pantalla. El PIN y los permisos van antes que ella: si se apaga a la mitad, la app abre en el PIN o abre completa. */
     private fun reponer(pin: String, persona: PersonaRecordada): AuthResponse {
         val entrada = persona.entrada.toDomain()
         secureStorage.saveStaffPin(pin)

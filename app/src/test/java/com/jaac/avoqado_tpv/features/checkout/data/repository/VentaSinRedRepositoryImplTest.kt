@@ -65,17 +65,17 @@ class VentaSinRedRepositoryImplTest {
     @Before fun setUp() {
         db = Room.inMemoryDatabaseBuilder(contexto, AvoqadoDatabase::class.java).allowMainThreadQueries().build()
         carritos = CarritoEnCurso(contexto)
-        runBlocking { carritos.borrar("venue-1") }
+        runBlocking { carritos.borrar("venue-1", carritos.leerGuardado("venue-1")?.llave) }
         turnos = mockk(relaxed = true)
         secureStorage = mockk(relaxed = true)
         every { secureStorage.getSerialNumber() } returns "AVQD-1"
         mockkObject(TerminalConfig)
         every { TerminalConfig.serialNumber } returns "N86-9"
-        repo = VentaSinRedRepositoryImpl(carritos, db.pendingPaymentDao(), VentaLocalRepository(db.pendingPaymentDao(), shiftRepository = com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture()), turnos, secureStorage, contexto)
+        repo = VentaSinRedRepositoryImpl(carritos, db.pendingPaymentDao(), VentaLocalRepository(db.pendingPaymentDao(), shiftRepository = com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture()), turnos, secureStorage, contexto, io.mockk.mockk(relaxed = true))
     }
 
     @After fun tearDown() {
-        runBlocking { carritos.borrar("venue-1") }
+        runBlocking { carritos.borrar("venue-1", carritos.leerGuardado("venue-1")?.llave) }
         db.close()
         unmockkObject(TerminalConfig)
     }
@@ -104,6 +104,18 @@ class VentaSinRedRepositoryImplTest {
 
         assertThat(repo.carritoParaRestaurar("venue-1")).isNull()
         assertThat(carritos.leer("venue-1")).isNull()
+    }
+
+    @Test fun `P1 la que ya se había dejado en Pagar después vuelve aunque pasen días`() = runTest {
+        contexto.getSharedPreferences(CarritoEnCurso.PREFS_NAME, android.content.Context.MODE_PRIVATE).edit().putString(
+            CarritoEnCurso.clave("venue-1"),
+            com.google.gson.Gson().toJson(
+                com.jaac.avoqado_tpv.features.checkout.data.CarritoDto.desde(llave, carrito)
+                    .copy(guardadoEn = System.currentTimeMillis() - 72 * hora, vieneDeCuenta = true),
+            ),
+        ).commit()
+
+        assertThat(repo.carritoParaRestaurar("venue-1")!!.llave).isEqualTo(llave)
     }
 
     @Test fun `con fila de pago con su llave ⇒ no restaura y lo borra`() = runTest {
@@ -196,7 +208,7 @@ class VentaSinRedRepositoryImplTest {
         repo.guardarCarrito("venue-1", llave, carrito, cliente)
         val dao = io.mockk.spyk(db.pendingPaymentDao())
         coEvery { dao.existeFilaConLlave(llave) } throws java.io.IOException("No se pudo leer Room")
-        val conError = VentaSinRedRepositoryImpl(carritos, dao, VentaLocalRepository(dao, shiftRepository = com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture()), turnos, secureStorage, contexto)
+        val conError = VentaSinRedRepositoryImpl(carritos, dao, VentaLocalRepository(dao, shiftRepository = com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture()), turnos, secureStorage, contexto, io.mockk.mockk(relaxed = true))
         var fallo: Throwable? = null
         try { conError.carritoParaRestaurar("venue-1") } catch (e: Exception) { fallo = e }
         assertThat(fallo).isNotNull()

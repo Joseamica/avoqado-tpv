@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
@@ -20,12 +21,14 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -46,12 +49,14 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.util.CurrencyFormatter
 import com.jaac.avoqado_tpv.features.cuentas.data.CuentaPorCobrar
+import com.jaac.avoqado_tpv.features.cuentas.data.CuentaPorSubir
 import com.jaac.avoqado_tpv.features.onlineorders.presentation.AvisoSinConexion
 import com.jaac.avoqado_tpv.features.onlineorders.presentation.Buscador
 import com.jaac.avoqado_tpv.features.onlineorders.presentation.Cargando
 import com.jaac.avoqado_tpv.features.onlineorders.presentation.NoSePudoCargar
 import com.jaac.avoqado_tpv.features.onlineorders.presentation.Tarjeta
 import com.jaac.avoqado_tpv.features.onlineorders.presentation.Vacio
+import com.jaac.avoqado_tpv.features.onlineorders.presentation.cuandoSale
 import com.jaac.avoqado_tpv.features.payment.domain.model.OrderNumberFormatter
 import com.jaac.avoqado_tpv.features.permissions.presentation.rememberMotivoSinPermisoDeCobrar
 import kotlinx.coroutines.launch
@@ -69,6 +74,8 @@ fun CuentasPorCobrarScreen(
     onBack: () -> Unit,
     /** Abre el cobro de siempre; suspende hasta que el lector está listo («Cobrar» sigue ocupado mientras). */
     onCobrar: suspend (CuentaPorCobrar) -> Unit,
+    /** Abre «Cobrar», que restaura la venta que regresó. */
+    onRegresarACobrar: () -> Unit,
     viewModel: CuentasPorCobrarViewModel = hiltViewModel(),
 ) {
     val ui by viewModel.ui.collectAsStateWithLifecycle()
@@ -86,6 +93,8 @@ fun CuentasPorCobrarScreen(
         onReintentar = { viewModel.cargar() },
         onCobrar = { cuenta -> scope.launch { viewModel.cobrar(cuenta, onCobrar) } },
         onCerrarAviso = viewModel::cerrarAviso,
+        onRegresar = { cuenta -> scope.launch { viewModel.regresarACobrar(cuenta, onRegresarACobrar) } },
+        onEntendida = viewModel::entendida,
     )
 }
 
@@ -104,6 +113,8 @@ internal fun CuentasPorCobrarContenido(
     onReintentar: () -> Unit,
     onCobrar: (CuentaPorCobrar) -> Unit,
     onCerrarAviso: () -> Unit,
+    onRegresar: (CuentaPorSubir) -> Unit = {},
+    onEntendida: (CuentaPorSubir) -> Unit = {},
 ) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -124,18 +135,27 @@ internal fun CuentasPorCobrarContenido(
             if (sinConexion) AvisoSinConexion(TextosDeCuentas.SIN_CONEXION, TextosDeCuentas.SIN_CONEXION_TITULO)
             Buscador(ui.busqueda, onBuscar, TextosDeCuentas.BUSCAR, KeyboardCapitalization.Words)
             val cuentas = ui.cuentas
-            when {
-                // Una falla que no es la red tapa la lista: puede estar vieja y no hay aviso que lo diga.
-                ui.falla != null && (cuentas == null || !sinConexion) ->
-                    NoSePudoCargar(onReintentar, if (sinConexion) TextosDeCuentas.NO_SE_PUDO_CARGAR else ui.falla)
-                cuentas == null -> Cargando(TextosDeCuentas.LEYENDO)
-                cuentas.isEmpty() && ui.busqueda.isNotBlank() ->
-                    Vacio(TextosDeCuentas.sinResultados(ui.busqueda.trim()), TextosDeCuentas.SIN_RESULTADOS_AYUDA)
-                cuentas.isEmpty() -> Vacio(TextosDeCuentas.VACIO, TextosDeCuentas.vacioAyuda(cosa))
-                else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
-                    sinPermiso?.let { item(key = "sin-permiso") { Nota(it) } }
-                    items(cuentas, key = { it.id }) { c -> Renglon(c, ui.abriendo, sinPermiso == null && !sinConexion, ahora, zona, cosa, onCobrar) }
-                    if (ui.total > cuentas.size) item(key = "hay-mas") { Nota(TextosDeCuentas.hayMas(cuentas.size, ui.total)) }
+            val lista = rememberLazyListState()
+            // La que acaba de subir entra hasta arriba, y la lista conserva el renglón que se veía: quedaba escondida y parecía perdida (N86, 29-dic).
+            SideEffect { if (lista.firstVisibleItemIndex == 0 && lista.firstVisibleItemScrollOffset == 0) lista.requestScrollToItem(0) }
+            LazyColumn(Modifier.fillMaxSize(), lista, contentPadding = PaddingValues(bottom = 16.dp)) {
+                items(ui.delAparato, key = { "aparato-${it.llave}" }) { c -> RenglonDelAparato(c, ui.abriendo, ahora, zona, onRegresar, onEntendida) }
+                when {
+                    // Una falla que no es la red tapa la lista: puede estar vieja y no hay aviso que lo diga.
+                    ui.falla != null && (cuentas == null || !sinConexion) ->
+                        item(key = "falla") { NoSePudoCargar(onReintentar, if (sinConexion) TextosDeCuentas.NO_SE_PUDO_CARGAR else ui.falla) }
+                    cuentas == null -> item(key = "leyendo") { Cargando(TextosDeCuentas.LEYENDO) }
+                    cuentas.isEmpty() && ui.busqueda.isNotBlank() -> item(key = "sin-resultados") {
+                        Vacio(TextosDeCuentas.sinResultados(ui.busqueda.trim()), TextosDeCuentas.SIN_RESULTADOS_AYUDA)
+                    }
+                    cuentas.isEmpty() -> if (ui.delAparato.isEmpty()) {
+                        item(key = "vacio") { Vacio(TextosDeCuentas.VACIO, TextosDeCuentas.vacioAyuda(cosa)) }
+                    }
+                    else -> {
+                        sinPermiso?.let { item(key = "sin-permiso") { Nota(it) } }
+                        items(cuentas, key = { it.id }) { c -> Renglon(c, ui.abriendo, sinPermiso == null && !sinConexion, ahora, zona, cosa, onCobrar) }
+                        if (ui.total > cuentas.size) item(key = "hay-mas") { Nota(TextosDeCuentas.hayMas(cuentas.size, ui.total)) }
+                    }
                 }
             }
         }
@@ -184,6 +204,36 @@ private fun Renglon(
         ) { Text(if (abriendo == c.id) TextosDeCuentas.ABRIENDO else "Cobrar ${CurrencyFormatter.format(c.falta)}", fontSize = 16.sp) }
     }
 }
+
+/** hz:ec8ddb18:D3: una de «Pagar después» que sigue en la terminal. No se cobra desde aquí: todavía no está en el SERVIDOR. */
+@Composable
+private fun RenglonDelAparato(
+    c: CuentaPorSubir, abriendo: String?, ahora: Instant, zona: ZoneId,
+    onRegresar: (CuentaPorSubir) -> Unit, onEntendida: (CuentaPorSubir) -> Unit,
+) {
+    Tarjeta(onClick = null) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(c.nombre, Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(CurrencyFormatter.format(BigDecimal(c.totalCents).movePointLeft(2)), fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        }
+        Text(
+            "Abierta ${cuandoSale(Instant.ofEpochMilli(c.creadaEn), ahora, zona)}",
+            Modifier.padding(top = 4.dp), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(TextosDeCuentas.delAparato(c, ahora), Modifier.padding(top = 4.dp), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        when (c.estado) {
+            CuentaPorSubir.Estado.POR_SUBIR -> Unit
+            CuentaPorSubir.Estado.REVISAR -> BotonDelAparato(TextosDeCuentas.ENTENDIDO, abriendo == null) { onEntendida(c) }
+            CuentaPorSubir.Estado.RECHAZADA, CuentaPorSubir.Estado.CERRADA ->
+                BotonDelAparato(if (abriendo == c.llave) TextosDeCuentas.REGRESANDO else TextosDeCuentas.REGRESAR, abriendo == null) { onRegresar(c) }
+        }
+    }
+}
+
+@Composable
+private fun BotonDelAparato(texto: String, habilitado: Boolean, onClick: () -> Unit) = OutlinedButton(
+    onClick = onClick, enabled = habilitado, modifier = Modifier.padding(top = 8.dp).fillMaxWidth().heightIn(min = 48.dp),
+) { Text(texto, fontSize = 16.sp) }
 
 // Vistas previas (N86 y PAX A910S, 360×640)
 

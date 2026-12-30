@@ -22,7 +22,18 @@ interface VentaGuardadaApi {
         @Path("orderId") orderId: String,
         @Body cuerpo: PagoDeVentaGuardadaRequest,
     ): Response<JsonObject>
+
+    /** ¿Existe la cuenta con esta llave? `released: true` ⇒ no existe y ya no podrá crearse; si no, `order` dice cómo está. */
+    @Headers("${PruebaDeOrigenInterceptor.REGISTRA_UN_COBRO}: 1")
+    @POST("mobile/venues/{venueId}/orders/by-external-id/{llave}/release")
+    suspend fun cerrarLlave(
+        @Path("venueId") venueId: String,
+        @Path("llave") llave: String,
+        @Body cuerpo: CerrarLlaveRequest,
+    ): Response<JsonObject>
 }
+
+data class CerrarLlaveRequest(val customerId: String?, val payLater: Boolean = true)
 
 /** Mobile habla centavos; Room guarda pesos. Los opcionales nulos se omiten con el Gson existente. */
 data class PagoDeVentaGuardadaRequest(

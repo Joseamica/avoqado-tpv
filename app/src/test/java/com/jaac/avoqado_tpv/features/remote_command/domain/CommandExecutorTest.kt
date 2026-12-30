@@ -215,6 +215,20 @@ class CommandExecutorTest {
         }
     }
 
+    /** hz:ec8ddb18:D3: un «Pagar después» que sólo vive en la terminal, aunque no se pueda leer. Actualizar o reiniciar no lo borra. */
+    @Test fun `D3 una cuenta de Pagar despues sin registrar frena reasignar y borrar, no reiniciar ni subir`() = runTest {
+        every { mockDatabase.libretaDao().contarSinRegistrador() } returns 0
+        every { mockDatabase.libretaDao().contarSinTerminar() } returns 0
+        every { mockContext.getSharedPreferences(com.jaac.avoqado_tpv.features.checkout.data.CarritoEnCurso.PREFS_NAME, any()).all } returns mapOf("cuenta_k1" to "{")
+        for (tipo in listOf(TpvCommandType.REMOTE_ACTIVATE, TpvCommandType.FACTORY_RESET)) {
+            assertThat(commandExecutor.execute(createCommand(tipo).copy(commandId = "d3-$tipo")).status).isEqualTo(TpvCommandResultStatus.DEFERRED)
+        }
+        verify(exactly = 0) { mockSecureStorage.clearAll() }
+        for (c in listOf(createCommand(TpvCommandType.RESTART).copy(commandId = "d3-restart"), instalar(BuildConfig.VERSION_CODE + 1, "d3-sube"))) {
+            assertThat(commandExecutor.execute(c).message).isNotEqualTo(MOTIVO_PENDIENTES)
+        }
+    }
+
     /** I-2 (b): un aviso en `CONCILIAR` no tiene salida en el aparato: no frena ninguno de los siete por el motor. */
     @Test fun `un aviso por conciliar no frena ningun comando por el motor`() = runTest {
         every { mockDatabase.libretaDao().contarSinRegistrador() } returns 0

@@ -7,6 +7,7 @@ import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.features.cobropropio.DuenoDelLector
 import com.jaac.avoqado_tpv.features.cobropropio.LectorDelProceso
+import com.jaac.avoqado_tpv.features.cuentas.data.CuentasPorSubir
 import com.jaac.avoqado_tpv.features.giftcards.data.cobrosConSaldoSinConfirmar
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerSweepScheduler
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
@@ -139,13 +140,14 @@ class RetiroDeTerminal @Inject constructor(
      * Lo que sólo existe en esta terminal, por tipo y completo: una lista que calla algo deja olvidado justo eso. [porSubir] es cuánto de ello sube solo
      * con la sesión de su sucursal; lo demás lo rechazó el SERVIDOR, lo registró distinto o no se sabe si pasó, y lo resuelve ahí una persona.
      */
-    private class Guardado(val cobros: Int, val devoluciones: Int, val cajas: Int, val otros: Int, val porSubir: Int) {
-        val total = cobros + devoluciones + cajas + otros
+    private class Guardado(val cobros: Int, val devoluciones: Int, val cuentas: Int, val cajas: Int, val otros: Int, val porSubir: Int) {
+        val total = cobros + devoluciones + cuentas + cajas + otros
 
         fun enTexto(): String {
             val lista = listOfNotNull(
                 (if (cobros == 1) "1 cobro" else "$cobros cobros").takeIf { cobros > 0 },
                 (if (devoluciones == 1) "1 devolución" else "$devoluciones devoluciones").takeIf { devoluciones > 0 },
+                (if (cuentas == 1) "1 cuenta de «Pagar después»" else "$cuentas cuentas de «Pagar después»").takeIf { cuentas > 0 },
                 "aperturas o cierres de caja".takeIf { cajas > 0 }, // sin número: abrir y cerrar sin internet son dos, en una sola fila
                 (if (total == otros) "movimientos" else "otros movimientos").takeIf { otros > 0 },
             )
@@ -169,10 +171,11 @@ class RetiroDeTerminal @Inject constructor(
             cobros = cobros + syncIntentDao().contarCobrosRechazados(venueId) + pendingPaymentDao().contarSinRevisar(venueId) +
                 paymentAttemptDao().contarPorReconocer(venueId) + cobrosConSaldoSinConfirmar(secureStorage, venueId),
             devoluciones = devoluciones + pendingRefundDao().getFailedCount(venueId) + paymentAttemptDao().contarDevolucionesSinCola(venueId),
+            cuentas = CuentasPorSubir.sinRegistrar(context, venueId), // hz:ec8ddb18:D3: viven fuera de la base, y el borrado no se las lleva
             cajas = cajas + localShiftSessionDao().contarSinRevisar(venueId),
             otros = otros + syncIntentDao().contarLoDemas(venueId, SyncIntentEntity.STATUS_REJECTED) +
                 checadasPendientesDao().contar(venueId, porRevisar = true),
-            porSubir = cobros + devoluciones + cajas + otros,
+            porSubir = cobros + devoluciones + CuentasPorSubir.porSubir(context, venueId) + cajas + otros,
         )
     }
 
@@ -191,6 +194,6 @@ class RetiroDeTerminal @Inject constructor(
     }
 
     private companion object {
-        val NO_SE_SABE = Guardado(cobros = 0, devoluciones = 0, cajas = 0, otros = 1, porSubir = 1)
+        val NO_SE_SABE = Guardado(cobros = 0, devoluciones = 0, cuentas = 0, cajas = 0, otros = 1, porSubir = 1)
     }
 }

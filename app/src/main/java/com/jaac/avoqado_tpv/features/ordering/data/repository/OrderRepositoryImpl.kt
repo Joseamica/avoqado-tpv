@@ -43,7 +43,9 @@ class OrderRepositoryImpl @Inject constructor(
     private val apiService: OrderApiService,
     private val customerApiService: CustomerApiService,
     private val draftOrderDao: com.jaac.avoqado_tpv.core.data.local.dao.DraftOrderDao,
-    private val draftOrderItemDao: com.jaac.avoqado_tpv.core.data.local.dao.DraftOrderItemDao
+    private val draftOrderItemDao: com.jaac.avoqado_tpv.core.data.local.dao.DraftOrderItemDao,
+    /** hz:ec8ddb18:D3: la misma API, sin que OkHttp repita el envío por su cuenta (`NetworkModule.clienteDeCobroConSaldo`). */
+    private val apiDeUnSoloEnvio: OrderApiService = apiService,
 ) : OrderRepository {
 
     /**
@@ -312,7 +314,9 @@ class OrderRepositoryImpl @Inject constructor(
                 referralCode = request.referralCode,
             )
 
-            val response = apiService.createOrderWithItems(venueId, dto, overrideToken)
+            // «Pagar después» sale UNA vez: un segundo envío que OkHttp hace solo puede traer un «no» de una cuenta que el primero sí creó.
+            val api = if (request.payLater == true) apiDeUnSoloEnvio else apiService
+            val response = api.createOrderWithItems(venueId, dto, overrideToken)
             if (response.isSuccessful) {
                 val body = response.body()
                 if (body != null && body.success) {

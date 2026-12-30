@@ -1,5 +1,7 @@
 package com.jaac.avoqado_tpv.features.checkout
 
+import com.jaac.avoqado_tpv.features.checkout.data.CarritoDto
+import com.jaac.avoqado_tpv.features.checkout.data.ClienteDto
 import com.jaac.avoqado_tpv.features.checkout.data.VentaLocalYaGuardadaException
 import com.jaac.avoqado_tpv.features.checkout.domain.CarritoAMedias
 import com.jaac.avoqado_tpv.features.checkout.domain.QueHacerConElCarritoAMedias
@@ -7,7 +9,10 @@ import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
 import com.jaac.avoqado_tpv.features.checkout.domain.model.VentaLocal
 import com.jaac.avoqado_tpv.features.checkout.domain.queHacerConElCarritoAMedias
 import com.jaac.avoqado_tpv.features.checkout.domain.repository.VentaSinRedRepository
+import com.jaac.avoqado_tpv.features.cuentas.data.CuentaPorSubir
 import com.jaac.avoqado_tpv.features.ordering.domain.Customer
+import kotlinx.coroutines.flow.MutableStateFlow
+import java.math.BigDecimal
 
 /**
  * El aparato de las pruebas de ViewModel de Cobrar: el carrito en curso y las filas de venta guardada en memoria. Un ViewModel NUEVO
@@ -25,19 +30,24 @@ class VentaSinRedEnMemoria(var ahora: () -> Long = { System.currentTimeMillis() 
     val llavesConFila = mutableSetOf<String>()
     val vistas = mutableListOf<String>()
     var guardarCarritoFalla = false
+    /** Con qué llave dijo que ya estaba guardada cada vez, y qué pasa entre que el disco la aceptó y quien llamó se entera. */
+    val anteriores = mutableListOf<String?>()
+    var alQuedarElCarrito: (suspend () -> Unit)? = null
     var turno: String? = "shift-1"
     var antesDeLeerCarrito: (suspend () -> Unit)? = null
     var antesDeLeerConfirmacion: (suspend (String) -> Unit)? = null
     var antesDeMarcarVista: (suspend (String) -> Unit)? = null
 
-    override suspend fun guardarCarrito(venueId: String, llave: String, cart: CartState, cliente: Customer?): Boolean {
+    override suspend fun guardarCarrito(venueId: String, llave: String, cart: CartState, cliente: Customer?, anterior: String?): Boolean {
+        anteriores += anterior
         if (guardarCarritoFalla) return false
         carritos[venueId] = Guardado(llave, cart, cliente, ahora())
+        alQuedarElCarrito?.invoke()
         return true
     }
 
-    override suspend fun borrarCarrito(venueId: String) {
-        carritos.remove(venueId)
+    override suspend fun borrarCarrito(venueId: String, llave: String?) {
+        if (carritos[venueId]?.llave == llave) carritos.remove(venueId)
     }
 
     override suspend fun carritoParaRestaurar(venueId: String): CarritoAMedias? {
@@ -47,6 +57,49 @@ class VentaSinRedEnMemoria(var ahora: () -> Long = { System.currentTimeMillis() 
             QueHacerConElCarritoAMedias.RESTAURAR -> CarritoAMedias(g.llave, g.cart, g.cliente)
             QueHacerConElCarritoAMedias.BORRAR -> { carritos.remove(venueId); null }
         }
+    }
+
+    // hz:ec8ddb18:D3 · «Pagar después»: la misma regla que `CuentasPorSubir` (la venta está en el carrito o en la cuenta, nunca en los dos).
+    override val cuentasPorSubir = MutableStateFlow<List<CuentaPorSubir>>(emptyList())
+    val reservadas = mutableSetOf<String>()
+    var guardarCuentaFalla = false
+    var volverAlCarritoFalla = false
+
+    override fun reservarCuenta(llave: String) = reservadas.add(llave)
+
+    override fun soltarCuenta(llave: String) {
+        reservadas.remove(llave)
+    }
+
+    override suspend fun guardarCuenta(venueId: String, llave: String, cart: CartState, cliente: Customer, subeSola: Boolean): Boolean {
+        if (guardarCuentaFalla) return false
+        val dto = CarritoDto.desde(llave, cart).copy(guardadoEn = ahora(), cliente = ClienteDto.desde(cliente))
+        cuentasPorSubir.value = cuentasPorSubir.value.filter { it.llave != llave } + CuentaPorSubir(venueId, dto, cart.totalCents, subeSola)
+        carritos.remove(venueId)
+        return true
+    }
+
+    /** Lo que diría la cuenta si quedó por otro importe; compararlo de verdad se prueba en `CuentasPorSubirTest`. */
+    var otroImporte: String? = null
+    val confirmadas = mutableListOf<Pair<String, BigDecimal>>()
+
+    override suspend fun confirmarCuenta(llave: String, total: BigDecimal): String? {
+        confirmadas += llave to total
+        terminarCuenta(llave)
+        return otroImporte
+    }
+
+    override suspend fun terminarCuenta(llave: String): Boolean {
+        cuentasPorSubir.value = cuentasPorSubir.value.filter { it.llave != llave }
+        return true
+    }
+
+    override suspend fun cuentaAlCarrito(llave: String, corregida: CartState?): Boolean {
+        val cuenta = cuentasPorSubir.value.firstOrNull { it.llave == llave } ?: return false
+        if (volverAlCarritoFalla || cuenta.venueId in carritos) return false
+        terminarCuenta(llave)
+        carritos[cuenta.venueId] = Guardado(llave, corregida ?: cuenta.carrito.aCarrito(), cuenta.carrito.cliente?.aCliente(), ahora())
+        return true
     }
 
     override suspend fun turnoDeLaVenta(venueId: String): String? = turno

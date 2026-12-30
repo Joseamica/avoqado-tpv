@@ -119,6 +119,8 @@ class PaymentSyncWorker @AssistedInject constructor(
     private val proofOfSaleQueueRepository: com.jaac.avoqado_tpv.features.verification.data.ProofOfSaleQueueRepository? = null,
     /** D2 (hz:0bf412ef:D2): para ver si la sesión de la terminal cambió durante un intento ([entroOtraSesion]). */
     private val secureStorage: com.jaac.avoqado_tpv.core.data.local.SecureStorage? = null,
+    /** hz:ec8ddb18:D3: los «Pagar después» que se quedaron sin respuesta. No son dinero cobrado: ni caja ni intentos que gastar. */
+    private val cuentasPorSubir: com.jaac.avoqado_tpv.features.cuentas.data.CuentasPorSubir? = null,
 ) : CoroutineWorker(appContext, workerParams) {
 
     companion object {
@@ -178,6 +180,7 @@ class PaymentSyncWorker @AssistedInject constructor(
         var progreso = shiftRepository?.sincronizarAperturasLocales() ?: 0
         val mesas = tableSyncCoordinator.replayCurrentVenueBatch()
         progreso += shiftRepository?.sincronizarCierresLocales() ?: 0
+        cuentasPorSubir?.subir()
         // Codex r8 #2: si avanzó y quedan (la apertura B esperaba el cierre A, o Mesas llenó su lote), otra pasada sólo de caja,
         // con la misma regla que la pasada normal.
         if ((mesas.resolved > 0 && mesas.moreAfterLimit) || (progreso > 0 && shiftRepository?.haySesionesPorReproducir() == true)) {
@@ -317,6 +320,7 @@ class PaymentSyncWorker @AssistedInject constructor(
             if (!soloVentas) drainRefunds()
             // La de ventas también los mira si alguna sólo pasó a revisión: ésa ya no detiene su cierre (Codex r2 #2).
             if (!soloVentas || batch.isNotEmpty()) sessionProgress += shiftRepository?.sincronizarCierresLocales() ?: 0
+            if (!soloVentas) cuentasPorSubir?.subir() // después de todo el dinero: crear un fiado no mueve la caja
             // 📸 Las fotos de comprobante van al final de todo (también después de los cierres de caja): cuelgan de un pago que
             // ya tiene que existir en el servidor, y una subida lenta a Firebase no debe retrasar el dinero.
             val moreProofs = !soloVentas && drainProofOfSale()

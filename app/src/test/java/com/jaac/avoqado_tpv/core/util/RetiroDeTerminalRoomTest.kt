@@ -18,6 +18,7 @@ import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.ResultadoParaReportar
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
+import com.google.gson.Gson
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.local.entity.LocalShiftSessionEntity
@@ -31,6 +32,11 @@ import com.jaac.avoqado_tpv.core.domain.models.ActivationResult
 import com.jaac.avoqado_tpv.core.domain.models.Result
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.features.activation.presentation.ActivationViewModel
+import com.jaac.avoqado_tpv.features.checkout.data.CarritoDto
+import com.jaac.avoqado_tpv.features.checkout.data.CarritoEnCurso
+import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
+import com.jaac.avoqado_tpv.features.cuentas.data.CuentaPorSubir
+import com.jaac.avoqado_tpv.features.cuentas.data.CuentasPorSubir
 import com.jaac.avoqado_tpv.features.cobropropio.DuenoDelLector
 import com.jaac.avoqado_tpv.features.cobropropio.LectorDelProceso
 import com.jaac.avoqado_tpv.features.giftcards.data.cobrosConSaldoSinConfirmar
@@ -841,6 +847,71 @@ class RetiroDeTerminalRoomTest {
         assertThat(retiro.pasarConCodigo(NEGOCIO, "Fonda", aunqueGuardeAlgo = true)).isNull()
         reabre()
         assertThat(storage.getString("tienda_hibrida_cobros_con_saldo")).contains("k-negocio-2")
+    }
+
+    // ── hz:ec8ddb18:D3: el «Pagar después» que sólo vive en la terminal, fuera de la base ──
+
+    private fun cuentaPorSubir(estado: CuentaPorSubir.Estado = CuentaPorSubir.Estado.POR_SUBIR, venueId: String = NEGOCIO) =
+        context.getSharedPreferences(CarritoEnCurso.PREFS_NAME, Context.MODE_PRIVATE).edit().putString(
+            "cuenta_k-$venueId", Gson().toJson(CuentaPorSubir(venueId, CarritoDto.desde("k-$venueId", CartState()), 5000, subeSola = true, estado = estado)),
+        ).commit()
+
+    @Test fun `D3 la cuenta de Pagar despues por subir se espera, y la que ya no sube sola se dice`() = runBlocking {
+        cuentaPorSubir()
+        assertThat(retiro.pasarA("negocio-2", null)).isEqualTo(
+            "Esta terminal ahora es de otra sucursal. Tiene 1 cuenta de «Pagar después» de la sucursal anterior sin registrar o sin revisar: no la borres y avisa a Avoqado.",
+        )
+        aparato.checkActivationStatusWithBackend()
+        assertThat(storage.getToken()).isEqualTo("token") // con esa sesión sube
+        verify(exactly = 1) { PaymentSyncScheduler.runNow(any()) }
+        assertThat(retiro.avisoAlAbrir()).isEqualTo("Esta terminal fue retirada. Tiene 1 cuenta de «Pagar después» sin registrar o sin revisar: déjala prendida y con internet, no la borres y avisa a Avoqado si en una hora dice lo mismo.")
+
+        cobroDeMesa(estado = SyncIntentEntity.STATUS_REJECTED)
+        cuentaPorSubir(CuentaPorSubir.Estado.RECHAZADA)
+        aparato.checkActivationStatusWithBackend()
+        quedoCerrada()
+        assertThat(retiro.avisoAlAbrir()).isEqualTo("Esta terminal fue retirada. Tiene 1 cobro y 1 cuenta de «Pagar después» sin registrar o sin revisar: déjala prendida y con internet, no la borres y avisa a Avoqado.")
+
+        db.syncIntentDao().dismiss("cobro-1", NEGOCIO)
+        cuentaPorSubir(CuentaPorSubir.Estado.REVISAR) // ya está en el SERVIDOR
+        aparato.checkActivationStatusWithBackend()
+        quedoBorrada()
+    }
+
+    /** Codex código r1 #4: la retiran sin sesión y la reactivan en otra: ahí nadie vería la cuenta de la anterior. */
+    @Test fun `D3 P1 retirada y reactivada en otra sucursal no pierde de vista la cuenta de la anterior`() = runBlocking {
+        cuentaPorSubir()
+        storage.clearSession()
+        aparato.checkActivationStatusWithBackend()
+        quedoCerrada()
+
+        respuesta = enElNorte
+        aparato.checkActivationStatusWithBackend()
+        assertThat(aparato.activadaEnOtraSucursal(enElNorte)).isTrue()
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).contains("Tiene 1 cuenta de «Pagar después» de la sucursal anterior")
+        assertThat(metenElCodigo("negocio-2").esOtraSucursal).isTrue()
+        assertThat(retiro.pasarConCodigo("negocio-2", "Fonda Norte", aunqueGuardeAlgo = false)).contains("1 cuenta de «Pagar después»")
+        assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
+
+        // En la suya, sí: ahí está su cuenta y sube.
+        respuesta = estado("ACTIVE", activada = true)
+        aparato.checkActivationStatusWithBackend()
+        assertThat(aparato.isDeviceActivated()).isTrue()
+        assertThat(CuentasPorSubir.porSubir(context, NEGOCIO)).isEqualTo(1)
+    }
+
+    @Test fun `D3 activada de todas formas en otra sucursal, la cuenta sigue guardada, no estorba ahi y se dice al retirarla`() = runBlocking {
+        cuentaPorSubir()
+        assertThat(retiro.pasarConCodigo("negocio-2", "Fonda Norte", aunqueGuardeAlgo = true)).isNull()
+        reabre()
+        assertThat(storage.getVenueId()).isEqualTo("negocio-2")
+        assertThat(CuentasPorSubir.sinRegistrar(context, NEGOCIO)).isEqualTo(1)
+        assertThat(retiro.avisoDeLaAnterior("Fonda")).isNull() // vuelve justo a resolverla
+
+        respuesta = estado("RETIRED", activada = false, venueId = "negocio-2")
+        aparato.checkActivationStatusWithBackend()
+        assertThat(retiro.avisoAlAbrir()).contains("Tiene 1 cuenta de «Pagar después» sin registrar o sin revisar")
+        assertThat(CuentasPorSubir.sinRegistrar(context, NEGOCIO)).isEqualTo(1)
     }
 
     private suspend fun corte(id: String, operacion: String? = "op-$id", respuesta: String? = null, estado: String = "REVIEW") = db.localShiftSessionDao().insertar(

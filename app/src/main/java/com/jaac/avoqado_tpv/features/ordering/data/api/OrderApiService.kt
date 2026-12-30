@@ -13,6 +13,7 @@ import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.Header
+import retrofit2.http.Headers
 import retrofit2.http.GET
 import retrofit2.http.PATCH
 import retrofit2.http.POST
@@ -178,6 +179,8 @@ interface OrderApiService {
         @Body request: CreateOrderRequest
     ): Response<ApiResponse<OrderDto>>
 
+    /** Con la comprobación de origen: un 400/404/422 que no dio Avoqado no dice que la venta no se creó (hz:ec8ddb18:D3). */
+    @Headers("${com.jaac.avoqado_tpv.core.data.network.interceptors.PruebaDeOrigenInterceptor.REGISTRA_UN_COBRO}: 1")
     @POST("tpv/venues/{venueId}/orders/with-items")
     suspend fun createOrderWithItems(
         @Path("venueId") venueId: String,

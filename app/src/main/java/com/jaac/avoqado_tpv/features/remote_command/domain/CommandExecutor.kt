@@ -96,34 +96,33 @@ class CommandExecutor @Inject constructor(
         // D665: con el candado puesto el velo ya no deja volver a Inicio tocando, así que la recuperación también corre fuera
         // de Inicio. Ahí `execute` sólo aplica UNLOCK (y LOCK sobre el candado ya puesto); lo demás queda DEFERRED, guardado y
         // sin acuse final, hasta volver a Inicio. Los recibos ya guardados (un LOCK cuyo acuse se perdió) se reenvían igual.
-        if (!CommandExecutionWindow.isSafe() && !lockScreenManager.isCurrentlyLocked()) return
+        // hz:f41aa8e2:D2: la que se borró o reinició por una orden abre en el PIN con su recibo sin mandar; si esperara a que alguien entre, el
+        // panel seguiría en «Migrando…».
+        if (!CommandExecutionWindow.isSafe() && !lockScreenManager.isCurrentlyLocked() && !(CommandExecutionWindow.enElPin() && hayReciboPorEntregar())) return
         if (!recoveryMutex.tryLock()) return
         try {
             val repository = heartbeatRepositoryProvider.get()
             val serial = secureStorage.getSerialNumber() ?: return
             do {
                 val ready = repository.commandsReady(serial)
+                // Primero se presenta y luego entrega recibos: con el recibo de un traslado pero sin la sesión nueva, que sólo se apunta en
+                // `commandsReady`, el SERVIDOR no lo da por terminado.
+                if (ready !is com.jaac.avoqado_tpv.core.domain.models.Result.Success) return
                 var acknowledged = true
-                if (ready is com.jaac.avoqado_tpv.core.domain.models.Result.Success) {
-                    for (dto in ready.data) {
-                        val command = dto.toTpvCommand()
-                        if (command == null) {
-                            if (repository.sendCommandAck(dto.commandId, serial, CommandResult.rejected("Comando no soportado por esta app"))
-                                !is com.jaac.avoqado_tpv.core.domain.models.Result.Success) acknowledged = false
-                        } else if (!recordar(command)) acknowledged = false
-                    }
+                for (dto in ready.data) {
+                    val command = dto.toTpvCommand()
+                    if (command == null) {
+                        if (repository.sendCommandAck(dto.commandId, serial, CommandResult.rejected("Comando no soportado por esta app"))
+                            !is com.jaac.avoqado_tpv.core.domain.models.Result.Success) acknowledged = false
+                    } else if (!recordar(command)) acknowledged = false
                 }
                 // Restore receipts, including an ACK lost before the previous process died.
                 for (command in commandInbox.pending()) {
-                    val receipt = commandInbox.previousResult(command.commandId)
-                    if (receipt != null || ready is com.jaac.avoqado_tpv.core.domain.models.Result.Success) {
-                        if (repository.sendCommandAck(command.commandId, serial, receipt ?: execute(command))
-                            !is com.jaac.avoqado_tpv.core.domain.models.Result.Success) acknowledged = false
-                    } else acknowledged = false
+                    if (repository.sendCommandAck(command.commandId, serial, commandInbox.previousResult(command.commandId) ?: execute(command))
+                        !is com.jaac.avoqado_tpv.core.domain.models.Result.Success) acknowledged = false
                 }
                 // Drain bounded pages only after progress; a busy/offline TPV waits for its next event.
-            } while (ready is com.jaac.avoqado_tpv.core.domain.models.Result.Success && ready.data.size == 10 &&
-                acknowledged && CommandExecutionWindow.isSafe())
+            } while (ready.data.size == 10 && acknowledged && CommandExecutionWindow.isSafe())
 
         } catch (e: CancellationException) {
             throw e
@@ -132,6 +131,14 @@ class CommandExecutor @Inject constructor(
             // ilegible no puede cerrar la app; se reintenta en el siguiente despertar.
             Timber.e(e, "❌ [$TAG] La recuperación de comandos falló; se reintenta en el siguiente evento")
         } finally { recoveryMutex.unlock() }
+    }
+
+    /** Fuera del `try` de [recoverPending], que la llaman `launch` sin captura: una bandeja que no se puede leer no cierra la app. */
+    private fun hayReciboPorEntregar(): Boolean = try {
+        commandInbox.pending().any { commandInbox.previousResult(it.commandId) != null }
+    } catch (e: Exception) {
+        Timber.e(e, "❌ [$TAG] No se pudo leer la bandeja de comandos")
+        false
     }
 
     /**

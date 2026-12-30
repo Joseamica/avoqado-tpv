@@ -780,6 +780,46 @@ class CommandExecutorTest {
         acusoFinal("lock-2")
     }
 
+    /** Lo que deja un borrado de fábrica en el proceso anterior: el recibo guardado y sin mandar. */
+    private fun reciboDeBorrado() = CommandInbox(mockSecureStorage).run {
+        val borrado = createCommand(TpvCommandType.FACTORY_RESET).copy(commandId = "migra-1")
+        remember(borrado); begin(borrado.commandId); complete(borrado.commandId, CommandResult.success("Borrado completado"))
+    }
+
+    /**
+     * hz:f41aa8e2:D2: la terminal ya se pasó de sucursal y está en «Ingresa tu PIN». Si no avisa desde ahí, el panel sigue en «Migrando…» hasta que
+     * alguien entre. Primero se presenta (el SERVIDOR sólo apunta la sesión nueva en `commandsReady`) y luego entrega el recibo.
+     */
+    @Test
+    fun `P1 D2 en el PIN la terminal recien pasada se presenta y luego entrega su recibo`() = runTest {
+        listos("lock-5" to "LOCK"); acusesComoElRepositorio(); reciboDeBorrado()
+        CommandExecutionWindow.setRoute("login")
+        commandExecutor.recoverPending()
+        coVerifyOrder {
+            mockHeartbeatRepository.commandsReady(testTerminalId)
+            mockHeartbeatRepository.sendCommandAck("migra-1", testTerminalId, match { it.status == TpvCommandResultStatus.SUCCESS })
+        }
+        // Una orden nueva que llegue ahí espera a Inicio, como siempre; y sin recibos por entregar ya no vuelve a preguntar.
+        verify(exactly = 0) { mockLockScreenManager.lock(any(), any(), any()) }
+        sinAcuseFinal("lock-5")
+        commandExecutor.recoverPending()
+        coVerify(exactly = 1) { mockHeartbeatRepository.commandsReady(any()) }
+    }
+
+    /** Un recibo entregado sin haberse presentado deja la orden terminada con la sesión vieja: el panel ya no saldría de «Migrando…». */
+    @Test
+    fun `P1 D2 si no se pudo presentar, guarda el recibo para la siguiente vuelta`() = runTest {
+        acusesComoElRepositorio(); reciboDeBorrado()
+        coEvery { mockHeartbeatRepository.commandsReady(any()) } returns com.jaac.avoqado_tpv.core.domain.models.Result.Error(
+            com.jaac.avoqado_tpv.core.domain.models.ApiException.NetworkError(java.io.IOException("sin red")))
+        CommandExecutionWindow.setRoute("login")
+        commandExecutor.recoverPending()
+        sinAcuseFinal("migra-1")
+        listos()
+        commandExecutor.recoverPending()
+        acusoFinal("migra-1")
+    }
+
     @Test
     fun `P1 D665 sin candado fuera de Inicio la recuperación ni siquiera pregunta al servidor - como hoy`() = runTest {
         listos("lock-3" to "LOCK")

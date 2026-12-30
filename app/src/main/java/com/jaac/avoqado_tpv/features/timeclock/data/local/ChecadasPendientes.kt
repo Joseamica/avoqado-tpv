@@ -92,12 +92,26 @@ interface ChecadasPendientesDao {
     )
     suspend fun ponerTurno(llaveEntrada: String, timeEntryId: String)
 
-    /** Las ENTRADAS que tocó antes que [llave], que el SERVIDOR acaba de anotar: ya no hay un turno suyo que cerrar, y ninguna salida las nombra. */
+    /**
+     * Las ENTRADAS que tocó antes que [llave], que el SERVIDOR acaba de anotar: ya no hay un turno suyo que cerrar, y ninguna salida las nombra.
+     * Salen ya: si eran repetidas, él lo dice.
+     */
     @Query(
-        "UPDATE checadas_pendientes SET entrada_id = :timeEntryId WHERE venue_id = :venueId AND staff_id = :staffId AND tipo = 'ENTRADA' " +
+        "UPDATE checadas_pendientes SET entrada_id = :timeEntryId, proximo_intento_en = 0 WHERE venue_id = :venueId AND staff_id = :staffId AND tipo = 'ENTRADA' " +
             "AND rowid < (SELECT rowid FROM checadas_pendientes WHERE llave = :llave)",
     )
     suspend fun lasDeAntesYaAcabaron(llave: String, venueId: String, staffId: String, timeEntryId: String)
+
+    /**
+     * Las ENTRADAS que tocó antes que la SALIDA [llave] y que el SERVIDOR no ha dado por buenas. De las que ya tienen su aviso, sólo la que chocó con un
+     * turno abierto, y una sola vez: después, [lasDeAntesYaAcabaron] ya le puso el suyo.
+     */
+    @Query(
+        "SELECT llave FROM checadas_pendientes WHERE venue_id = :venueId AND staff_id = :staffId AND tipo = 'ENTRADA' " +
+            "AND rowid < (SELECT rowid FROM checadas_pendientes WHERE llave = :llave) " +
+            "AND (por_revisar = 0 OR (codigo = 'YA_TIENE_ENTRADA' AND entrada_id IS NULL)) ORDER BY rowid DESC LIMIT 50",
+    )
+    suspend fun entradasSinConfirmar(llave: String, venueId: String, staffId: String): List<String>
 
     @Query("UPDATE checadas_pendientes SET por_revisar = 1, codigo = :codigo, mensaje = :mensaje WHERE llave = :llave")
     suspend fun marcarEnRevision(llave: String, codigo: String, mensaje: String)

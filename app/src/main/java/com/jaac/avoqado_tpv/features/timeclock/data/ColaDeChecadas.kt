@@ -135,7 +135,7 @@ fun LocalDateTime.elDiaYLaHora(): String = "${format(DIA)} a ${laHora()}"
 /** Los rechazos que no se arreglan solos, los mismos que el POS. Los demás con código se reintentan: otra checada puede venir en camino. */
 private val DEFINITIVOS = setOf(
     "HORA_FUERA_DE_RANGO", "PERSONA_DADA_DE_BAJA", "FIRMA_INVALIDA", "ATTENDANCE_DISABLED", "SALIDA_ANTES_DE_ENTRADA", "LLAVE_REUSADA",
-    "YA_TIENE_SALIDA", "SALIDA_SE_ENCIMA",
+    "YA_TIENE_SALIDA", "SALIDA_SE_ENCIMA", "ENTRADA_REPETIDA",
 )
 
 /** Contestaron, pero no sobre la checada: hay que actualizar la app, o van muchas peticiones. */
@@ -461,6 +461,7 @@ class ColaDeChecadas @Inject constructor(
             tipo = f.tipo, llave = f.llave, firma = f.firma, ocurrioAt = Instant.ofEpochMilli(f.ocurrioAt).toString(), edadMs = edad(f),
             timeEntryId = f.timeEntryId, llaveEntrada = f.llaveEntrada.takeIf { f.timeEntryId == null },
             entradaDeAntes = f.llaveEntrada.takeIf { f.timeEntryId != null },
+            entradasSinConfirmar = if (esEntrada) null else dao.entradasSinConfirmar(f.llave, f.venueId, f.staffId).ifEmpty { null },
             latitude = f.latitude, longitude = f.longitude, accuracy = f.accuracy,
             checkInPhotoUrl = persona.takeIf { esEntrada }, facadePhotoUrl = lugar.takeIf { esEntrada },
             checkOutPhotoUrl = persona.takeUnless { esEntrada }, depositPhotoUrl = lugar.takeUnless { esEntrada },
@@ -500,7 +501,6 @@ class ColaDeChecadas @Inject constructor(
                 } else {
                     apuntar(f.copy(entradaId = r.timeEntryId)) // el que cerró; y el que nombraba, si no era ése, ya había terminado
                     dao.lasDeAntesYaAcabaron(f.llave, f.venueId, f.staffId, r.timeEntryId)
-                    yaNoSeReintentan(f)
                 }
                 confirmadas++
                 if (r.salidaNoUsada) aRevision(f, SALIDA_NO_USADA, r.hora.toString()) else Checada.Registrada.also { soltar(f) }
@@ -527,15 +527,6 @@ class ColaDeChecadas @Inject constructor(
         }
         _cambios.tryEmit(Unit)
         return quedo
-    }
-
-    /**
-     * Las entradas que tocó antes de esa salida, sin otra en medio, y que el SERVIDOR rechazó porque ya había una abierta: eran de ese turno.
-     * Mandarlas otra vez, ya cerrado, abriría uno nuevo.
-     */
-    private suspend fun yaNoSeReintentan(salida: ChecadaPendienteEntity) {
-        dao.pendientesDe(salida.staffId).filter { it.venueId == salida.venueId }.takeWhile { it.llave != salida.llave }.takeLastWhile { it.tipo != SALIDA }
-            .filter { it.codigo == "YA_TIENE_ENTRADA" }.forEach { dao.aRevision(it.llave, it.codigo.orEmpty(), "Ya tenías una entrada abierta.") }
     }
 
     private suspend fun aRevision(f: ChecadaPendienteEntity, codigo: String, mensaje: String): Checada {

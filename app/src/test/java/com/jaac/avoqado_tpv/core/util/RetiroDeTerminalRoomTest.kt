@@ -27,6 +27,8 @@ import com.jaac.avoqado_tpv.core.data.local.entity.PendingRefundEntity
 import com.jaac.avoqado_tpv.core.data.network.ApiService
 import com.jaac.avoqado_tpv.core.data.network.dto.ActivationResponse
 import com.jaac.avoqado_tpv.core.data.network.dto.ActivationStatusResponse
+import com.jaac.avoqado_tpv.core.data.network.dto.PendingCommandDto
+import com.jaac.avoqado_tpv.core.data.network.dto.toTpvCommand
 import com.jaac.avoqado_tpv.core.data.repository.ActivationRepositoryImpl
 import com.jaac.avoqado_tpv.core.domain.models.ActivationResult
 import com.jaac.avoqado_tpv.core.domain.models.Result
@@ -46,6 +48,8 @@ import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerSweepScheduler
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerUnknownRecovery
 import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity
 import com.jaac.avoqado_tpv.features.payment.domain.processor.ProcessorType
+import com.jaac.avoqado_tpv.features.remote_command.data.model.TpvCommandResultStatus
+import com.jaac.avoqado_tpv.features.remote_command.domain.CommandInbox
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -98,7 +102,7 @@ class RetiroDeTerminalRoomTest {
             if (sinInternet) throw java.io.IOException("sin red")
             if (laBorraron) Response.error(404, "{}".toResponseBody()) else Response.success(respuesta)
         } }
-        retiro = RetiroDeTerminal(context, storage) { db }
+        retiro = RetiroDeTerminal(context, storage, CommandInbox(storage)) { db }
         aparato = DeviceInfoManager(context, storage, api, retiro)
         storage.saveSerialNumber(aparato.getSerialNumber())
         storage.saveVenueId(NEGOCIO)
@@ -260,7 +264,7 @@ class RetiroDeTerminalRoomTest {
 
     @Test fun `si no puede leer lo guardado no borra nada`() = runBlocking {
         venta("PENDING")
-        val conFalla = RetiroDeTerminal(context, storage) { throw android.database.sqlite.SQLiteDiskIOException("disco") }
+        val conFalla = RetiroDeTerminal(context, storage, CommandInbox(storage)) { throw android.database.sqlite.SQLiteDiskIOException("disco") }
         assertThat(conFalla.borrarSiYaSubio()).isFalse()
         assertThat(storage.getToken()).isEqualTo("token")
         assertThat(aparato.isDeviceActivated()).isFalse()
@@ -433,6 +437,33 @@ class RetiroDeTerminalRoomTest {
     /** Lo que hace el almacén al abrirse en un proceso nuevo. */
     private fun reabre() = storage.terminarLaMudanza(context.getSharedPreferences("retiro", Context.MODE_PRIVATE))
 
+    /**
+     * hz:f41aa8e2:D2 (Codex r2 #1 y r3 #1): el SERVIDOR autorizó el traslado y se perdió su respuesta. Al pasarse sola, esa orden queda cumplida; si no,
+     * se quedaba «ejecutando» para siempre. La que pide volver a la sucursal que todavía recuerda no: que el destino coincida no prueba que se movió.
+     */
+    @Test fun `P1 D2 al pasarse sola queda cumplido el traslado que pedia justo eso, y ningun otro`() = runBlocking {
+        val bandeja = CommandInbox(storage)
+        fun traslado(id: String, a: String) = bandeja.remember(requireNotNull(PendingCommandDto(
+            commandId = id, correlationId = id, type = "FACTORY_RESET", priority = "HIGH", requiresPin = false, expiresAt = null, requestedBy = "sa",
+            requestedByName = null, createdAt = "2026-12-30T00:00:00Z",
+            payload = com.google.gson.JsonParser.parseString("""{"_deliveryProtocol":2,"_migrationIntent":{"toVenueId":"$a","assignedMerchantIds":[]}}""").asJsonObject,
+        ).toTpvCommand()))
+        traslado("se-paso", "negocio-2"); traslado("regresa", NEGOCIO); traslado("a-otra", "negocio-3")
+
+        cobroDeMesa()
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isEqualTo(SUBE_SOLO)
+        assertThat(bandeja.previousResult("se-paso")).isNull() // todavía no se pasa
+
+        db.syncIntentDao().resolve("cobro-1", SyncIntentEntity.STATUS_ACKED, null, null, null)
+        assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isNull()
+        reabre()
+        assertThat(storage.getVenueId()).isEqualTo("negocio-2")
+        assertThat(bandeja.previousResult("se-paso")?.status).isEqualTo(TpvCommandResultStatus.SUCCESS)
+        assertThat(bandeja.previousResult("regresa")).isNull()
+        assertThat(bandeja.previousResult("a-otra")).isNull()
+        assertThat(bandeja.pending()).hasSize(3)
+    }
+
     @Test fun `con un cobro de la anterior por subir pide la subida, lo dice y se pasa sola al quedar arriba`() = runBlocking {
         cobroDeMesa()
         assertThat(retiro.pasarA("negocio-2", "Fonda Norte")).isEqualTo(SUBE_SOLO)
@@ -602,7 +633,7 @@ class RetiroDeTerminalRoomTest {
     }
 
     @Test fun `si no puede leer lo guardado no se pasa`() = runBlocking {
-        val conFalla = RetiroDeTerminal(context, storage) { throw android.database.sqlite.SQLiteDiskIOException("disco") }
+        val conFalla = RetiroDeTerminal(context, storage, CommandInbox(storage)) { throw android.database.sqlite.SQLiteDiskIOException("disco") }
         assertThat(conFalla.pasarA("negocio-2", "Fonda Norte")).endsWith("no la borres y avisa a Avoqado.")
         assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
     }
@@ -983,7 +1014,7 @@ class RetiroDeTerminalRoomTest {
 
     @Test fun `sin sesion y sin poder leer la base no dice que esta subiendo, ni borra`() = runBlocking {
         storage.clearSession()
-        val conFalla = RetiroDeTerminal(context, storage) { throw android.database.sqlite.SQLiteDiskIOException("disco") }
+        val conFalla = RetiroDeTerminal(context, storage, CommandInbox(storage)) { throw android.database.sqlite.SQLiteDiskIOException("disco") }
         conFalla.borrarSiYaSubio()
         quedoCerrada()
         assertThat(conFalla.aviso()).isEqualTo("Esta terminal fue retirada. Tiene movimientos sin registrar o sin revisar: déjala prendida y con internet, no la borres y avisa a Avoqado.")
@@ -1209,7 +1240,7 @@ class RetiroDeTerminalRoomTest {
         assertThat(sinDisco.getVenueId()).isEqualTo(NEGOCIO)
         sinDisco.saveSessionTokens("token", "refresh", null)
         sinDisco.setShiftSystemEnabled(false)
-        val seReinicia = runCatching { RetiroDeTerminal(context, sinDisco) { db }.pasarConCodigo("negocio-2", "Fonda Norte", aunqueGuardeAlgo = true) }.isSuccess
+        val seReinicia = runCatching { RetiroDeTerminal(context, sinDisco, CommandInbox(sinDisco)) { db }.pasarConCodigo("negocio-2", "Fonda Norte", aunqueGuardeAlgo = true) }.isSuccess
         assertThat(seReinicia).isFalse()
         assertThat(sinDisco.getVenueId()).isEqualTo(NEGOCIO) // Codex r2 #4: con la nueva en memoria, la siguiente pregunta la daba por pasada y reiniciaba
         // Codex r4 #5: y nada de la anterior cambió por intentarlo.

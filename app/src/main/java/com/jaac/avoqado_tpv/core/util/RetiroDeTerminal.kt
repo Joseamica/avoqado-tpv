@@ -10,6 +10,7 @@ import com.jaac.avoqado_tpv.features.cobropropio.LectorDelProceso
 import com.jaac.avoqado_tpv.features.cuentas.data.CuentasPorSubir
 import com.jaac.avoqado_tpv.features.giftcards.data.cobrosConSaldoSinConfirmar
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerSweepScheduler
+import com.jaac.avoqado_tpv.features.remote_command.domain.CommandInbox
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -26,6 +27,7 @@ import javax.inject.Singleton
 class RetiroDeTerminal @Inject constructor(
     @ApplicationContext private val context: Context,
     private val secureStorage: SecureStorage,
+    private val commandInbox: CommandInbox,
     private val databaseProvider: Provider<AvoqadoDatabase>,
 ) {
     /**
@@ -95,6 +97,7 @@ class RetiroDeTerminal @Inject constructor(
     }
 
     private fun mudar(venueId: String) {
+        commandInbox.cumplirTraslado(venueId) // antes: si la app muere entre los dos, se pasa al abrir y el recibo ya está
         secureStorage.mudarAlReabrir(venueId)
         LectorDelProceso(context).anotarParaElSiguiente(DuenoDelLector.SDK) // como el borrado de fábrica: lo decide la configuración de la nueva
         Timber.w("🔄 [Retiro] Activada en otra sucursal: se pasa al volver a abrir la app")

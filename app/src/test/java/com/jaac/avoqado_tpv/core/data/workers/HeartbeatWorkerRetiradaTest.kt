@@ -22,6 +22,7 @@ import com.jaac.avoqado_tpv.core.util.NetworkType
 import com.jaac.avoqado_tpv.core.util.RetiroDeTerminal
 import com.jaac.avoqado_tpv.core.util.SystemHealth
 import com.jaac.avoqado_tpv.features.remote_command.domain.CommandExecutor
+import com.jaac.avoqado_tpv.features.remote_command.domain.CommandInbox
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -103,7 +104,7 @@ class HeartbeatWorkerRetiradaTest {
         val db = Room.inMemoryDatabaseBuilder(context, AvoqadoDatabase::class.java).allowMainThreadQueries().build()
         contesta(401, RETIRADA)
 
-        assertThat(late(RetiroDeTerminal(context, storage) { db })).isEqualTo(ListenableWorker.Result.failure())
+        assertThat(late(RetiroDeTerminal(context, storage, CommandInbox(storage)) { db })).isEqualTo(ListenableWorker.Result.failure())
         assertThat(storage.getToken()).isEqualTo("token")
         assertThat(storage.getVenueId()).isEqualTo("negocio-1")
         assertThat(storage.estaRetirada()).isTrue()

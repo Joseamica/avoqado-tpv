@@ -121,7 +121,7 @@ class CommandExecutor @Inject constructor(
                 }
                 // Restore receipts, including an ACK lost before the previous process died.
                 for (command in commandInbox.pending()) {
-                    val recibo = reciboDe(command)
+                    val recibo = commandInbox.previousResult(command.commandId)
                     if (recibo == null && soloRecibos) continue
                     if (repository.sendCommandAck(command.commandId, serial, recibo ?: execute(command))
                         !is com.jaac.avoqado_tpv.core.domain.models.Result.Success) acknowledged = false
@@ -138,22 +138,9 @@ class CommandExecutor @Inject constructor(
         } finally { recoveryMutex.unlock() }
     }
 
-    /**
-     * Lo que ya se puede contestar de esta orden sin ejecutarla. También un traslado a la sucursal en la que ya está: si se perdió la respuesta del
-     * permiso y se reinició, se pasó sola (hz:4c6cc82a:D18), nadie se lo volvería a autorizar y repetir el borrado se llevaría lo de la nueva.
-     */
-    private fun reciboDe(command: TpvCommand): CommandResult? {
-        // `toTpvCommand` guarda como texto lo que viene anidado.
-        val destino = (command.payload?.get("_migrationIntent") as? String)
-            ?.let { runCatching { com.google.gson.JsonParser.parseString(it).asJsonObject["toVenueId"].asString }.getOrNull() }
-        return if (command.type == TpvCommandType.FACTORY_RESET && destino != null && destino == secureStorage.getVenueId()) {
-            CommandResult.success("La terminal ya está en la sucursal nueva")
-        } else commandInbox.previousResult(command.commandId)
-    }
-
     /** Fuera del `try` de [recoverPending], que la llaman `launch` sin captura: una bandeja que no se puede leer no cierra la app. */
     private fun hayReciboPorEntregar(): Boolean = try {
-        commandInbox.pending().any { reciboDe(it) != null }
+        commandInbox.pending().any { commandInbox.previousResult(it.commandId) != null }
     } catch (e: Exception) {
         Timber.e(e, "❌ [$TAG] No se pudo leer la bandeja de comandos")
         false

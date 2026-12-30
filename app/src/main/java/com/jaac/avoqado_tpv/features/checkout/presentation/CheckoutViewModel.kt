@@ -77,6 +77,7 @@ import com.jaac.avoqado_tpv.features.ordering.domain.TpvCreateOrderWithItemsRequ
 import com.jaac.avoqado_tpv.features.payment.domain.model.OrderNumberFormatter
 import com.jaac.avoqado_tpv.features.tables.domain.PreciosCambiaronException
 import com.jaac.avoqado_tpv.features.tables.domain.avisoDeCambioDePrecio
+import com.jaac.avoqado_tpv.features.tables.domain.enCentavos
 import com.jaac.avoqado_tpv.features.referrals.domain.model.ValidationResult as ReferralValidationResult
 import com.jaac.avoqado_tpv.features.referrals.domain.usecase.ValidateReferralUseCase
 import com.jaac.avoqado_tpv.features.referrals.presentation.ReferralCaptureUiState
@@ -633,7 +634,7 @@ class CheckoutViewModel @Inject constructor(
      * entra, aunque la hora pase antes de «Agregar».
      */
     fun automaticoPara(product: Product): AutomaticoDelRenglon? =
-        ponAutomaticos.para(product.id, product.categoryId, product.catalogAt)
+        ponAutomaticos.para(product.id, product.categoryId, product.price.enCentavos(), product.catalogAt)
 
     fun quitarAutomatico(itemId: String) = cambiarAutomatico(itemId, quitado = true)
 

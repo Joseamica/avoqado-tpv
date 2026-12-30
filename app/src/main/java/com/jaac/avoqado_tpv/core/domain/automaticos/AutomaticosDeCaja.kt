@@ -10,11 +10,20 @@ internal fun instanteIso(iso: String): Instant? = runCatching { Instant.parse(is
 /** Qué descuento automático toca (hz:2eb4740a:D13). Pura: la hora y la zona del negocio llegan de fuera. */
 object AutomaticosDeCaja {
 
-    private val elMejorPrimero = compareByDescending<ReglaAutomatica> { it.priority }.thenByDescending { it.value }.thenBy { it.id }
+    /**
+     * La única regla que entra en ese producto, o `null`: mayor `priority`, luego la que más le rebaja a UNA pieza de [precioCents] (su
+     * precio sin extras), luego `id` menor.
+     */
+    fun elegir(
+        reglas: List<ReglaAutomatica>, productId: String, categoryId: String?, precioCents: Int, instante: Instant, zona: ZoneId,
+    ): ReglaAutomatica? = reglas.filter { cubre(it, productId, categoryId) && vigente(it, instante, zona) }
+        .minWithOrNull(compareByDescending<ReglaAutomatica> { it.priority }.thenByDescending { it.fuerza(precioCents) }.thenBy { it.id })
 
-    /** La única regla que entra en ese producto, o `null`: mayor `priority`, luego mayor %, luego `id` menor. */
-    fun elegir(reglas: List<ReglaAutomatica>, productId: String, categoryId: String?, instante: Instant, zona: ZoneId): ReglaAutomatica? =
-        reglas.filter { cubre(it, productId, categoryId) && vigente(it, instante, zona) }.minWithOrNull(elMejorPrimero)
+    /** La rebaja a una pieza en diezmilésimas de centavo: así un % y un monto se comparan enteros. Un precio de $0 cuenta como 1 centavo. */
+    private fun ReglaAutomatica.fuerza(precioCents: Int): Long {
+        val precio = precioCents.coerceAtLeast(1).toLong()
+        return if (montoCents != null) minOf(montoCents.toLong(), precio) * 10_000 else precio * Math.round((value ?: 0.0) * 100)
+    }
 
     /** Lista vacía = todos. Un alcance que esta versión no conoce no se pone solo: precio completo. */
     private fun cubre(regla: ReglaAutomatica, productId: String, categoryId: String?): Boolean = when (regla.scope) {

@@ -5,13 +5,15 @@ import com.google.gson.JsonObject
 import timber.log.Timber
 
 /**
- * Un descuento en % que el dueño marcó «se pone solo en la caja» (hz:2eb4740a:D13). Baja con el catálogo. La [firma] la pone el SERVIDOR
- * y regresa tal cual en la venta; [daysOfWeek] empieza en 0 = domingo y las horas son «HH:mm» del negocio.
+ * Un descuento que el dueño marcó «se pone solo en la caja» (hz:2eb4740a:D13): en % ([value]) o en pesos por pieza ([montoCents], D14),
+ * uno solo de los dos. Baja con el catálogo. La [firma] la pone el SERVIDOR y regresa tal cual en la venta; [daysOfWeek] empieza en
+ * 0 = domingo y las horas son «HH:mm» del negocio.
  */
 data class ReglaAutomatica(
     val id: String,
     val name: String,
-    val value: Double,
+    val value: Double?,
+    val montoCents: Int? = null,
     val priority: Int = 0,
     val scope: String,
     val productIds: List<String> = emptyList(),
@@ -50,22 +52,31 @@ fun leerReglas(json: JsonElement?): List<ReglaAutomatica>? {
 
 /**
  * A mano y no por reflexión: Gson ignora los valores de fábrica de Kotlin y deja `null` donde el tipo no lo admite. Lo obligatorio que
- * falta truena aquí; un `null` explícito en una lista también, porque una lista vacía significa «todos».
+ * falta truena aquí; un `null` explícito en una lista también, porque una lista vacía significa «todos». `requiere` trae lo que la caja
+ * tiene que saber revisar antes de ponerla: esta versión no sabe nada, así que con algo ahí también truena.
  */
-private fun JsonObject.aRegla() = ReglaAutomatica(
-    id = get("id").asString,
-    name = get("name").asString,
-    value = get("value").asDouble,
-    priority = get("priority")?.asInt ?: 0,
-    scope = get("scope").asString,
-    productIds = get("productIds")?.asJsonArray?.map { it.asString }.orEmpty(),
-    categoryIds = get("categoryIds")?.asJsonArray?.map { it.asString }.orEmpty(),
-    validFrom = textoOpcional("validFrom"),
-    validUntil = textoOpcional("validUntil"),
-    daysOfWeek = get("daysOfWeek")?.asJsonArray?.map { it.asInt }.orEmpty(),
-    timeFrom = textoOpcional("timeFrom"),
-    timeUntil = textoOpcional("timeUntil"),
-    firma = get("firma").asString,
-)
+private fun JsonObject.aRegla(): ReglaAutomatica {
+    val value = opcional("value")?.asDouble
+    val montoCents = opcional("montoCents")?.asBigDecimal?.intValueExact() // `asInt` volvería 10.5 en 10
+    require((value == null) != (montoCents == null)) { "lleva % o monto, uno solo" }
+    require(montoCents == null || montoCents > 0) { "monto de $montoCents centavos" }
+    opcional("requiere")?.asJsonArray?.let { require(it.isEmpty) { "requiere $it" } }
+    return ReglaAutomatica(
+        id = get("id").asString,
+        name = get("name").asString,
+        value = value,
+        montoCents = montoCents,
+        priority = get("priority")?.asInt ?: 0,
+        scope = get("scope").asString,
+        productIds = get("productIds")?.asJsonArray?.map { it.asString }.orEmpty(),
+        categoryIds = get("categoryIds")?.asJsonArray?.map { it.asString }.orEmpty(),
+        validFrom = opcional("validFrom")?.asString,
+        validUntil = opcional("validUntil")?.asString,
+        daysOfWeek = get("daysOfWeek")?.asJsonArray?.map { it.asInt }.orEmpty(),
+        timeFrom = opcional("timeFrom")?.asString,
+        timeUntil = opcional("timeUntil")?.asString,
+        firma = get("firma").asString,
+    )
+}
 
-private fun JsonObject.textoOpcional(nombre: String): String? = get(nombre)?.takeUnless { it.isJsonNull }?.asString
+private fun JsonObject.opcional(nombre: String): JsonElement? = get(nombre)?.takeUnless { it.isJsonNull }

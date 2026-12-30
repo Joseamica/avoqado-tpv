@@ -234,7 +234,7 @@ class MenuDeMesasTest {
     fun D13_la_hoja_conserva_el_descuento_con_que_se_abrio_y_al_abrirla_otra_vez_mira_la_hora() {
         val tacos = MenuProduct(id = "p", name = "Tacos", price = BigDecimal("50.00"), modifierGroups = listOf(salsas()))
         var delServidor = tacos
-        val pon = mockk<PonAutomaticos> { every { para(any(), any(), any()) } returns feliz }
+        val pon = mockk<PonAutomaticos> { every { para(any(), any(), any(), any()) } returns feliz }
         val carrito = PendingRoundCart()
         val vm = TableMenuViewModel(
             repository = mockk { coEvery { getProducts(any()) } answers { Result.success(listOf(delServidor)) }; coEvery { getCategories(any()) } returns Result.success(emptyList()) },
@@ -246,7 +246,7 @@ class MenuDeMesasTest {
         laPantallaAhora().queSeTocan().single { it.dice("Tacos") }.tocar()
         assertThat(laVentanaAhora().textos()).contains("Agregar · $40.00")
 
-        every { pon.para(any(), any(), any()) } returns null
+        every { pon.para(any(), any(), any(), any()) } returns null
         delServidor = tacos.copy(price = BigDecimal("40.00"))
         vm.load()
         laVentanaAhora().queSeTocan().single { it.dice("Agregar · $32.00") }.tocar()

@@ -17,7 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import java.math.BigDecimal
 
 /** Un negocio sin descuentos que se ponen solos. Un mock relajado devolvería uno falso en cada producto. */
-internal fun sinAutomaticos(): PonAutomaticos = mockk { every { para(any(), any(), any()) } returns null }
+internal fun sinAutomaticos(): PonAutomaticos = mockk { every { para(any(), any(), any(), any()) } returns null }
 
 /** hz:2eb4740a:D13 · El descuento que se pone solo en estas pruebas. */
 internal val horaFeliz = AutomaticoDelRenglon("r-1", "Hora feliz", 20.0, "v1.firma", "2026-12-29T18:00:00.000Z")

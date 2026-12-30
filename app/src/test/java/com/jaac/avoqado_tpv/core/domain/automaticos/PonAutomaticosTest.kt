@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.core.domain.automaticos
 
 import android.app.Application
+import android.content.Context
 import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
@@ -50,7 +51,7 @@ class PonAutomaticosTest {
     private suspend fun bajar(catalogAt: String, vararg reglas: String) =
         guardadas.guardar("v1", JsonParser.parseString(reglas.joinToString(",", "[", "]")), catalogAt, guardadas.marcaDeSalida())
 
-    private fun idPara(catalogAt: String?) = pon.para("cafe", "bebidas", catalogAt)?.id
+    private fun idPara(catalogAt: String?) = pon.para("cafe", "bebidas", 5000, catalogAt)?.id
 
     @Test fun `cada producto usa las reglas de su misma bajada, lleguen en el orden que lleguen`() = runTest {
         bajar(nueva, regla("nueva"))
@@ -83,17 +84,40 @@ class PonAutomaticosTest {
         bajar(nueva)
         ShadowSystemClock.advanceBy(Duration.ofMinutes(5))
 
-        assertThat(pon.para("cafe", "bebidas", vieja))
+        assertThat(pon.para("cafe", "bebidas", 5000, vieja))
             .isEqualTo(AutomaticoDelRenglon("feliz", "Regla feliz", 20.0, "f-feliz", "2026-12-29T22:05:00Z"))
     }
 
     @Test fun `pasa el producto y su categoria a la regla`() = runTest {
         bajar(nueva, regla("solo-te", ""","productIds":["te"]"""), """{"id":"cat","name":"x","value":5,"scope":"CATEGORY","categoryIds":["panes"],"firma":"f"}""")
 
-        assertThat(pon.para("te", "bebidas", nueva)?.id).isEqualTo("solo-te")
-        assertThat(pon.para("concha", "panes", nueva)?.id).isEqualTo("cat")
-        assertThat(pon.para("cafe", "bebidas", nueva)).isNull()
-        assertThat(pon.para("cafe", null, nueva)).isNull()
+        assertThat(pon.para("te", "bebidas", 5000, nueva)?.id).isEqualTo("solo-te")
+        assertThat(pon.para("concha", "panes", 5000, nueva)?.id).isEqualTo("cat")
+        assertThat(pon.para("cafe", "bebidas", 5000, nueva)).isNull()
+        assertThat(pon.para("cafe", null, 5000, nueva)).isNull()
+    }
+
+    @Test fun `el precio decide entre un porcentaje y un monto, y el renglon se lleva el monto`() = runTest {
+        bajar(nueva, regla("veinte"), """{"id":"cinco","name":"Cinco pesos menos","montoCents":500,"scope":"ITEM","firma":"f-cinco"}""")
+
+        assertThat(pon.para("crema", "piel", 5000, nueva)?.id).isEqualTo("veinte") // $10 contra $5
+        assertThat(pon.para("crema", "piel", 1000, nueva)) // $2 contra $5
+            .isEqualTo(AutomaticoDelRenglon("cinco", "Cinco pesos menos", 0.0, "f-cinco", "2026-12-29T22:00:00Z", montoCents = 500))
+    }
+
+    /** El texto tal como lo dejó la versión que todavía saltaba los montos: tras actualizar sin internet ya se pone. */
+    @Test fun `un monto que guardo la version anterior se lee al arrancar`() {
+        contexto.getSharedPreferences("reglas_de_caja", Context.MODE_PRIVATE).edit().putString(
+            nueva,
+            """{"venueId":"v1","arranque":"2","transcurridoAlBajar":1000,"relojDelAparatoAlBajar":2000,"automaticos":[{"id":"m",""" +
+                """"name":"Diez pesos menos","montoCents":1000,"priority":0,"scope":"CATEGORY","productIds":[],"categoryIds":["cortes"],""" +
+                """"validFrom":null,"validUntil":null,"daysOfWeek":[],"timeFrom":null,"timeUntil":null,"requiere":[],"firma":"f-m"}]}""",
+        ).commit()
+
+        val puesto = pon.para("fleco", "cortes", 8000, nueva)
+
+        assertThat(puesto?.montoCents).isEqualTo(1000)
+        assertThat(puesto?.firma).isEqualTo("f-m")
     }
 
     @Test fun `las reglas de otro negocio no salen de esta terminal`() = runTest {

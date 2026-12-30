@@ -20,6 +20,7 @@ import com.jaac.avoqado_tpv.features.self_update.data.AvoqadoUpdateRepository
 import com.jaac.avoqado_tpv.features.self_update.domain.UpdateRequestManager
 import io.mockk.*
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import javax.inject.Provider
 import org.junit.After
@@ -804,6 +805,41 @@ class CommandExecutorTest {
         sinAcuseFinal("lock-5")
         commandExecutor.recoverPending()
         coVerify(exactly = 1) { mockHeartbeatRepository.commandsReady(any()) }
+    }
+
+    /** Codex r1 #2: las dos que corren en cualquier pantalla. En el PIN sólo se entregan recibos: ni se leen ni se contestan hasta Inicio. */
+    @Test
+    fun `P1 D2 en el PIN no se procesa ninguna orden nueva, tampoco UNLOCK ni el cambio de motor`() = runTest {
+        acusesComoElRepositorio(); reciboDeBorrado()
+        CommandInbox(mockSecureStorage).apply {
+            remember(createCommand(TpvCommandType.UNLOCK).copy(commandId = "unlock-pin"))
+            remember(createCommand(TpvCommandType.RESTART, payload = mapOf("motivo" to "MOTOR_DE_COBRO")).copy(commandId = "motor-pin"))
+        }
+        listos()
+        CommandExecutionWindow.setRoute("login")
+        commandExecutor.recoverPending()
+        acusoFinal("migra-1")
+        coVerify(exactly = 0) { motorDelProceso.prepararElSiguienteArranque(any()) }
+        coVerify(exactly = 0) { mockHeartbeatRepository.permitCommand(any(), any()) }
+        verify(exactly = 0) { mockLockScreenManager.unlock() }
+    }
+
+    /**
+     * Codex r1 #1: la orden que llega en vivo corre en el alcance de Inicio, y al borrarse la activación la app cierra Inicio antes de que pase el
+     * segundo de espera. Si eso cancela el reinicio, el mismo proceso sigue vivo con el recibo de un borrado que no terminó.
+     */
+    @Test
+    fun `P1 D2 el borrado reinicia la app aunque se cierre la pantalla que lo pidio`() = runTest {
+        var cerrada = false
+        commandExecutor.stopProcess = { cerrada = true }
+        val inicio = launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            commandExecutor.execute(createCommand(TpvCommandType.FACTORY_RESET).copy(commandId = "en-vivo"))
+        }
+        every { mockSecureStorage.clearAll() } answers { inicio.cancel() }
+        inicio.join()
+        verify(exactly = 1) { mockSecureStorage.clearAll() }
+        assertThat(CommandInbox(mockSecureStorage).previousResult("en-vivo")?.status).isEqualTo(TpvCommandResultStatus.SUCCESS)
+        assertThat(cerrada).isTrue()
     }
 
     /** Un recibo entregado sin haberse presentado deja la orden terminada con la sesión vieja: el panel ya no saldría de «Migrando…». */

@@ -26,10 +26,12 @@ import com.jaac.avoqado_tpv.features.self_update.domain.UpdateRequestManager
 import com.jaac.avoqado_tpv.features.self_update.domain.UpdateRequestResult
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.time.Instant
 import javax.inject.Inject
@@ -97,8 +99,9 @@ class CommandExecutor @Inject constructor(
         // de Inicio. Ahí `execute` sólo aplica UNLOCK (y LOCK sobre el candado ya puesto); lo demás queda DEFERRED, guardado y
         // sin acuse final, hasta volver a Inicio. Los recibos ya guardados (un LOCK cuyo acuse se perdió) se reenvían igual.
         // hz:f41aa8e2:D2: la que se borró o reinició por una orden abre en el PIN con su recibo sin mandar; si esperara a que alguien entre, el
-        // panel seguiría en «Migrando…».
-        if (!CommandExecutionWindow.isSafe() && !lockScreenManager.isCurrentlyLocked() && !(CommandExecutionWindow.enElPin() && hayReciboPorEntregar())) return
+        // panel seguiría en «Migrando…». Ahí sólo entrega recibos: las órdenes nuevas esperan a Inicio.
+        val soloRecibos = !CommandExecutionWindow.isSafe() && !lockScreenManager.isCurrentlyLocked()
+        if (soloRecibos && !(CommandExecutionWindow.enElPin() && hayReciboPorEntregar())) return
         if (!recoveryMutex.tryLock()) return
         try {
             val repository = heartbeatRepositoryProvider.get()
@@ -118,7 +121,9 @@ class CommandExecutor @Inject constructor(
                 }
                 // Restore receipts, including an ACK lost before the previous process died.
                 for (command in commandInbox.pending()) {
-                    if (repository.sendCommandAck(command.commandId, serial, commandInbox.previousResult(command.commandId) ?: execute(command))
+                    val recibo = commandInbox.previousResult(command.commandId)
+                    if (recibo == null && soloRecibos) continue
+                    if (repository.sendCommandAck(command.commandId, serial, recibo ?: execute(command))
                         !is com.jaac.avoqado_tpv.core.domain.models.Result.Success) acknowledged = false
                 }
                 // Drain bounded pages only after progress; a busy/offline TPV waits for its next event.
@@ -1215,15 +1220,19 @@ class CommandExecutor @Inject constructor(
             Timber.w("✅ [$TAG] Factory reset completed - terminal will restart")
 
             recordSelfDestructiveResult(command, CommandResult.success("Borrado completado; evidencia financiera conservada"))
-            // Delay then restart
-            delay(1000)
-            val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
-            intent?.addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
-            // hz:4583764e:D4: en el negocio nuevo, quién usa el lector lo decide su configuración, no la marca que dejó el anterior. Va
-            // al final: el motor podría volver a anotarse mientras la app espera para cerrarse.
-            LectorDelProceso(context).anotarParaElSiguiente(DuenoDelLector.SDK)
-            stopProcess()
+            // hz:f41aa8e2:D2: ya sin activación, la app cierra Inicio en este segundo, y con él el alcance de la orden que llegó en vivo. Lo borrado
+            // no se deshace: el reinicio termina aunque lo cancelen, o el proceso viejo seguiría vivo con el recibo de un borrado a medias.
+            withContext(NonCancellable) {
+                // Delay then restart
+                delay(1000)
+                val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
+                intent?.addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+                // hz:4583764e:D4: en el negocio nuevo, quién usa el lector lo decide su configuración, no la marca que dejó el anterior. Va
+                // al final: el motor podría volver a anotarse mientras la app espera para cerrarse.
+                LectorDelProceso(context).anotarParaElSiguiente(DuenoDelLector.SDK)
+                stopProcess()
+            }
 
             return CommandResult.success("Factory reset completed")
         } catch (e: Exception) {

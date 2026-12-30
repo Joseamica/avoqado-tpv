@@ -76,6 +76,8 @@ fun DeviceAlertBanner(
      * llamador (y los @Preview) sigan viendo el banner de siempre.
      */
     retryState: ConnectionRetryState = ConnectionRetryState.Idle,
+    /** hz:15ec4b14:D11: la tarjeta aprobada que sigue sólo en la terminal; null = ninguna. */
+    loCobrado: String? = null,
     modifier: Modifier = Modifier
 ) {
     // Al quitarse se encoge con lo último que decía: desapareciendo de golpe, lo de abajo saltaba.
@@ -108,7 +110,8 @@ fun DeviceAlertBanner(
                         onDismiss = if (alert.priority > 2) {{ onDismiss(alert) }} else null,
                         onRetry = if (alert.isRetryable) {{ onRetry(alert) }} else null,
                         onUpdate = if (alert is DeviceAlert.UpdateAvailable) onUpdate else null,
-                        retryState = retryState
+                        retryState = retryState,
+                        loCobrado = loCobrado,
                     )
                 }
             }
@@ -124,20 +127,29 @@ fun DeviceAlertBanner(
  * existe en el banner de pagos pendientes, y sin el filtro «No se pudo conectar» quedaba pegado sobre un
  * banner que hablaba de dinero. WifiSinSalida tampoco lo lleva: su texto ya dice qué hacer.
  */
-internal fun textoDelBanner(alert: DeviceAlert, retryState: ConnectionRetryState): Pair<String, String> {
-    val base = when (alert) {
+internal fun textoDelBanner(alert: DeviceAlert, retryState: ConnectionRetryState, loCobrado: String? = null): Pair<String, String> {
+    val (mensaje, abajo) = when (alert) {
         is DeviceAlert.UpdateAvailable -> alert.message to alert.description
         is DeviceAlert.NoInternet -> alert.message to alert.description
         is DeviceAlert.Conectado -> alert.message to ""
         is DeviceAlert.BatteryCritical -> alert.message to alert.description
         is DeviceAlert.ServerDown -> alert.message to alert.description
         is DeviceAlert.WifiSinSalida -> alert.message to alert.description
+        is DeviceAlert.AprobadoPorSubir -> alert.message to ""
         is DeviceAlert.SlowConnection -> alert.message to alert.description
         is DeviceAlert.PendingPayments -> alert.message to alert.description
         is DeviceAlert.BatteryLow -> alert.message to alert.description
         is DeviceAlert.StorageLow -> alert.message to alert.description
         is DeviceAlert.WeakWifi -> alert.message to alert.description
         is DeviceAlert.MemoryLow -> alert.message to alert.description
+    }
+    // hz:15ec4b14:D11: una tarjeta aprobada que no ha subido se nombra aquí: es lo único que evita cobrarla otra vez al salir de su pantalla.
+    val base = mensaje to when {
+        loCobrado == null -> abajo
+        alert is DeviceAlert.WifiSinSalida -> "$loCobrado\n$abajo"
+        alert is DeviceAlert.NoInternet || alert is DeviceAlert.ServerDown || alert is DeviceAlert.AprobadoPorSubir ||
+            (alert is DeviceAlert.PendingPayments && alert.failedRefundCount == 0) -> loCobrado
+        else -> abajo
     }
     // Sólo cambia el título: lo de abajo (qué pasa con lo cobrado) sigue siendo cierto y la franja no cambia de alto.
     return when {
@@ -173,7 +185,8 @@ private fun AlertBannerRow(
     onDismiss: (() -> Unit)?,
     onRetry: (() -> Unit)? = null, // For connection alerts
     onUpdate: (() -> Unit)? = null, // For update alerts
-    retryState: ConnectionRetryState = ConnectionRetryState.Idle
+    retryState: ConnectionRetryState = ConnectionRetryState.Idle,
+    loCobrado: String? = null,
 ) {
     val (fondo, letra) = coloresDeLaFranja(alert.getAlertColor())
 
@@ -184,6 +197,7 @@ private fun AlertBannerRow(
         is DeviceAlert.BatteryCritical -> Icons.Default.BatteryAlert
         is DeviceAlert.ServerDown -> Icons.Default.CloudOff
         is DeviceAlert.WifiSinSalida -> Icons.Default.SignalWifiStatusbarConnectedNoInternet4
+        is DeviceAlert.AprobadoPorSubir -> Icons.Default.Sync
         is DeviceAlert.SlowConnection -> Icons.Default.Speed
         is DeviceAlert.PendingPayments -> Icons.Default.Sync
         is DeviceAlert.BatteryLow -> Icons.Default.Battery2Bar
@@ -195,7 +209,7 @@ private fun AlertBannerRow(
     // Ruedita: sólo en las alertas de CONEXIÓN (ver textoDelBanner).
     val isRetrying = retryState is ConnectionRetryState.Retrying &&
         (alert is DeviceAlert.NoInternet || alert is DeviceAlert.ServerDown)
-    val (message, description) = textoDelBanner(alert, retryState)
+    val (message, description) = textoDelBanner(alert, retryState, loCobrado)
 
     Row(
         modifier = modifier

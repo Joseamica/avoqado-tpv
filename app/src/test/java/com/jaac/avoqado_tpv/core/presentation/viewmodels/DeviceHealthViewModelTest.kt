@@ -3,6 +3,7 @@ package com.jaac.avoqado_tpv.core.presentation.viewmodels
 import com.jaac.avoqado_tpv.soltarMain
 import androidx.lifecycle.viewModelScope
 import com.google.common.truth.Truth.assertThat
+import com.jaac.avoqado_tpv.core.data.local.dao.AprobadoPorSubir
 import com.jaac.avoqado_tpv.core.data.network.AvoqadoUpdateInfo
 import com.jaac.avoqado_tpv.core.data.network.UpdateMode
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
@@ -556,6 +557,51 @@ class DeviceHealthViewModelTest {
 
         assertThat(viewModel.activeAlerts.value.map { it.type })
             .containsExactly(DeviceAlertType.NO_INTERNET, DeviceAlertType.PENDING_PAYMENTS).inOrder()
+        viewModel.viewModelScope.cancel()
+    }
+
+    private fun aprobado(centavos: Long, haceMs: Long, enLaCola: Boolean = false) =
+        AprobadoPorSubir(centavos, System.currentTimeMillis() - haceMs, enLaCola)
+
+    /** hz:15ec4b14:D11: la PAX guarda lo aprobado en la libreta de su motor, que la cola de pagos no cuenta. */
+    @Test
+    fun `sin conexión dice qué tarjeta ya se aprobó, y al subir deja de decirlo`() = runTest(testDispatcher) {
+        val aprobados = MutableStateFlow(listOf(aprobado(2_000, haceMs = 5_000)))
+        every { paymentQueueRepository.observarAprobadosPorSubir() } returns aprobados
+        fakeConnectionState.value = com.jaac.avoqado_tpv.core.util.ConnectionState(hasInternet = true, hasServer = false)
+        val viewModel = createViewModel()
+
+        assertThat(viewModel.loCobrado.value).isEqualTo("Cobro aprobado de $20.00 por subir: no lo cobres otra vez")
+        assertThat(viewModel.activeAlerts.value).containsExactly(DeviceAlert.ServerDown)
+
+        aprobados.value = emptyList()
+        assertThat(viewModel.loCobrado.value).isNull()
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `con conexión sólo avisa si lo aprobado tarda en subir y no lo cuenta ya la cola`() = runTest(testDispatcher) {
+        val aprobados = MutableStateFlow(listOf(aprobado(2_000, haceMs = 1_000)))
+        every { paymentQueueRepository.observarAprobadosPorSubir() } returns aprobados
+        val viewModel = createViewModel()
+        // Un cobro normal tarda 1 a 3 s en registrarse: nada parpadea.
+        assertThat(viewModel.activeAlerts.value).isEmpty()
+
+        aprobados.value = listOf(aprobado(2_000, haceMs = 20_000))
+        assertThat(viewModel.activeAlerts.value).containsExactly(DeviceAlert.AprobadoPorSubir)
+
+        aprobados.value = listOf(aprobado(2_000, haceMs = 20_000, enLaCola = true)) // la cola ya tiene su aviso, «1 pago pendiente»
+        assertThat(viewModel.activeAlerts.value).isEmpty()
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Founder, 24 y 25-sep: a los 10 min el cliente ya se fue; la franja vuelve a «Lo cobrado se guarda y sube solo». */
+    @Test
+    fun `a los diez minutos deja de nombrarlo`() = runTest(testDispatcher) {
+        every { paymentQueueRepository.observarAprobadosPorSubir() } returns MutableStateFlow(listOf(aprobado(2_000, haceMs = 11 * 60_000L)))
+        val viewModel = createViewModel()
+        assertThat(viewModel.loCobrado.value).isNull()
+        assertThat(viewModel.activeAlerts.value).isEmpty()
         viewModel.viewModelScope.cancel()
     }
 

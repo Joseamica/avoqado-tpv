@@ -1,0 +1,81 @@
+package com.jaac.avoqado_tpv.core.data.local
+
+import android.app.Application
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.avoqado.cobropropio.dominio.Ambiente
+import com.avoqado.cobropropio.dominio.Operacion
+import com.avoqado.cobropropio.dominio.Origen
+import com.avoqado.cobropropio.libreta.EstadoDelIntento
+import com.avoqado.cobropropio.libreta.EstadoDelRegistro
+import com.avoqado.cobropropio.libreta.IntentoEntity
+import com.google.common.truth.Truth.assertThat
+import com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** hz:15ec4b14:D11: qué cobros con tarjeta YA aprobados siguen sólo en esta terminal, en la cola (Nexgo) y en la libreta del motor (PAX). */
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, application = Application::class, sdk = [28])
+class AprobadosPorSubirRoomTest {
+    private lateinit var db: AvoqadoDatabase
+
+    @Before fun abrir() {
+        db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Application>(), AvoqadoDatabase::class.java)
+            .allowMainThreadQueries().build()
+    }
+
+    @After fun cerrar() = db.close()
+
+    private suspend fun enCola(
+        ref: String, monto: String, propina: String, hora: Long, estado: String = "PENDING", permanente: Boolean = false, autorizacion: String = "502511",
+    ) = db.pendingPaymentDao().insertRow(
+        PendingPaymentEntity(
+            referenceNumber = ref, venueId = "v", staffId = "s", amount = monto, tip = propina, rating = null, merchantAccountId = "m",
+            blumonSerialNumber = "", maskedPan = null, cardBrand = null, entryMode = "CHIP", isInternational = false,
+            authorizationNumber = autorizacion, idempotencyKey = "k-$ref", createdAt = hora, syncStatus = estado, permanent = permanente,
+        ),
+    )
+
+    private fun delMotor(folio: String, centavos: Long, hora: Long, estado: EstadoDelIntento, registro: EstadoDelRegistro?, operacion: Operacion = Operacion.VENTA) =
+        db.libretaDao().insertar(
+            IntentoEntity(
+                attemptId = folio.padStart(32, '0'), operacion = operacion, venueId = "v", importeCentavos = centavos, vinculado = false,
+                posId = "4321", serieBlumon = "SERIE00099", ambiente = Ambiente.SANDBOX, versionSdk = "tpv-prueba",
+                origen = Origen.LOCAL_SIN_SOLICITUD, estado = estado, registro = registro, creadoEnParedMs = hora,
+            ),
+        )
+
+    private suspend fun leidos() = db.pendingPaymentDao().observarAprobadosPorSubir().first().map { Triple(it.totalCentavos, it.desdeMillis, it.enLaCola) }
+
+    @Test fun `trae las tarjetas aprobadas de la cola y del motor, con propina y de la mas nueva a la mas vieja`() = runBlocking<Unit> {
+        enCola("REF-1", "20.00", "3.35", hora = 100)
+        enCola("REF-2", "85.10", "0.00", hora = 300, estado = "SYNCING")
+        enCola("REF-3", "7.00", "0.00", hora = 50, estado = "FAILED")
+        delMotor("a", 30_000, hora = 200, EstadoDelIntento.APROBADO, EstadoDelRegistro.PENDIENTE)
+
+        assertThat(leidos()).containsExactly(
+            Triple(8_510L, 300L, true), Triple(30_000L, 200L, false), Triple(2_335L, 100L, true), Triple(700L, 50L, true),
+        ).inOrder()
+    }
+
+    @Test fun `no llama aprobado al efectivo, a lo ya subido, a lo rechazado ni a lo que sigue en duda`() = runBlocking<Unit> {
+        enCola("CASH-1", "20.00", "0.00", hora = 1)
+        enCola("REF-4", "20.00", "0.00", hora = 1, autorizacion = "EFECTIVO-9")
+        enCola("REF-5", "20.00", "0.00", hora = 1, estado = "SUCCESS")
+        enCola("REF-6", "20.00", "0.00", hora = 1, estado = "FAILED", permanente = true)
+        delMotor("b", 100, hora = 1, EstadoDelIntento.APROBADO, EstadoDelRegistro.REGISTRADO)
+        delMotor("c", 100, hora = 1, EstadoDelIntento.ENVIADO, EstadoDelRegistro.PENDIENTE)
+        delMotor("d", 100, hora = 1, EstadoDelIntento.RECHAZADO, null)
+        delMotor("e", 100, hora = 1, EstadoDelIntento.NO_SE, null)
+        delMotor("f", 100, hora = 1, EstadoDelIntento.APROBADO, EstadoDelRegistro.PENDIENTE, operacion = Operacion.CANCELACION)
+
+        assertThat(leidos()).isEmpty()
+    }
+}

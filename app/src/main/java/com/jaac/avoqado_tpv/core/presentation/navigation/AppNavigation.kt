@@ -1191,6 +1191,7 @@ fun AppNavigation(
         com.jaac.avoqado_tpv.core.presentation.components.DeviceAlertBanner(
             alerts = alertsToShow,
             retryState = connectionRetry,
+            loCobrado = deviceHealthViewModel.loCobrado.collectAsStateWithLifecycle().value,
             isExpanded = deviceAlertsExpanded,
             onToggleExpand = { deviceHealthViewModel.toggleExpanded() },
             onDismiss = { alert -> deviceHealthViewModel.dismissAlert(alert) },

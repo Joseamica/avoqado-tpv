@@ -269,6 +269,22 @@ interface PendingPaymentDao {
     """)
     suspend fun contarPorSubir(venueId: String? = null): Int
 
+    /**
+     * hz:15ec4b14:D11: las tarjetas que el banco YA aprobó y siguen sólo aquí, de la más nueva a la más vieja: las de esta cola (sin el efectivo) y las
+     * de la libreta del motor de la PAX, que no pasan por ella. Las del SDK de Blumon ya las nombra el aviso verde (`observePendingObligations`).
+     */
+    @Query("""
+        SELECT CAST(ROUND((CAST(amount AS REAL) + CAST(tip AS REAL)) * 100) AS INTEGER) AS totalCentavos, created_at AS desdeMillis, 1 AS enLaCola
+        FROM pending_payments
+        WHERE (sync_status IN ('PENDING', 'SYNCING') OR (sync_status = 'FAILED' AND permanent = 0))
+          AND NOT (UPPER(reference_number) LIKE 'CASH-%' OR UPPER(COALESCE(authorization_number, '')) LIKE 'EFECTIVO%')
+        UNION ALL
+        SELECT importeCentavos, COALESCE(creadoEnParedMs, 0), 0 FROM intentos
+        WHERE operacion = 'VENTA' AND estado = 'APROBADO' AND registro = 'PENDIENTE'
+        ORDER BY desdeMillis DESC
+    """)
+    fun observarAprobadosPorSubir(): kotlinx.coroutines.flow.Flow<List<AprobadoPorSubir>>
+
     /** hz:4c6cc82a:D18: los que el SERVIDOR rechazó para siempre, o registró por otro importe, y nadie ha revisado; null = de cualquier sucursal. Los demás ya los cuenta [contarPorSubir]. */
     @Query("""
         SELECT COUNT(*) FROM pending_payments WHERE (:venueId IS NULL OR venue_id = :venueId) AND acknowledged = 0
@@ -662,3 +678,6 @@ interface PendingPaymentDao {
     @Query("SELECT EXISTS(SELECT 1 FROM pending_payments WHERE idempotency_key = :idempotencyKey)")
     suspend fun existeFilaConLlave(idempotencyKey: String): Boolean
 }
+
+/** Un cobro con tarjeta aprobado que esta terminal no ha subido ([PendingPaymentDao.observarAprobadosPorSubir]). [enLaCola] = ya lo cuenta «N pagos pendientes». */
+data class AprobadoPorSubir(val totalCentavos: Long, val desdeMillis: Long, val enLaCola: Boolean)

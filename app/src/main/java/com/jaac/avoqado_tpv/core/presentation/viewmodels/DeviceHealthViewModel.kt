@@ -2,7 +2,9 @@ package com.jaac.avoqado_tpv.core.presentation.viewmodels
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.jaac.avoqado_tpv.core.data.local.dao.AprobadoPorSubir
 import com.jaac.avoqado_tpv.core.data.network.UpdateMode
+import com.jaac.avoqado_tpv.core.remotepayment.AvisoDeCobrosPendientes
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.ConnectivityObserver
 import com.jaac.avoqado_tpv.core.util.DeviceHealthMonitor
@@ -131,6 +133,12 @@ class DeviceHealthViewModel @Inject constructor(
         _connectionRetry.value = ConnectionRetryState.Idle
     }
 
+    private var aprobados: List<AprobadoPorSubir> = emptyList()
+
+    /** hz:15ec4b14:D11: qué tarjeta ya se aprobó y no ha subido, para la franja; null = ninguna en los últimos 10 min. */
+    private val _loCobrado = MutableStateFlow<String?>(null)
+    val loCobrado: StateFlow<String?> = _loCobrado.asStateFlow()
+
     private var monitoringJob: Job? = null
     private var networkObserverJob: Job? = null
     private var simulatedAlertsObserverJob: Job? = null
@@ -157,6 +165,12 @@ class DeviceHealthViewModel @Inject constructor(
         observeConnectionState()
         observeUpdates()
         observePaymentQueue()
+        viewModelScope.launch {
+            paymentQueueRepository.observarAprobadosPorSubir().collect {
+                aprobados = it
+                updateAlerts()
+            }
+        }
     }
 
     // ══════════════════════════════════════════════════════════════════════
@@ -381,6 +395,15 @@ class DeviceHealthViewModel @Inject constructor(
             alerts.add(DeviceAlert.SlowConnection(connectionState.latencyMs ?: 0L))
         }
 
+        // hz:15ec4b14:D11: a los 10 min el cliente ya se fue, como en el aviso verde. Con conexión sólo sale si tarda en subir (uno normal
+        // tarda 1 a 3 s) y si la cola no lo cuenta ya abajo.
+        val ahora = System.currentTimeMillis()
+        val recientes = aprobados.filter { ahora - it.desdeMillis < AvisoDeCobrosPendientes.VENTANA_AVISO_MS }
+        _loCobrado.value = AvisoDeCobrosPendientes.aprobadosPorSubir(recientes.map { it.totalCentavos })
+        if (alerts.none { it.esSinConexion } && recientes.any { !it.enLaCola && ahora - it.desdeMillis > TARDA_EN_SUBIR_MS }) {
+            alerts.add(DeviceAlert.AprobadoPorSubir)
+        }
+
         // ══════════════════════════════════════════════════════════════════════
         // DEVICE HEALTH ALERTS (P1, P3-P6)
         // ══════════════════════════════════════════════════════════════════════
@@ -533,6 +556,9 @@ class DeviceHealthViewModel @Inject constructor(
  */
 private const val CONNECTION_RETRY_TIMEOUT_MS = 12_000L
 
+/** Con conexión, a partir de cuándo se avisa que un cobro aprobado no ha subido. */
+private const val TARDA_EN_SUBIR_MS = 15_000L
+
 /** Lo que dura «Conectado» en la franja al volver la conexión. */
 internal const val CONECTADO_MS = 2_000L
 
@@ -560,6 +586,7 @@ enum class DeviceAlertType {
     BATTERY_CRITICAL,  // P1
     SERVER_DOWN,       // P2
     WIFI_SIN_SALIDA,   // P2 - WiFi enlazado sin pasar datos
+    APROBADO_POR_SUBIR, // P2 - una tarjeta aprobada que tarda en llegar a Avoqado
     SLOW_CONNECTION,   // P3 - Slow internet (latency >5s)
     BATTERY_LOW,       // P3
     STORAGE_LOW,       // P4
@@ -661,6 +688,11 @@ sealed class DeviceAlert(
         val message: String get() = "El WiFi de esta terminal no está pasando datos"
         val description: String get() =
             if (reiniciando) "Reiniciando el WiFi…" else "Apaga y prende el WiFi de la terminal, o usa el chip"
+    }
+
+    /** hz:15ec4b14:D11: ya hay conexión y una tarjeta aprobada todavía no llega a Avoqado. Cuál, lo dice [DeviceHealthViewModel.loCobrado]; se quita al subir. */
+    data object AprobadoPorSubir : DeviceAlert(2, DeviceAlertType.APROBADO_POR_SUBIR) {
+        val message: String get() = "Subiendo lo cobrado"
     }
 
     /**
@@ -768,7 +800,7 @@ fun DeviceAlert.getAlertColor(): AlertColor {
     return when {
         priority == -1 -> AlertColor.UPDATE        // Blue - Update available (special)
         this is DeviceAlert.Conectado -> AlertColor.OK
-        esSinConexion -> AlertColor.WARNING        // Naranja: sin red se sigue trabajando, no es una falla
+        esSinConexion || this is DeviceAlert.AprobadoPorSubir -> AlertColor.WARNING        // Naranja: sin red se sigue trabajando, no es una falla
         priority in 0..2 -> AlertColor.CRITICAL    // Red - P1 (Battery critical)
         this is DeviceAlert.SlowConnection -> AlertColor.WARNING  // Orange - Slow connection
         this is DeviceAlert.PendingPayments && (this as DeviceAlert.PendingPayments).failedCount > 0 -> AlertColor.WARNING  // Orange - Failed payments

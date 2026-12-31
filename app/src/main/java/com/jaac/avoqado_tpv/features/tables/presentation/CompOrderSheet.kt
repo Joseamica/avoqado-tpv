@@ -19,6 +19,7 @@ import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoButton
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoSecondaryButton
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
+import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
 import com.jaac.avoqado_tpv.features.tables.domain.model.loQueSeCobra
@@ -45,6 +46,8 @@ fun CompOrderSheet(
     onConfirmWhole: (reason: String) -> Unit,
     onConfirmItems: (itemIds: Set<String>, reason: String) -> Unit,
     modifier: Modifier = Modifier,
+    /** Lo ya mandado que la cuenta todavía no trae («Por sincronizar»): también se regala con toda la cuenta (hz:nube0000:na12cf2a). */
+    porLlegar: List<PendingRoundCart.Line> = emptyList(),
 ) {
     val seCobran = check?.items.orEmpty().filter { !it.isCortesia }
     // Con varios se empieza por elegir: con «Toda la cuenta» ya puesta, dos toques regalaban la cuenta entera (hz:9a3fa1e1:D4).
@@ -63,7 +66,7 @@ fun CompOrderSheet(
         titulo = "Cortesía",
         explicacion = when {
             isComping -> "Aplicando la cortesía…"
-            todaLaCuenta -> "Todo lo de esta cuenta (${contarProductos(seCobran)}) queda en $0.00."
+            todaLaCuenta -> "Todo lo de esta cuenta (${contarProductos(seCobran, porLlegar.sumOf { it.quantity })}) queda en $0.00."
             else -> "Lo que elijas se queda en la cuenta, en $0.00."
         },
         onDismiss = onDismiss,

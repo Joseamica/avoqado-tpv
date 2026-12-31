@@ -242,7 +242,7 @@ private fun ReasonDialog(
                     value = reason,
                     onValueChange = { reason = it },
                     label = { Text("Motivo (requerido)") },
-                    placeholder = { Text("Ej. Cliente VIP, error de cocina…") },
+                    placeholder = { Text("Ej. Cliente VIP, error nuestro…") },
                     singleLine = false,
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth(),

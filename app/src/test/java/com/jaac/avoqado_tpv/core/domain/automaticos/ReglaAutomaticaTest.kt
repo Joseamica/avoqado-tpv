@@ -30,6 +30,15 @@ class ReglaAutomaticaTest {
         )
     }
 
+    /** hz:2eb4740a:D14: como baja una de un grupo de clientes. Esta versión no sabe de quién es la venta: se la pondría a cualquiera. */
+    @Test
+    fun `la de un grupo de clientes se salta, en porciento o en pesos`() {
+        fun deGrupo(id: String, rebaja: String) =
+            """{"id":"$id","name":"Empleados","customerGroupId":"g1",$rebaja,"requiere":["GRUPO"],"priority":9,"scope":"ITEM","productIds":[],"firma":"f"}"""
+
+        assertEquals(listOf("r2"), leer("[${deGrupo("g30", "\"porcentaje\":30")},$minima,${deGrupo("g10", "\"montoCents\":1000")}]")?.map { it.id })
+    }
+
     @Test
     fun `una regla ilegible o incompleta se salta`() {
         // Sin cada uno de los obligatorios, y con uno en null.

@@ -134,7 +134,7 @@ class ShiftViewModelTest {
         // These legacy fixtures supply current explicitly; a relaxed nullable snapshot is a fake mock, not Room.
         coEvery { shiftRepository.leerCajaLocal(any()) } returns null
         coEvery { shiftRepository.getCachedOpenShift(any()) } returns null
-        coEvery { shiftRepository.getCurrentShift(any()) } returns Result.Success(null)
+        coEvery { shiftRepository.getCurrentShift(any(), any()) } returns Result.Success(null)
         coEvery { shiftRepository.getShiftHistory(any(), any()) } returns Result.Success(emptyList())
     }
 
@@ -202,7 +202,7 @@ class ShiftViewModelTest {
     @Test
     fun `loads ShiftActive when shift exists`() = runTest {
         // Given
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(testShift)
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns Result.Success(testShift)
 
         // When
         val viewModel = createViewModel()
@@ -217,7 +217,7 @@ class ShiftViewModelTest {
     @Test
     fun `loads NoActiveShift when no shift`() = runTest {
         // Given
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(null)
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns Result.Success(null)
 
         // When
         val viewModel = createViewModel()
@@ -245,7 +245,7 @@ class ShiftViewModelTest {
     @Test
     fun `Error on repository failure`() = runTest {
         // Given
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Error(
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns Result.Error(
             ApiException.NetworkError(RuntimeException("NetworkError: Connection refused"))
         )
 
@@ -266,7 +266,7 @@ class ShiftViewModelTest {
     fun `openShift calls repository`() = runTest {
         // Given
         coEvery { shiftRepository.openShift("venue-123", "staff-123", 500.0) } returns Result.Success(testShift)
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(testShift)
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns Result.Success(testShift)
 
         val viewModel = createViewModel()
         advanceUntilIdle()
@@ -283,7 +283,7 @@ class ShiftViewModelTest {
     fun `openShift Error on missing credentials`() = runTest {
         // Given: missing staffId
         every { secureStorage.getStaffId() } returns null
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(null)
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns Result.Success(null)
 
         val viewModel = createViewModel()
         advanceUntilIdle()
@@ -378,7 +378,7 @@ class ShiftViewModelTest {
     @Test
     fun `4d-3 sin la casilla, Cerrar caja pide el PIN atado a ESTA caja y el cierre lleva la autorizacion`() = runTest {
         coEvery { permissionsRepository.hasPermission("tpv-shifts:close") } returns false
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(testShift)
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns Result.Success(testShift)
         val llave = slot<String>()
         coEvery { autorizacion.paraPermiso("venue-123", "tpv-shifts:close", "tpv-shifts:close", any(), capture(llave), any()) } returns
             com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizacion.ConPin("tok-9")
@@ -406,7 +406,7 @@ class ShiftViewModelTest {
     @Test
     fun `4d-3 con el PIN apagado se dice a quien pedirselo y no se abre el conteo`() = runTest {
         coEvery { permissionsRepository.hasPermission("tpv-shifts:close") } returns false
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(testShift)
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns Result.Success(testShift)
         coEvery { autorizacion.paraPermiso(any(), any(), any(), any(), any(), any()) } returns
             com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizacion.Negada("Lo autoriza un gerente con su sesión")
         val viewModel = createViewModel()
@@ -424,7 +424,7 @@ class ShiftViewModelTest {
     @Test
     fun `4d-3 sin PIN dado, cerrar sin la casilla sigue negado (regresion)`() = runTest {
         coEvery { permissionsRepository.hasPermission("tpv-shifts:close") } returns false
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(testShift)
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns Result.Success(testShift)
         val viewModel = createViewModel()
         advanceUntilIdle()
 
@@ -437,7 +437,7 @@ class ShiftViewModelTest {
 
     @Test
     fun `4d-3 con la casilla no se pide PIN y se abre el conteo`() = runTest {
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(testShift)
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns Result.Success(testShift)
         val viewModel = createViewModel()
         advanceUntilIdle()
 
@@ -453,7 +453,7 @@ class ShiftViewModelTest {
     fun `4d-3 Codex r1 #5 el PIN dado se usa aunque el permiso cambie mientras cuenta`() = runTest {
         var tiene = false
         coEvery { permissionsRepository.hasPermission("tpv-shifts:close") } answers { tiene }
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(testShift)
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns Result.Success(testShift)
         coEvery { autorizacion.paraPermiso(any(), any(), any(), any(), any(), any()) } returns
             com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizacion.ConPin("tok-5")
         val pedido = slot<com.jaac.avoqado_tpv.features.shift.domain.AutorizacionDeCierre>()
@@ -477,7 +477,7 @@ class ShiftViewModelTest {
     fun `4d-3 Codex r1 #5 si le quitan la casilla mientras cuenta se le dice que pida el PIN`() = runTest {
         var tiene = true
         coEvery { permissionsRepository.hasPermission("tpv-shifts:close") } answers { tiene }
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(testShift)
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns Result.Success(testShift)
         val viewModel = createViewModel()
         advanceUntilIdle()
         viewModel.pedirCerrarCaja { }
@@ -496,7 +496,7 @@ class ShiftViewModelTest {
     fun `4d-3 Codex r1 #6 una caja que todavia no llega al servidor no pide el PIN y lo explica`() = runTest {
         coEvery { permissionsRepository.hasPermission("tpv-shifts:close") } returns false
         val local = testShift.copy(id = "c000000000000000000000001", localShiftSessionId = "c000000000000000000000001")
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(local)
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns Result.Success(local)
         val viewModel = createViewModel()
         advanceUntilIdle()
 
@@ -512,7 +512,7 @@ class ShiftViewModelTest {
     @Test
     fun `4d-3 Codex r2 #1 si la caja cambia mientras cuenta con la casilla no se cierra la caja nueva`() = runTest {
         var actual = testShift
-        coEvery { shiftRepository.getCurrentShift("venue-123") } answers { Result.Success(actual) }
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } answers { Result.Success(actual) }
         val viewModel = createViewModel()
         advanceUntilIdle()
         viewModel.pedirCerrarCaja { }
@@ -531,7 +531,7 @@ class ShiftViewModelTest {
     fun `4d-3 Codex r3 #2 la misma caja que recibe su numero del servidor mientras cuenta no es otra caja`() = runTest {
         val local = "c000000000000000000000001"
         var actual = testShift.copy(id = local, localShiftSessionId = local)
-        coEvery { shiftRepository.getCurrentShift("venue-123") } answers { Result.Success(actual) }
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } answers { Result.Success(actual) }
         coEvery { shiftRepository.closeShift(any(), any(), any(), any(), any()) } returns Result.Error(ApiException.ValidationError("fin"))
         val viewModel = createViewModel()
         advanceUntilIdle()
@@ -551,7 +551,7 @@ class ShiftViewModelTest {
         var tiene = false
         var actual = testShift
         coEvery { permissionsRepository.hasPermission("tpv-shifts:close") } answers { tiene }
-        coEvery { shiftRepository.getCurrentShift("venue-123") } answers { Result.Success(actual) }
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } answers { Result.Success(actual) }
         coEvery { autorizacion.paraPermiso(any(), any(), any(), any(), any(), any()) } returns
             com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizacion.ConPin("tok-a")
         val viewModel = createViewModel()
@@ -571,7 +571,7 @@ class ShiftViewModelTest {
     @Test
     fun `4d-3 Codex r4 #1 si la consulta dice que ya tiene la casilla cierra sin pedir otra cosa`() = runTest {
         coEvery { permissionsRepository.hasPermission("tpv-shifts:close") } returns false
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(testShift)
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns Result.Success(testShift)
         coEvery { autorizacion.paraPermiso(any(), any(), any(), any(), any(), any()) } returns
             com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizacion.NoHaceFalta
         coEvery { shiftRepository.closeShift(any(), any(), any(), any(), any()) } returns Result.Error(ApiException.ValidationError("fin"))
@@ -588,7 +588,7 @@ class ShiftViewModelTest {
     @Test
     fun `4d-3 Codex r4 #1 un PIN de un gesto anterior no sirve para el siguiente`() = runTest {
         coEvery { permissionsRepository.hasPermission("tpv-shifts:close") } returns false
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(testShift)
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns Result.Success(testShift)
         coEvery { autorizacion.paraPermiso(any(), any(), any(), any(), any(), any()) } returnsMany listOf(
             com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizacion.ConPin("tok-1"),
             com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizacion.Cancelada)
@@ -607,7 +607,7 @@ class ShiftViewModelTest {
     @Test
     fun `4d-3 Codex r4 #2 dos toques a Cerrar caja piden un solo PIN`() = runTest {
         coEvery { permissionsRepository.hasPermission("tpv-shifts:close") } returns false
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(testShift)
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns Result.Success(testShift)
         coEvery { autorizacion.paraPermiso(any(), any(), any(), any(), any(), any()) } coAnswers {
             kotlinx.coroutines.delay(3_000)
             com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizacion.Cancelada
@@ -624,7 +624,7 @@ class ShiftViewModelTest {
     fun `4d-3 Codex r4 #5 una apertura que el servidor rechazo no promete subirse sola`() = runTest {
         coEvery { permissionsRepository.hasPermission("tpv-shifts:close") } returns false
         val id = "c000000000000000000000001"
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(testShift.copy(id = id, localShiftSessionId = id))
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns Result.Success(testShift.copy(id = id, localShiftSessionId = id))
         coEvery { shiftRepository.resumenLocalDeCaja("venue-123", id) } returns
             com.jaac.avoqado_tpv.features.shift.domain.LocalShiftSummary(null, null, "OPEN", "REVIEW", "NONE", null)
         val viewModel = createViewModel()
@@ -643,7 +643,7 @@ class ShiftViewModelTest {
     @Test
     fun `closeShift calls repository from active state`() = runTest {
         // Given: active shift loaded
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(testShift)
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns Result.Success(testShift)
         coEvery { shiftRepository.closeShift("venue-123", "shift-123") } returns Result.Success(
             testShift.copy(status = ShiftStatus.CLOSED, endTime = "2025-01-15T16:00:00Z")
         )
@@ -659,14 +659,14 @@ class ShiftViewModelTest {
         // Then
         coVerify { shiftRepository.closeShift("venue-123", "shift-123") }
         assertThat(viewModel.state.value).isInstanceOf(ShiftState.ShiftActive::class.java)
-        coVerify(exactly = 2) { shiftRepository.getCurrentShift("venue-123") }
+        coVerify(exactly = 2) { shiftRepository.getCurrentShift("venue-123", any()) }
     }
 
     // M-4: el cierre puede tardar hasta 5 s preguntándole a Avoqado (D3).
 
     /** Un cierre a media pregunta: el repositorio no contesta hasta que se complete [respuesta]. */
     private fun TestScope.cierreEsperando(respuesta: CompletableDeferred<Result<Shift>>): ShiftViewModel {
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(testShift)
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns Result.Success(testShift)
         coEvery { shiftRepository.closeShift("venue-123", "shift-123") } coAnswers { respuesta.await() }
         val viewModel = createViewModel()
         advanceUntilIdle()
@@ -709,7 +709,7 @@ class ShiftViewModelTest {
         advanceUntilIdle()
 
         assertThat(viewModel.state.value).isEqualTo(ShiftState.Loading) // sigue diciendo que está cerrando
-        coVerify(exactly = 0) { shiftRepository.getCurrentShift(any()) }
+        coVerify(exactly = 0) { shiftRepository.getCurrentShift(any(), any()) }
 
         respuesta.complete(motivoDelBloqueo)
         advanceUntilIdle()
@@ -728,7 +728,7 @@ class ShiftViewModelTest {
         connectionStateManager.updateState(hasInternet = true, hasServer = true, latencyMs = 120)
         advanceUntilIdle()
         assertThat(viewModel.state.value).isEqualTo(ShiftState.Loading) // sigue diciendo que está cerrando
-        coVerify(exactly = 0) { shiftRepository.getCurrentShift(any()) }
+        coVerify(exactly = 0) { shiftRepository.getCurrentShift(any(), any()) }
 
         respuesta.complete(motivoDelBloqueo)
         advanceUntilIdle()
@@ -737,7 +737,7 @@ class ShiftViewModelTest {
         advanceUntilIdle()
 
         assertThat((viewModel.state.value as ShiftState.Error).message).contains("No se puede cerrar la caja")
-        coVerify(exactly = 0) { shiftRepository.getCurrentShift(any()) }
+        coVerify(exactly = 0) { shiftRepository.getCurrentShift(any(), any()) }
     }
 
     @Test
@@ -750,13 +750,13 @@ class ShiftViewModelTest {
         advanceUntilIdle()
 
         assertThat(viewModel.cerrandoCaja.value).isFalse()
-        coVerify(exactly = 1) { shiftRepository.getCurrentShift(any()) }
+        coVerify(exactly = 1) { shiftRepository.getCurrentShift(any(), any()) }
     }
 
     @Test
     fun `closeShift no-op from non-active state`() = runTest {
         // Given: no active shift
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(null)
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns Result.Success(null)
 
         val viewModel = createViewModel()
         advanceUntilIdle()
@@ -772,7 +772,7 @@ class ShiftViewModelTest {
 
     @Test
     fun `closeShift explains concurrent closing without retrying the post`() = runTest {
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(testShift)
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns Result.Success(testShift)
         coEvery { shiftRepository.closeShift("venue-123", "shift-123") } returns Result.Error(
             ApiException.HttpError(409, "Shift is currently being closed")
         )
@@ -803,7 +803,7 @@ class ShiftViewModelTest {
                 cashDifference = BigDecimal.ZERO
             )
         )
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(testShift) andThen Result.Success(null)
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns Result.Success(testShift) andThen Result.Success(null)
         coEvery {
             shiftRepository.closeShift(
                 "venue-123",
@@ -888,7 +888,7 @@ class ShiftViewModelTest {
                 cashDifference = null
             )
         )
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(testShift) andThen Result.Success(null)
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns Result.Success(testShift) andThen Result.Success(null)
         coEvery {
             shiftRepository.closeShift(
                 "venue-123",
@@ -935,7 +935,7 @@ class ShiftViewModelTest {
 
         differences.forEach { difference ->
             clearMocks(shiftRepository, answers = false, recordedCalls = true)
-            coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(testShift)
+            coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns Result.Success(testShift)
             coEvery { shiftRepository.getShiftHistory(any(), any()) } returns Result.Success(emptyList())
             coEvery {
                 shiftRepository.closeShift(
@@ -977,19 +977,6 @@ class ShiftViewModelTest {
     // ========================================
 
     @Test
-    fun `isShiftSystemEnabled reflects settings`() = runTest {
-        // Given
-        every { secureStorage.isShiftSystemEnabled() } returns false
-
-        // When
-        val viewModel = createViewModel()
-        advanceUntilIdle()
-
-        // Then
-        assertThat(viewModel.isShiftSystemEnabled.value).isFalse()
-    }
-
-    @Test
     fun `cash reconciliation effective flag reflects secure server-owned setting`() = runTest {
         every { secureStorage.isCashReconciliationEnabled() } returns true
 
@@ -1006,7 +993,7 @@ class ShiftViewModelTest {
     @Test
     fun `isInitialLoading becomes false after load`() = runTest {
         // Given
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(null)
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns Result.Success(null)
 
         // When
         val viewModel = createViewModel()
@@ -1073,7 +1060,7 @@ class ShiftViewModelTest {
     )
 
     private suspend fun kotlinx.coroutines.test.TestScope.viewModelConTurnoActivo(): ShiftViewModel {
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(testShift)
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns Result.Success(testShift)
         val viewModel = createViewModel()
         advanceUntilIdle()
         assertThat(viewModel.state.value).isInstanceOf(ShiftState.ShiftActive::class.java)
@@ -1160,13 +1147,13 @@ class ShiftViewModelTest {
     fun `cuando el repositorio avisa que el turno cambio, el ViewModel recarga el turno`() = runTest {
         val viewModel = createViewModel()
         advanceUntilIdle()
-        coVerify(exactly = 1) { shiftRepository.getCurrentShift("venue-123") }
+        coVerify(exactly = 1) { shiftRepository.getCurrentShift("venue-123", any()) }
 
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(testShift)
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns Result.Success(testShift)
         fakeShiftChanges.emit(Unit)
         advanceUntilIdle()
 
-        coVerify(exactly = 2) { shiftRepository.getCurrentShift("venue-123") }
+        coVerify(exactly = 2) { shiftRepository.getCurrentShift("venue-123", any()) }
         assertThat(viewModel.state.value).isInstanceOf(ShiftState.ShiftActive::class.java)
     }
 
@@ -1182,7 +1169,7 @@ class ShiftViewModelTest {
 
     @Test
     fun `P1 sin servidor al arrancar, el ultimo turno abierto guardado se muestra y deja vender`() = runTest {
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns sinServidor()
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns sinServidor()
         coEvery { cachedShiftDao.getCachedShift("venue-123") } returns
             com.jaac.avoqado_tpv.core.data.local.entities.CachedShiftEntity.fromDomain(testShift, "venue-123")
 
@@ -1198,7 +1185,7 @@ class ShiftViewModelTest {
 
     @Test
     fun `P1 que el WiFi diga Disponible no borra el sin conexion si el servidor no contesto`() = runTest {
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns sinServidor()
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns sinServidor()
         coEvery { cachedShiftDao.getCachedShift("venue-123") } returns
             com.jaac.avoqado_tpv.core.data.local.entities.CachedShiftEntity.fromDomain(testShift, "venue-123")
         val viewModel = createViewModel()
@@ -1213,7 +1200,7 @@ class ShiftViewModelTest {
 
     @Test
     fun `P1 D13 el latido que contesta vuelve a pedir la caja y si sigue sin contestar regresa el sin conexion`() = runTest {
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns sinServidor()
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns sinServidor()
         coEvery { cachedShiftDao.getCachedShift("venue-123") } returns
             com.jaac.avoqado_tpv.core.data.local.entities.CachedShiftEntity.fromDomain(testShift, "venue-123")
         val viewModel = createViewModel()
@@ -1224,12 +1211,12 @@ class ShiftViewModelTest {
 
         assertThat(viewModel.isOffline.value).isTrue()
         assertThat(viewModel.cachedShiftInfo.value?.isOpen).isTrue()
-        coVerify(exactly = 2) { shiftRepository.getCurrentShift("venue-123") }
+        coVerify(exactly = 2) { shiftRepository.getCurrentShift("venue-123", any()) }
     }
 
     @Test
     fun `P1 sin servidor y SIN turno guardado, no se inventa un turno abierto`() = runTest {
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns sinServidor()
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns sinServidor()
         coEvery { cachedShiftDao.getCachedShift("venue-123") } returns null
 
         val viewModel = createViewModel()
@@ -1244,14 +1231,14 @@ class ShiftViewModelTest {
 
     @Test
     fun `pull to refresh sin servidor tambien cae al ultimo turno guardado`() = runTest {
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(testShift)
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns Result.Success(testShift)
         coEvery { cachedShiftDao.getCachedShift("venue-123") } returns
             com.jaac.avoqado_tpv.core.data.local.entities.CachedShiftEntity.fromDomain(testShift, "venue-123")
         val viewModel = createViewModel()
         advanceUntilIdle()
         assertThat(viewModel.isOffline.value).isFalse()
 
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns sinServidor()
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns sinServidor()
         viewModel.refresh()
         advanceUntilIdle()
 
@@ -1261,14 +1248,14 @@ class ShiftViewModelTest {
 
     @Test
     fun `cuando el servidor vuelve a contestar se deja de usar el ultimo turno guardado`() = runTest {
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns sinServidor()
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns sinServidor()
         coEvery { cachedShiftDao.getCachedShift("venue-123") } returns
             com.jaac.avoqado_tpv.core.data.local.entities.CachedShiftEntity.fromDomain(testShift, "venue-123")
         val viewModel = createViewModel()
         advanceUntilIdle()
         assertThat(viewModel.isOffline.value).isTrue()
 
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(testShift)
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns Result.Success(testShift)
         viewModel.loadCurrentShift()
         advanceUntilIdle()
 
@@ -1279,7 +1266,7 @@ class ShiftViewModelTest {
 
     @Test
     fun `un servidor que SI contesto con error no se toma como sin conexion`() = runTest {
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns
             Result.Error(ApiException.HttpError(403, "Forbidden"))
         coEvery { cachedShiftDao.getCachedShift("venue-123") } returns
             com.jaac.avoqado_tpv.core.data.local.entities.CachedShiftEntity.fromDomain(testShift, "venue-123")
@@ -1304,7 +1291,7 @@ class ShiftViewModelTest {
 
     @Test
     fun `P1 D13 el recuadro vuelve a con conexion en cuanto el latido da server=true, sin reanudar la pantalla`() = runTest {
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(testShift)
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns Result.Success(testShift)
         val viewModel = createViewModel()
         advanceUntilIdle()
 
@@ -1325,12 +1312,12 @@ class ShiftViewModelTest {
 
         assertThat(viewModel.isOffline.value).isFalse()
         // Una relectura al volver; los latidos siguientes, con la caja al día, no la vuelven a pedir (sin ráfaga).
-        coVerify(exactly = 2) { shiftRepository.getCurrentShift("venue-123") }
+        coVerify(exactly = 2) { shiftRepository.getCurrentShift("venue-123", any()) }
     }
 
     @Test
     fun `P1 D13 nunca dice con conexion mientras el latido no lo confirma`() = runTest {
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(testShift)
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns Result.Success(testShift)
         val viewModel = createViewModel()
         advanceUntilIdle()
 
@@ -1349,14 +1336,14 @@ class ShiftViewModelTest {
 
     @Test
     fun `P1 D13 si la caja no contesto, el latido que contesta lo quita y la vuelve a pedir`() = runTest {
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns sinServidor()
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns sinServidor()
         cajaAbiertaGuardada()
         val viewModel = createViewModel()
         advanceUntilIdle()
         assertThat(viewModel.isOffline.value).isTrue()
 
         // Un latido que contesta, sin «Connection restored» (un parpadeo bajo el umbral) y sin reanudar la pantalla.
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(testShift)
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns Result.Success(testShift)
         connectionStateManager.updateState(hasInternet = true, hasServer = true, latencyMs = 120)
         advanceUntilIdle()
 
@@ -1366,14 +1353,14 @@ class ShiftViewModelTest {
 
     @Test
     fun `P1 D13 una lectura local de la caja no deja pegado el sin conexion cuando el latido contesta (Codex r1 #3)`() = runTest {
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns sinServidor()
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns sinServidor()
         cajaAbiertaGuardada()
         val viewModel = createViewModel()
         advanceUntilIdle()
         assertThat(viewModel.isOffline.value).isTrue()
 
         // La relectura devuelve hechos locales (totales desconocidos), que por sí solos no prueban que el servidor contestó.
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(testShift.copy(financialTotalsKnown = false))
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns Result.Success(testShift.copy(financialTotalsKnown = false))
         connectionStateManager.updateState(hasInternet = true, hasServer = true, latencyMs = 120)
         advanceUntilIdle()
 
@@ -1383,25 +1370,25 @@ class ShiftViewModelTest {
     @Test
     fun `P1 D13 un latido identico al anterior tambien cuenta (Codex r2)`() = runTest {
         connectionStateManager.updateState(hasInternet = true, hasServer = true, latencyMs = 120)
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns sinServidor()
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns sinServidor()
         cajaAbiertaGuardada()
         val viewModel = createViewModel()
         advanceUntilIdle()
         assertThat(viewModel.isOffline.value).isTrue()
 
         // El siguiente latido contesta con la MISMA latencia: el estado no cambia, pero contestó.
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(testShift)
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns Result.Success(testShift)
         connectionStateManager.updateState(hasInternet = true, hasServer = true, latencyMs = 120)
         advanceUntilIdle()
 
         assertThat(viewModel.isOffline.value).isFalse()
-        coVerify(exactly = 2) { shiftRepository.getCurrentShift("venue-123") }
+        coVerify(exactly = 2) { shiftRepository.getCurrentShift("venue-123", any()) }
     }
 
     @Test
     fun `P1 D13 un latido que falla nunca cuenta como que contesto, aunque haya otro cambio pendiente (Codex r3)`() = runTest {
         connectionStateManager.updateState(hasInternet = true, hasServer = true, latencyMs = 100)
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns sinServidor()
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns sinServidor()
         cajaAbiertaGuardada()
         val viewModel = createViewModel()
         advanceUntilIdle()
@@ -1412,14 +1399,14 @@ class ShiftViewModelTest {
         advanceUntilIdle()
 
         assertThat(viewModel.isOffline.value).isTrue()
-        coVerify(exactly = 1) { shiftRepository.getCurrentShift("venue-123") }
+        coVerify(exactly = 1) { shiftRepository.getCurrentShift("venue-123", any()) }
     }
 
     @Test
     fun `P1 D13 al arrancar, antes del primer latido, decide lo que Android valido (Codex r1 #1)`() = runTest {
         // El manager nace en true/true sin que nadie haya contestado; un WiFi sin salida no está validado.
         every { connectivityObserver.getCurrentNetworkStatus() } returns NetworkStatus.Unavailable
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(testShift)
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns Result.Success(testShift)
         val viewModel = createViewModel()
         advanceUntilIdle()
         assertThat(viewModel.isOffline.value).isTrue()
@@ -1432,7 +1419,7 @@ class ShiftViewModelTest {
     @Test
     fun `P1 D13 un latido de antes, o un cambio que no es del latido, no borra una caja que no contesto`() = runTest {
         connectionStateManager.updateState(hasInternet = true, hasServer = true, latencyMs = 100)
-        coEvery { shiftRepository.getCurrentShift("venue-123") } returns sinServidor()
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returns sinServidor()
         cajaAbiertaGuardada()
         val viewModel = createViewModel()
         advanceUntilIdle()
@@ -1459,7 +1446,7 @@ class ShiftViewModelTest {
         ).isFalse()
     }
     @Test fun `ventas pendientes muestran total y pagina sin llamar al cierre`() = runTest {
-        coEvery { shiftRepository.getCurrentShift(any()) } returns Result.Success(testShift)
+        coEvery { shiftRepository.getCurrentShift(any(), any()) } returns Result.Success(testShift)
         val page = PaginaPagosDelCierre(53, listOf(paymentForClose(1, "PENDING")), 0)
         coEvery { shiftRepository.pagosQueBloqueanCierre(any(), any()) } returns page
         val vm = createViewModel()
@@ -1472,7 +1459,7 @@ class ShiftViewModelTest {
     }
 
     @Test fun `error al verificar pagos conserva bloqueo sin inventar total cero`() = runTest {
-        coEvery { shiftRepository.getCurrentShift(any()) } returns Result.Success(testShift)
+        coEvery { shiftRepository.getCurrentShift(any(), any()) } returns Result.Success(testShift)
         coEvery { shiftRepository.pagosQueBloqueanCierre(any(), any()) } throws IllegalStateException("disk error")
         val vm = createViewModel()
         vm.closeShift(); advanceUntilIdle()
@@ -1484,7 +1471,7 @@ class ShiftViewModelTest {
     }
 
     @Test fun `error de pagina conserva total anterior y el cierre bloqueado`() = runTest {
-        coEvery { shiftRepository.getCurrentShift(any()) } returns Result.Success(testShift)
+        coEvery { shiftRepository.getCurrentShift(any(), any()) } returns Result.Success(testShift)
         val page = PaginaPagosDelCierre(53, listOf(paymentForClose(1, "FAILED")), 0)
         coEvery { shiftRepository.pagosQueBloqueanCierre(any(), any()) } returns page
         val vm = createViewModel(); vm.closeShift(); advanceUntilIdle()
@@ -1508,7 +1495,7 @@ class ShiftViewModelTest {
     }
 
     @Test fun `si no se pudo pedir la subida Reintentar lo dice y conserva la lista`() = runTest {
-        coEvery { shiftRepository.getCurrentShift(any()) } returns Result.Success(testShift)
+        coEvery { shiftRepository.getCurrentShift(any(), any()) } returns Result.Success(testShift)
         val page = PaginaPagosDelCierre(1, listOf(paymentForClose(1, "PENDING")), 0)
         coEvery { shiftRepository.pagosQueBloqueanCierre(any(), any()) } returns page
         val vm = createViewModel(); vm.closeShift(); advanceUntilIdle()
@@ -1520,11 +1507,11 @@ class ShiftViewModelTest {
     }
 
     @Test fun `barrera tardia tras recargar otro turno no reemplaza la nueva Caja`() = runTest {
-        coEvery { shiftRepository.getCurrentShift(any()) } returns Result.Success(testShift)
+        coEvery { shiftRepository.getCurrentShift(any(), any()) } returns Result.Success(testShift)
         val read = CompletableDeferred<PaginaPagosDelCierre>()
         coEvery { shiftRepository.pagosQueBloqueanCierre(any(), any()) } coAnswers { read.await() }
         val vm = createViewModel(); vm.closeShift()
-        coEvery { shiftRepository.getCurrentShift(any()) } returns Result.Success(testShift.copy(id = "new-shift"))
+        coEvery { shiftRepository.getCurrentShift(any(), any()) } returns Result.Success(testShift.copy(id = "new-shift"))
         vm.loadCurrentShift(); advanceUntilIdle()
         read.complete(PaginaPagosDelCierre(1, listOf(paymentForClose(1, "FAILED")), 0)); advanceUntilIdle()
         assertThat((vm.state.value as ShiftState.ShiftActive).shift.id).isEqualTo("new-shift")
@@ -1533,14 +1520,14 @@ class ShiftViewModelTest {
     }
 
     @Test fun `pagina tardia tras cambiar sucursal se descarta`() = runTest {
-        coEvery { shiftRepository.getCurrentShift(any()) } returns Result.Success(testShift)
+        coEvery { shiftRepository.getCurrentShift(any(), any()) } returns Result.Success(testShift)
         coEvery { shiftRepository.pagosQueBloqueanCierre(any(), 0) } returns PaginaPagosDelCierre(53, listOf(paymentForClose(1, "FAILED")), 0)
         val vm = createViewModel(); vm.closeShift(); advanceUntilIdle()
         val read = CompletableDeferred<PaginaPagosDelCierre>()
         coEvery { shiftRepository.pagosQueBloqueanCierre(any(), 20) } coAnswers { read.await() }
         vm.loadPaymentPage(20)
         every { secureStorage.getVenueId() } returns "new-venue"
-        coEvery { shiftRepository.getCurrentShift(any()) } returns Result.Success(testShift.copy(id = "new-shift", venueId = "new-venue"))
+        coEvery { shiftRepository.getCurrentShift(any(), any()) } returns Result.Success(testShift.copy(id = "new-shift", venueId = "new-venue"))
         vm.loadCurrentShift(); advanceUntilIdle()
         read.complete(PaginaPagosDelCierre(53, listOf(paymentForClose(2, "FAILED")), 20)); advanceUntilIdle()
         assertThat((vm.state.value as ShiftState.ShiftActive).shift.venueId).isEqualTo("new-venue")
@@ -1548,7 +1535,7 @@ class ShiftViewModelTest {
     }
 
     @Test fun `actor que cambia durante lectura no recibe una barrera vieja ni permite cerrar`() = runTest {
-        coEvery { shiftRepository.getCurrentShift(any()) } returns Result.Success(testShift)
+        coEvery { shiftRepository.getCurrentShift(any(), any()) } returns Result.Success(testShift)
         val read = CompletableDeferred<PaginaPagosDelCierre>()
         coEvery { shiftRepository.pagosQueBloqueanCierre(any(), any()) } coAnswers { read.await() }
         val vm = createViewModel(); vm.closeShift()
@@ -1561,7 +1548,7 @@ class ShiftViewModelTest {
 
     @Test fun `sin actor actual Revisado mantiene aviso visible y no llama al repositorio`() = runTest {
         every { secureStorage.getStaffId() } returns null
-        coEvery { shiftRepository.getCurrentShift(any()) } returns Result.Success(testShift)
+        coEvery { shiftRepository.getCurrentShift(any(), any()) } returns Result.Success(testShift)
         coEvery { shiftRepository.pagosQueBloqueanCierre(any(), any()) } returns PaginaPagosDelCierre(1, listOf(paymentForClose(1, "FAILED")), 0)
         val vm = createViewModel(); vm.closeShift(); advanceUntilIdle(); vm.acknowledgePayment(1); advanceUntilIdle()
         assertThat((vm.state.value as ShiftState.CloseBlockedByPayments).error).contains("Inicia sesión")
@@ -1570,7 +1557,7 @@ class ShiftViewModelTest {
     }
 
     @Test fun `cero filas reconocidas no anuncia exito ni libera el cierre`() = runTest {
-        coEvery { shiftRepository.getCurrentShift(any()) } returns Result.Success(testShift)
+        coEvery { shiftRepository.getCurrentShift(any(), any()) } returns Result.Success(testShift)
         coEvery { shiftRepository.pagosQueBloqueanCierre(any(), any()) } returns PaginaPagosDelCierre(1, listOf(paymentForClose(1, "FAILED")), 0)
         coEvery { shiftRepository.reconocerPago(any(), any(), any(), any(), any()) } returns 0
         val vm = createViewModel(); vm.closeShift(); advanceUntilIdle(); vm.acknowledgePayment(1); advanceUntilIdle()
@@ -1581,7 +1568,7 @@ class ShiftViewModelTest {
     }
 
     @Test fun `Revisado de FAILED y SUCCESS con diferencia usa actor actual y permite volver al cierre`() = runTest {
-        coEvery { shiftRepository.getCurrentShift(any()) } returns Result.Success(testShift)
+        coEvery { shiftRepository.getCurrentShift(any(), any()) } returns Result.Success(testShift)
         for ((i, status) in listOf("FAILED", "SUCCESS").withIndex()) {
             val id = i.toLong() + 1
             coEvery { shiftRepository.pagosQueBloqueanCierre(any(), any()) } returnsMany listOf(
@@ -1596,7 +1583,7 @@ class ShiftViewModelTest {
     }
 
     @Test fun `cancelacion de lectura y respuesta de pagina tras salir no pintan Error tardio`() = runTest {
-        coEvery { shiftRepository.getCurrentShift(any()) } returns Result.Success(testShift)
+        coEvery { shiftRepository.getCurrentShift(any(), any()) } returns Result.Success(testShift)
         coEvery { shiftRepository.pagosQueBloqueanCierre(any(), any()) } returns PaginaPagosDelCierre(1, listOf(paymentForClose(1, "FAILED")), 0)
         val vm = createViewModel(); vm.closeShift(); advanceUntilIdle()
         val read = CompletableDeferred<PaginaPagosDelCierre>()
@@ -1608,7 +1595,7 @@ class ShiftViewModelTest {
     }
 
     @Test fun `una pagina en carga no permite iniciar una segunda y publica su resultado`() = runTest {
-        coEvery { shiftRepository.getCurrentShift(any()) } returns Result.Success(testShift)
+        coEvery { shiftRepository.getCurrentShift(any(), any()) } returns Result.Success(testShift)
         coEvery { shiftRepository.pagosQueBloqueanCierre(any(), 0) } returns PaginaPagosDelCierre(53, listOf(paymentForClose(1, "FAILED")), 0)
         val vm = createViewModel(); vm.closeShift(); advanceUntilIdle()
         val read = CompletableDeferred<PaginaPagosDelCierre>()
@@ -1690,7 +1677,7 @@ class ShiftViewModelTest {
             }
             captured
         }
-        coEvery { shiftRepository.getCurrentShift(any()) } answers { Result.Success(active) }
+        coEvery { shiftRepository.getCurrentShift(any(), any()) } answers { Result.Success(active) }
         coEvery { shiftRepository.getShiftHistory(any(), any()) } coAnswers {
             historyCalls++
             if (pulseInFlight) pulseRead.complete(Unit)
@@ -1750,7 +1737,7 @@ class ShiftViewModelTest {
             if (pulseInFlight) pulseRead.complete(Unit)
             Result.Success(emptyList())
         }
-        coEvery { shiftRepository.getCurrentShift(any()) } answers { reads++; Result.Success(active) }
+        coEvery { shiftRepository.getCurrentShift(any(), any()) } answers { reads++; Result.Success(active) }
         coEvery { shiftRepository.closeShift(any(), any(), any(), any()) } coAnswers {
             pulseInFlight = true
             fakeShiftChanges.emit(Unit)

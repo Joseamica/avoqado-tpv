@@ -186,7 +186,6 @@ fun WelcomeScreen(
 
     // Shift state from ShiftViewModel
     val shiftState by shiftViewModel.state.collectAsStateWithLifecycle()
-    val isShiftSystemEnabled by shiftViewModel.isShiftSystemEnabled.collectAsStateWithLifecycle()
     val currentShift = when (val state = shiftState) {
         is com.jaac.avoqado_tpv.features.shift.presentation.ShiftState.ShiftActive -> state.shift
         is com.jaac.avoqado_tpv.features.shift.presentation.ShiftState.ShiftClosed -> state.shift
@@ -306,7 +305,7 @@ fun WelcomeScreen(
         staffName = staffName,
         clockInTime = clockInTime,
         currentShift = currentShift,
-        isShiftSystemEnabled = isShiftSystemEnabled, // Pass setting
+        cajaNegada = (shiftState as? com.jaac.avoqado_tpv.features.shift.presentation.ShiftState.Error)?.sePuedeAbrirAqui(isOffline) == false,
         isOffline = isOffline,
         cachedShiftInfo = cachedShiftInfo.takeUnless { localCaja != null },
         localCaja = localCaja,
@@ -528,6 +527,7 @@ fun WelcomeScreen(
  * @param staffName Staff member's name for greeting
  * @param clockInTime Clock-in time or null if not clocked in
  * @param currentShift Current active shift (null if no shift open)
+ * @param cajaNegada El servidor contestó que no (4xx) al preguntar por la caja: la misma decisión con que Caja no ofrece abrirla
  * @param isOffline Whether device is offline
  * @param cachedShiftInfo Cached shift info for offline display
  * @param onStartPaymentWithAmount Navigate to payment with amount
@@ -540,7 +540,7 @@ internal fun WelcomeScreenContent(
     staffName: String,
     clockInTime: String?,
     currentShift: Shift?,
-    isShiftSystemEnabled: Boolean = true, // Default true
+    cajaNegada: Boolean = false,
     isOffline: Boolean = false,
     cachedShiftInfo: CachedShiftInfo? = null,
     localCaja: com.jaac.avoqado_tpv.features.shift.presentation.CajaLocalPresentation? = null,
@@ -649,6 +649,7 @@ internal fun WelcomeScreenContent(
 
     // ⚙️ TPV Settings (for kioskModeAvailable check)
     val tpvSettings by tpvSettingsRepository.settings.collectAsStateWithLifecycle()
+    val isShiftSystemEnabled = tpvSettings.enableShifts // en vivo: una copia aparte se quedaba vieja (hz:ce2d6088:D1)
 
     // 🔐 Check if user has permission to access Settings (and Kiosk Mode)
     var hasSettingsAccess by remember { mutableStateOf(false) }
@@ -658,10 +659,13 @@ internal fun WelcomeScreenContent(
         mutableStateOf(com.jaac.avoqado_tpv.features.permissions.presentation.PermisoDeCobrar.motivo(permissionsRepository.ultimaListaGuardada()))
     }
     val sucursalSuspendida = com.jaac.avoqado_tpv.features.permissions.presentation.rememberMotivoDeSucursalSuspendida()
+    // hz:ce2d6088:D1: para la franja sin internet. Sin lista conocida no se invita: al abrir también pide un permiso confirmado.
+    var puedeAbrirCaja by remember { mutableStateOf(permissionsRepository.ultimaListaGuardada()?.contains("tpv-shifts:create") == true) }
     LaunchedEffect(Unit) {
         val result = permissionsRepository.getPermissions(forceRefresh = true) // Force refresh to ensure fresh permissions
         val permissions = result.getOrNull()
         sinPermisoDeCobrar = com.jaac.avoqado_tpv.features.permissions.presentation.PermisoDeCobrar.motivo(permissions)
+        puedeAbrirCaja = permissions?.contains("tpv-shifts:create") == true
         hasSettingsAccess = permissions?.contains("tpv-terminal:settings") ?: false
         timber.log.Timber.i("🔐 [Settings] User role: $currentUserRole, hasSettingsAccess: $hasSettingsAccess, permissions count: ${permissions?.size ?: 0}")
         if (!hasSettingsAccess && permissions != null) {
@@ -691,9 +695,11 @@ internal fun WelcomeScreenContent(
     // sin servidor decía «Sin turno de caja» y apagaba Cobrar con la caja abierta y guardada).
     val hasOpenShift = turnoPermiteVender(currentShift, isOffline, cachedShiftInfo)
     val canOperate = hasOpenShift || !isShiftSystemEnabled // Unlock if disabled
-    // Sin conexión y sin turno conocido el motivo es la conexión, no la caja: «Abre la caja primero»
-    // mandaba a una pantalla que tampoco puede abrirla sin servidor.
-    val motivoSinTurno = if (isOffline) "Sin conexión" else "Abre la caja primero"
+    // También sin conexión: la caja se abre en el aparato y sube sola (hz:ce2d6088:D1).
+    // null = no se le invita: el servidor ya dijo que no, o los ajustes de la sucursal nunca bajaron y sin ellos la apertura se rechaza.
+    val faltanLosAjustes = remember(isOffline, tpvSettings) { tpvSettingsRepository.faltanLosAjustes() }
+    val abrirAqui = puedeAbrirCaja.takeUnless { cajaNegada || faltanLosAjustes }
+    val motivoSinTurno = if (isOffline && abrirAqui == null) "Sin conexión" else "Abre la caja primero"
 
     // ⏱ Attendance gating: require clock-in before operational buttons
     val motivoSinEntrada = motivoDeAsistencia(currentTimeEntry?.status, requireClockInToLogin, leyendo = isAttendanceLoading)
@@ -1107,6 +1113,7 @@ internal fun WelcomeScreenContent(
                             shift = currentShift,
                             cachedShiftInfo = cachedShiftInfo,
                             localCaja = localCaja,
+                            puedeAbrirCaja = abrirAqui,
                             showShiftBanner = shouldShowShiftBanner,
                             onShiftClick = onNavigateToShifts,
                             modifier = Modifier.fillMaxWidth()

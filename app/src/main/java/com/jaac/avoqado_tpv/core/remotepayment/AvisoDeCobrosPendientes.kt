@@ -43,6 +43,18 @@ object AvisoDeCobrosPendientes {
         return listOfNotNull(textoPendientes, textoContradicciones).takeIf { it.isNotEmpty() }?.joinToString(" ")
     }
 
+    /**
+     * hz:15ec4b14:D11: los cobros que el banco YA aprobó y esta terminal no ha podido subir, del más nuevo al más viejo; null = ninguno. No son una
+     * duda, por eso no van en [texto]: nadie puede declararlos «No se cobró». Los dice la franja de conexión, en toda pantalla.
+     */
+    fun aprobadosPorSubir(centavos: List<Long>): String? = when (centavos.size) {
+        0 -> null
+        1 -> "Cobro aprobado de ${pesos(centavos.single())} por subir: no lo cobres otra vez"
+        in 2..MAXIMO_ENUMERADO -> "${centavos.size} cobros aprobados por subir " +
+            "(${centavos.dropLast(1).joinToString(", ") { pesos(it) }} y ${pesos(centavos.last())}): no los cobres otra vez"
+        else -> "${centavos.size} cobros aprobados por subir (el último, de ${pesos(centavos.first())}): no los cobres otra vez"
+    }
+
     private fun textoDePendientes(pendientes: List<ObligacionPendiente>, ahoraMillis: Long): String? {
         val masReciente = pendientes.firstOrNull() ?: return null
         val importe = pesos(masReciente.totalCentavos)

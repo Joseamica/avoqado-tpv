@@ -161,13 +161,18 @@ class TablesRepository @Inject constructor(
     private val _ownership = MutableStateFlow(TableOwnership())
     val ownership: StateFlow<TableOwnership> = _ownership.asStateFlow()
 
+    /** hz:5930cb52:D1: con qué entrada se calculó. Si la misma persona sale y vuelve a entrar, su lista puede ser otra. */
+    @Volatile private var entradaDeLaPropiedad = 0
+
     /**
      * hz:9a3fa1e1:D4: lo que el plano guardado dice de la sucursal mientras el SERVIDOR no contesta: los colores por tiempo y de quién es
      * cada mesa, visto por quien usa la terminal AHORA, no por quien lo guardó. Lo que el SERVIDOR ya dijo en este arranque se queda.
      */
     fun usarElGuardado(plano: PlanoGuardado.Plano, staffId: String?) {
         _tiempoEnMesa.update { if (it.ajuste == null) it.copy(ajuste = plano.colores) else it }
-        if (staffId != null && _ownership.value.staffId == staffId) return
+        val entrada = permissionsRepository.vecesRepuesta
+        if (staffId != null && _ownership.value.staffId == staffId && entrada == entradaDeLaPropiedad) return
+        entradaDeLaPropiedad = entrada
         val permisos = permissionsRepository.ultimaListaGuardada().orEmpty()
         _ownership.value = TableOwnership(
             enforced = plano.mesasPorMesero,
@@ -224,6 +229,7 @@ class TablesRepository @Inject constructor(
                 // se salta el candado) — degradar, jamás abrir de más.
                 canPayAny = permissionsRepository.hasPermission(PERMISSION_PAY_ANY),
             )
+            entradaDeLaPropiedad = permissionsRepository.vecesRepuesta
             Result.success(data)
         } else {
             Result.failure(

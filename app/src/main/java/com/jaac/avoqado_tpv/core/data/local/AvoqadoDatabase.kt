@@ -141,6 +141,7 @@ import com.jaac.avoqado_tpv.core.remotepayment.RemotePaymentRequestEntity
         com.jaac.avoqado_tpv.core.data.local.entity.LocalCryptoOperationEntity::class,
         com.avoqado.cobropropio.libreta.IntentoEntity::class, // ⭐ v48: la libreta del motor propio (sus intentos)
         com.avoqado.cobropropio.libreta.ContadorEntity::class, // ⭐ v48: los contadores del motor propio
+        com.jaac.avoqado_tpv.features.timeclock.data.local.ChecadaPendienteEntity::class, // ⭐ v53: checadas por subir
     ],
     // ⭐ Version 31: tabla pending_refunds — el reembolso que el SDK ya hizo no se pierde.
     //
@@ -236,7 +237,10 @@ import com.jaac.avoqado_tpv.core.remotepayment.RemotePaymentRequestEntity
     // de la 51 quedan en NULL = no lo dicen, se registran como hasta hoy.
     // 🔴 Cruza versión de esquema: para retroceder hace falta un APK que YA traiga la v52. Instalar encima uno con base v51 o
     // anterior es un downgrade DESTRUCTIVO (`fallbackToDestructiveMigrationOnDowngrade`) que BORRA la base local, cobros incluidos.
-    version = 52,
+    // ⭐ Version 53 (29-dic-2026, hz:47a60776:D2): `checadas_pendientes`, las entradas y salidas por subir. Tabla nueva; nada más cambia (MIGRATION_52_53).
+    // 🔴 Cruza versión de esquema: para retroceder hace falta un APK que YA traiga la v53. Instalar encima uno con base v52 o
+    // anterior es un downgrade DESTRUCTIVO (`fallbackToDestructiveMigrationOnDowngrade`) que BORRA la base local, cobros incluidos.
+    version = 53,
     exportSchema = true // Schema JSONs in app/schemas/ — canonical DDL for writing migrations
 )
 @TypeConverters(ProductTypeConverters::class)  // Add ProductTypeConverters for ModifierGroups
@@ -388,6 +392,9 @@ abstract class AvoqadoDatabase : RoomDatabase() {
 
     /** El checador guardado (v43): la última entrada de reloj conocida por negocio y persona, para saberla sin red. */
     abstract fun cachedTimeEntryDao(): CachedTimeEntryDao
+
+    /** v53: las checadas por subir. Sólo las escribe `ColaDeChecadas`. */
+    abstract fun checadasPendientesDao(): com.jaac.avoqado_tpv.features.timeclock.data.local.ChecadasPendientesDao
 
     abstract fun localShiftSessionDao(): com.jaac.avoqado_tpv.core.data.local.dao.LocalShiftSessionDao
     abstract fun localCryptoOperationDao(): com.jaac.avoqado_tpv.core.data.local.dao.LocalCryptoOperationDao
@@ -2363,6 +2370,14 @@ abstract class AvoqadoDatabase : RoomDatabase() {
                     buildList { while (c.moveToNext()) add(c.getString(c.getColumnIndexOrThrow("name"))) }
                 }
                 if ("tipoDeTarjeta" !in columnas) db.execSQL("ALTER TABLE `intentos` ADD COLUMN `tipoDeTarjeta` TEXT")
+            }
+        }
+
+        /** hz:47a60776:D2: las checadas por subir. */
+        val MIGRATION_52_53 = object : Migration(52, 53) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `checadas_pendientes` (`llave` TEXT NOT NULL, `venue_id` TEXT NOT NULL, `venue_slug` TEXT, `staff_id` TEXT NOT NULL, `tipo` TEXT NOT NULL, `firma` TEXT NOT NULL, `ocurrio_at` INTEGER NOT NULL, `reloj_monotono` INTEGER, `arranque` INTEGER, `time_entry_id` TEXT, `llave_entrada` TEXT, `entrada_id` TEXT, `foto_persona` TEXT, `foto_persona_url` TEXT, `foto_lugar` TEXT, `foto_lugar_url` TEXT, `motivo_sin_foto` TEXT, `latitude` REAL, `longitude` REAL, `accuracy` REAL, `intentos` INTEGER NOT NULL DEFAULT 0, `proximo_intento_en` INTEGER NOT NULL DEFAULT 0, `primer_choque_en` INTEGER, `por_revisar` INTEGER NOT NULL DEFAULT 0, `codigo` TEXT, `mensaje` TEXT, PRIMARY KEY(`llave`))")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_checadas_pendientes_venue_id_staff_id` ON `checadas_pendientes` (`venue_id`, `staff_id`)")
             }
         }
 

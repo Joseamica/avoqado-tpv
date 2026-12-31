@@ -234,6 +234,8 @@ class PaymentQueueRepositoryImpl @Inject constructor(
 
     override fun observarEstadoDeVenta(referenceNumber: String) = pendingPaymentDao.observarEstadoDeVenta(referenceNumber)
 
+    override fun observarAprobadosPorSubir() = pendingPaymentDao.observarAprobadosPorSubir()
+
     /** Los últimos tickets que trajo la cola (este repositorio es uno por app); con tope, porque la terminal pasa semanas prendida. */
     private val recibos = java.util.Collections.synchronizedMap(object : LinkedHashMap<String, PaymentReceipt>() {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, PaymentReceipt>?) = size > 50

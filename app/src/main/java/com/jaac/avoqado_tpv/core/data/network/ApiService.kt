@@ -276,6 +276,7 @@ interface ApiService {
      * @return Auth response with tokens, staff, and venue data
      */
     @POST("tpv/venues/{venueId}/auth")
+    @Headers("${com.jaac.avoqado_tpv.core.data.network.interceptors.PruebaDeOrigenInterceptor.SOLO_RECHAZA_AVOQADO}: 1")
     suspend fun loginWithPin(
         @Path("venueId") venueId: String,
         @Body request: com.jaac.avoqado_tpv.features.authentication.data.dto.PinLoginRequestDto
@@ -331,6 +332,7 @@ interface ApiService {
      * @return New access token with updated expiration
      */
     @POST("tpv/venues/{venueId}/auth/refresh")
+    @Headers("${com.jaac.avoqado_tpv.core.data.network.interceptors.PruebaDeOrigenInterceptor.SOLO_RECHAZA_AVOQADO}: 1")
     suspend fun refreshToken(
         @Path("venueId") venueId: String,
         @Body request: com.jaac.avoqado_tpv.features.authentication.data.dto.RefreshTokenRequestDto
@@ -380,8 +382,12 @@ interface ApiService {
      * @return Staff permissions response with role and permissions list
      */
     @GET("tpv/auth/permissions")
-    suspend fun getStaffPermissions():
-        Response<com.jaac.avoqado_tpv.features.authentication.data.dto.StaffPermissionsResponse>
+    @Headers("${com.jaac.avoqado_tpv.core.data.network.interceptors.PruebaDeOrigenInterceptor.SOLO_RECHAZA_AVOQADO}: 1")
+    suspend fun getStaffPermissions(
+        // hz:5930cb52:D1: la sesión de otra persona guardada en la terminal, y "1" (en segundo plano); sin ellas, la de quien está adentro.
+        @Header("Authorization") deQuien: String? = null,
+        @Header(com.jaac.avoqado_tpv.core.data.network.interceptors.TokenAuthenticator.SEGUNDO_PLANO) segundoPlano: String? = null,
+    ): Response<com.jaac.avoqado_tpv.features.authentication.data.dto.StaffPermissionsResponse>
 
     // ========== Venue Settings ==========
 
@@ -1082,116 +1088,6 @@ interface ApiService {
     // ========== Time Entries (Employee Timeclock) ==========
 
     /**
-     * Clock in a staff member
-     *
-     * POST /tpv/venues/{venueId}/time-entries/clock-in
-     *
-     * Creates a new time entry for the staff member.
-     * Requires PIN verification.
-     *
-     * @param venueId Venue identifier
-     * @param request Clock in request with staffId, pin, optional jobRole
-     * @return Created time entry
-     */
-    @POST("tpv/venues/{venueId}/time-entries/clock-in")
-    suspend fun timeEntryClockIn(
-        @Path("venueId") venueId: String,
-        @Body request: com.jaac.avoqado_tpv.features.timeclock.data.dto.ClockInRequestDto
-    ): Response<com.jaac.avoqado_tpv.features.timeclock.data.dto.TimeEntryResponseDto>
-
-    /**
-     * Clock out a staff member
-     *
-     * POST /tpv/venues/{venueId}/time-entries/clock-out
-     *
-     * Closes the active time entry for the staff member.
-     * Automatically calculates total hours worked minus breaks.
-     *
-     * @param venueId Venue identifier
-     * @param request Clock out request with staffId, pin
-     * @return Updated time entry with totalHours
-     */
-    @POST("tpv/venues/{venueId}/time-entries/clock-out")
-    suspend fun timeEntryClockOut(
-        @Path("venueId") venueId: String,
-        @Body request: com.jaac.avoqado_tpv.features.timeclock.data.dto.ClockOutRequestDto
-    ): Response<com.jaac.avoqado_tpv.features.timeclock.data.dto.TimeEntryResponseDto>
-
-    /**
-     * Start a break
-     *
-     * POST /tpv/time-entries/{timeEntryId}/break/start
-     *
-     * Creates a new break record for the active time entry.
-     *
-     * @param timeEntryId Time entry identifier
-     * @return Updated time entry with active break
-     */
-    @POST("tpv/time-entries/{timeEntryId}/break/start")
-    suspend fun timeEntryStartBreak(
-        @Path("timeEntryId") timeEntryId: String
-    ): Response<com.jaac.avoqado_tpv.features.timeclock.data.dto.TimeEntryResponseDto>
-
-    /**
-     * End a break
-     *
-     * POST /tpv/time-entries/{timeEntryId}/break/end
-     *
-     * Ends the active break for the time entry.
-     * Automatically calculates break duration.
-     *
-     * @param timeEntryId Time entry identifier
-     * @return Updated time entry with ended break
-     */
-    @POST("tpv/time-entries/{timeEntryId}/break/end")
-    suspend fun timeEntryEndBreak(
-        @Path("timeEntryId") timeEntryId: String
-    ): Response<com.jaac.avoqado_tpv.features.timeclock.data.dto.TimeEntryResponseDto>
-
-    /**
-     * Get time entries for venue
-     *
-     * GET /tpv/venues/{venueId}/time-entries
-     *
-     * Returns paginated list of time entries.
-     * Can filter by staffId, date range, status.
-     *
-     * @param venueId Venue identifier
-     * @param staffId Optional staff filter
-     * @param startDate Optional start date (ISO 8601)
-     * @param endDate Optional end date (ISO 8601)
-     * @param status Optional status filter (CLOCKED_IN, ON_BREAK, CLOCKED_OUT)
-     * @param limit Number of entries (default 20)
-     * @param offset Pagination offset (default 0)
-     * @return Paginated time entries list
-     */
-    @GET("tpv/venues/{venueId}/time-entries")
-    suspend fun getTimeEntries(
-        @Path("venueId") venueId: String,
-        @Query("staffId") staffId: String? = null,
-        @Query("startDate") startDate: String? = null,
-        @Query("endDate") endDate: String? = null,
-        @Query("status") status: String? = null,
-        @Query("limit") limit: Int = 20,
-        @Query("offset") offset: Int = 0
-    ): Response<com.jaac.avoqado_tpv.features.timeclock.data.dto.TimeEntriesListResponseDto>
-
-    /**
-     * Get currently clocked-in staff
-     *
-     * GET /tpv/venues/{venueId}/time-entries/active
-     *
-     * Returns list of staff members currently clocked in.
-     *
-     * @param venueId Venue identifier
-     * @return List of active time entries
-     */
-    @GET("tpv/venues/{venueId}/time-entries/active")
-    suspend fun getActiveTimeEntries(
-        @Path("venueId") venueId: String
-    ): Response<com.jaac.avoqado_tpv.features.timeclock.data.dto.TimeEntriesListResponseDto>
-
-    /**
      * Get MY time entries (self-service, no special permissions required)
      *
      * GET /tpv/venues/{venueId}/staff/{staffId}/time-entries
@@ -1199,7 +1095,7 @@ interface ApiService {
      * Allows any authenticated staff member to view ONLY their own time entries.
      * No shifts:manage permission required - staff can always see their own clock-in/out history.
      *
-     * Used by TimeclockScreen to show the current clock-in status for the logged-in user.
+     * La usan Inicio y el aviso de pedidos pagados para saber si la persona tiene un turno abierto.
      *
      * @param venueId Venue identifier
      * @param staffId Staff member ID (must be the logged-in user's ID)
@@ -1305,9 +1201,9 @@ interface ApiService {
      *
      * POST /tpv/venues/{venueId}/shifts/clock-in
      *
-     * @deprecated Use timeEntryClockIn() instead
+     * @deprecated Use ColaDeChecadas instead
      */
-    @Deprecated("Use timeEntryClockIn() instead")
+    @Deprecated("Use ColaDeChecadas instead")
     @POST("tpv/venues/{venueId}/shifts/clock-in")
     suspend fun clockIn(
         @Path("venueId") venueId: String

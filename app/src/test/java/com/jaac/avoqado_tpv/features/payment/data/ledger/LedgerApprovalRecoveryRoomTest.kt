@@ -155,7 +155,7 @@ class LedgerApprovalRecoveryRoomTest {
      * una sola vez y con la llave del intento.
      */
     @Test fun `D5 minimo · un aprobado nunca se abandona - seis fallos y al septimo se registra una vez`() = runTest {
-        dao.insert(blumon("b7"))
+        dao.insert(blumon("b7").copy(sdkReturnedAt = now))
         var caido = true
         val registrados = mutableListOf<String>()
         coEvery { fast.recordPayment(any(), any(), "AUTH", "REF") } coAnswers {

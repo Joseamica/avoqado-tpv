@@ -888,7 +888,7 @@ class ShiftRepository(
             val id = CuidV1.next()
             val now = System.currentTimeMillis()
             // hz:ce2d6088:D3: una rechazada va antes que ésta; cuando ésta avance ya no se podrá mandar. Si la rechaza otra vez, no la detiene.
-            dao.reenviarAperturasRechazadas(venueId, now)
+            dao.reenviarAperturasRechazadas(venueId, dao.ultimaSinRechazar(venueId), now)
             val createdAt = maxOf(now, (dao.ultima(venueId)?.createdAt ?: 0L) + 1)
             val openedAt = java.time.Instant.ofEpochMilli(now).toString()
             val row = LocalShiftSessionEntity(
@@ -909,9 +909,11 @@ class ShiftRepository(
     suspend fun reenviarCajaRechazada(venueId: String, localSessionId: String): String? {
         val dao = database.localShiftSessionDao()
         val texto = database.withTransaction {
-            if (dao.leer(venueId, localSessionId)?.openingStatus != "REVIEW") return@withTransaction null
-            dao.reenviarAperturasRechazadas(venueId, System.currentTimeMillis())
-            if (dao.leer(venueId, localSessionId)?.openingStatus == "REVIEW") TEXTO_CAJA_YA_NO_SE_REENVIA else TEXTO_CAJA_REENVIADA
+            val row = dao.leer(venueId, localSessionId)?.takeIf { it.openingStatus == "REVIEW" } ?: return@withTransaction null
+            val ultima = dao.ultimaSinRechazar(venueId)
+            if (row.createdAt <= ultima) return@withTransaction TEXTO_CAJA_YA_NO_SE_REENVIA
+            dao.reenviarAperturasRechazadas(venueId, ultima, System.currentTimeMillis())
+            TEXTO_CAJA_REENVIADA
         }
         if (texto == TEXTO_CAJA_REENVIADA) {
             despertarReplay(venueId, localSessionId, nuevaIntencion = true)

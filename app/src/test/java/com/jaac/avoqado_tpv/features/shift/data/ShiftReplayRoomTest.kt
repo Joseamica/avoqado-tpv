@@ -393,9 +393,16 @@ class ShiftReplayRoomTest {
         repo.guardarCierreLocal(venue, b.localSessionId, CashReconciliationAction.SKIPPED).getOrThrow()
         repo.sincronizarCierresLocales(venue)
         assertThat(repo.reenviarCajaRechazada(venue, a.localSessionId)).isEqualTo(TEXTO_CAJA_YA_NO_SE_REENVIA)
-        local()
+        val c = local()
         assertThat(db.localShiftSessionDao().leer(venue, a.localSessionId)).isEqualTo(antes)
+        // Con C rechazada también, tocar A no mueve a C; tocar C sí la manda, y A se queda.
+        serveOpens(events, rechaza = setOf(c.localSessionId))
         repo.sincronizarAperturasLocales(venue)
+        assertThat(repo.reenviarCajaRechazada(venue, a.localSessionId)).isEqualTo(TEXTO_CAJA_YA_NO_SE_REENVIA)
+        assertThat(db.localShiftSessionDao().leer(venue, c.localSessionId)!!.openingStatus).isEqualTo("REVIEW")
+        assertThat(repo.reenviarCajaRechazada(venue, c.localSessionId)).isEqualTo(TEXTO_CAJA_REENVIADA)
+        repo.sincronizarAperturasLocales(venue)
+        assertThat(events.count { it == "open:${c.localSessionId}" }).isEqualTo(2)
         assertThat(events.count { it == "open:${a.localSessionId}" }).isEqualTo(1)
     }
 

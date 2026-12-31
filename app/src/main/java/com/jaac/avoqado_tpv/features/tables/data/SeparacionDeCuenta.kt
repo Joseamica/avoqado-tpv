@@ -4,6 +4,7 @@ import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
+import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeExtrasEnviados
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 
 private val gson = Gson()
@@ -11,9 +12,17 @@ private val gson = Gson()
 /**
  * hz:14c40593:D5: un producto de la cuenta como lo enseña la hoja «Separar cuenta». [parteCents] = lo que le toca del total, con su parte
  * del descuento y del servicio: lo reparte el SERVIDOR (`null` si no se puede repartir). [combo] = los que se van juntos. Así se guarda en
- * la cola (`renglones`): cambiar el nombre de un campo deja sin leer lo que guardó la versión anterior.
+ * la cola (`renglones`): cambiar el nombre de un campo deja sin leer lo que guardó la versión anterior. [extras] como se leen («Fresa, 2x
+ * Nuez»), para distinguir dos iguales cuando ya no hay lectura del SERVIDOR; `null` si no tiene o si lo guardó una versión anterior.
  */
-data class RenglonDeCuenta(val id: String, val nombre: String, val cantidad: Int, val parteCents: Long?, val combo: String? = null)
+data class RenglonDeCuenta(
+    val id: String,
+    val nombre: String,
+    val cantidad: Int,
+    val parteCents: Long?,
+    val combo: String? = null,
+    val extras: String? = null,
+)
 
 /**
  * hz:14c40593:D5: la cuenta tal como está antes de separarla. [sinAjustes] = sin cargos, IVA aparte ni más descuentos que los de UN solo
@@ -24,7 +33,9 @@ data class CuentaParaSeparar(val renglones: List<RenglonDeCuenta>, val sinAjuste
 
 /** La cuenta que se leyó del SERVIDOR, lista para separarse. */
 internal fun OrderDetail.paraSeparar(cobrable: Boolean) = CuentaParaSeparar(
-    renglones = items.map { RenglonDeCuenta(it.id, it.productName ?: "Producto", it.quantity, it.parteCents, it.orderPromotionId) },
+    renglones = items.map {
+        RenglonDeCuenta(it.id, it.productName ?: "Producto", it.quantity, it.parteCents, it.orderPromotionId, etiquetaDeExtrasEnviados(it.modifiers))
+    },
     sinAjustes = orderDiscounts.all { it.itemId != null } && orderDiscounts.sumOf { it.amount }.compareTo(discountAmount) == 0 &&
         serviceCharges.isEmpty() && serviceChargeAmount.signum() == 0 && total.compareTo(subtotal - discountAmount) == 0,
     cobrable = cobrable,

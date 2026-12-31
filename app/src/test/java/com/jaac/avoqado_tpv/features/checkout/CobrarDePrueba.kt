@@ -1,7 +1,10 @@
 package com.jaac.avoqado_tpv.features.checkout
 
+import com.jaac.avoqado_tpv.core.data.local.ReglasDeCaja
 import com.jaac.avoqado_tpv.core.domain.automaticos.AutomaticoDelRenglon
+import com.jaac.avoqado_tpv.core.domain.automaticos.AutomaticosGuardados
 import com.jaac.avoqado_tpv.core.domain.automaticos.PonAutomaticos
+import com.jaac.avoqado_tpv.core.domain.automaticos.ReglaAutomatica
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.features.checkout.data.ActiveCartState
 import com.jaac.avoqado_tpv.features.checkout.presentation.CheckoutViewModel
@@ -17,10 +20,29 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import java.math.BigDecimal
 
 /** Un negocio sin descuentos que se ponen solos. Un mock relajado devolvería uno falso en cada producto. */
-internal fun sinAutomaticos(): PonAutomaticos = mockk { every { para(any(), any(), any()) } returns null }
+internal fun sinAutomaticos(): PonAutomaticos = mockk { every { para(any(), any(), any(), any()) } returns null }
+
+/** Codex código r1 #1 (hz:2eb4740a:D14): recortados a 32 bits, el primero se comparaba como $7.04 y el segundo como negativo, y ganaban los $10. */
+internal val preciosQueNoCabenEnUnInt = listOf(BigDecimal("42949680.00"), BigDecimal("21474836.48"))
+
+/** El que elige de verdad, entre «$10 menos» y 20 % con la misma prioridad. */
+internal fun diezPesosOVeintePorCiento() = PonAutomaticos(
+    mockk {
+        val reglas = listOf(
+            ReglaAutomatica(id = "diez-pesos", name = "Diez pesos menos", value = null, montoCents = 1000, scope = "ITEM", firma = "f1"),
+            ReglaAutomatica(id = "veinte", name = "Veinte por ciento", value = 20.0, scope = "ITEM", firma = "f2"),
+        )
+        every { bajadas } returns listOf(AutomaticosGuardados("v", reglas, "2026-12-29T18:00:00.000Z", "1", 0, 0))
+        every { marcaDeSalida() } returns ReglasDeCaja.Marca("1", 0, 0)
+    },
+    mockk { every { getVenueId() } returns "v"; every { getVenueTimezone() } returns "America/Mexico_City" },
+)
 
 /** hz:2eb4740a:D13 · El descuento que se pone solo en estas pruebas. */
 internal val horaFeliz = AutomaticoDelRenglon("r-1", "Hora feliz", 20.0, "v1.firma", "2026-12-29T18:00:00.000Z")
+
+/** hz:2eb4740a:D14 · El que rebaja pesos por pieza: $10 en cada una. */
+internal val diezMenos = horaFeliz.copy(nombre = "Cafés", porcentaje = 0.0, montoCents = 1000)
 
 internal fun cafe(centavos: Int = 5000, catalogAt: String? = "2026-12-29T17:00:00.000Z") = Product(
     id = "p-1", name = "Café", sku = "CF", price = BigDecimal(centavos).movePointLeft(2), categoryId = "cat-1", categoryName = "Bebidas",

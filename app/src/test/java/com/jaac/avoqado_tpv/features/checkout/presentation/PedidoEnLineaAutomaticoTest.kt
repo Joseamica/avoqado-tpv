@@ -10,9 +10,12 @@ import com.jaac.avoqado_tpv.features.checkout.VentaSinRedEnMemoria
 import com.jaac.avoqado_tpv.features.checkout.cafe
 import com.jaac.avoqado_tpv.features.checkout.cobrarDePrueba
 import com.jaac.avoqado_tpv.features.checkout.data.CarritoDto
+import com.jaac.avoqado_tpv.features.checkout.diezMenos
+import com.jaac.avoqado_tpv.features.checkout.domain.descuentosParaImprimir
 import com.jaac.avoqado_tpv.features.checkout.domain.model.PaymentNavigationPayload
 import com.jaac.avoqado_tpv.features.checkout.domain.model.SelectedModifier
 import com.jaac.avoqado_tpv.features.checkout.domain.model.VentaLocal
+import com.jaac.avoqado_tpv.features.checkout.domain.renglonesParaImprimir
 import com.jaac.avoqado_tpv.features.checkout.horaFeliz
 import com.jaac.avoqado_tpv.features.ordering.data.api.OrderApiService
 import com.jaac.avoqado_tpv.features.ordering.data.dto.ApiResponse
@@ -39,7 +42,7 @@ import retrofit2.Response
 @OptIn(ExperimentalCoroutinesApi::class)
 class PedidoEnLineaAutomaticoTest {
 
-    private val pon = mockk<PonAutomaticos> { every { para(any(), any(), any()) } returns horaFeliz }
+    private val pon = mockk<PonAutomaticos> { every { para(any(), any(), any(), any()) } returns horaFeliz }
     private val mandados = mutableListOf<JsonObject>()
     private var contesta: Response<ApiResponse<OrderDto>> = rechazo(503, "")
 
@@ -102,6 +105,28 @@ class PedidoEnLineaAutomaticoTest {
         assertThat(guardado["externalId"]).isEqualTo(enLinea["externalId"])
     }
 
+    /** hz:2eb4740a:D14 · El monto no viaja: el SERVIDOR lo saca de la firma. Los totales sí tienen que ser los suyos. */
+    @Test
+    fun `con pesos por pieza viaja la misma firma y el total ya rebajado, y uno de cero centavos no viaja`() = runTest {
+        every { pon.para(any(), any(), any(), any()) } returns diezMenos
+        vm.addProduct(cafe(), quantity = 3)
+        vm.addProduct(cafe(centavos = 0))
+
+        val venta = cobrarSinRespuesta()
+
+        val enLinea = mandados.single()
+        val guardado = JsonParser.parseString(venta.pedidoJson).asJsonObject
+        assertThat(enLinea.automaticos()).containsExactly(firma, null).inOrder()
+        assertThat(guardado.automaticos()).containsExactly(firma, null).inOrder()
+        assertThat(enLinea["subtotal"].asDouble to enLinea["total"].asDouble).isEqualTo(150.0 to 120.0)
+        assertThat(guardado["subtotal"].asInt to guardado["total"].asInt).isEqualTo(15000 to 12000)
+        assertThat(venta.renglones.first().descuentoAutomatico to venta.renglones.first().descuentoAutomaticoCents).isEqualTo("Cafés" to 3000)
+        // Lo mismo en la pantalla y en el papel sin internet: a precio completo y lo rebajado aparte, con su nombre.
+        assertThat(vm.cartState.value.totalCents to venta.totalCents).isEqualTo(12000 to 12000)
+        assertThat(renglonesParaImprimir(venta).map { it.totalPrice.toPlainString() }).containsExactly("150.00", "0.00").inOrder()
+        assertThat(descuentosParaImprimir(venta)!!.map { it.nombre to it.monto.toPlainString() }).containsExactly("Cafés" to "30.00")
+    }
+
     @Test
     fun `quitado, tapado por una cortesia o de cero centavos no viaja por ninguna de las dos`() = runTest {
         vm.addProduct(cafe())
@@ -125,7 +150,7 @@ class PedidoEnLineaAutomaticoTest {
         contesta = rechazo(422, "{}")
         vm.addProduct(cafe())
         vm.prepareForPayment()
-        every { pon.para(any(), any(), any()) } returns null
+        every { pon.para(any(), any(), any(), any()) } returns null
         vm.prepareForPayment()
         vm.quitarAutomatico(vm.cartState.value.items.single().id)
         vm.prepareForPayment()
@@ -144,7 +169,7 @@ class PedidoEnLineaAutomaticoTest {
         vm.quitarAutomatico(vm.cartState.value.items.last().id)
         vm.prepareForPayment()
         vm.viewModelScope.cancel()
-        every { pon.para(any(), any(), any()) } returns null // ya no es su hora
+        every { pon.para(any(), any(), any(), any()) } returns null // ya no es su hora
         // Lo que de verdad queda en el disco: el JSON de `CarritoEnCurso`.
         val guardado = aparato.carritos.getValue("venue-1")
         val disco = Gson().toJson(CarritoDto.desde(guardado.llave, guardado.cart))

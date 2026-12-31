@@ -624,10 +624,14 @@ internal fun TableOrderScreenContent(
     // hz:403fe421:D5: la app se reinició con rondas en la cola: aquí ya no se pueden listar (la cola no trae nombres), pero se dice.
     val mandadoSinVer = queuedLines.isEmpty() && !isSending && rondaSinSubir
     val porSincronizar = queuedLines.isNotEmpty() || mandadoSinVer || totalPorCambiar
+    // hz:2eb4740a:D14: lo que falta por enviar, y lo enviado que el total o el saldo todavía no cuentan, puede sacar a la cuenta de $0.00.
+    val nadaPorSumar = pendingLines.isEmpty() && (queuedLines + recienEnviadas).all { it.lineTotal.signum() == 0 }
     val motivoSinPagar = if (sinSubir && (porSincronizar || deLaCola.isNotEmpty())) {
-        (saldoSinRed as? SaldoSinRed.EnGris)?.motivo
+        // Lo enviado suma $0.00, por sus descuentos o su precio.
+        val enCero = (saldoSinRed as? SaldoSinRed.Conocido)?.rondas?.signum() == 0 && nadaPorSumar
+        (saldoSinRed as? SaldoSinRed.EnGris)?.motivo ?: CUENTA_EN_CERO_SIN_RED.takeIf { enCero }
     } else {
-        CUENTA_EN_CERO_SIN_RED.takeIf { regaladaCompleta && !isOnline }
+        CUENTA_EN_CERO_SIN_RED.takeIf { regaladaCompleta && !isOnline && nadaPorSumar }
     }
     val cerradaPor = check?.takeUnless { sinSubir }?.porQueSeCerro()
     // "Pagar" solo tiene sentido con algo YA en la cuenta (rondas enviadas,
@@ -771,7 +775,7 @@ internal fun TableOrderScreenContent(
                     if (deLaCola.isNotEmpty()) {
                         item(key = "de-la-cola") { SectionHeader("En la cuenta") }
                         items(deLaCola, key = { "cola-${it.id}" }) {
-                            LineRowCard(it.nombre, it.cantidad, it.parteCents?.let { parte -> BigDecimal.valueOf(parte, 2) }, null, null)
+                            LineRowCard(it.nombre, it.cantidad, it.parteCents?.let { parte -> BigDecimal.valueOf(parte, 2) }, it.extras, null)
                         }
                     }
 

@@ -9,6 +9,7 @@ import com.jaac.avoqado_tpv.core.domain.automaticos.PonAutomaticos
 import com.jaac.avoqado_tpv.core.domain.variantes.EntradaDeCatalogo
 import com.jaac.avoqado_tpv.core.domain.variantes.Familia
 import com.jaac.avoqado_tpv.features.tables.domain.avisoDeCambioDePrecio
+import com.jaac.avoqado_tpv.features.tables.domain.enCentavosLong
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuModifier
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuModifierGroup
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
@@ -253,7 +254,7 @@ class TableMenuViewModel @Inject constructor(
 
     /** El descuento que se le pone solo a [product] en este momento (hz:2eb4740a:D13). La hoja de extras lo pide UNA vez, al abrirse. */
     fun automaticoDe(product: MenuProduct): AutomaticoDelRenglon? =
-        ponAutomaticos.para(product.id, product.categoryId, product.catalogAt)
+        ponAutomaticos.para(product.id, product.categoryId, product.price.enCentavosLong(), product.catalogAt)
 
     /** Tap simple — solo para productos SIN grupos de modificadores. */
     fun addSimple(product: MenuProduct) {

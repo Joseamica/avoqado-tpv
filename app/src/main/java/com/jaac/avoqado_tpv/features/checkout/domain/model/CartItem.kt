@@ -64,7 +64,7 @@ data class CartItem(
     /** El automático que se enseña, puesto o quitado: una cortesía, otro descuento del renglón o un precio a mano lo tapan. Uno de $0.00 no cuenta. */
     val automaticoALaVista: AutomaticoDelRenglon?
         get() = automatico?.takeIf {
-            !isCortesia && itemDiscountId == null && priceAdjustmentCents == null && it.rebajaCents(grossLineCents().toLong()) > 0
+            !isCortesia && itemDiscountId == null && priceAdjustmentCents == null && it.rebajaCents(grossLineCents().toLong(), quantity) > 0
         }
 
     /** El que rebaja ahora: es el que viaja y el que se imprime. */
@@ -73,7 +73,7 @@ data class CartItem(
 
     /** Nunca se guarda en dinero: sale del precio que tenga el renglón. */
     val rebajaAutomaticaCents: Int
-        get() = automaticoVigente?.rebajaCents(grossLineCents().toLong())?.toInt() ?: 0
+        get() = automaticoVigente?.rebajaCents(grossLineCents().toLong(), quantity)?.toInt() ?: 0
 
     /**
      * Final line total in cents. Cortesía wipes the line to zero — operators

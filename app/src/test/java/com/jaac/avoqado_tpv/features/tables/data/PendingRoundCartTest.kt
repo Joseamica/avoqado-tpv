@@ -612,6 +612,37 @@ class PendingRoundCartTest {
         assertThat(linea().automatico).isEqualTo(feliz)
     }
 
+    /** hz:2eb4740a:D14: pesos por pieza. */
+    private val diezMenos = feliz.copy(nombre = "Cafés", porcentaje = 0.0, montoCents = 1000)
+
+    @Test
+    fun D14_los_pesos_por_pieza_siguen_a_las_piezas_con_mas_y_con_menos() {
+        cafe(diezMenos)
+        val importes = listOf(3, 4, 1).map { piezas -> cart.updateQuantity(linea().lineId, piezas); linea().lineTotal }
+
+        assertThat(importes).containsExactly(BigDecimal("120.00"), BigDecimal("160.00"), BigDecimal("40.00")).inOrder()
+    }
+
+    @Test
+    fun D14_un_producto_que_cuesta_menos_queda_en_cero_y_sus_extras_si_se_cobran() {
+        cart.addSimple("crema", "Crema", BigDecimal("8.00"), automatico = diezMenos)
+        assertThat(linea().lineTotal).isEqualTo(BigDecimal("0.00"))
+        assertThat(linea().autoDiscount).isNotNull()
+
+        cart.addWithModifiers("crema", "Crema", BigDecimal("8.00"), 1, listOf(PendingRoundCart.Modifier("m", "Aroma", BigDecimal("5.00"))), automatico = diezMenos)
+        assertThat(cart.lines.value.last().lineTotal).isEqualTo(BigDecimal("3.00"))
+    }
+
+    @Test
+    fun D14_dos_montos_distintos_son_dos_renglones_y_el_mismo_se_junta() {
+        cafe(diezMenos)
+        cafe(diezMenos.copy(montoCents = 1500))
+        cafe(diezMenos)
+
+        assertThat(cart.lines.value.map { it.quantity to it.lineTotal })
+            .containsExactly(2 to BigDecimal("80.00"), 1 to BigDecimal("35.00")).inOrder()
+    }
+
     @Test
     fun D13_la_ronda_dice_su_firma_y_su_hora_solo_si_de_verdad_rebaja() {
         cart.ensureOrder("A")

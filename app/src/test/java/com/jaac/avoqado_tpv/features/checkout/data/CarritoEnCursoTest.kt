@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import com.google.gson.annotations.SerializedName
+import com.jaac.avoqado_tpv.features.checkout.diezMenos
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItem
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItemType
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
@@ -274,6 +275,31 @@ class CarritoEnCursoTest {
         CarritoEnCurso(contexto).guardar("venue-1", llave, carrito)
 
         assertThat(CarritoEnCurso(contexto).leer("venue-1")!!.second).isEqualTo(carrito)
+    }
+
+    /** hz:2eb4740a:D14 · Si el monto se perdiera al morir la app, el carrito volvería a precio completo. */
+    @Test fun `un descuento en pesos vuelve con sus mismos centavos`() = runTest {
+        val renglon = carritoCompleto().items[1].copy(isCortesia = false, cortesiaReason = null, unitPriceCents = 5000, quantity = 3, automatico = diezMenos)
+        val carrito = carritoCompleto().copy(items = listOf(renglon))
+        CarritoEnCurso(contexto).guardar("venue-1", llave, carrito)
+
+        val vuelto = CarritoEnCurso(contexto).leer("venue-1")!!.second
+        assertThat(vuelto).isEqualTo(carrito)
+        assertThat(vuelto.items.single().rebajaAutomaticaCents).isEqualTo(3000)
+    }
+
+    /** Escrito a mano, como lo dejó la versión anterior: sin `montoCents`. */
+    @Test fun `un porcentaje guardado por la version anterior se lee igual`() = runTest {
+        val viejo = """{"version":1,"llave":"$llave","items":[{"id":"i-1","productId":"p-1","name":"Café","unitPriceCents":5000,"quantity":2,""" +
+            """"modifiers":[],"isCortesia":false,"automatico":{"id":"r-1","nombre":"Hora feliz","porcentaje":20.0,"firma":"v1.firma",""" +
+            """"agregadoEn":"2026-12-29T18:00:00.000Z"},"automaticoQuitado":false}],"manualDiscountCents":0,"selectedStaffId":"s","selectedStaffName":"S","guardadoEn":1}"""
+        contexto.getSharedPreferences("avoqado_carrito_en_curso", android.content.Context.MODE_PRIVATE)
+            .edit().putString("carrito_venue-1", viejo).commit()
+
+        val renglon = CarritoEnCurso(contexto).leerGuardado("venue-1")!!.cart.items.single()
+
+        assertThat(renglon.automatico).isEqualTo(horaFeliz)
+        assertThat(renglon.totalPriceCents).isEqualTo(8000)
     }
 
     /** El APK de producción renombra lo que no lleva su nombre escrito: el carrito de hoy no lo leería la versión de mañana. */

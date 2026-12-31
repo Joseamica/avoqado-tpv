@@ -2,10 +2,12 @@ package com.jaac.avoqado_tpv.features.tables.data
 
 import com.google.common.truth.Truth.assertThat
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.core.domain.automaticos.AutomaticoDelRenglon
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.AddOrderItemRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.AutoDiscountRequest
+import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
@@ -58,6 +60,32 @@ class EnvioDeRondasTest {
             """{"firma":"firma-1","addedAt":"2026-12-29T18:59:00Z"}""", """{"firma":"firma-1","addedAt":"2026-12-29T18:59:00Z"}""", null,
         ).inOrder()
         assertThat(renglones.first()["displayedUnitPrice"].asInt).isEqualTo(3333) // el precio sigue completo
+    }
+
+    /** hz:2eb4740a:D14: la pantalla, la ronda en la cola y el saldo con que se cobra sin internet dan lo mismo; el monto no viaja. */
+    @Test
+    fun D14_con_pesos_por_pieza_la_ronda_y_el_saldo_sin_red_valen_lo_que_ensena_la_pantalla() {
+        val diezMenos = regla.copy(porcentaje = 0.0, montoCents = 1000)
+        sesion.open(tableId = "mesa-1", localOrderId = "local-1")
+        val cola = mutableListOf(SyncIntentEntity("abrir", VENUE, 1, SyncIntentTypes.OPEN_TABLE, "{\"tableId\":\"mesa-1\",\"localOrderId\":\"local-1\"}"))
+        coEvery { outbox.enqueue(VENUE, SyncIntentTypes.ADD_ITEMS, any(), any()) } answers {
+            cola += SyncIntentEntity(arg<String>(3), VENUE, cola.size + 1L, SyncIntentTypes.ADD_ITEMS, thirdArg<JsonObject>().toString())
+            arg<String>(3)
+        }
+        fun saldoTrasEnviar(precio: String, cantidad: Int): BigDecimal {
+            carrito.ensureOrder("local-1")
+            repeat(cantidad) { carrito.addSimple("crema", "Crema", BigDecimal(precio), automatico = diezMenos) }
+            val enPantalla = carrito.lines.value.single().lineTotal
+            envio.enviar(VENUE, sesion.current()!!)
+            val mandado = JsonParser.parseString(cola.last().payloadJson).asJsonObject
+            assertThat(mandado[SyncOutbox.VALOR_LOCAL].asBigDecimal).isEqualTo(enPantalla)
+            assertThat(mandado["items"].asJsonArray.single().asJsonObject["autoDiscount"].toString())
+                .isEqualTo("""{"firma":"firma-1","addedAt":"2026-12-29T18:59:00Z"}""")
+            return (saldoDeCuentaProvisional("local-1", cola) as SaldoSinRed.Conocido).porPagar
+        }
+
+        assertThat(saldoTrasEnviar("8.00", cantidad = 1)).isEqualTo(BigDecimal("0.00")) // cuesta menos que el descuento
+        assertThat(saldoTrasEnviar("50.00", cantidad = 3)).isEqualTo(BigDecimal("120.00"))
     }
 
     @Test

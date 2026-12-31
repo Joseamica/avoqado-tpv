@@ -14,9 +14,15 @@ import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity
 import com.jaac.avoqado_tpv.core.di.NetworkModule
 import com.jaac.avoqado_tpv.features.checkout.data.VentaLocalRepository
+import com.jaac.avoqado_tpv.features.checkout.diezMenos
+import com.jaac.avoqado_tpv.features.checkout.domain.armarPedidoParaMobile
+import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItem
+import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItemType
+import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
 import com.jaac.avoqado_tpv.features.checkout.domain.model.ExtraDeTicket
 import com.jaac.avoqado_tpv.features.checkout.domain.model.RenglonDeTicket
 import com.jaac.avoqado_tpv.features.checkout.domain.model.VentaLocal
+import com.jaac.avoqado_tpv.features.checkout.domain.renglonesDeTicket
 import com.jaac.avoqado_tpv.features.payment.data.api.PagoDeVentaGuardadaRequest
 import com.jaac.avoqado_tpv.features.payment.data.api.VentaGuardadaApi
 import com.jaac.avoqado_tpv.features.payment.data.repository.toQueuedPayment
@@ -462,6 +468,26 @@ class SubirVentaGuardadaUseCaseTest {
         coEvery { api.pagar(any(), any(), any()) } returns pago(total = 10003)
         assertThat(subir(fila().toQueuedPayment())).isEqualTo(SyncOutcome.Synced)
         assertThat(fila().requiereRevision).isTrue()
+    }
+
+    /** hz:2eb4740a:D14 · «$10 menos» en 3 cremas de $50. El SERVIDOR contesta el renglón a precio completo y el total ya rebajado. */
+    @Test fun `una venta con pesos menos por pieza se paga en lo que enseño la pantalla y no pide revision`() = runTest {
+        val cremas = CartItem(type = CartItemType.ProductItem("product-1"), name = "Crema", unitPriceCents = 5000, quantity = 3, automatico = diezMenos)
+        val cart = CartState(items = listOf(cremas))
+        val guardada = guardar(
+            venta.copy(
+                totalCents = cart.totalCents, renglones = renglonesDeTicket(cart, llave, emptyMap()),
+                pedidoJson = armarPedidoParaMobile(cart, llave, "staff-1", null, venta.createdAtLocal, emptyMap()),
+            ),
+        )
+        val pagado = slot<PagoDeVentaGuardadaRequest>()
+        coEvery { api.crearOrden("venue-1", any()) } returns orden(total = "120", items = item(total = "150"))
+        coEvery { api.pagar("venue-1", orderId, capture(pagado)) } returns pago(total = 12000, amount = 12000)
+
+        assertThat(subir(guardada.toQueuedPayment())).isEqualTo(SyncOutcome.Synced)
+
+        assertThat(pagado.captured.amount).isEqualTo(12000)
+        assertThat(fila().requiereRevision).isFalse()
     }
 
     @Test fun `mismo arranque envia edad del reloj monotono sin usar la hora de pared`() = runTest {

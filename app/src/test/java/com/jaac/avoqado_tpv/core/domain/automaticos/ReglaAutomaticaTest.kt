@@ -4,6 +4,7 @@ import com.google.gson.JsonParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import timber.log.Timber
 
 /** Las reglas que bajan con el catálogo (hz:2eb4740a:D13): una ilegible se salta y no tumba a las demás. */
 class ReglaAutomaticaTest {
@@ -20,7 +21,7 @@ class ReglaAutomaticaTest {
         assertEquals(
             listOf(
                 ReglaAutomatica(
-                    "r1", "Panes", 12.5, 2, "CATEGORY", listOf("p1"), listOf("c1"), "2026-10-01T00:00:00.000Z",
+                    "r1", "Panes", 12.5, null, 2, "CATEGORY", listOf("p1"), listOf("c1"), "2026-10-01T00:00:00.000Z",
                     "2026-10-31T00:00:00.000Z", listOf(1, 5), "16:00", "18:00", "f1",
                 ),
                 ReglaAutomatica(id = "r2", name = "Cafés", value = 10.0, scope = "ITEM", firma = "f2"),
@@ -52,6 +53,57 @@ class ReglaAutomaticaTest {
         val leidas = leer("[${(incompletas + minima + deOtroTipo).joinToString(",")}]")
 
         assertEquals(listOf("r2"), leidas?.map { it.id })
+    }
+
+    @Test
+    fun `el aviso de una regla que se salta dice cual es, y una sin id no lo tumba`() {
+        val avisos = mutableListOf<String>()
+        val arbol = object : Timber.Tree() {
+            override fun log(priority: Int, tag: String?, message: String, t: Throwable?) { avisos += message }
+        }
+        Timber.plant(arbol)
+        try {
+            leer("""[{"id":"r-cortes","name":"Cortes","montoCents":-1,"scope":"ITEM","firma":"f"},{"montoCents":1000},7,null]""")
+        } finally {
+            Timber.uproot(arbol)
+        }
+        assertEquals(4, avisos.size)
+        assertEquals(true, "r-cortes" in avisos.first())
+    }
+
+    /** Cada una llegaría con dos rebajas, con ninguna o con una condición que esta versión no revisa: precio completo. */
+    @Test
+    fun `una regla lleva porcentaje o monto, uno solo, y ninguna condicion que esta version no conozca`() {
+        fun con(campos: String) = """{"id":"r3","name":"Cortes","scope":"ITEM","firma":"f3"$campos}"""
+        val seSaltan = listOf(
+            con(""), con(""","value":10,"montoCents":1000"""), con(""","value":null,"montoCents":null"""),
+            con(""","montoCents":0"""), con(""","montoCents":-1"""), con(""","montoCents":10.5"""), con(""","montoCents":"diez""""),
+            con(""","montoCents":4294968296"""), // 2^32 + 1000: recortado a 32 bits serían $10
+            con(""","montoCents":1000,"requiere":["MINIMO"]"""), con(""","value":10,"requiere":["MINIMO"]"""),
+            con(""","montoCents":1000,"requiere":"MINIMO""""),
+        )
+        assertEquals(listOf("r2"), leer((seSaltan + minima).joinToString(",", "[", "]"))?.map { it.id })
+
+        val entran = listOf("", ""","requiere":[]""", ""","requiere":null""", ""","value":null""").map { con(""","montoCents":1000$it""") }
+        val monto = ReglaAutomatica(id = "r3", name = "Cortes", value = null, montoCents = 1000, scope = "ITEM", firma = "f3")
+        assertEquals(List(4) { monto }, leer(entran.joinToString(",", "[", "]")))
+        assertEquals(10.0, leer("[${con(""","value":10,"montoCents":null,"requiere":null""")}]")!!.single().value)
+    }
+
+    @Test
+    fun `COMPAT un monto se lee y se pone, toda la cuenta se lee y no se pone, y la de siempre entra`() {
+        val monto = """{"id":"m","name":"Diez pesos menos","montoCents":1000,"priority":9,"scope":"ITEM","productIds":["cr"],"categoryIds":[],"validFrom":null,"validUntil":null,"daysOfWeek":[],"timeFrom":null,"timeUntil":null,"requiere":[],"firma":"m"}"""
+        val cuenta = """{"id":"c","name":"10 % en todo","value":10,"priority":8,"scope":"ORDER","productIds":[],"categoryIds":[],"validFrom":null,"validUntil":null,"daysOfWeek":[],"timeFrom":null,"timeUntil":null,"firma":"c"}"""
+        val siempre = """{"id":"s","name":"20 % en pan","value":20,"priority":0,"scope":"ITEM","productIds":["pa","cr"],"categoryIds":[],"validFrom":null,"validUntil":null,"daysOfWeek":[],"timeFrom":null,"timeUntil":null,"firma":"s"}"""
+        val reglas = leer("[$monto,$cuenta,$siempre]")!!
+
+        assertEquals(listOf("m", "c", "s"), reglas.map { it.id })
+        fun toca(producto: String) = AutomaticosDeCaja.elegir(
+            reglas, producto, "cat", 5000, java.time.Instant.parse("2026-12-28T18:00:00.000Z"), java.time.ZoneId.of("America/Mexico_City"),
+        )?.id
+        assertEquals("m", toca("cr"))
+        assertEquals("s", toca("pa"))
+        assertNull(toca("otro"))
     }
 
     @Test

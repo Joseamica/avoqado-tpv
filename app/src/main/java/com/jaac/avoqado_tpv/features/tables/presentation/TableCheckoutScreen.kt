@@ -30,8 +30,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CreditCard
@@ -908,7 +910,7 @@ internal fun CheckSummaryCard(
                     ImmersiveSystemUiEffect()
                     Text(pregunta.titulo)
                 },
-                text = { Text(pregunta.renglon) },
+                text = { Text(pregunta.renglon, Modifier.verticalScroll(rememberScrollState())) },
                 confirmButton = {
                     TextButton(enabled = !ocupado, onClick = {
                         porQuitar = null

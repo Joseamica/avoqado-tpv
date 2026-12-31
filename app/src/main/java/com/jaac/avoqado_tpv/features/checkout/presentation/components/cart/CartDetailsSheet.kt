@@ -2,7 +2,6 @@ package com.jaac.avoqado_tpv.features.checkout.presentation.components.cart
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -57,6 +56,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.text.style.Hyphens
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -439,7 +441,7 @@ private fun ItemsCard(
                     Box(Modifier.sinDobleToque(item.automaticoQuitado).padding(horizontal = 16.dp)) {
                         DescuentoDelRenglon(
                             automatico = automatico,
-                            rebajaCents = automatico.rebajaCents(item.grossLineCents().toLong()),
+                            rebajaCents = automatico.rebajaCents(item.grossLineCents().toLong(), item.quantity),
                             quitado = item.automaticoQuitado,
                             producto = item.name,
                             onCambiar = onCambiarAutomatico?.let { cambiar -> { quitar -> cambiar(item.id, quitar) } },
@@ -605,16 +607,16 @@ private fun CartItemRow(
         }
         Spacer(modifier = Modifier.width(12.dp))
 
+        // Completos, en los renglones que hagan falta: el bote borra al primer toque y dos iguales sólo se distinguen por sus extras.
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = item.name,
-                style = MaterialTheme.typography.bodyMedium,
+                // Una palabra que no cabe se corta por sílabas y con guion: se leía «Hamburgue / sa» (N86).
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    hyphens = Hyphens.Auto, lineBreak = LineBreak.Paragraph, localeList = LocaleList("es"),
+                ),
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                softWrap = false,
                 color = MaterialTheme.colorScheme.onSurface,
-                // Nombre largo → se desliza solo hacia la izquierda (marquee).
-                modifier = Modifier.basicMarquee(),
             )
             val subtitle = item.modifiersSummary ?: item.itemNote
             if (!subtitle.isNullOrBlank()) {
@@ -622,8 +624,6 @@ private fun CartItemRow(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

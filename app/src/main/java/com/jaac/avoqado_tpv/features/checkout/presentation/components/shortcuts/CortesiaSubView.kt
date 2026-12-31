@@ -17,7 +17,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CardGiftcard
@@ -47,6 +49,7 @@ import com.jaac.avoqado_tpv.core.presentation.components.LineaDeRebaja
 import com.jaac.avoqado_tpv.core.util.CurrencyFormatter
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItem
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
+import com.jaac.avoqado_tpv.features.checkout.domain.model.grossLineCents
 
 /**
  * Lists every cart item. Tap an unmarked item → reason dialog → applies
@@ -119,7 +122,10 @@ fun CortesiaSubView(
             title = { Text("Quitar cortesía") },
             text = {
                 val cuesta = item.copy(isCortesia = false, cortesiaReason = null).totalPriceCents
-                Text("¿Quitar la cortesía de \"${item.name}\"? El producto se vuelve a cobrar: ${CurrencyFormatter.format(cuesta / 100.0)}.")
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    ProductoPorConfirmar(item)
+                    Text("¿Quitar la cortesía? El producto se vuelve a cobrar: ${CurrencyFormatter.format(cuesta / 100.0)}.")
+                }
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -167,6 +173,7 @@ private fun CortesiaRow(item: CartItem, canCompItems: Boolean, onTap: () -> Unit
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+            ExtrasDelRenglon(item)
             when {
                 !canCompItems -> Text("Sin permiso", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 item.isCortesia -> Text(
@@ -184,12 +191,29 @@ private fun CortesiaRow(item: CartItem, canCompItems: Boolean, onTap: () -> Unit
         }
         Spacer(modifier = Modifier.width(12.dp))
         Text(
-            text = "$${String.format(java.util.Locale.US, "%,.2f", item.unitPriceCents / 100.0)}",
+            // Completo, con sus extras y piezas: el descuento que se puso solo va en su propia línea, como en el carrito.
+            text = "$${String.format(java.util.Locale.US, "%,.2f", item.grossLineCents() / 100.0)}",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textDecoration = if (item.isCortesia) TextDecoration.LineThrough else TextDecoration.None,
         )
     }
+}
+
+/** Sin recortar: es lo que distingue dos productos iguales. */
+@Composable
+internal fun ExtrasDelRenglon(item: CartItem) {
+    item.modifiersSummary?.let {
+        Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Arriba de cada confirmación: cuál de los renglones se va a cambiar. Con muchos extras es largo: va dentro de algo que se desliza. */
+@Composable
+internal fun ProductoPorConfirmar(item: CartItem) {
+    Text("${item.quantity}× ${item.name}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+    ExtrasDelRenglon(item)
+    Spacer(modifier = Modifier.height(8.dp))
 }
 
 @Composable
@@ -205,13 +229,9 @@ private fun ReasonDialog(
         onDismissRequest = onDismiss,
         title = { Text("Marcar cortesía") },
         text = {
-            Column {
-                Text(
-                    text = item.name,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(modifier = Modifier.height(8.dp))
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                ProductoPorConfirmar(item)
+                Text("Se deja de cobrar: ${CurrencyFormatter.format(item.totalPriceCents / 100.0)}.")
                 Text(
                     text = "Esta cortesía queda registrada en auditoría con el motivo.",
                     style = MaterialTheme.typography.bodySmall,
@@ -222,7 +242,7 @@ private fun ReasonDialog(
                     value = reason,
                     onValueChange = { reason = it },
                     label = { Text("Motivo (requerido)") },
-                    placeholder = { Text("Ej. Cliente VIP, error de cocina…") },
+                    placeholder = { Text("Ej. Cliente VIP, error nuestro…") },
                     singleLine = false,
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth(),

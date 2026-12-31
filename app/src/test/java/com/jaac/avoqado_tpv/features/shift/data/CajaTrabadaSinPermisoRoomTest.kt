@@ -451,9 +451,16 @@ class CajaTrabadaSinPermisoRoomTest {
 
         // La salida que dice el aviso sí funciona: entra quien puede y abre.
         staff = "cajera"; permisos = "tpv-shifts:create,tpv-shifts:close,shifts:read,payments:create"
-        val otra = repo.openShift(venue, "cajera", 800.0).getOrThrow()
-        assertThat(db.localShiftSessionDao().abierta(venue)!!.localSessionId).isEqualTo(otra.id)
+        val b = repo.guardarAperturaLocal(venue, "cajera", BigDecimal("800.00")).getOrThrow()
+        assertThat(db.localShiftSessionDao().abierta(venue)!!.localSessionId).isEqualTo(b.localSessionId)
         assertThat(db.localShiftSessionDao().leer(venue, a.localSessionId)!!.closeStatus).isEqualTo("PENDING")
+
+        // Codex r3 #2: con otra caja también por enviar, la que no se destraba sigue siendo la rechazada.
+        repo.guardarCierreLocal(venue, b.localSessionId, null, null).getOrThrow()
+        entraCocina()
+        val mezcla = repo.abrirCajaConPin(venue, "cocina", BigDecimal("800.00"), "tok-1")
+        assertThat((mezcla as Result.Error).exception.userMessage).contains("entre con su usuario")
+        coVerify(exactly = 0) { api.openShiftConPin(any(), any(), any()) }
     }
 
     /** Codex r2 #2: el servidor lee la abierta y la conocida por separado; si en medio se cerró la de aquí, no se confirma. */

@@ -181,8 +181,9 @@ class ShiftRepository(
             val porEnviar = database.localShiftSessionDao().porReproducir(venueId)
             check(porEnviar.isEmpty()) {
                 // hz:ce2d6088:D2: la que el SERVIDOR rechazó nunca se envía. Con el PIN no se puede: `registrarCaja` no toma otra encima.
-                if (porEnviar.all { it.openingStatus == "REVIEW" })
-                    "El servidor no aceptó la caja anterior de esta terminal. Pide a un cajero o gerente que entre con su usuario y abra la caja."
+                // Con una basta, aunque haya otras por enviar o ya no sea la última (Codex r3 #2): ésa es la que no se destraba.
+                if (porEnviar.any { it.openingStatus == "REVIEW" })
+                    "El servidor no aceptó una caja de esta terminal y por eso el PIN no alcanza. Pide a un cajero o gerente que entre con su usuario y abra la caja."
                 else "Hay una apertura o un cierre de caja de este aparato que todavía no se envía. Pide a un cajero o gerente que entre para enviarlo y luego abre la caja."
             }
             val llave = CuidV1.next()

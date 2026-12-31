@@ -302,6 +302,22 @@ class ConnectionViewModelTest {
     // TERMINAL ACTIVATION GUARD
     // ========================================
 
+    /** hz:ce2d6088:D1 (Codex r2 #5): sin los ajustes guardados, la caja no se abre sin internet y nada los volvía a pedir. */
+    @Test
+    fun `si faltan los ajustes de la sucursal el latido los baja, y si ya estan no`() = runTest(testDispatcher) {
+        var faltan = true
+        every { tpvSettingsRepository.faltanLosAjustes() } answers { faltan }
+        coEvery { tpvSettingsRepository.refreshFromTerminalConfig(any(), any()) } coAnswers { faltan = false; kotlin.Result.success(TpvSettings.DEFAULT) }
+        val viewModel = createViewModel()
+        try {
+            advanceTimeBy(120_000)
+            coVerify(atLeast = 2) { heartbeatRepository.sendHeartbeat(any()) }
+            coVerify(exactly = 1) { tpvSettingsRepository.refreshFromTerminalConfig("TEST-SERIAL", soloSiFaltan = true) }
+        } finally {
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
     @Test
     fun `recovered connection refreshes paid access once without a settings polling loop`() = runTest(testDispatcher) {
         every { networkMonitor.getCurrentNetworkInfo() } returns disconnectedNetworkInfo

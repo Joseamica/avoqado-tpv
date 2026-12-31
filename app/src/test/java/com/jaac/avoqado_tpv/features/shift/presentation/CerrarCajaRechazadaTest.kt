@@ -2,6 +2,7 @@ package com.jaac.avoqado_tpv.features.shift.presentation
 
 import android.app.Application
 import android.content.ComponentName
+import android.view.MotionEvent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.getValue
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
+import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.core.data.local.entity.LocalShiftSessionEntity
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.util.VenueTimeZone
@@ -34,6 +36,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 import java.math.BigDecimal
 
 /** hz:ce2d6088:D2. «Cerrar caja» prometía que el cierre «se envía después», también con una apertura que el SERVIDOR rechazó. */
@@ -131,6 +134,30 @@ class CerrarCajaRechazadaTest {
         } } }
         compose.onNodeWithText(TEXTO_SIN_PERMISO_DE_REVISAR).assertIsDisplayed()
         compose.onNodeWithText("Toca «Actualizar / enviar»").assertDoesNotExist()
+    }
+
+    /** hz:ce2d6088:D7 (PAX, 31-dic): en «Consultando…» la ventana se encoge y el segundo toque caía fuera de ella y la cerraba. */
+    @Test fun `un toque fuera de registros de esta caja no la cierra y Volver si`() {
+        var cierres = 0
+        var consultando by mutableStateOf(true)
+        compose.setContent { AvoqadoTheme { MaterialTheme(typography = Typography()) {
+            LocalCajaReviewDialog(LocalCajaReview("s", busy = consultando), null, onDismiss = { cierres++ }, onPage = {}, onCash = {}, onCrypto = {}, onRetry = {})
+        } } }
+        fun tocarFuera() = compose.runOnIdle { listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP).forEach {
+            ShadowDialog.getLatestDialog().onTouchEvent(MotionEvent.obtain(0, 0, it, -50f, -50f, 0)) } }
+        compose.onNodeWithText("Consultando…").assertIsDisplayed()
+        tocarFuera()
+        consultando = false   // ya contestó: vuelve a cambiar de tamaño
+        compose.onNodeWithText("Lista pendiente de confirmar").assertIsDisplayed()
+        tocarFuera()
+        compose.runOnIdle { assertThat(cierres).isEqualTo(0) }
+
+        // Con el SERVIDOR colgado la consulta tarda ~29 s: se sale con «Volver» o con la tecla de atrás.
+        consultando = true
+        compose.onNodeWithText("Volver").performClick()
+        compose.runOnIdle { assertThat(cierres).isEqualTo(1) }
+        compose.runOnIdle { ShadowDialog.getLatestDialog().onBackPressed() }
+        compose.runOnIdle { assertThat(cierres).isEqualTo(2) }
     }
 
     @Test fun `las demas cajas dicen lo de siempre`() {

@@ -117,6 +117,8 @@ class CerrarCajaRechazadaTest {
                 {}, {}, {}, {}, { _, _ -> }, {}, LocalShiftPage(1, listOf(caja), 0), zona = VenueTimeZone.zona("America/Cancun"))
         } } }
         compose.onNodeWithText("Ver detalles").performClick()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("1 caja guardada · 1-1"))
+        compose.onNodeWithText("1 caja guardada · 1-1").assertIsDisplayed()   // decía «1 cajas guardadas»
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("18:45 · Cierre pendiente", substring = true))
         compose.onNodeWithText("18:45 · Cierre pendiente", substring = true).assertIsDisplayed()
     }

@@ -163,7 +163,7 @@ fun LocalCajaContent(
             if (printing && !detailsExpanded) Text("Imprimiendo resumen provisional…")
         }
         if (detailsExpanded) history?.let { page ->
-            item { Text("${page.total} cajas guardadas" + if (page.sessions.isEmpty()) "" else " · ${page.offset + 1}-${page.offset + page.sessions.size}") }
+            item { Text("${page.total} ${if (page.total == 1) "caja guardada" else "cajas guardadas"}" + if (page.sessions.isEmpty()) "" else " · ${page.offset + 1}-${page.offset + page.sessions.size}") }
             page.sessions.forEach { row -> item(key = row.localSessionId) {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp)) {

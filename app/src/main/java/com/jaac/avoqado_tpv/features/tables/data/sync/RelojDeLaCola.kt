@@ -24,6 +24,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 class RelojDeLaCola @Inject constructor() {
     private val reloj = AtomicLong()
 
+    /** La hora de este aparato (epoch ms) con la que [SyncOutbox.enqueue] fecha y numera cada intención. Las pruebas la cambian. */
+    var ahora: () -> Long = System::currentTimeMillis
+
     // ponytail: vive en memoria (se vacía al reiniciar la app, y eso es correcto: el sello también) y crece con cada intención que sale
     // de la cola en el día; podar las menores que el sello de la cuenta más vieja en pantalla si algún día pesa.
     private val salidas = ConcurrentHashMap<String, Long>()

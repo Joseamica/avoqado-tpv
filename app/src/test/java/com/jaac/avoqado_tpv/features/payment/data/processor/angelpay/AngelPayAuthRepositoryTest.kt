@@ -18,7 +18,9 @@ import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -1008,4 +1010,84 @@ class AngelPayAuthRepositoryTest {
         assertNull(repo.getCurrentAngelPayAccountId())
     }
 
+    // hz:f423222d:D3: con el SERVIDOR de Avoqado callado cada petición tarda 25 s, y «Forma de pago» tiene apagado hasta el efectivo.
+
+    /** El SERVIDOR callado: ni el aviso ni la configuración contestan antes de los 25 s. La configuración guardada sí está. */
+    private fun servidorCallado(): AngelPayReportApi {
+        val api = mockk<AngelPayReportApi>()
+        coEvery { api.reportValidation(any(), any(), any(), any(), any(), any()) } coAnswers { awaitCancellation() }
+        coEvery { terminalConfigRepository.fetchConfig(any()) } coAnswers { delay(25_000); Result.failure(java.net.SocketTimeoutException()) }
+        val config = configWithAngelPay()
+        every { terminalConfigRepository.getCachedConfig() } returns config
+        coEvery { configValidator.validate(any(), any()) } returns ValidationResult.AllClear
+        repo = AngelPayAuthRepository(sdkGateway, credentialResolver, configValidator, terminalConfigRepository,
+            deviceInfoManager, merchantRepository, paymentStateProvider, crashlytics, api)
+        return api
+    }
+
+    @Test
+    fun `D3 elegir el comercio no espera al SERVIDOR callado y revisa con la configuracion guardada`() = runTest(dispatcher) {
+        servidorCallado()
+        coEvery { sdkGateway.authenticateSimple(any(), any()) } returns
+            Result.success(AuthenticateSimpleResult.MerchantSelectionRequired(listOf(merchantOption), "token"))
+        coEvery { merchantRepository.completeInitialSelection(11, "token") } returns Result.success(Unit)
+        repo.ensureAuthenticated(esperaCorta = true)
+        val inicio = currentTime
+
+        assertTrue(repo.completeMerchantSelection(11, "token").isSuccess)
+
+        assertTrue("tardó ${currentTime - inicio} ms", currentTime - inicio <= 3_000)
+        assertEquals(AngelPayAuthState.Authenticated, repo.state.value)
+        coVerify(exactly = 1) { configValidator.validate(any(), "acc-cuid-1") }
+    }
+
+    @Test
+    fun `D3 cambiar de cuenta y entrar al arrancar tampoco esperan al SERVIDOR callado`() = runTest(dispatcher) {
+        servidorCallado()
+        coEvery { credentialResolver.resolveByAccountId("acc-cuid-2") } returns Result.success(secondAccountCreds)
+        coEvery { sdkGateway.authenticateSimple(any(), any()) } returns Result.success(AuthenticateSimpleResult.Success)
+
+        assertTrue(repo.ensureAuthenticated(esperaCorta = true).isSuccess)
+        assertTrue("arrancar tardó $currentTime ms", currentTime <= 3_000)
+        val inicio = currentTime
+        assertTrue(repo.switchAccount("acc-cuid-2").isSuccess)
+        assertTrue("cambiar tardó ${currentTime - inicio} ms", currentTime - inicio <= 3_000)
+    }
+
+    @Test
+    fun `D3 antes de cobrar con tarjeta si se espera la configuracion fresca`() = runTest(dispatcher) {
+        servidorCallado()
+        var fresca = false
+        coEvery { terminalConfigRepository.fetchConfig(any()) } coAnswers { delay(10_000); fresca = true; Result.success(mockk(relaxed = true)) }
+        coEvery { configValidator.validate(any(), any()) } coAnswers { assertTrue("revisó sin la fresca", fresca); ValidationResult.AllClear }
+        coEvery { credentialResolver.resolveByAccountId("acc-cuid-1") } returns Result.success(backendCreds)
+        coEvery { sdkGateway.authenticateSimple(any(), any()) } returns Result.success(AuthenticateSimpleResult.Success)
+
+        assertTrue(repo.ensureAuthenticatedAs("acc-cuid-1").isSuccess)
+
+        assertEquals(10_000L, currentTime)
+        coVerify(exactly = 1) { configValidator.validate(any(), any()) }
+    }
+
+    @Test
+    fun `D3 los avisos al panel salen en orden aunque nadie los espere`() = runTest(dispatcher) {
+        val api = servidorCallado()
+        val primero = CompletableDeferred<Unit>()
+        val estados = mutableListOf<String>()
+        coEvery { api.reportValidation(any(), any(), any(), any(), any(), any()) } coAnswers {
+            if (estados.isEmpty()) primero.await()
+            estados += secondArg<String>()
+            Result.success(Unit)
+        }
+        coEvery { configValidator.validate(any(), any()) } returns ValidationResult.PartialOperable(setOf(11), setOf(1), setOf(2))
+        coEvery { sdkGateway.authenticateSimple(any(), any()) } returns Result.success(AuthenticateSimpleResult.Success)
+
+        repo.alcance = backgroundScope
+        assertTrue(repo.ensureAuthenticated(esperaCorta = true).isSuccess)
+        assertTrue("salió ${estados} antes que el primero", estados.isEmpty())
+        primero.complete(Unit)
+        delay(1) // cede el turno: con el despachador «unconfined» lo encolado corre hasta que la prueba suspende
+
+        assertEquals(listOf("AUTHENTICATED", "CONFIG_MISMATCH"), estados)
+    }
 }

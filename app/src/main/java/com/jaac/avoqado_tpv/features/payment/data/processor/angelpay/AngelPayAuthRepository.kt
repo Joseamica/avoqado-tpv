@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.payment.data.processor.angelpay
 
+import androidx.annotation.VisibleForTesting
 import com.angelpay.angelpaysdk.models.AuthenticateSimpleResult
 import com.google.firebase.crashlytics.FirebaseCrashlytics
 import com.jaac.avoqado_tpv.core.data.repository.TerminalConfigUnreachableException
@@ -7,17 +8,29 @@ import com.jaac.avoqado_tpv.core.domain.repository.TerminalConfigRepository
 import com.jaac.avoqado_tpv.core.observability.CrashlyticsContext
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
 
 private const val LOG_TAG = "AngelPayAuth"
+
+/**
+ * hz:f423222d:D3: lo más que se espera al SERVIDOR de Avoqado por la configuración cuando nadie va a cobrar todavía. Callado, cada petición
+ * tarda 25 s, y mientras la cuenta cambia «Forma de pago» tiene apagado hasta el efectivo. Al vencer se revisa con la guardada, igual que si fallara.
+ */
+private const val TOPE_DE_LA_CONFIG_MS = 3_000L
 
 /**
  * Orchestrates the full AngelPay auth lifecycle (Task 30 — spec §6.5, §18.4, §18.6).
@@ -38,8 +51,8 @@ private const val LOG_TAG = "AngelPayAuth"
  *     [AngelPayAuthState.AuthError] on HardBlock
  *   - Recover from mid-payment [AngelPayAuthExpiredError] via [handleAuthExpiry]
  *   - Fire-and-forget POST to backend `/tpv/angelpay/report-validation`
- *     (Task 14) for observability — wrapped in `runCatching` so transport
- *     failure can't crash the auth flow
+ *     (Task 14) for observability — nobody waits for it ([avisarAlPanel]) and it is
+ *     wrapped in `runCatching` so transport failure can't crash the auth flow
  *
  * **Threading:** all suspending entry points may be called from any dispatcher;
  * the underlying SDK calls + repository writes are short-lived. The state flow
@@ -76,6 +89,13 @@ class AngelPayAuthRepository @Inject constructor(
 ) {
     private val _state = MutableStateFlow<AngelPayAuthState>(AngelPayAuthState.Unauthenticated)
     val state: StateFlow<AngelPayAuthState> = _state.asStateFlow()
+
+    /** Donde salen los avisos al panel ([avisarAlPanel]). */
+    @VisibleForTesting
+    internal var alcance = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** La fila de los avisos al panel: el último que llega es el que el panel enseña. */
+    private val filaDeAvisos = Mutex()
 
     private val _cuentaEnTrabajo = MutableStateFlow(false)
 
@@ -240,7 +260,7 @@ class AngelPayAuthRepository @Inject constructor(
         }
         enRecuperacion = true
         val resultado = try {
-            if (cuenta != null) ensureAuthenticatedAsLocked(cuenta) else ensureAuthenticatedLocked()
+            if (cuenta != null) ensureAuthenticatedAsLocked(cuenta, esperaCorta = true) else ensureAuthenticatedLocked(esperaCorta = true)
         } finally {
             enRecuperacion = false
         }
@@ -388,15 +408,17 @@ class AngelPayAuthRepository @Inject constructor(
      *
      *   [reportValidation] (auth ok/fail telemetry) is NOT gated by this
      *   flag — it doesn't create merchant rows, just records observability.
+     * @param esperaCorta `true` si nadie va a cobrar todavía (al arrancar): la configuración se espera [TOPE_DE_LA_CONFIG_MS]
+     *   y no más. Antes de cobrar con tarjeta va `false`: ahí se revisa con la fresca (hz:f423222d:D3).
      */
-    suspend fun ensureAuthenticated(reportMerchants: Boolean = false): Result<Unit> =
-        trabajandoEnLaCuenta { ensureAuthenticatedLocked(reportMerchants) }
+    suspend fun ensureAuthenticated(reportMerchants: Boolean = false, esperaCorta: Boolean = false): Result<Unit> =
+        trabajandoEnLaCuenta { ensureAuthenticatedLocked(reportMerchants, esperaCorta) }
 
     /** Cuerpo de [ensureAuthenticated]. Exige [nucleo] tomado (T26). */
-    private suspend fun ensureAuthenticatedLocked(reportMerchants: Boolean = false): Result<Unit> {
+    private suspend fun ensureAuthenticatedLocked(reportMerchants: Boolean = false, esperaCorta: Boolean = false): Result<Unit> {
         Timber.tag(LOG_TAG).i("ensureAuthenticated() called")
         // D9: una selección a medias se rehace con SU cuenta; por aquí abajo caería al genérico (la primaria).
-        if (seleccionInconclusa) currentAngelPayAccountId?.let { return ensureAuthenticatedAsLocked(it) }
+        if (seleccionInconclusa) currentAngelPayAccountId?.let { return ensureAuthenticatedAsLocked(it, esperaCorta) }
         if (sdkGateway.isAuthenticated()) {
             // Probe SDK session health BEFORE trusting the cached auth flag.
             // An "authenticated" session with 0 merchants is a stale/broken
@@ -442,7 +464,7 @@ class AngelPayAuthRepository @Inject constructor(
                 if (reportMerchants) {
                     reportDiscoveredMerchantsIfPossible()
                 }
-                refreshTerminalConfigQuietly()
+                refreshTerminalConfigQuietly(esperaCorta)
                 runConfigValidation()
                 return Result.success(Unit)
             }
@@ -496,7 +518,7 @@ class AngelPayAuthRepository @Inject constructor(
             }
         }
         val creds = credsResult.getOrThrow()
-        return authenticateWithCreds(creds, reportMerchants = reportMerchants)
+        return authenticateWithCreds(creds, reportMerchants, esperaCorta)
     }
 
     /**
@@ -511,6 +533,7 @@ class AngelPayAuthRepository @Inject constructor(
     private suspend fun authenticateWithCreds(
         creds: AngelPayCreds,
         reportMerchants: Boolean = false,
+        esperaCorta: Boolean = false,
     ): Result<Unit> {
         seleccionInconclusa = false
         Timber.tag(LOG_TAG).i("authenticateWithCreds(source=${creds.source}, accountId=${creds.accountId}, email=${creds.email}, env=${creds.environment}) → calling authenticateSimple")
@@ -559,7 +582,7 @@ class AngelPayAuthRepository @Inject constructor(
                         if (reportMerchants) {
                             reportDiscoveredMerchantsIfPossible()
                         }
-                        refreshTerminalConfigQuietly()
+                        refreshTerminalConfigQuietly(esperaCorta)
                         runConfigValidation()
                         Result.success(Unit)
                     }
@@ -598,7 +621,7 @@ class AngelPayAuthRepository @Inject constructor(
                         if (reportMerchants) {
                             reportDiscoveredMerchantsFromList(creds.accountId, sdkResult.merchants)
                         }
-                        refreshTerminalConfigQuietly()
+                        refreshTerminalConfigQuietly(esperaCorta)
                         Result.success(Unit)
                     }
                 }
@@ -730,7 +753,7 @@ class AngelPayAuthRepository @Inject constructor(
         runCatching { sdkGateway.logout() }
         merchantRepository.clearActive()
 
-        return authenticateWithCreds(creds, reportMerchants = reportMerchants)
+        return authenticateWithCreds(creds, reportMerchants, esperaCorta = !reportMerchants)
     }
 
     /**
@@ -766,7 +789,7 @@ class AngelPayAuthRepository @Inject constructor(
                 )
                 runCatching { sdkGateway.logout() }
                 merchantRepository.clearActive()
-                authenticateWithCreds(creds)
+                authenticateWithCreds(creds, esperaCorta = true)
                 val tokenNuevo = (_state.value as? AngelPayAuthState.SelectingMerchant)?.temporaryToken
                 if (tokenNuevo != null) {
                     result = merchantRepository.completeInitialSelection(merchantId, tokenNuevo)
@@ -796,7 +819,7 @@ class AngelPayAuthRepository @Inject constructor(
             if (reportMerchants) {
                 reportDiscoveredMerchantsIfPossible()
             }
-            refreshTerminalConfigQuietly()
+            refreshTerminalConfigQuietly(esperaCorta = !reportMerchants)
             runConfigValidation()
         } else {
             val err = result.exceptionOrNull()
@@ -856,13 +879,13 @@ class AngelPayAuthRepository @Inject constructor(
         trabajandoEnLaCuenta { ensureAuthenticatedAsLocked(accountId) }
 
     /** Cuerpo de [ensureAuthenticatedAs]. Exige [nucleo] tomado (T26). */
-    private suspend fun ensureAuthenticatedAsLocked(accountId: String): Result<Unit> {
+    private suspend fun ensureAuthenticatedAsLocked(accountId: String, esperaCorta: Boolean = false): Result<Unit> {
         ultimaCuentaConocida = accountId
         if (sdkGateway.isAuthenticated() && !seleccionInconclusa) {
             val cachedMerchants = runCatching { sdkGateway.getUserMerchants().getOrNull() }.getOrNull()
             if (!cachedMerchants.isNullOrEmpty()) {
                 if (currentAngelPayAccountId == accountId) {
-                    return ensureAuthenticatedLocked()
+                    return ensureAuthenticatedLocked(esperaCorta = esperaCorta)
                 }
                 Timber.tag(LOG_TAG).w(
                     "ensureAuthenticatedAs($accountId): live session belongs to ${currentAngelPayAccountId ?: "unknown"} — re-authenticating as the target account",
@@ -901,7 +924,7 @@ class AngelPayAuthRepository @Inject constructor(
         runCatching { sdkGateway.logout() }
         merchantRepository.clearActive()
         currentAngelPayAccountId = null
-        return authenticateWithCreds(credsResult.getOrThrow())
+        return authenticateWithCreds(credsResult.getOrThrow(), esperaCorta = esperaCorta)
     }
 
     /** Sólo devuelve una identidad acreditada por auth en este proceso; nunca la deduce por comercio. */
@@ -943,14 +966,17 @@ class AngelPayAuthRepository @Inject constructor(
                     onlyInSdk = result.onlyInSdk,
                     onlyInAvoqado = result.onlyInAvoqado,
                 )
-                runCatching {
-                    reportApi?.reportValidation(
-                        accountId = config.angelpayAuth?.accountId ?: return@runCatching,
-                        state = "CONFIG_MISMATCH",
-                        externalUserId = sdkGateway.getSessionInfo()?.userId?.toIntOrNull(),
-                        missingInAvoqado = result.onlyInSdk.toList(),
-                        missingInSdk = result.onlyInAvoqado.toList(),
-                    )
+                config.angelpayAuth?.accountId?.let { cuenta ->
+                    val usuario = usuarioDeLaSesion()
+                    avisarAlPanel {
+                        reportApi?.reportValidation(
+                            accountId = cuenta,
+                            state = "CONFIG_MISMATCH",
+                            externalUserId = usuario,
+                            missingInAvoqado = result.onlyInSdk.toList(),
+                            missingInSdk = result.onlyInAvoqado.toList(),
+                        )
+                    }
                 }
             }
             is ValidationResult.HardBlock -> {
@@ -1037,20 +1063,32 @@ class AngelPayAuthRepository @Inject constructor(
         }
     }
 
-    private suspend fun reportValidation(
+    private fun reportValidation(
         accountId: String?,
         success: Boolean,
         error: String? = null,
     ) {
         if (accountId == null) return
-        runCatching {
+        val usuario = usuarioDeLaSesion()
+        avisarAlPanel {
             reportApi?.reportValidation(
                 accountId = accountId,
                 state = if (success) "AUTHENTICATED" else "AUTH_ERROR",
-                externalUserId = sdkGateway.getSessionInfo()?.userId?.toIntOrNull(),
+                externalUserId = usuario,
                 error = error,
             )
         }
+    }
+
+    /** Se lee al avisar, no al mandar: para entonces la sesión puede ser de otra cuenta. */
+    private fun usuarioDeLaSesion(): Int? = runCatching { sdkGateway.getSessionInfo()?.userId?.toIntOrNull() }.getOrNull()
+
+    /**
+     * hz:f423222d:D3: manda un aviso al panel sin que nadie lo espere: con el SERVIDOR callado tardaba 25 s con el efectivo apagado. Salen
+     * uno por uno y en orden (UNDISPATCHED toma su lugar en la fila antes de regresar). Si la app muere antes, se pierde: es telemetría.
+     */
+    private fun avisarAlPanel(aviso: suspend () -> Unit) {
+        alcance.launch(start = CoroutineStart.UNDISPATCHED) { filaDeAvisos.withLock { runCatching { aviso() } } }
     }
 
     /**
@@ -1093,15 +1131,17 @@ class AngelPayAuthRepository @Inject constructor(
      * stale cache and emits "no merchants compartidos" HardBlock the very
      * first time auth runs — chicken-and-egg).
      *
-     * Fire-and-forget semantics: if the refresh fails (network blip), the
-     * validator falls back to its cached config and may emit a transient
-     * mismatch banner. The next heartbeat refresh corrects it.
+     * If the refresh fails (network blip), the validator falls back to its cached
+     * config and may emit a transient mismatch banner. The next refresh corrects it.
+     * [esperaCorta]: lo mismo si no contesta en [TOPE_DE_LA_CONFIG_MS] (hz:f423222d:D3).
      */
-    private suspend fun refreshTerminalConfigQuietly() {
+    private suspend fun refreshTerminalConfigQuietly(esperaCorta: Boolean) {
         runCatching {
             val serial = deviceInfoManager.getSerialNumber()
             Timber.tag(LOG_TAG).i("Refreshing terminal config post-report so validator sees fresh merchant intersection")
-            terminalConfigRepository.fetchConfig(serial)
+            val lectura = withTimeoutOrNull(if (esperaCorta) TOPE_DE_LA_CONFIG_MS else Long.MAX_VALUE) { terminalConfigRepository.fetchConfig(serial) }
+                ?: Result.failure(TerminalConfigUnreachableException("La configuración no llegó en $TOPE_DE_LA_CONFIG_MS ms"))
+            lectura
                 .onSuccess { Timber.tag(LOG_TAG).i("Post-report config refresh OK") }
                 .onFailure { Timber.tag(LOG_TAG).w(it, "Post-report config refresh failed — validator may emit transient mismatch") }
         }

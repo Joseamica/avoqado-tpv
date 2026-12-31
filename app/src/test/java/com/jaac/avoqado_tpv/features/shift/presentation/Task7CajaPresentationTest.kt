@@ -59,6 +59,8 @@ class Task7CajaPresentationTest {
             assertThat(p.description).isEqualTo("Lo cobrado en efectivo sigue guardado en esta terminal. Código para soporte: Apertura HTTP 404.")
             assertThat(p.paper()).doesNotContain("Se enviará")
             assertThat(p.paper()).doesNotContain("se enviarán")
+            // Codex r1 #1: el papel es lo que se lleva el gerente; dice lo mismo que la pantalla.
+            assertThat(p.paper()).contains(p.notice!!)
         }
         // Al guardar un gesto, el motivo se puede reemplazar por otro aviso: el texto no depende de él.
         assertThat(ui(rechazada.copy(lastError = null)).description).isEqualTo("Lo cobrado en efectivo sigue guardado en esta terminal.")
@@ -69,6 +71,7 @@ class Task7CajaPresentationTest {
         val p = ui(cerrada.copy(lastError = "Cierre HTTP 422; se conserva su conteo."))
         assertThat(p.notice).isEqualTo("El servidor no aceptó el cierre de esta caja, así que no se va a enviar solo. Pide a un gerente que lo revise.")
         assertThat(p.description).isEqualTo("El cierre sigue guardado en esta terminal. Código para soporte: Cierre HTTP 422.")
+        assertThat(p.paper()).contains(p.notice!!)
         val otro = ui(cerrada.copy(lastError = "Otra operación cerró esta caja; tu conteo se conserva sin aplicar."))
         assertThat(otro.notice).startsWith("Otra operación cerró esta caja")
         assertThat(otro.description).isEqualTo(otro.notice)

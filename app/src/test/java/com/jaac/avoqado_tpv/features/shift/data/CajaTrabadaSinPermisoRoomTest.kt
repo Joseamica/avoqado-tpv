@@ -433,6 +433,25 @@ class CajaTrabadaSinPermisoRoomTest {
         coVerify(exactly = 0) { api.openShiftConPin(any(), any(), any()) }
     }
 
+    /** hz:ce2d6088:D2 (Codex r1 #3): una caja cuya apertura rechazó el SERVIDOR nunca se envía; esperarla trababa el PIN para siempre. */
+    @Test fun `abrir con PIN no espera el cierre de una caja que el servidor rechazo`() = runTest {
+        val a = repo.guardarAperturaLocal(venue, "cajera", BigDecimal("500.00")).getOrThrow()
+        coEvery { api.openShift(venue, any()) } returns Response.error(422, "{}".toResponseBody())
+        repo.sincronizarAperturasLocales(venue)
+        repo.guardarCierreLocal(venue, a.localSessionId, null, null).getOrThrow()
+        entraCocina()
+        coEvery { api.openShiftConPin(venue, any(), "tok-1") } returns
+            Response.success(ShiftResponse(true, caja(nueva).copy(openingDisposition = "OWN")))
+
+        val abierta = repo.abrirCajaConPin(venue, "cocina", BigDecimal("800.00"), "tok-1")
+
+        assertThat(abierta.getOrThrow().id).isEqualTo(nueva)
+        // La rechazada se queda como estaba, con su cierre guardado.
+        val rechazada = db.localShiftSessionDao().leer(venue, a.localSessionId)!!
+        assertThat(rechazada.openingStatus).isEqualTo("REVIEW")
+        assertThat(rechazada.closeStatus).isEqualTo("PENDING")
+    }
+
     /** Codex r2 #2: el servidor lee la abierta y la conocida por separado; si en medio se cerró la de aquí, no se confirma. */
     @Test fun `si el servidor ve abierta la de aqui pero ya la vio cerrar no se confirma`() = runTest {
         val a = repo.registrarCajaRemotaConocida(venue, caja(vieja, drawer = "c00000000000000000000000a")).getOrThrow()

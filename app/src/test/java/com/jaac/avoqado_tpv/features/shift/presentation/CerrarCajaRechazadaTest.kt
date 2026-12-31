@@ -54,6 +54,8 @@ class CerrarCajaRechazadaTest {
         pintar(true)
         compose.onNodeWithText("no se va a enviar solo", substring = true).assertIsDisplayed()
         compose.onNodeWithText("se envía después", substring = true).assertDoesNotExist()
+        // Codex r1 #2: con un cobro por resolver el cierre se frena; tampoco se promete que se guarda.
+        compose.onNodeWithText("Si no queda ningún cobro por resolver", substring = true).assertIsDisplayed()
     }
 
     @Test fun `las demas cajas dicen lo de siempre`() {

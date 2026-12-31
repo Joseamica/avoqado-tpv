@@ -978,6 +978,7 @@ fun PaymentScreen(
                             PaymentSuccessContent(
                                 authCode = currentState.authCode,
                                 amount = currentState.amount,
+                                propinaDeLaTerminal = currentState.tipAmount,
                                 receipt = currentState.receipt,
                                 orderId = currentState.orderId ?: orderId,  // en cola, el éxito todavía no trae la cuenta (hz:59bd10f3:D2)
                                 orderNumber = currentState.orderNumber,
@@ -1819,6 +1820,7 @@ private fun DashedDivider(
 private fun PaymentSuccessContent(
     authCode: String,
     amount: String,
+    propinaDeLaTerminal: String? = null,
     receipt: com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt? = null,
     orderId: String? = null,  // 🆕 Order ID (for determining if this is an order payment)
     orderNumber: String? = null,  // 🆕 Order number (for display)
@@ -1900,8 +1902,7 @@ private fun PaymentSuccessContent(
     val totalAmount = remember(receipt, amount) {
         receipt?.totalAmount ?: (amount.toBigDecimalOrNull() ?: java.math.BigDecimal.ZERO)
     }
-    val tipAmount = remember(receipt) { receipt?.tipAmount ?: java.math.BigDecimal.ZERO }
-    val subtotalAmount = remember(receipt, totalAmount) { receipt?.baseAmount ?: totalAmount }
+    val desglose = remember(receipt, amount, propinaDeLaTerminal, isRefund) { montoYPropina(receipt, amount, propinaDeLaTerminal, isRefund) }
 
     // ⭐ Check if there's remaining balance (split payment scenario)
     val hasRemainingBalance = remainingBalance != null && remainingBalance > java.math.BigDecimal.ZERO
@@ -2409,7 +2410,9 @@ private fun PaymentSuccessContent(
                         DashedDivider()
                     }
 
-                    Spacer(modifier = Modifier.height(if (sinQr) 4.dp else 24.dp))
+                    // Sin desglose, el total queda al centro de lo que ocupaba: la raya punteada sigue a la altura de las muescas del papel.
+                    val huecoDelDesglose = if (desglose == null) 32.dp else 0.dp
+                    Spacer(modifier = Modifier.height((if (sinQr) 4.dp else 24.dp) + huecoDelDesglose))
 
                     // Total pagado / Total reembolsado
                     Row(
@@ -2456,59 +2459,39 @@ private fun PaymentSuccessContent(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))  // Reduced from 16dp to 12dp
+                    if (desglose != null) {
+                        Spacer(modifier = Modifier.height(12.dp))  // Reduced from 16dp to 12dp
 
-                    // Solid divider
-                    HorizontalDivider(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(1.dp),
-                        color = MaterialTheme.colorScheme.outlineVariant
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))  // Reduced from 16dp to 12dp
-
-                    // Breakdown: Monto
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "Monto",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        // Solid divider
+                        HorizontalDivider(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(1.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant
                         )
-                        val formattedSubtotal = remember(subtotalAmount) {
-                            "$${String.format(java.util.Locale.US, "%,.2f", subtotalAmount)}"
+
+                        Spacer(modifier = Modifier.height(12.dp))  // Reduced from 16dp to 12dp
+
+                        listOf("Monto" to desglose.first, "Propina" to desglose.second).forEach { (concepto, importe) ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = concepto,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "$${String.format(java.util.Locale.US, "%,.2f", importe)}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
-                        Text(
-                            text = formattedSubtotal,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
 
-                    // Breakdown: Propina
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "Propina",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        val formattedTip = remember(tipAmount) {
-                            "$${String.format(java.util.Locale.US, "%,.2f", tipAmount)}"
-                        }
-                        Text(
-                            text = formattedTip,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(24.dp))
+                    Spacer(modifier = Modifier.height(24.dp + huecoDelDesglose))
                 }
             }
         }
@@ -3632,6 +3615,28 @@ private fun PaymentSuccessWithReceiptPreview() {
     }
 }
 
+@androidx.compose.ui.tooling.preview.Preview(name = "Reembolso", showBackground = true)
+@Composable
+private fun ReembolsoAprobadoPreview() {
+    com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme {
+        PaymentSuccessContent(
+            authCode = "123456",
+            amount = "30.00",
+            receipt = com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt(
+                paymentId = "dev_abc123",
+                receiptUrl = "https://example.invalid/r/dev",
+                accessKey = "",
+                amount = java.math.BigDecimal("30.00"),
+                tipAmount = java.math.BigDecimal.ZERO
+            ),
+            isRefund = true,
+            onNavigateHome = {},
+            onNewOrder = {},
+            onNewFastPayment = {}
+        )
+    }
+}
+
 // 🔴 Fix round 1 (device spec): a bare showBackground=true preview at desktop proportions
 // would never have shown the banner sitting below the fold under a QR shimmer that never
 // resolves — the finding that drove moving the banner to the top. Use the real PAX A910S
@@ -3899,6 +3904,22 @@ internal fun textoBajoElQr(receipt: com.jaac.avoqado_tpv.features.payment.domain
         registradoSinTicket(receipt) -> "Ya quedó registrado en Avoqado"
         else -> "Escanea el código QR para descargar el ticket y dejar una calificación"
     }
+
+/**
+ * hz:nube0000:na3cbfc9: «Monto» y «Propina» bajo el total. Sin el recibo del SERVIDOR (sin red, o mientras contesta) salen de lo que cobró la
+ * terminal. `null` en un reembolso: casi siempre su parte de propina la reparte el SERVIDOR y no la regresa, así que sólo se enseña el total.
+ */
+internal fun montoYPropina(
+    receipt: com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt?,
+    total: String,
+    propinaDeLaTerminal: String?,
+    esReembolso: Boolean,
+): Pair<java.math.BigDecimal, java.math.BigDecimal>? {
+    if (esReembolso) return null
+    if (receipt != null) return receipt.baseAmount to receipt.tipAmount
+    val propina = propinaDeLaTerminal?.toBigDecimalOrNull() ?: java.math.BigDecimal.ZERO
+    return (total.toBigDecimalOrNull() ?: java.math.BigDecimal.ZERO) - propina to propina
+}
 
 /**
  * D34: el botón de un cobro que dejó saldo. En la terminal dice «Continuar pagando $X» y abre la cuenta; en un abono que mandó

@@ -507,11 +507,21 @@ class MesasEnPantallaTest {
         }
     }
 
-    private fun cuentaDe(check: OrderDetail?, cargando: Boolean = false, porActualizar: Boolean = false, totalPorCambiar: Boolean = false) = nodos {
+    private fun cuentaDe(
+        check: OrderDetail?,
+        cargando: Boolean = false,
+        porActualizar: Boolean = false,
+        totalPorCambiar: Boolean = false,
+        porEnviar: List<PendingRoundCart.Line> = emptyList(),
+        enLaCola: List<PendingRoundCart.Line> = emptyList(),
+        recienEnviadas: List<PendingRoundCart.Line> = emptyList(),
+        conInternet: Boolean = true,
+    ) = nodos {
         TableOrderScreenContent(
             session = TableSession.Active(tableId = "m10", tableNumber = "M10", areaName = "Salón", orderId = "orden-1", nombre = "Comida de Luis"),
             check = check, isLoadingCheck = cargando, checkLoadFailed = false, isSending = false, sendTakingLong = false,
-            pendingLines = emptyList(), queuedLines = emptyList(), porActualizar = porActualizar, totalPorCambiar = totalPorCambiar,
+            pendingLines = porEnviar, queuedLines = enLaCola, recienEnviadas = recienEnviadas, porActualizar = porActualizar,
+            totalPorCambiar = totalPorCambiar, isOnline = conInternet,
             readOnly = false, readOnlyForPayment = false, lockOwnerName = null, snackbarHostState = SnackbarHostState(),
             onNavigateBack = {}, onAddProducts = {}, onSendRound = {}, onRetryLoad = {}, onNavigateToCheckout = {},
         )
@@ -553,10 +563,31 @@ class MesasEnPantallaTest {
             "con saldo" to abiertaAqui(saldo("120.00"), listOf(corte)),
         )
 
-        assertThat(mesas.filterValues { "Esta cuenta está en \$0.00: ciérrala cuando vuelva la conexión." in it }.keys)
+        assertThat(mesas.queDicenCuandoSeCierran())
             .containsExactly("en cero", "en cero, con otra ronda en cero", "en cero, tras reiniciar la app")
         assertThat(mesas.filterValues { textos -> textos.any { it.startsWith("Cobrar") || it == "Cerrar cuenta" } }.keys).containsExactly("con saldo")
         assertThat(mesas.getValue("en gris")).contains(MESA_COBRO_POR_REVISAR)
+    }
+
+    private fun Map<String, List<String>>.queDicenCuandoSeCierran() =
+        filterValues { "Esta cuenta está en \$0.00: ciérrala cuando vuelva la conexión." in it }.keys
+
+    /** Codex código r1 #3 (hz:2eb4740a:D14): la mesa se abrió con internet, su cuenta quedó en $0.00 y se cayó la red. */
+    @Test
+    fun D14_la_cuenta_en_cero_del_SERVIDOR_no_pide_cerrarla_mientras_le_falte_sumar_algo() {
+        val regalada = OrderDetail(id = "orden-1", items = listOf(cafe), total = BigDecimal.ZERO, amountLeft = BigDecimal.ZERO)
+        val corte = listOf(PendingRoundCart.Line(productId = "c", name = "Corte", unitPrice = BigDecimal("50.00")))
+        val enCero = corte.map { it.copy(unitPrice = BigDecimal("0.00")) }
+
+        val mesas = mapOf(
+            "sin nada por enviar" to cuentaDe(regalada, conInternet = false),
+            "otra ronda en cero en la cola" to cuentaDe(regalada, enLaCola = enCero, conInternet = false),
+            "algo por enviar" to cuentaDe(regalada, porEnviar = corte, conInternet = false),
+            "algo en la cola" to cuentaDe(regalada, enLaCola = corte, conInternet = false),
+            "algo que el SERVIDOR ya recibió y la cuenta no trae" to cuentaDe(regalada, recienEnviadas = corte, conInternet = false),
+        ).mapValues { it.value.textos() }
+
+        assertThat(mesas.queDicenCuandoSeCierran()).containsExactly("sin nada por enviar", "otra ronda en cero en la cola")
     }
 
     /** Con internet lento, tras una cortesía la cuenta se queda ~3 s con el importe de antes: el botón no lo promete. */

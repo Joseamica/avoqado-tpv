@@ -45,6 +45,15 @@ interface LocalShiftSessionDao {
             (NOT :opening AND opening_status = 'CONFIRMED' AND local_status = 'CLOSED' AND close_status IN ('PENDING','SYNCING')))""")
     suspend fun reclamar(venueId: String, id: String, token: String, now: Long, until: Long, opening: Boolean): Int
 
+    /**
+     * hz:ce2d6088:D3 · Vuelve a formar las aperturas que el SERVIDOR rechazó, sólo las del final: si una posterior ya avanzó, el SERVIDOR
+     * ligaría la rechazada a ésa y su efectivo caería en otro corte. Así quedan igual que una apertura que todavía no llega.
+     */
+    @Query("""UPDATE local_shift_sessions SET opening_status = 'PENDING', last_error = NULL, updated_at = :now
+        WHERE venue_id = :venueId AND opening_status = 'REVIEW' AND opening_kind = 'LOCAL'
+        AND created_at > (SELECT COALESCE(MAX(created_at), -1) FROM local_shift_sessions WHERE venue_id = :venueId AND opening_status != 'REVIEW')""")
+    suspend fun reenviarAperturasRechazadas(venueId: String, now: Long): Int
+
     @Query("""UPDATE local_shift_sessions SET opening_status = CASE WHEN opening_status = 'SYNCING' THEN :status ELSE opening_status END,
         close_status = CASE WHEN close_status = 'SYNCING' THEN :status ELSE close_status END,
         claim_token = NULL, claimed_at = NULL, lease_until = NULL, last_error = :error, updated_at = :now

@@ -20,6 +20,8 @@ import com.jaac.avoqado_tpv.features.payment.domain.sync.SyncOutcome
 import com.jaac.avoqado_tpv.features.payment.domain.usecase.SubirVentaGuardadaUseCase
 import com.jaac.avoqado_tpv.features.shift.data.dto.*
 import com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository
+import com.jaac.avoqado_tpv.features.shift.data.repository.TEXTO_CAJA_REENVIADA
+import com.jaac.avoqado_tpv.features.shift.data.repository.TEXTO_CAJA_YA_NO_SE_REENVIA
 import com.jaac.avoqado_tpv.features.shift.domain.CashReconciliationAction
 import io.mockk.*
 import kotlinx.coroutines.*
@@ -274,6 +276,171 @@ class ShiftReplayRoomTest {
         assertThat(db.localShiftSessionDao().leer(venue, a.localSessionId)!!.openingStatus).isEqualTo("REVIEW")
         runCurrent()
         assertThat(notices).isEqualTo(1)
+    }
+
+    // hz:ce2d6088:D3 · Una apertura que el SERVIDOR rechazó se puede volver a mandar, mientras ninguna posterior de este aparato haya avanzado.
+    private val remoteB = "c000000000000000000000005"
+    private val keyB = "c000000000000000000000004"
+    private suspend fun estado(id: String) = db.localShiftSessionDao().leer(venue, id)!!.let { "${it.openingStatus}/${it.closeStatus}" }
+    /** El SERVIDOR rechaza (422) las que estén en [rechaza]; las demás nacen propias, cada una con su turno. */
+    private fun serveOpens(events: MutableList<String>, rechaza: Set<String> = emptySet(), idDe: Map<String, String> = emptyMap()) {
+        coEvery { api.openShift(venue, any()) } coAnswers {
+            val id = secondArg<OpenShiftRequest>().localId!!
+            events += "open:$id"
+            if (id in rechaza) Response.error(422, "rechazo".toResponseBody())
+            else Response.success(ShiftResponse(true, remote(id = idDe[id] ?: remote, local = id)))
+        }
+    }
+    private suspend fun rechazada(events: MutableList<String> = mutableListOf()): com.jaac.avoqado_tpv.core.data.local.entity.LocalShiftSessionEntity {
+        val a = local()
+        serveOpens(events, rechaza = setOf(a.localSessionId))
+        repo.sincronizarAperturasLocales(venue)
+        assertThat(db.localShiftSessionDao().leer(venue, a.localSessionId)!!.openingStatus).isEqualTo("REVIEW")
+        return a
+    }
+
+    @Test fun `D3 una apertura rechazada se vuelve a mandar con la misma llave y luego suben su venta y su cierre`() = runTest {
+        val a = rechazada()
+        val saleA = sale()
+        repo.guardarCierreLocal(venue, a.localSessionId, CashReconciliationAction.COUNTED, BigDecimal("61.25")).getOrThrow()
+        val events = mutableListOf<String>()
+        serveOpens(events); serveCloses(events)
+        // Sin el toque no se manda sola.
+        repo.sincronizarAperturasLocales(venue); repo.sincronizarCierresLocales(venue)
+        assertThat(events).isEmpty()
+        var notices = 0
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { repo.shiftChanges.collect { notices++ } }
+
+        assertThat(repo.reenviarCajaRechazada(venue, a.localSessionId)).isEqualTo(TEXTO_CAJA_REENVIADA)
+        runCurrent()
+        assertThat(notices).isEqualTo(1)
+        val formada = db.localShiftSessionDao().leer(venue, a.localSessionId)!!
+        assertThat(formada.openingStatus).isEqualTo("PENDING")
+        assertThat(formada.lastError.orEmpty()).doesNotContain("Apertura HTTP")
+        assertThat(formada.openingRequestJson).isEqualTo(a.openingRequestJson)
+        // Un segundo toque antes de la pasada no cambia nada.
+        assertThat(repo.reenviarCajaRechazada(venue, a.localSessionId)).isNull()
+
+        repo.sincronizarAperturasLocales(venue)
+        repo.sincronizarCierresLocales(venue)
+        assertThat(events).containsExactly("open:${a.localSessionId}") // el cierre espera su venta
+        assertThat(subir()(saleA.toQueuedPayment())).isEqualTo(SyncOutcome.Synced)
+        db.pendingPaymentDao().markSynced(saleA.id, saleA.claimToken!!)
+        repo.sincronizarCierresLocales(venue)
+        repo.sincronizarAperturasLocales(venue); repo.sincronizarCierresLocales(venue)
+        assertThat(events).containsExactly("open:${a.localSessionId}", "close:${a.localSessionId}").inOrder()
+        assertThat(estado(a.localSessionId)).isEqualTo("CONFIRMED/CONFIRMED")
+        assertThat(db.localShiftSessionDao().leer(venue, a.localSessionId)!!.countedCash).isEqualTo("61.25")
+    }
+
+    @Test fun `D3 si la vuelve a rechazar queda como estaba y se puede intentar otra vez`() = runTest {
+        val a = rechazada()
+        repeat(2) {
+            assertThat(repo.reenviarCajaRechazada(venue, a.localSessionId)).isEqualTo(TEXTO_CAJA_REENVIADA)
+            repo.sincronizarAperturasLocales(venue)
+            val otraVez = db.localShiftSessionDao().leer(venue, a.localSessionId)!!
+            assertThat(otraVez.openingStatus).isEqualTo("REVIEW")
+            assertThat(otraVez.lastError).startsWith("Apertura HTTP 422")
+            assertThat(otraVez.claimToken).isNull()
+        }
+        coVerify(exactly = 3) { api.openShift(venue, any()) }
+    }
+
+    @Test fun `D3 abrir otra caja manda antes la rechazada y cada venta cae en su corte`() = runTest {
+        val a = rechazada()
+        val saleA = sale()
+        repo.guardarCierreLocal(venue, a.localSessionId, CashReconciliationAction.COUNTED, BigDecimal("61.25")).getOrThrow()
+        val b = local()
+        val saleB = sale(keyB)
+        assertThat(estado(a.localSessionId)).isEqualTo("PENDING/PENDING")
+        val events = mutableListOf<String>()
+        serveOpens(events, idDe = mapOf(b.localSessionId to remoteB)); serveCloses(events)
+
+        repo.sincronizarAperturasLocales(venue); repo.sincronizarCierresLocales(venue)
+        assertThat(events).containsExactly("open:${a.localSessionId}")
+        // La de B espera su caja: no se cuela en la de A.
+        assertThat(subir()(saleB.toQueuedPayment())).isNotEqualTo(SyncOutcome.Synced)
+        assertThat(subir()(saleA.toQueuedPayment())).isEqualTo(SyncOutcome.Synced)
+        db.pendingPaymentDao().markSynced(saleA.id, saleA.claimToken!!)
+        repo.sincronizarCierresLocales(venue); repo.sincronizarAperturasLocales(venue)
+
+        assertThat(events).containsExactly("open:${a.localSessionId}", "close:${a.localSessionId}", "open:${b.localSessionId}").inOrder()
+        assertThat(estado(a.localSessionId)).isEqualTo("CONFIRMED/CONFIRMED")
+        val cajaB = db.localShiftSessionDao().leer(venue, b.localSessionId)!!
+        assertThat(cajaB.serverShiftId).isEqualTo(remoteB)
+        assertThat(cajaB.localStatus).isEqualTo("OPEN")
+        val wireB = com.jaac.avoqado_tpv.features.shift.data.repository.ShiftReplayGate(db, storage)
+            .sale(db.pendingPaymentDao().findByReference(saleB.referenceNumber, venue)!!, saleB.claimToken!!)
+        assertThat(wireB.shiftId).isEqualTo(remoteB)
+    }
+
+    @Test fun `D3 si al abrir otra la rechaza de nuevo la nueva sigue y la rechazada ya no se manda`() = runTest {
+        val a = rechazada()
+        repo.guardarCierreLocal(venue, a.localSessionId, CashReconciliationAction.SKIPPED).getOrThrow()
+        val b = local()
+        val events = mutableListOf<String>()
+        serveOpens(events, rechaza = setOf(a.localSessionId), idDe = mapOf(b.localSessionId to remoteB)); serveCloses(events)
+        repo.sincronizarAperturasLocales(venue)
+        assertThat(events).containsExactly("open:${a.localSessionId}", "open:${b.localSessionId}").inOrder()
+        assertThat(db.localShiftSessionDao().leer(venue, b.localSessionId)!!.serverShiftId).isEqualTo(remoteB)
+
+        // El SERVIDOR ya la aceptaría, pero la ligaría a B: su efectivo caería en el corte de B.
+        serveOpens(events)
+        val antes = db.localShiftSessionDao().leer(venue, a.localSessionId)
+        assertThat(repo.reenviarCajaRechazada(venue, a.localSessionId)).isEqualTo(TEXTO_CAJA_YA_NO_SE_REENVIA)
+        assertThat(db.localShiftSessionDao().leer(venue, a.localSessionId)).isEqualTo(antes)
+        // Tampoco con B ya cerrada y al abrir una tercera.
+        repo.guardarCierreLocal(venue, b.localSessionId, CashReconciliationAction.SKIPPED).getOrThrow()
+        repo.sincronizarCierresLocales(venue)
+        assertThat(repo.reenviarCajaRechazada(venue, a.localSessionId)).isEqualTo(TEXTO_CAJA_YA_NO_SE_REENVIA)
+        local()
+        assertThat(db.localShiftSessionDao().leer(venue, a.localSessionId)).isEqualTo(antes)
+        repo.sincronizarAperturasLocales(venue)
+        assertThat(events.count { it == "open:${a.localSessionId}" }).isEqualTo(1)
+    }
+
+    @Test fun `D3 dos rechazadas seguidas salen con un toque y en su orden`() = runTest {
+        val a = rechazada()
+        repo.guardarCierreLocal(venue, a.localSessionId, CashReconciliationAction.SKIPPED).getOrThrow()
+        val b = local()
+        val events = mutableListOf<String>()
+        serveOpens(events, rechaza = setOf(a.localSessionId, b.localSessionId))
+        repo.sincronizarAperturasLocales(venue)
+        repo.guardarCierreLocal(venue, b.localSessionId, CashReconciliationAction.SKIPPED).getOrThrow()
+        assertThat(estado(a.localSessionId)).isEqualTo("REVIEW/PENDING")
+        assertThat(estado(b.localSessionId)).isEqualTo("REVIEW/PENDING")
+        events.clear()
+        serveOpens(events, idDe = mapOf(b.localSessionId to remoteB)); serveCloses(events)
+
+        assertThat(repo.reenviarCajaRechazada(venue, b.localSessionId)).isEqualTo(TEXTO_CAJA_REENVIADA)
+        repeat(2) { repo.sincronizarAperturasLocales(venue); repo.sincronizarCierresLocales(venue) }
+        assertThat(events).containsExactly("open:${a.localSessionId}", "close:${a.localSessionId}",
+            "open:${b.localSessionId}", "close:${b.localSessionId}").inOrder()
+    }
+
+    @Test fun `D3 una caja abierta y rechazada se acepta al volver a mandarla y sigue abierta`() = runTest {
+        val a = rechazada()
+        val saleA = sale()
+        serveOpens(mutableListOf())
+        assertThat(repo.reenviarCajaRechazada(venue, a.localSessionId)).isEqualTo(TEXTO_CAJA_REENVIADA)
+        repo.sincronizarAperturasLocales(venue)
+        assertThat(db.localShiftSessionDao().abierta(venue)!!.serverShiftId).isEqualTo(remote)
+        assertThat(subir()(saleA.toQueuedPayment())).isEqualTo(SyncOutcome.Synced)
+    }
+
+    @Test fun `D3 volver a mandar no toca una caja confirmada, una por enviar ni la de otra sucursal`() = runTest {
+        val a = local()
+        assertThat(repo.reenviarCajaRechazada(venue, a.localSessionId)).isNull() // por enviar
+        repo.registrarResultadoAperturaLocal(venue, a.localSessionId, remote(local = a.localSessionId)).getOrThrow()
+        val confirmada = db.localShiftSessionDao().leer(venue, a.localSessionId)
+        assertThat(repo.reenviarCajaRechazada(venue, a.localSessionId)).isNull()
+        assertThat(db.localShiftSessionDao().leer(venue, a.localSessionId)).isEqualTo(confirmada)
+        val ajena = a.copy(localSessionId = "c00000000000000000000000f", venueId = "v2", openingStatus = "REVIEW", localStatus = "CLOSED", openSlot = null)
+        db.localShiftSessionDao().insertar(ajena)
+        assertThat(repo.reenviarCajaRechazada(venue, ajena.localSessionId)).isNull()
+        repo.guardarCierreLocal(venue, a.localSessionId, CashReconciliationAction.SKIPPED).getOrThrow()
+        local()
+        assertThat(db.localShiftSessionDao().leer("v2", ajena.localSessionId)).isEqualTo(ajena)
     }
 
     @Test fun `apertura publica queda durable antes del POST y conserva respuesta perdida`() = runTest {

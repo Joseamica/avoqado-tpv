@@ -49,7 +49,8 @@ data class CajaLocalPresentation(val session: LocalShiftSessionEntity, val summa
             ?.get(campo)?.takeUnless { it.isJsonNull }?.asString?.takeIf { it.isNotBlank() }
     }.getOrNull()
     /**
-     * hz:ce2d6088:D2 · El SERVIDOR rechazó la apertura o el cierre (HTTP 400, 404 o 422): nada los vuelve a mandar, así que no se promete.
+     * hz:ce2d6088:D2 · El SERVIDOR rechazó la apertura o el cierre (HTTP 400, 404 o 422). El cierre nada lo vuelve a mandar; la apertura, sólo el
+     * toque de una persona o abrir la caja siguiente (D3).
      * El motivo guardado («Apertura HTTP 404: …») no lo entiende la cajera: queda en el detalle, como código para soporte.
      */
     val aperturaRechazada get() = session.openingStatus == "REVIEW"
@@ -71,7 +72,7 @@ data class CajaLocalPresentation(val session: LocalShiftSessionEntity, val summa
     val description: String get() = when {
         !hasLocalClose && session.localStatus == "CLOSED" -> session.lastError ?: "Se observó un cierre remoto. No se capturó un conteo en este aparato."
         session.closeStatus == "CONFIRMED" && ignoredCount -> "El cierre se confirmó; no se aplicó un conteo. Revisa el detalle del servidor."
-        aperturaRechazada -> conCodigo("Lo cobrado en efectivo sigue guardado en esta terminal.")
+        aperturaRechazada -> conCodigo("Lo cobrado en efectivo sigue guardado en esta terminal. Si la vuelve a rechazar, pide a un gerente que la revise.")
         cierreRechazado -> conCodigo("El cierre sigue guardado en esta terminal.")
         session.closeStatus == "REVIEW" -> session.lastError ?: "Se conserva la intención original; requiere revisión."
         hasLocalClose && session.closeStatus != "CONFIRMED" -> "Las ventas pendientes se enviarán antes del cierre. El cierre permanece guardado; todavía no es un corte definitivo."
@@ -114,10 +115,10 @@ data class CajaLocalPresentation(val session: LocalShiftSessionEntity, val summa
 }
 
 internal const val TEXTO_APERTURA_RECHAZADA =
-    "El servidor no aceptó la apertura de esta caja, así que no se va a subir sola. Pide a un gerente que la revise."
+    "El servidor no aceptó la apertura de esta caja. Para volver a mandarla, toca «Revisar registros pendientes» y luego «Actualizar / enviar»."
 /** Lo que dice «Cerrar caja» antes de confirmar, si esta caja no la aceptó el SERVIDOR. */
 internal const val TEXTO_CERRAR_SIN_APERTURA =
-    "El servidor no aceptó la apertura de esta caja. Si no queda ningún cobro por resolver, el cierre se guarda en este aparato, pero no se va a enviar solo."
+    "El servidor no aceptó la apertura de esta caja. Si no queda ningún cobro por resolver, el cierre se guarda en este aparato y se enviará cuando el servidor acepte la caja."
 private const val TEXTO_CIERRE_RECHAZADO =
     "El servidor no aceptó el cierre de esta caja, así que no se va a enviar solo. Pide a un gerente que lo revise."
 

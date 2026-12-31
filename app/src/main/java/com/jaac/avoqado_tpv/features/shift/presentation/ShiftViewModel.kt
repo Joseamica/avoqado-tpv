@@ -955,7 +955,8 @@ class ShiftViewModel @Inject constructor(
         }
     }
 
-    fun reviewLocalCaja(sessionId: String, offset: Int = 0) {
+    /** [enviar]: el toque de «Actualizar / enviar»; si el SERVIDOR rechazó la apertura de esta caja, la vuelve a mandar (hz:ce2d6088:D3). */
+    fun reviewLocalCaja(sessionId: String, offset: Int = 0, enviar: Boolean = false) {
         if (_localReview.value?.let { it.busy && it.sessionId == sessionId } == true) return
         val venue = secureStorage.getVenueId() ?: return
         val staff = secureStorage.getStaffId(); val token = secureStorage.getToken(); val epoch = gestosDePantalla.get()
@@ -973,6 +974,7 @@ class ShiftViewModel @Inject constructor(
                     return@launch
                 }
                 if (!vigente()) { soltar(); return@launch }
+                val reenvio = if (enviar) shiftRepository.reenviarCajaRechazada(venue, sessionId) else null
                 val page = shiftRepository.obligacionesDelCierreLocal(venue, sessionId, offset)
                 val cash = shiftRepository.efectivoRevisableDelCierre(venue, page)
                 val rechazos = rechazosDeReembolsos(venue, page)
@@ -985,7 +987,7 @@ class ShiftViewModel @Inject constructor(
                 // Codex r3 #2 (y r4 #1): un permiso recién dado llega con «Actualizar / enviar», que vuelve a pedir la lista de permisos
                 // arriba (shifts:read). Preguntarlo aparte en segundo plano ponía en fila dos esperas al SERVIDOR.
                 if (vigente()) _localReview.value = owner.copy(page = page, cashEligible = cash, refundRejections = rechazos.orEmpty(),
-                    puedeLiberarReembolsos = puedeLiberar, busy = false, error = aviso)
+                    puedeLiberarReembolsos = puedeLiberar, busy = false, error = reenvio ?: aviso)
                 else soltar()
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
               catch (error: Exception) { if (vigente()) _localReview.value = owner.copy(busy = false,

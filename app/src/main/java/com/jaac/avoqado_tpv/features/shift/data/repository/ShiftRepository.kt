@@ -34,6 +34,12 @@ import javax.inject.Singleton
 /** hz:f0b1dac7:D1: la caja se abrió sin red y el SERVIDOR todavía no la confirma. */
 const val CAJA_SE_ESTA_ABRIENDO = "La caja todavía se está abriendo en el servidor. Intenta en unos segundos."
 
+/** hz:ce2d6088:D3 · Lo que contesta «Actualizar / enviar» sobre una caja cuya apertura rechazó el SERVIDOR. */
+internal const val TEXTO_CAJA_REENVIADA =
+    "Esta caja se vuelve a mandar en cuanto haya internet. Si el servidor la acepta, sus cobros en efectivo se registran solos."
+internal const val TEXTO_CAJA_YA_NO_SE_REENVIA =
+    "Después de esta caja ya se abrió otra en esta terminal, así que no se puede volver a mandar desde aquí. Lo cobrado sigue guardado: escribe a soporte de Avoqado."
+
 /**
  * Shift Repository
  *
@@ -180,7 +186,7 @@ class ShiftRepository(
             // Codex r2 #5: enviar ese cierre pide permiso de cerrar; esperar con la sesión de Cocina no lo destraba.
             val porEnviar = database.localShiftSessionDao().porReproducir(venueId)
             check(porEnviar.isEmpty()) {
-                // hz:ce2d6088:D2: la que el SERVIDOR rechazó nunca se envía. Con el PIN no se puede: `registrarCaja` no toma otra encima.
+                // hz:ce2d6088:D2: la que el SERVIDOR rechazó no se envía sola. Con el PIN no se puede: `registrarCaja` no toma otra encima.
                 // Con una basta, aunque haya otras por enviar o ya no sea la última (Codex r3 #2): ésa es la que no se destraba.
                 if (porEnviar.any { it.openingStatus == "REVIEW" })
                     "El servidor no aceptó una caja de esta terminal y por eso el PIN no alcanza. Pide a un cajero o gerente que entre con su usuario y abra la caja."
@@ -881,6 +887,8 @@ class ShiftRepository(
             }
             val id = CuidV1.next()
             val now = System.currentTimeMillis()
+            // hz:ce2d6088:D3: una rechazada va antes que ésta; cuando ésta avance ya no se podrá mandar. Si la rechaza otra vez, no la detiene.
+            dao.reenviarAperturasRechazadas(venueId, now)
             val createdAt = maxOf(now, (dao.ultima(venueId)?.createdAt ?: 0L) + 1)
             val openedAt = java.time.Instant.ofEpochMilli(now).toString()
             val row = LocalShiftSessionEntity(
@@ -895,6 +903,21 @@ class ShiftRepository(
             verificarAutoridad(authority, "tpv-shifts:create")
             row
         }
+    }
+
+    /** hz:ce2d6088:D3 · Una persona pidió volver a mandar esta caja. null: su apertura no estaba rechazada; si no, qué decirle. */
+    suspend fun reenviarCajaRechazada(venueId: String, localSessionId: String): String? {
+        val dao = database.localShiftSessionDao()
+        val texto = database.withTransaction {
+            if (dao.leer(venueId, localSessionId)?.openingStatus != "REVIEW") return@withTransaction null
+            dao.reenviarAperturasRechazadas(venueId, System.currentTimeMillis())
+            if (dao.leer(venueId, localSessionId)?.openingStatus == "REVIEW") TEXTO_CAJA_YA_NO_SE_REENVIA else TEXTO_CAJA_REENVIADA
+        }
+        if (texto == TEXTO_CAJA_REENVIADA) {
+            despertarReplay(venueId, localSessionId, nuevaIntencion = true)
+            _shiftChanges.tryEmit(Unit)
+        }
+        return texto
     }
 
     suspend fun guardarCierreLocal(

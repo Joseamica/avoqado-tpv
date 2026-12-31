@@ -46,7 +46,7 @@ class Task7CajaPresentationTest {
         assertThat(ui(pending).notice).contains("después de las ventas")
         val review = pending.copy(closeStatus = "REVIEW", lastError = "Otra operación cerró esta caja; tu conteo se conserva sin aplicar.")
         assertThat(ui(review).notice).isEqualTo(review.lastError)
-        assertThat(ui(row.copy(openingStatus = "REVIEW")).notice).contains("Pide a un gerente que la revise")
+        assertThat(ui(row.copy(openingStatus = "REVIEW")).notice).contains("Para volver a mandarla")
     }
 
     @Test fun `una apertura que el servidor rechazo no promete subir sola ni ensena el codigo en el aviso`() {
@@ -55,15 +55,15 @@ class Task7CajaPresentationTest {
         listOf(rechazada, rechazada.copy(localStatus = "CLOSED", closeOperationId = "closeA", closeStatus = "PENDING")).forEach {
             val p = ui(it)
             assertThat(p.title).isEqualTo("Caja pendiente de revisión")
-            assertThat(p.notice).isEqualTo("El servidor no aceptó la apertura de esta caja, así que no se va a subir sola. Pide a un gerente que la revise.")
-            assertThat(p.description).isEqualTo("Lo cobrado en efectivo sigue guardado en esta terminal. Código para soporte: Apertura HTTP 404.")
+            assertThat(p.notice).isEqualTo("El servidor no aceptó la apertura de esta caja. Para volver a mandarla, toca «Revisar registros pendientes» y luego «Actualizar / enviar».")
+            assertThat(p.description).isEqualTo("Lo cobrado en efectivo sigue guardado en esta terminal. Si la vuelve a rechazar, pide a un gerente que la revise. Código para soporte: Apertura HTTP 404.")
             assertThat(p.paper()).doesNotContain("Se enviará")
             assertThat(p.paper()).doesNotContain("se enviarán")
             // Codex r1 #1: el papel es lo que se lleva el gerente; dice lo mismo que la pantalla.
             assertThat(p.paper()).contains(p.notice!!)
         }
         // Al guardar un gesto, el motivo se puede reemplazar por otro aviso: el texto no depende de él.
-        assertThat(ui(rechazada.copy(lastError = null)).description).isEqualTo("Lo cobrado en efectivo sigue guardado en esta terminal.")
+        assertThat(ui(rechazada.copy(lastError = null)).description).isEqualTo("Lo cobrado en efectivo sigue guardado en esta terminal. Si la vuelve a rechazar, pide a un gerente que la revise.")
     }
 
     @Test fun `un cierre que el servidor rechazo lo dice en llano y los demas motivos se quedan igual`() {

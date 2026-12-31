@@ -58,7 +58,7 @@ class CerrarCajaRechazadaTest {
 
     @Test fun `con la apertura rechazada no promete que el cierre se envia`() {
         pintar(true)
-        compose.onNodeWithText("no se va a enviar solo", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("se enviará cuando el servidor acepte la caja", substring = true).assertIsDisplayed()
         compose.onNodeWithText("se envía después", substring = true).assertDoesNotExist()
         // Codex r1 #2: con un cobro por resolver el cierre se frena; tampoco se promete que se guarda.
         compose.onNodeWithText("Si no queda ningún cobro por resolver", substring = true).assertIsDisplayed()
@@ -68,7 +68,7 @@ class CerrarCajaRechazadaTest {
     @Test fun `contando el efectivo tambien avisa que ese cierre no se envia solo`() {
         pintar(true, conConteo = true)
         compose.onNodeWithText("Contar efectivo").assertIsDisplayed()
-        compose.onNodeWithText("no se va a enviar solo", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("se enviará cuando el servidor acepte la caja", substring = true).assertIsDisplayed()
     }
 
     /** Codex r4 #1: la CAJERA ya está en «¿Cerrar sin conteo?» cuando vuelve la red y el SERVIDOR rechaza la apertura. */
@@ -77,7 +77,7 @@ class CerrarCajaRechazadaTest {
         compose.onNodeWithText("Cerrar sin conteo").performClick()
         compose.onNodeWithText("La caja se cerrará, pero no quedará un conteo para revisar.").assertIsDisplayed()
         rechazada = true
-        compose.onNodeWithText("no se va a enviar solo", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("se enviará cuando el servidor acepte la caja", substring = true).assertIsDisplayed()
         compose.onNodeWithText("No quedará un conteo para revisar", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Sí, cerrar sin conteo").assertIsDisplayed()
     }

@@ -409,6 +409,25 @@ class Task7LocalShiftViewModelTest {
         assertThat(vm.localReview.value?.cashEligible).containsExactly(5L)
     }
 
+    /** hz:ce2d6088:D3 · Abrir la ventana sólo enseña; «Actualizar / enviar» vuelve a mandar la caja rechazada y lo dice ahí mismo. */
+    @Test fun `actualizar enviar vuelve a mandar la caja rechazada y abrir la ventana no`() = runTest {
+        val page = LocalShiftObligationPage(0, emptyList(), 0)
+        coEvery { repo.obligacionesDelCierreLocal("venue", row.localSessionId, 0) } returns page
+        coEvery { repo.efectivoRevisableDelCierre("venue", any()) } returns emptySet()
+        coEvery { repo.reenviarCajaRechazada("venue", row.localSessionId) } returns "Se volvió a mandar"
+        val vm = vm(); runCurrent(); vm.reviewLocalCaja(row.localSessionId); runCurrent()
+        coVerify(exactly = 0) { repo.reenviarCajaRechazada(any(), any()) }
+        assertThat(vm.localReview.value?.error).isNull()
+        vm.reviewLocalCaja(row.localSessionId, enviar = true); runCurrent()
+        coVerify(exactly = 1) { repo.reenviarCajaRechazada("venue", row.localSessionId) }
+        assertThat(vm.localReview.value?.error).isEqualTo("Se volvió a mandar")
+        assertThat(vm.localReview.value?.busy).isFalse()
+        // Quien no puede ver la caja no la manda.
+        coEvery { permissions.hasPermission("shifts:read") } returns false
+        vm.reviewLocalCaja(row.localSessionId, enviar = true); runCurrent()
+        coVerify(exactly = 1) { repo.reenviarCajaRechazada(any(), any()) }
+    }
+
     private fun reembolso(key: String, permanent: Boolean, lastError: String?) =
         mockk<com.jaac.avoqado_tpv.features.payment.domain.model.QueuedRefund> {
             every { idempotencyKey } returns key

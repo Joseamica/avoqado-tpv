@@ -483,7 +483,8 @@ class SecureStorage @Inject constructor(
         if (estaRetirada() && venueId != getVenueId()) clearAll()
         val cambia = venueId != getVenueId()
         encryptedPrefs.edit().putString(KEY_VENUE_ID, venueId).remove(KEY_RETIRADA).remove(KEY_SE_MUDA_A)
-            .apply { if (cambia) putBoolean(KEY_PIDE_PIN, true) } // hz:4c6cc82a:D18: con la sesión de otra sucursal nadie abre en Inicio
+            // hz:4c6cc82a:D18: con la sesión de otra sucursal nadie abre en Inicio. Y sus funciones no son las de ésta (salir ya no las borra).
+            .apply { if (cambia) putBoolean(KEY_PIDE_PIN, true).remove(KEY_CACHED_MODULES) }
             .commit() // al reactivarla el proceso muere enseguida
     }
 

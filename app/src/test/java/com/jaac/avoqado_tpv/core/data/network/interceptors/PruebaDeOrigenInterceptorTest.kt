@@ -2,6 +2,7 @@ package com.jaac.avoqado_tpv.core.data.network.interceptors
 
 import com.google.common.truth.Truth.assertThat
 import com.google.gson.JsonObject
+import com.jaac.avoqado_tpv.core.data.network.ApiService
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.core.di.NetworkModule
 import com.jaac.avoqado_tpv.features.payment.data.api.PaymentApiService
@@ -39,6 +40,8 @@ class PruebaDeOrigenInterceptorTest {
     private var contesta: (RecordedRequest) -> MockResponse = { MockResponse().setResponseCode(500) }
     private lateinit var cobros: PaymentApiService
     private lateinit var ventas: VentaGuardadaApi
+    private lateinit var sesion: ApiService
+    private lateinit var deFondo: ApiService
     private val autenticador = mockk<TokenAuthenticator> { every { authenticate(any(), any()) } returns null }
 
     @Before fun setUp() {
@@ -57,6 +60,8 @@ class PruebaDeOrigenInterceptorTest {
         cobros = NetworkModule.providePaymentRetrofit(NetworkModule.providePaymentOkHttpClient(general), base)
             .create(PaymentApiService::class.java)
         ventas = NetworkModule.provideVentaGuardadaApi(NetworkModule.provideRetrofit(general, base))
+        sesion = NetworkModule.provideApiService(NetworkModule.provideRetrofit(general, base))
+        deFondo = NetworkModule.provideApiDeFondo(general, base)
     }
 
     @After fun tearDown() { servidor.shutdown() }
@@ -173,6 +178,42 @@ class PruebaDeOrigenInterceptorTest {
         }
         assertThat(crearOrden().code()).isEqualTo(422)
         assertThat(servidor.takeRequest().getHeader("X-Correlation-ID")).isEqualTo(servidor.takeRequest().getHeader("X-Correlation-ID"))
+    }
+
+    // ── hz:5930cb52:D1: entrar con PIN, renovar la sesión y leer los permisos ──
+
+    private fun deLaSesion(): List<suspend () -> retrofit2.Response<*>> = listOf(
+        { sesion.loginWithPin("v1", com.jaac.avoqado_tpv.features.authentication.data.dto.PinLoginRequestDto(pin = "1234", serialNumber = "S1")) },
+        { sesion.refreshToken("v1", com.jaac.avoqado_tpv.features.authentication.data.dto.RefreshTokenRequestDto("r1")) },
+        { sesion.getStaffPermissions() },
+        { deFondo.getStaffPermissions("Bearer de-ana", "1") },
+    )
+
+    @Test fun `P1 un no que no dio Avoqado no saca a nadie ni olvida su PIN`() = runBlocking {
+        for (pedir in deLaSesion()) for (code in listOf(400, 401, 403, 404, 409, 429)) {
+            contesta = { json(code, """{"message":"Bloqueado por la red"}""") }
+            assertThat(runCatching { pedir() }.exceptionOrNull()).isInstanceOf(RespuestaAjenaException::class.java)
+        }
+    }
+
+    @Test fun `el no de Avoqado pasa, tambien sin message, y el error del SERVIDOR tambien`() = runBlocking {
+        for (pedir in deLaSesion()) {
+            for (code in listOf(401, 403, 404)) {
+                contesta = { json(code, """{"error":"Forbidden"}""").conEco(it) }
+                assertThat(pedir().code()).isEqualTo(code)
+            }
+            contesta = { json(503, "") }
+            assertThat(pedir().code()).isEqualTo(503)
+        }
+        repeat(4 * 4) { assertThat(servidor.takeRequest().getHeader(PruebaDeOrigenInterceptor.SOLO_RECHAZA_AVOQADO)).isNull() }
+    }
+
+    @Test fun `P1 preguntar por otra persona va con la sesion de ella, no con la de quien esta adentro`() = runBlocking<Unit> {
+        contesta = { json(403, "{}").conEco(it) }
+        deFondo.getStaffPermissions("Bearer de-ana", "1")
+        assertThat(servidor.takeRequest().headers.values("Authorization")).containsExactly("Bearer de-ana")
+        sesion.getStaffPermissions()
+        assertThat(servidor.takeRequest().headers.values("Authorization")).containsExactly("Bearer token")
     }
 
     @Test fun `los demas codigos pasan como siempre`() = runBlocking<Unit> {

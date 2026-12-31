@@ -2,6 +2,7 @@ package com.jaac.avoqado_tpv.features.permissions.data.repository
 
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.network.ApiService
+import com.jaac.avoqado_tpv.features.authentication.data.local.PersonasRecordadas
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import timber.log.Timber
@@ -45,7 +46,8 @@ import javax.inject.Singleton
 @Singleton
 class PermissionsRepository @Inject constructor(
     private val apiService: ApiService,
-    private val secureStorage: SecureStorage
+    private val secureStorage: SecureStorage,
+    private val personas: PersonasRecordadas = PersonasRecordadas(secureStorage),
 ) {
     companion object {
         private const val CACHE_EXPIRY_MS = 5 * 60 * 1000L  // 5 minutes
@@ -98,14 +100,14 @@ class PermissionsRepository @Inject constructor(
             val owner = dueno(venueId, staffId) ?: return
             synchronized(revocadas) {
                 marcarRevocada(secureStorage, owner)
-                runCatching {
-                    val cachedOwner = secureStorage.getString(CACHE_KEY_PERMISSIONS, null)?.substringBefore(SEPARADOR_DUENO)
-                    if (cachedOwner == owner) {
-                        secureStorage.remove(CACHE_KEY_PERMISSIONS)
-                        secureStorage.remove(CACHE_KEY_TIMESTAMP)
-                    }
-                }
+                runCatching { borrarListaDe(secureStorage, owner) }
             }
+        }
+
+        private fun borrarListaDe(secureStorage: SecureStorage, owner: String) {
+            if (secureStorage.getString(CACHE_KEY_PERMISSIONS, null)?.substringBefore(SEPARADOR_DUENO) != owner) return
+            secureStorage.remove(CACHE_KEY_PERMISSIONS)
+            secureStorage.remove(CACHE_KEY_TIMESTAMP)
         }
 
         private fun listaGuardada(secureStorage: SecureStorage): Set<String>? {
@@ -176,6 +178,7 @@ class PermissionsRepository @Inject constructor(
         Timber.d("🔐 Fetching permissions from backend (forceRefresh=$forceRefresh)")
         val sesionAlPedir = duenoDeLaSesion(secureStorage)
         val revisionAlPedir = revisionDeRevocacion(secureStorage, sesionAlPedir)
+        val turno = personas.turno()
         return try {
             val response = apiService.getStaffPermissions()
 
@@ -203,6 +206,8 @@ class PermissionsRepository @Inject constructor(
                         }
                         cachePermissions(permissions, duenoDeLaLista)
                     }
+                    // hz:5930cb52:D1: con ésta entra esa persona la próxima vez que no haya internet; vacía = la dieron de baja.
+                    personas.permisosDeHoy(permissionsData.venueId, permissionsData.staffId, permissions, permissionsData.role, turno)
                 } catch (e: Exception) {
                     // 🔴 Codex r11 (P2-2): la descarga SÍ trajo la lista vigente; lo que falló fue guardarla. No es «sin red»: la
                     // lista vieja del disco ya no vale (podría conservar un permiso que el servidor acaba de quitar).
@@ -256,7 +261,37 @@ class PermissionsRepository @Inject constructor(
     private fun revocar(duenoRevocado: String) {
         marcarRevocada(secureStorage, duenoRevocado)
         runCatching { clearCache() }
+        duenoRevocado.split('|').let { (venueId, staffId) -> personas.olvidarA(venueId, staffId) }
     }
+
+    /** Para el latido (hz:5930cb52:D1): se pide antes de preguntar por esa persona y se entrega en [bajoOtraLista]. */
+    fun rechazosDe(venueId: String, staffId: String): Long = revisionDeRevocacion(secureStorage, dueno(venueId, staffId))
+
+    /**
+     * El latido trajo la lista de hoy de esa persona: un rechazo anterior a la pregunta ya no la invalida la próxima vez que entre. La que ese rechazo quitó
+     * no vuelve: si sigue en el disco se borra antes de levantar la marca.
+     */
+    fun bajoOtraLista(venueId: String, staffId: String, rechazosAlPreguntar: Long) {
+        val owner = dueno(venueId, staffId) ?: return
+        synchronized(revocadas) {
+            if (!estaRevocada(secureStorage, owner) || revisionDeRevocacion(secureStorage, owner) != rechazosAlPreguntar) return
+            runCatching { borrarListaDe(secureStorage, owner) }.onSuccess { levantarRevocacion(secureStorage, owner) }
+        }
+    }
+
+    /**
+     * hz:5930cb52:D1: entra sin internet alguien que esta terminal recuerda: su última lista vuelve a ser la guardada, con su dueño. Si un rechazo se la quitó
+     * en este proceso, sigue sin valer hasta que baje otra ([bajoOtraLista]). Sin hora: en cuanto haya red se baja la de hoy.
+     */
+    fun reponer(venueId: String, staffId: String, permisos: Collection<String>) {
+        secureStorage.putString(CACHE_KEY_PERMISSIONS, dueno(venueId, staffId) + SEPARADOR_DUENO + permisos.joinToString(","))
+        secureStorage.remove(CACHE_KEY_TIMESTAMP)
+        vecesRepuesta++
+    }
+
+    /** Cambia con cada entrada de alguien recordado: lo que otro calculó con su lista de antes ya no vale. */
+    @Volatile var vecesRepuesta = 0
+        private set
 
     /**
      * Check if staff has specific permission

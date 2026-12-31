@@ -78,7 +78,7 @@ Complete dependency injection architecture. All modules in `core/di/` except Pay
 | `bindTerminalConfigRepository()` | TerminalConfigRepository | TerminalConfigRepositoryImpl | SplashViewModel |
 | `bindMerchantRepository()` | MerchantRepository | MerchantRepositoryImpl | PaymentViewModel |
 | `bindReportsRepository()` | ReportsRepository | ReportsRepositoryImpl | ReportsViewModel |
-| `bindTimeEntryRepository()` | TimeEntryRepository | TimeEntryRepositoryImpl | TimeclockViewModel |
+| `bindTimeEntryRepository()` | TimeEntryRepository | TimeEntryRepositoryImpl | HomeViewModel |
 | `bindModulesRepository()` | ModulesRepository | ModulesRepositoryImpl | WelcomeViewModel |
 | `bindSerializedSaleRepository()` | SerializedSaleRepository | SerializedSaleRepositoryImpl | SerializedSaleViewModel |
 

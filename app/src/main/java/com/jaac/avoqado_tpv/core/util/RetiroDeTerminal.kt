@@ -173,14 +173,16 @@ class RetiroDeTerminal @Inject constructor(
             paymentAttemptDao().countUnresolvedCharges(venueId) + libretaDao().contarSinRegistrador(venueId, Operacion.VENTA)
         val devoluciones = pendingRefundDao().getPendingCount(venueId) + libretaDao().contarSinRegistrador(venueId, Operacion.CANCELACION)
         val cajas = localShiftSessionDao().contarPorReproducir(venueId)
-        val otros = syncIntentDao().contarLoDemas(venueId, SyncIntentEntity.STATUS_PENDING) + libretaDao().contarSinRecibo(venueId)
+        val otros = syncIntentDao().contarLoDemas(venueId, SyncIntentEntity.STATUS_PENDING) + libretaDao().contarSinRecibo(venueId) +
+            checadasPendientesDao().contar(venueId, porRevisar = false) // suben solas, también sin nadie adentro (hz:47a60776:D2)
         return Guardado(
             cobros = cobros + syncIntentDao().contarCobrosRechazados(venueId) + pendingPaymentDao().contarSinRevisar(venueId) +
                 paymentAttemptDao().contarPorReconocer(venueId) + cobrosConSaldoSinConfirmar(secureStorage, venueId),
             devoluciones = devoluciones + pendingRefundDao().getFailedCount(venueId) + paymentAttemptDao().contarDevolucionesSinCola(venueId),
             cuentas = CuentasPorSubir.sinRegistrar(context, venueId), // hz:ec8ddb18:D3: viven fuera de la base, y el borrado no se las lleva
             cajas = cajas + localShiftSessionDao().contarSinRevisar(venueId),
-            otros = otros + syncIntentDao().contarLoDemas(venueId, SyncIntentEntity.STATUS_REJECTED),
+            otros = otros + syncIntentDao().contarLoDemas(venueId, SyncIntentEntity.STATUS_REJECTED) +
+                checadasPendientesDao().contar(venueId, porRevisar = true),
             porSubir = cobros + devoluciones + CuentasPorSubir.porSubir(context, venueId) + cajas + otros,
         )
     }

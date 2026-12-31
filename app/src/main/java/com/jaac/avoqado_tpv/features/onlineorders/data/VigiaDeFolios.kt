@@ -1,8 +1,5 @@
 package com.jaac.avoqado_tpv.features.onlineorders.data
 
-import com.jaac.avoqado_tpv.core.data.local.dao.CachedTimeEntryDao
-import com.jaac.avoqado_tpv.core.data.local.dao.dejaSinSaberLaAsistencia
-import com.jaac.avoqado_tpv.core.data.local.dao.recordar
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.local.dao.PendingPaymentDao
 import com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity
@@ -24,6 +21,7 @@ import com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository
 import com.jaac.avoqado_tpv.features.shift.presentation.CachedShiftInfo
 import com.jaac.avoqado_tpv.features.shift.presentation.turnoPermiteVender
 import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntryStatus
+import com.jaac.avoqado_tpv.features.timeclock.data.ColaDeChecadas
 import com.jaac.avoqado_tpv.features.timeclock.domain.repository.TimeEntryRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -95,8 +93,8 @@ class VigiaDeFolios internal constructor(
     private val comanda: ComandaDeApoyo,
     /** hz:a5bfc2b4:D1: los cobros de ESTA terminal que el SERVIDOR puede no tener todavía ([cobradosAqui]). */
     private val cola: PendingPaymentDao,
-    /** La última checada que confirmó este aparato: la misma que usa Inicio cuando no se puede preguntar (hz:4c6cc82a:D17). */
-    private val checadas: CachedTimeEntryDao,
+    /** El turno de quien usa la terminal, con y sin red: lo mismo que enseña Inicio (hz:4c6cc82a:D17). */
+    private val checadas: ColaDeChecadas,
 ) {
     @Inject
     constructor(
@@ -112,7 +110,7 @@ class VigiaDeFolios internal constructor(
         bloqueo: LockScreenManager,
         mantenimiento: MaintenanceManager,
         cola: PendingPaymentDao,
-        checadas: CachedTimeEntryDao,
+        checadas: ColaDeChecadas,
     ) : this(
         folios, shifts, asistencia, ajustes, storage, System::currentTimeMillis, timbre::sonar, despertador::poner,
         cajaQueAvisa(::appAlFrente, cobro, bloqueo, mantenimiento), comanda, cola, checadas,
@@ -773,10 +771,7 @@ class VigiaDeFolios internal constructor(
     /** El de quien usa la terminal, el mismo que enseña el Inicio (con o sin turno); null = no tiene entrada, o no se sabe. */
     private suspend fun estadoDeLaEntrada(venueId: String): String? {
         val staffId = storage.getStaffId() ?: return null
-        return asistencia.findActiveEntryForStaff(venueId, staffId).fold(
-            onSuccess = { checadas.recordar(venueId, staffId, it); it?.status?.name },
-            onFailure = { e -> if (e.dejaSinSaberLaAsistencia) runCatching { checadas.leer(venueId, staffId) }.getOrNull()?.status else null },
-        )
+        return checadas.asistencia(venueId, staffId) { asistencia.ultimosTurnos(venueId, staffId) }.turno?.status?.name
     }
 
     /** Un 4xx es una respuesta del servidor (no hay "sin conexión"); lo demás (red, 5xx, 502-504) sí. */

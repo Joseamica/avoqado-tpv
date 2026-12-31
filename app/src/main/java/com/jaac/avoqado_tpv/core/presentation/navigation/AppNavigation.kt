@@ -1638,27 +1638,9 @@ fun AppNavigation(
                 onNavigateToPendingVerifications = {
                     navController.navigate("pending_verifications")
                 },
-                onNavigateToTimeclock = {
-                    // ⏱ Navigate to Timeclock from WelcomeScreen (fromHome=true, auto clock-in)
-                    val pin = secureStorage.getStaffPin()
-                    val vId = secureStorage.getVenueId() ?: ""
-                    if (pin != null && vId.isNotEmpty()) {
-                        Timber.d("⏱ WelcomeScreen → Timeclock (fromHome=true, autoAction=clockIn)")
-                        navController.navigate(NavRoute.Timeclock.createRoute(vId, pin, fromHome = true, autoAction = "clockIn"))
-                    } else {
-                        Timber.w("⚠️ No stored PIN or venueId for timeclock navigation")
-                    }
-                },
-                onNavigateToTimeclockForClockOut = {
-                    // ⏱ Navigate to Timeclock for clock-out from WelcomeScreen (fromHome=true, auto clock-out)
-                    val pin = secureStorage.getStaffPin()
-                    val vId = secureStorage.getVenueId() ?: ""
-                    if (pin != null && vId.isNotEmpty()) {
-                        Timber.d("⏱ WelcomeScreen → Timeclock for clock-out (fromHome=true, autoAction=clockOut)")
-                        navController.navigate(NavRoute.Timeclock.createRoute(vId, pin, fromHome = true, autoAction = "clockOut"))
-                    } else {
-                        Timber.w("⚠️ No stored PIN or venueId for timeclock navigation")
-                    }
+                onChecar = { accion, turno ->
+                    // Dos toques no son dos checadas.
+                    navController.navigate(NavRoute.Timeclock.createRoute(accion, turno)) { launchSingleTop = true }
                 },
                 onLogout = {
                     // ✅ Square/Toast Pattern: DO NOT stop heartbeat on logout
@@ -3084,93 +3066,22 @@ fun AppNavigation(
             )
         }
 
-        // Timeclock Screen - Employee clock in/out and breaks
+        // Reloj checador: lo abre Inicio
         composable(
             route = NavRoute.Timeclock.route,
             arguments = listOf(
-                navArgument("venueId") { type = NavType.StringType },
-                navArgument("pin") { type = NavType.StringType },
-                navArgument("fromHome") {
-                    type = NavType.BoolType
-                    defaultValue = false
-                },
-                navArgument("autoAction") {
+                navArgument("accion") { type = NavType.StringType },
+                navArgument("turno") {
                     type = NavType.StringType
                     defaultValue = ""
                 }
             )
-        ) { backStackEntry ->
-            val context = LocalContext.current
-            val timeclockCoroutineScope = rememberCoroutineScope()
-            val fromHome = backStackEntry.arguments?.getBoolean("fromHome") ?: false
-
+        ) {
             TimeclockScreen(
-                onNavigateBack = {
-                    if (fromHome) {
-                        // Coming from WelcomeScreen — just pop back (session already active)
-                        Timber.d("🚪 Timeclock back pressed (fromHome) - Popping back to WelcomeScreen")
-                        navController.getBackStackEntry(NavRoute.Home.route)
-                            .savedStateHandle["refreshAttendance"] = true
-                        navController.safePopBackStack()
-                    } else {
-                        // Coming from LoginScreen — clear session when going back
-                        Timber.d("🚪 Timeclock back pressed - Clearing session")
-                        secureStorage.clearSession()
-                        navController.safePopBackStack()
-                    }
-                },
-                onNavigateToLogin = {
-                    if (fromHome) {
-                        // Coming from WelcomeScreen — just pop back
-                        Timber.d("🚪 Timeclock → back to WelcomeScreen (fromHome)")
-                        navController.getBackStackEntry(NavRoute.Home.route)
-                            .savedStateHandle["refreshAttendance"] = true
-                        navController.safePopBackStack()
-                    } else {
-                        // After timeclock action, navigate back to login (session already cleared)
-                        navController.navigate(NavRoute.Login.route) {
-                            popUpTo(NavRoute.Timeclock.route) { inclusive = true }
-                        }
-                    }
-                },
-                onAutoLogin = {
-                    if (fromHome) {
-                        // Coming from WelcomeScreen — just pop back (user already logged in)
-                        Timber.d("🔑 Timeclock done (fromHome) - Popping back to WelcomeScreen")
-                        navController.getBackStackEntry(NavRoute.Home.route)
-                            .savedStateHandle["refreshAttendance"] = true
-                        navController.safePopBackStack()
-                    } else {
-                        // Automatic login after timeclock action (Done button)
-                        // Session already saved during PIN verification, just start workers
-                        Timber.d("🔑 Auto-login after timeclock - Starting heartbeat")
-                        HeartbeatScheduler.start(context)
-
-                        // Start payment sync worker (offline payment queue)
-                        Timber.d("💾 Auto-login after timeclock - Starting payment sync")
-                        PaymentSyncScheduler.start(context)
-
-                        // 📒 Libreta shadow sweep (periodic 6h + one-shot catch-up; self-gated by paymentLedgerMode)
-                        LedgerSweepScheduler.schedule(context)
-                        LedgerSweepScheduler.runOnceNow(context)
-
-                        // 📍 Cambaceo: hourly promoter location ping (self-gated by venue flag + 11-18h window)
-                        PromoterLocationScheduler.start(context)
-
-                        // 📦 FIX: Ensure modules are loaded before navigating to Home
-                        // Without this, WelcomeScreen shows wrong UI (full instead of simplified)
-                        // because the modules StateFlow might be empty when coming from Timeclock
-                        timeclockCoroutineScope.launch {
-                            Timber.d("📦 Auto-login: Fetching modules before navigating to Home")
-                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                modulesRepository.fetchAndCache()
-                            }
-
-                            // Navigate to home (must be on Main thread)
-                            navController.navigate(NavRoute.Home.route) {
-                                popUpTo(NavRoute.Timeclock.route) { inclusive = true }
-                            }
-                        }
+                onTerminar = {
+                    // Pedirlo dos veces es lo mismo que una; y si la sesión se cerró mientras tanto, ya no hay Inicio al cual volver.
+                    if (navController.popBackStack(NavRoute.Home.route, inclusive = false)) {
+                        navController.getBackStackEntry(NavRoute.Home.route).savedStateHandle["refreshAttendance"] = true
                     }
                 }
             )

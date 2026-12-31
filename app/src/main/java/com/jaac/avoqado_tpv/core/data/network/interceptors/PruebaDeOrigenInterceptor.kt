@@ -21,15 +21,23 @@ object PruebaDeOrigenInterceptor : Interceptor {
 
     /** Señal interna, como [TokenAuthenticator.SEGUNDO_PLANO]: se quita aquí y no sale del aparato. */
     const val REGISTRA_UN_COBRO = "X-Avq-Registra-Un-Cobro"
+    /**
+     * hz:5930cb52:D1: entrar con PIN, renovar la sesión y leer los permisos. Con ésta basta el número, sin pedir `message` (el 403 de los permisos trae
+     * `error`), y vale para cualquier 4xx: el «no» de un WiFi con portal o del borde de Render no saca a nadie ni olvida su PIN.
+     */
+    const val SOLO_RECHAZA_AVOQADO = "X-Avq-Solo-Rechaza-Avoqado"
     private const val MARCA = "X-Correlation-ID"
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val peticion = chain.request()
-        if (peticion.header(REGISTRA_UN_COBRO) == null) return chain.proceed(peticion)
+        val soloAvoqado = peticion.header(SOLO_RECHAZA_AVOQADO) != null
+        if (!soloAvoqado && peticion.header(REGISTRA_UN_COBRO) == null) return chain.proceed(peticion)
 
         val marca = UUID.randomUUID().toString()
-        val respuesta = chain.proceed(peticion.newBuilder().removeHeader(REGISTRA_UN_COBRO).header(MARCA, marca).build())
-        if (respuesta.code !in PERMANENT_HTTP_CODES || esDeAvoqado(respuesta, marca)) return respuesta
+        val respuesta = chain.proceed(peticion.newBuilder().removeHeader(REGISTRA_UN_COBRO).removeHeader(SOLO_RECHAZA_AVOQADO).header(MARCA, marca).build())
+        val ajena = if (soloAvoqado) respuesta.code in 400..499 && respuesta.header(MARCA) != marca
+        else respuesta.code in PERMANENT_HTTP_CODES && !esDeAvoqado(respuesta, marca)
+        if (!ajena) return respuesta
         respuesta.close()
         throw RespuestaAjenaException(respuesta.code)
     }

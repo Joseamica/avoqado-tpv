@@ -12,6 +12,7 @@ import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
 import com.jaac.avoqado_tpv.features.tables.presentation.checkoutButtonVisible
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
@@ -247,7 +248,7 @@ class CobrarMesaAjenaTest {
         // use un Permission Set.
         val api = mockk<TablesApiService>()
         val outbox = mockk<SyncOutbox>()
-        val permissions = mockk<PermissionsRepository>()
+        val permissions = mockk<PermissionsRepository> { every { vecesRepuesta } returns 0 }
         val repo = TablesRepository(api, outbox, permissions, mockk(relaxed = true), mockk(relaxed = true))
 
         coEvery { api.getTables("venue-1") } returns Response.success(
@@ -286,7 +287,7 @@ class CobrarMesaAjenaTest {
         // uno MÁS abierto. Degradar, jamás regalar dinero.
         val api = mockk<TablesApiService>()
         val outbox = mockk<SyncOutbox>()
-        val permissions = mockk<PermissionsRepository>()
+        val permissions = mockk<PermissionsRepository> { every { vecesRepuesta } returns 0 }
         val repo = TablesRepository(api, outbox, permissions, mockk(relaxed = true), mockk(relaxed = true))
 
         coEvery { api.getTables("venue-1") } returns Response.success(

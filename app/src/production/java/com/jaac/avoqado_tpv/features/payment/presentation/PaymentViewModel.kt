@@ -122,6 +122,8 @@ import com.jaac.avoqado_tpv.features.payment.domain.referenciaDeEfectivo
 import com.jaac.avoqado_tpv.features.payment.domain.decidirMotivoSinTarjeta
 import com.jaac.avoqado_tpv.features.payment.domain.tarjetaSinRed
 import com.jaac.avoqado_tpv.features.payment.domain.PaymentState
+import com.jaac.avoqado_tpv.features.payment.domain.EFECTIVO_EN_COLA
+import com.jaac.avoqado_tpv.features.payment.domain.VENTA_POR_REVISAR
 import com.jaac.avoqado_tpv.features.payment.domain.ProcessingClock
 import com.jaac.avoqado_tpv.features.payment.domain.PhaseOutcome
 import com.jaac.avoqado_tpv.features.payment.domain.PaymentSdkPhase
@@ -1246,11 +1248,16 @@ class PaymentViewModel @Inject constructor(
         val llave = ventaLocal?.llave ?: sessionSnapshot.paymentAttemptId ?: return@update estado
         val propina = exito.tipAmount?.toBigDecimalOrNull() ?: java.math.BigDecimal.ZERO
         val monto = exito.amount.toBigDecimalOrNull()?.subtract(propina) ?: return@update estado // `amount` ya trae la propina
-        if (!fila.esElEfectivoRegistrado(llave, monto.toPlainString(), propina.toPlainString())) return@update estado
-        val recibo = paymentQueueRepository.reciboDe(llave) ?: PaymentReceipt("", "", "", monto, propina)
-        if (!recibo.veredictoDelServidor.esVentaNormal) return@update estado
-        val registrado = exito.copy(receipt = recibo, pendingSyncMessage = null)
-        if (estado is PaymentState.PrintError) estado.copy(previousState = registrado) else registrado
+        val nuevo = if (fila.necesitaRevision(llave)) {
+            if (exito.pendingSyncMessage == null) return@update estado // sin aviso (kiosco) no hay promesa que corregir
+            exito.copy(pendingSyncMessage = VENTA_POR_REVISAR)
+        } else {
+            if (!fila.esElEfectivoRegistrado(llave, monto.toPlainString(), propina.toPlainString())) return@update estado
+            val recibo = paymentQueueRepository.reciboDe(llave) ?: PaymentReceipt("", "", "", monto, propina)
+            if (!recibo.veredictoDelServidor.esVentaNormal) return@update estado
+            exito.copy(receipt = recibo, pendingSyncMessage = null)
+        }
+        if (estado is PaymentState.PrintError) estado.copy(previousState = nuevo) else nuevo
     }
 
     /** na16c21f (Codex r1 #1): ¿la llave (attemptId) es la del cobro o la devolución que está en pantalla? */
@@ -6692,7 +6699,7 @@ class PaymentViewModel @Inject constructor(
         ventaLocal = ventaDelTicket
         val aviso = when {
             fila.syncStatus == com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity.SYNC_STATUS_FAILED || fila.requiereRevision ->
-                "Venta guardada: necesita revisión. Pide apoyo al gerente."
+                VENTA_POR_REVISAR
             fila.syncStatus == com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity.SYNC_STATUS_SUCCESS -> null
             else -> "Venta guardada sin conexión: se manda sola al volver el internet"
         }
@@ -7019,7 +7026,8 @@ class PaymentViewModel @Inject constructor(
                             orderNumber = orderNumberCongelado,
                             orderItems = orderData?.items,
                             remainingBalance = null,  // hz:59bd10f3:D2: sigue en cola: el SERVIDOR quizá no lo cuenta
-                            discountAmount = orderData?.discountAmount?.toPlainString()
+                            discountAmount = orderData?.discountAmount?.toPlainString(),
+                            pendingSyncMessage = EFECTIVO_EN_COLA, // hz:nube0000:nac9e359: sin él pedía escanear un QR vacío
                         )
                     }.onFailure { queueError ->
                         Timber.e(queueError, "❌ [Offline Queue] Failed to queue CASH payment - CRITICAL")

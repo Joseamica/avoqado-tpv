@@ -263,4 +263,8 @@ data class EstadoEnCola(
         return estado == "SUCCESS" && !revision && efectivo && llave != null && llave == llaveDelCobro &&
             mismo(monto, montoDelCobro) && mismo(propina, propinaDelCobro)
     }
+
+    /** hz:nube0000:nac9e359: ESE cobro ya no sube solo; lo revisa una persona. */
+    fun necesitaRevision(llaveDelCobro: String?): Boolean =
+        llave != null && llave == llaveDelCobro && (estado == "FAILED" || revision)
 }

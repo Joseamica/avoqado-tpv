@@ -16,6 +16,12 @@ const val MOTIVO_SIN_CUENTA = "Esta terminal no tiene cuenta para cobrar con tar
 /** Una venta de $0 hecha en la terminal (el regalo de una SIM) no va al banco: se cierra en efectivo, como en la PAX. */
 const val MOTIVO_MONTO_CERO = "Una venta de \$0 se registra en efectivo."
 
+/** hz:nube0000:nac9e359: el efectivo de Pago rápido o de una cuenta quedó en la cola. Cierto sin red, con el SERVIDOR mudo y con un error suyo. */
+const val EFECTIVO_EN_COLA = "El cobro se guardó en la terminal y se sube solo: no lo cobres otra vez."
+
+/** Una venta guardada que la cola ya no sube sola. */
+const val VENTA_POR_REVISAR = "Venta guardada: necesita revisión. Pide apoyo al gerente."
+
 /**
  * Immutable retry context - preserves all transaction data for smart retry.
  *

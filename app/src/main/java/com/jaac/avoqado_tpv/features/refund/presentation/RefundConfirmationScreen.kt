@@ -13,6 +13,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -28,6 +29,7 @@ import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.features.payment.domain.model.RefundReason
 import com.jaac.avoqado_tpv.features.refund.domain.canKeepStaffTip
 import com.jaac.avoqado_tpv.features.refund.domain.resolveRefundTipSelection
+import com.jaac.avoqado_tpv.features.refund.domain.topeDelReembolso
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.NumberFormat
@@ -66,6 +68,7 @@ import java.util.Locale
  *   would over-refund the cardholder (P0 fix 2026-07-09).
  * @param supportsSaleOnlyRefund Whether this processor can return only the sale while
  *   leaving the staff tip untouched. False for Nexgo/AngelPay full-only refunds.
+ * @param pedidoDeLaCaja Lo que se eligió en la caja (POS → TPV): fijo, sin interruptores, hasta tocar «Elegir otro importe». Null = se elige aquí.
  * @param onNavigateBack Called when user cancels/goes back
  * @param onConfirmRefund Called when user confirms refund (amount, reason)
  */
@@ -85,6 +88,7 @@ fun RefundConfirmationScreen(
     isProcessing: Boolean = false,
     allowPartialRefund: Boolean = true,
     supportsSaleOnlyRefund: Boolean = true,
+    pedidoDeLaCaja: ImportePedido? = null,
     onNavigateBack: () -> Unit,
     onConfirmRefund: (
         amount: BigDecimal,
@@ -92,6 +96,9 @@ fun RefundConfirmationScreen(
         tipRefundCents: Int?,
     ) -> Unit,
 ) {
+    var eligeAqui by rememberSaveable { mutableStateOf(false) }
+    val pedido = pedidoDeLaCaja.takeUnless { eligeAqui }
+
     // Calculate refundable amount
     val maxRefundable = (originalAmount - refundedAmount).coerceAtLeast(BigDecimal.ZERO)
     val hasPartialRefund = refundedAmount > BigDecimal.ZERO
@@ -103,7 +110,7 @@ fun RefundConfirmationScreen(
     )
 
     // State
-    var refundAmountText by remember { mutableStateOf(maxRefundable.setScale(2, RoundingMode.HALF_UP).toString()) }
+    var refundAmountText by remember { mutableStateOf((pedido?.amount ?: maxRefundable).setScale(2, RoundingMode.HALF_UP).toString()) }
     var selectedReason by remember { mutableStateOf(RefundReason.CUSTOMER_REQUEST) }
     var isPartialRefund by remember { mutableStateOf(false) }
     var showError by remember { mutableStateOf(false) }
@@ -125,7 +132,8 @@ fun RefundConfirmationScreen(
         }
     }
 
-    val isValidAmount = refundAmount > BigDecimal.ZERO && refundAmount <= maxRefundable
+    val tope = topeDelReembolso(originalAmount, originalTipAmount, refundedAmount, includeTip, canKeepTip)
+    val isValidAmount = refundAmount > BigDecimal.ZERO && refundAmount <= tope
 
     // Currency formatter
     val currencyFormatter = remember {
@@ -264,7 +272,7 @@ fun RefundConfirmationScreen(
 
                     // Partial refund toggle — hidden when the processor only supports
                     // full refunds (AngelPay/Nexgo): the SDK ignores custom amounts.
-                    if (allowPartialRefund) {
+                    if (allowPartialRefund && pedido == null) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -280,7 +288,7 @@ fun RefundConfirmationScreen(
                                     isPartialRefund = checked
                                     if (!checked) {
                                         // Reset to full refundable amount
-                                        refundAmountText = maxRefundable.setScale(2, RoundingMode.HALF_UP).toString()
+                                        refundAmountText = tope.setScale(2, RoundingMode.HALF_UP).toString()
                                     }
                                 }
                             )
@@ -302,7 +310,7 @@ fun RefundConfirmationScreen(
                             label = { Text("Monto") },
                             prefix = { Text("$") },
                             supportingText = {
-                                Text("Máximo: ${currencyFormatter.format(maxRefundable)}")
+                                Text("Máximo: ${currencyFormatter.format(tope)}")
                             },
                             isError = !isValidAmount && refundAmountText.isNotBlank(),
                             keyboardOptions = KeyboardOptions(
@@ -323,7 +331,7 @@ fun RefundConfirmationScreen(
                             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f)
                         ) {
                             Text(
-                                text = currencyFormatter.format(maxRefundable),
+                                text = currencyFormatter.format(refundAmount),
                                 style = MaterialTheme.typography.headlineMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary,
@@ -334,6 +342,30 @@ fun RefundConfirmationScreen(
                             )
                         }
                     }
+                    if (pedido != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            // La caja pide comparar esta frase cuando no supo si la terminal abrió: cada reparto de la propina lleva la suya.
+                            text = when {
+                                !isValidAmount -> "A este cobro le quedan ${currencyFormatter.format(tope)} por reembolsar."
+                                originalTipAmount <= BigDecimal.ZERO -> "Es el importe que se eligió en la caja."
+                                pedido.tipRefundCents == null -> "Es el importe que se eligió en la caja. Incluye la propina."
+                                pedido.tipRefundCents == 0 -> "Es el importe que se eligió en la caja. La propina no se reembolsa."
+                                else -> "Es el importe que se eligió en la caja, con " +
+                                    "${currencyFormatter.format(BigDecimal.valueOf(pedido.tipRefundCents.toLong(), 2))} de propina."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (isValidAmount) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                        )
+                        // El pago puede volver a abrirse sin la caja, horas después: aquí se suelta lo que se eligió allá.
+                        TextButton(
+                            onClick = {
+                                eligeAqui = true
+                                refundAmountText = maxRefundable.setScale(2, RoundingMode.HALF_UP).toString()
+                            },
+                            enabled = !isProcessing,
+                        ) { Text("Elegir otro importe") }
+                    }
                 }
             }
 
@@ -341,7 +373,7 @@ fun RefundConfirmationScreen(
             // TIP INCLUDE TOGGLE — only when the processor can return the sale alone and
             // no prior refund has made the remaining sale/tip split ambiguous.
             // ═══════════════════════════════════════════════════════════════
-            if (canKeepTip) {
+            if (canKeepTip && pedido == null) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = MaterialTheme.shapes.medium,
@@ -370,6 +402,8 @@ fun RefundConfirmationScreen(
                                         .setScale(2, RoundingMode.HALF_UP)
                                         .toString()
                                     isPartialRefund = selection.amount < maxRefundable
+                                } else if (!isPartialRefund) {
+                                    refundAmountText = maxRefundable.setScale(2, RoundingMode.HALF_UP).toString()
                                 }
                             },
                         )
@@ -487,11 +521,15 @@ fun RefundConfirmationScreen(
                         // Validate
                         if (!isValidAmount) {
                             showError = true
-                            errorMessage = "El monto de reembolso debe ser mayor a $0 y menor o igual a ${currencyFormatter.format(maxRefundable)}"
+                            errorMessage = "El monto de reembolso debe ser mayor a $0 y menor o igual a ${currencyFormatter.format(tope)}"
                             return@Button
                         }
 
                         showError = false
+                        if (pedido != null) {
+                            onConfirmRefund(refundAmount, selectedReason, pedido.tipRefundCents)
+                            return@Button
+                        }
                         val selection = resolveRefundTipSelection(
                             requestedAmount = refundAmount,
                             originalTotalAmount = originalAmount,

@@ -40,6 +40,7 @@ import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.ZoneId
 
 @EntryPoint @InstallIn(SingletonComponent::class)
 interface CajaPrinterEntryPoint { fun printerManager(): PrinterManager }
@@ -59,6 +60,7 @@ fun LocalCajaContent(
     onReview: (String, Int) -> Unit,
     onHistory: (Int) -> Unit,
     history: LocalShiftPage?,
+    zona: ZoneId,
     modifier: Modifier = Modifier,
     financialShift: com.jaac.avoqado_tpv.features.shift.domain.Shift? = null,
 ) {
@@ -161,11 +163,11 @@ fun LocalCajaContent(
             if (printing && !detailsExpanded) Text("Imprimiendo resumen provisional…")
         }
         if (detailsExpanded) history?.let { page ->
-            item { Text("${page.total} cajas guardadas" + if (page.sessions.isEmpty()) "" else " · ${page.offset + 1}-${page.offset + page.sessions.size}") }
+            item { Text("${page.total} ${if (page.total == 1) "caja guardada" else "cajas guardadas"}" + if (page.sessions.isEmpty()) "" else " · ${page.offset + 1}-${page.offset + page.sessions.size}") }
             page.sessions.forEach { row -> item(key = row.localSessionId) {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp)) {
-                        Text("${row.originalOpenedAt} · ${row.localStatus} · envío ${row.closeStatus}")
+                        Text("${formatDate(row.originalOpenedAt, zona)} · ${row.tituloDeCaja()}")
                         Text(row.startingCash?.let { "${if (row.openingKind == "REMOTE") "Fondo de la caja" else "Fondo capturado"}: ${CurrencyFormatter.format(it)}" } ?: "Fondo no disponible")
                         if (row.openingDisposition == "ADOPTED") Text(row.remoteStartingCash?.let {
                             "Fondo de la caja vinculada: ${CurrencyFormatter.format(it)}"
@@ -246,11 +248,13 @@ internal fun textoDelReembolsoEnElCierre(rechazado: com.jaac.avoqado_tpv.feature
         textoDelReembolsoRechazado(rechazado.lastError)
 
 @Composable
-fun LocalCajaReviewDialog(review: LocalCajaReview, onDismiss: () -> Unit, onPage: (Int) -> Unit,
+fun LocalCajaReviewDialog(review: LocalCajaReview, avisoDeLaApertura: String?, onDismiss: () -> Unit, onPage: (Int) -> Unit,
     onCash: (Long) -> Unit, onCrypto: (String) -> Unit, onRetry: () -> Unit, onRefundSeen: (String) -> Unit = {}) {
     AlertDialog(onDismissRequest = onDismiss, title = { Text("Registros de esta caja") },
         text = { LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            item { Text(if (review.busy) "Consultando…" else review.page?.let { "${it.total} registros que el cierre espera" } ?: "Lista pendiente de confirmar") }
+            item { Text(if (review.busy) "Consultando…" else review.page?.let { "${it.total} ${if (it.total == 1) "registro" else "registros"} que el cierre espera" } ?: "Lista pendiente de confirmar") }
+            // A quien no puede revisar la caja no se le pide el toque: el suyo no la manda (Opus código r2 #2).
+            avisoDeLaApertura?.takeIf { review.error != TEXTO_SIN_PERMISO_DE_REVISAR }?.let { item { Text(it) } }
             review.error?.let { item { Text(it) } }
             review.page?.rows?.forEach { row -> item(key = "${row.owner}:${row.ownerId}") {
                 Text(review.refundRejections[row.ownerId].takeIf { row.owner == "REFUND" } ?: textoDelPendienteDelCierre(row.owner))
@@ -284,7 +288,7 @@ private fun LocalCajaPendingWithBannerPreview() {
     AvoqadoTheme {
         Column {
             com.jaac.avoqado_tpv.core.presentation.components.ShiftStatusBanner(null, true, onClick = {}, localCaja = caja)
-            LocalCajaContent(caja, true, true, true, true, {}, {}, {}, {}, { _, _ -> }, {}, null)
+            LocalCajaContent(caja, true, true, true, true, {}, {}, {}, {}, { _, _ -> }, {}, null, com.jaac.avoqado_tpv.core.util.VenueTimeZone.MEXICO)
         }
     }
 }

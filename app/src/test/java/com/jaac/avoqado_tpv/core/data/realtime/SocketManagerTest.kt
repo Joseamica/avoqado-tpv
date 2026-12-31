@@ -1206,4 +1206,34 @@ class SocketManagerTest {
             cancelAndIgnoreRemainingEvents()
         }
     }
+
+    // hz:15ec4b14:D7: el importe que se eligió en la caja.
+    @Test
+    fun `D7 la devolucion trae el importe y la propina de la caja, y sin ellos llega nula`() = runTest(testDispatcher) {
+        fun pedido(id: String) = JSONObject().put("requestId", id).put("paymentId", "pay-1").put("maxRefundableCents", 12_000).put("venueId", "v1")
+
+        socketManager.events.test {
+            capturedListeners["terminal:refund_request"]?.call(pedido("con").put("amountCents", 5_000).put("tipRefundCents", 0))
+            capturedListeners["terminal:refund_request"]?.call(pedido("sin"))
+            capturedListeners["terminal:refund_request"]?.call(pedido("nulos").put("amountCents", JSONObject.NULL).put("tipRefundCents", JSONObject.NULL))
+
+            val llegaron = List(3) { awaitItem() as SocketEvent.TerminalRefundRequest }
+            assertThat(llegaron.map { it.amountCents }).containsExactly(5_000L, null, null).inOrder()
+            assertThat(llegaron.map { it.tipRefundCents }).containsExactly(0, null, null).inOrder()
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `D7 la terminal repite el importe con el que abrio, y sin importe no manda la clave`() {
+        val mandados = mutableListOf<JSONObject>()
+        every { mockSocket.connected() } returns true
+        every { mockSocket.emit("terminal:refund_result", capture(mandados)) } returns mockSocket
+
+        socketManager.emitTerminalRefundResult("con", "opened", amountCents = 5_000)
+        socketManager.emitTerminalRefundResult("sin", "opened")
+
+        assertThat(mandados[0].getLong("amountCents")).isEqualTo(5_000)
+        assertThat(mandados[1].has("amountCents")).isFalse()
+    }
 }

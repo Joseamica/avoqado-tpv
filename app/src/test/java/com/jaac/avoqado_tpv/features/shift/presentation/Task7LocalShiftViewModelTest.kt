@@ -18,8 +18,10 @@ import com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository
 import com.jaac.avoqado_tpv.features.shift.domain.*
 import io.mockk.*
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.*
 import org.junit.After
 import org.junit.Before
@@ -53,6 +55,7 @@ class Task7LocalShiftViewModelTest {
         every { storage.getToken() } returns "token"
         every { storage.isShiftSystemEnabled() } returns true
         every { repo.shiftChanges } returns changes
+        every { repo.cobrosSubidos } returns MutableSharedFlow()
         every { events.connectionRestoredEvents } returns MutableSharedFlow()
         every { connectivity.observe() } returns network
         every { connectivity.getCurrentNetworkStatus() } returns com.jaac.avoqado_tpv.core.util.NetworkStatus.Available
@@ -407,6 +410,109 @@ class Task7LocalShiftViewModelTest {
         coVerify(exactly = 0) { repo.reconocerPagoEnCierreLocal(any(), any(), any(), any(), any(), any()) }
         assertThat(vm.localReview.value?.page?.total).isEqualTo(6)
         assertThat(vm.localReview.value?.cashEligible).containsExactly(5L)
+    }
+
+    /** hz:ce2d6088:D4 · El historial abierto era una foto; y al refrescarse solo no regresa a la página que ya dejaron. */
+    @Test fun `el historial abierto se pone al dia cuando cambia una caja y respeta la pagina`() = runTest {
+        fun pagina(offset: Int, estado: String) = com.jaac.avoqado_tpv.features.shift.data.repository.LocalShiftPage(40, listOf(row.copy(closeStatus = estado)), offset)
+        every { storage.getString("permissions_cache", null) } returns "venue|staff\nshifts:read"
+        val vm = vm(); runCurrent()
+        changes.emit(Unit); runCurrent()
+        coVerify(exactly = 0) { repo.sesionesLocales(any(), any()) } // cerrado: no lee de más
+        coEvery { repo.sesionesLocales("venue", 0) } returns pagina(0, "PENDING")
+        vm.loadLocalHistory(0); runCurrent()
+        coEvery { permissions.hasPermission("shifts:read") } coAnswers { awaitCancellation() } // permisos vencidos y SERVIDOR colgado
+        coEvery { repo.sesionesLocales("venue", 0) } returns pagina(0, "CONFIRMED")
+        changes.emit(Unit); runCurrent()
+        assertThat(vm.localHistory.value!!.sessions.single().closeStatus).isEqualTo("CONFIRMED")
+        val lenta = CompletableDeferred<Unit>()
+        coEvery { repo.sesionesLocales("venue", 0) } coAnswers { lenta.await(); pagina(0, "REVIEW") }
+        coEvery { repo.sesionesLocales("venue", 20) } returns pagina(20, "NONE")
+        changes.emit(Unit); runCurrent()
+        coEvery { permissions.hasPermission("shifts:read") } returns true
+        vm.loadLocalHistory(20); runCurrent()
+        lenta.complete(Unit); runCurrent()
+        assertThat(vm.localHistory.value!!.offset).isEqualTo(20)
+    }
+
+    /** Opus código r3 #2: la caja que abrió otro aparato no avisa; se nota al actualizar Caja. */
+    @Test fun `el historial abierto trae la caja nueva que abrio otro aparato`() = runTest {
+        every { storage.getString("permissions_cache", null) } returns "venue|staff\nshifts:read"
+        fun pagina(vararg ids: String) = com.jaac.avoqado_tpv.features.shift.data.repository.LocalShiftPage(ids.size, ids.map { row.copy(localSessionId = it) }, 0)
+        coEvery { repo.sesionesLocales("venue", 0) } returns pagina(row.localSessionId)
+        val vm = vm(); runCurrent(); vm.loadLocalHistory(0); runCurrent()
+        vm.refresh(); runCurrent()
+        coVerify(exactly = 1) { repo.sesionesLocales(any(), any()) } // la misma caja: no lee de más
+        coEvery { repo.sesionesLocales("venue", 0) } returns pagina("otra", row.localSessionId)
+        coEvery { repo.leerCajaLocal("venue") } returns com.jaac.avoqado_tpv.features.shift.data.repository.CajaLocalSnapshot(
+            shift, row.copy(localSessionId = "otra"), LocalShiftSummary(BigDecimal("50.00"), null, "OPEN", "CONFIRMED", "NONE", null))
+        vm.refresh(); runCurrent()
+        assertThat(vm.localHistory.value!!.sessions.map { it.localSessionId }).containsExactly("otra", row.localSessionId).inOrder()
+    }
+
+    private fun ventanaConRegistros() {
+        coEvery { repo.obligacionesDelCierreLocal("venue", row.localSessionId, 0) } returns LocalShiftObligationPage(0, emptyList(), 0)
+        coEvery { repo.efectivoRevisableDelCierre("venue", any()) } returns emptySet()
+        coEvery { repo.reenviarCajaRechazada("venue", row.localSessionId) } returns true
+    }
+
+    /** hz:ce2d6088:D3 · Abrir la ventana sólo enseña; «Actualizar / enviar» vuelve a mandar la caja rechazada. */
+    @Test fun `actualizar enviar vuelve a mandar la caja rechazada y abrir la ventana no`() = runTest {
+        ventanaConRegistros()
+        val vm = vm(); runCurrent(); vm.reviewLocalCaja(row.localSessionId); runCurrent()
+        coVerify(exactly = 0) { repo.reenviarCajaRechazada(any(), any()) }
+        vm.reviewLocalCaja(row.localSessionId, enviar = true); runCurrent()
+        coVerify(exactly = 1) { repo.reenviarCajaRechazada("venue", row.localSessionId) }
+        assertThat(vm.localReview.value?.busy).isFalse()
+        // Con la lista de permisos ya guardada tampoco la manda dos veces.
+        every { storage.getString("permissions_cache", null) } returns "venue|staff\nshifts:read"
+        vm.reviewLocalCaja(row.localSessionId, enviar = true); runCurrent()
+        coVerify(exactly = 2) { repo.reenviarCajaRechazada(any(), any()) }
+        // Quien no puede ver la caja no la manda.
+        every { storage.getString("permissions_cache", null) } returns "venue|staff\nhome:read"
+        coEvery { permissions.hasPermission("shifts:read") } returns false
+        vm.reviewLocalCaja(row.localSessionId, enviar = true); runCurrent()
+        coVerify(exactly = 2) { repo.reenviarCajaRechazada(any(), any()) }
+    }
+
+    /** Codex código r1 #1: con los permisos vencidos el toque esperaba al SERVIDOR, y cerrar la ventana en ese rato lo perdía. */
+    @Test fun `cerrar la ventana mientras el servidor no contesta no pierde el toque`() = runTest {
+        ventanaConRegistros()
+        every { storage.getString("permissions_cache", null) } returns "venue|staff\nshifts:read"
+        val servidor = CompletableDeferred<Boolean>()
+        val vm = vm(); runCurrent()
+        coEvery { permissions.hasPermission("shifts:read") } coAnswers { servidor.await() }
+        vm.reviewLocalCaja(row.localSessionId, enviar = true); runCurrent()
+        vm.dismissLocalReview(); runCurrent()
+        coVerify(exactly = 1) { repo.reenviarCajaRechazada("venue", row.localSessionId) }
+        servidor.complete(true); runCurrent()
+        coVerify(exactly = 1) { repo.reenviarCajaRechazada(any(), any()) }
+        assertThat(vm.localReview.value).isNull()
+    }
+
+    /** Codex código r1 #2: con la ventana abierta el SERVIDOR la vuelve a rechazar (o la acepta) y el aviso lo dice, también en «Consultando…». */
+    @Test fun `el aviso de la apertura sigue a la caja mientras la ventana esta abierta`() = runTest {
+        ventanaConRegistros()
+        var estado = "rechazada"
+        coEvery { repo.avisoDeLaApertura("venue", row.localSessionId, any()) } answers { "$estado ${thirdArg<Boolean>()}" }
+        val vm = vm(); runCurrent()
+        val oye = launch { vm.avisoDeLaApertura.collect {} }; runCurrent()
+        assertThat(vm.avisoDeLaApertura.value).isNull()
+        vm.reviewLocalCaja(row.localSessionId); runCurrent()
+        assertThat(vm.avisoDeLaApertura.value).isEqualTo("rechazada false")
+        estado = "por enviar"; vm.reviewLocalCaja(row.localSessionId, enviar = true); runCurrent()
+        assertThat(vm.avisoDeLaApertura.value).isEqualTo("por enviar true")
+        val servidor = CompletableDeferred<Boolean>()
+        coEvery { permissions.hasPermission("shifts:read") } coAnswers { servidor.await() }
+        vm.reviewLocalCaja(row.localSessionId); runCurrent()
+        assertThat(vm.localReview.value?.busy).isTrue()
+        estado = "rechazada"; changes.emit(Unit); runCurrent()
+        assertThat(vm.avisoDeLaApertura.value).isEqualTo("rechazada true")
+        servidor.complete(true); runCurrent()
+        assertThat(vm.localReview.value?.busy).isFalse()
+        vm.dismissLocalReview(); runCurrent()
+        assertThat(vm.avisoDeLaApertura.value).isNull()
+        oye.cancel()
     }
 
     private fun reembolso(key: String, permanent: Boolean, lastError: String?) =

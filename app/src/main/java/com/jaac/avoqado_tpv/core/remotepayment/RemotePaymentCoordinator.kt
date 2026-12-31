@@ -62,7 +62,10 @@ data class RemoteRefundRequest(
     val socketRequestId: String,
     val paymentId: String,
     val maxRefundableCents: Long,
-    val reason: String? = null
+    val reason: String? = null,
+    /** Lo que se eligió en la caja; ver [com.jaac.avoqado_tpv.core.data.realtime.events.SocketEvent.TerminalRefundRequest]. */
+    val amountCents: Long? = null,
+    val tipRefundCents: Int? = null,
 )
 
 /**

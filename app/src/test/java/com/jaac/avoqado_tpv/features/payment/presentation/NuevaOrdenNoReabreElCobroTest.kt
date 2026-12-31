@@ -42,6 +42,21 @@ class NuevaOrdenNoReabreElCobroTest {
         assertThat(idle).contains("huboCobroEnEstaPantalla -> \"Un momento...\"")
     }
 
+    /** hz:15ec4b14:D7, Codex r4 #1: «Reintentar» regresa a `Idle` y abría el lector sin preguntar si ese cobro ya tuvo otro reembolso. */
+    @Test
+    fun `P1 el reembolso arranca en un solo lugar, y antes pregunta si ese cobro ya tuvo otro`() {
+        assertThat(pantalla.split("viewModel.startRefund(")).hasSize(2)
+        val idle = ramaIdle()
+        val pregunta = idle.indexOf("antesDeReembolsar()?.let")
+        val salida = idle.indexOf("return@LaunchedEffect", pregunta)
+        assertThat(pregunta).isAtLeast(0)
+        assertThat(salida).isGreaterThan(pregunta)
+        assertThat(salida).isLessThan(idle.indexOf("viewModel.startRefund("))
+        assertThat(idle).contains("PaymentErrorContent(message = motivo, canRetry = false") // el motivo se lee entero, no en un Toast
+        val navegacion = File("src/main/java/com/jaac/avoqado_tpv/core/presentation/navigation/AppNavigation.kt").readText()
+        assertThat(navegacion.substringAfter("antesDeReembolsar = {").substringBefore("},")).contains("otroReembolsoDelCobro(")
+    }
+
     /**
      * 🪑 hz:1450a1e9:D4: en la Nexgo el arranque automático vive fuera de los estados, pero si la pantalla se vuelve a montar (el POS
      * abrió una devolución encima mientras se liberaba la mesa y luego «atrás») corría otra vez y ofrecía la cuenta pagada. Con un cobro

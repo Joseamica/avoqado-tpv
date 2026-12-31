@@ -1807,7 +1807,9 @@ class SocketManager @Inject constructor(
                     maxRefundableCents = data.optLong("maxRefundableCents", 0),
                     reason = data.optString("reason").takeIf { it.isNotEmpty() },
                     venueId = data.optString("venueId", ""),
-                    timestamp = data.optString("timestamp", "")
+                    timestamp = data.optString("timestamp", ""),
+                    amountCents = data.optLong("amountCents", 0).takeIf { it > 0 },
+                    tipRefundCents = data.optInt("tipRefundCents", -1).takeIf { it >= 0 },
                 )
             )
         } catch (e: Exception) {
@@ -2324,16 +2326,20 @@ class SocketManager @Inject constructor(
      * 🔴 `status` contesta "¿abrí la pantalla?" — `opened` o `rejected` —, NUNCA
      * "¿devolví el dinero?". Mandar aquí un éxito de dinero movido le diría al
      * cajero del POS que ya se devolvió algo que sigue sin devolverse.
+     *
+     * [amountCents] repite el importe con el que abrió: sin él, la caja sabe que esta terminal es de una versión que lo ignora.
      */
     fun emitTerminalRefundResult(
         requestId: String,
         status: String,
-        errorMessage: String? = null
+        errorMessage: String? = null,
+        amountCents: Long? = null,
     ) {
         try {
             socket?.emit("terminal:refund_result", JSONObject().apply {
                 put("requestId", requestId)
                 put("status", status)
+                amountCents?.let { put("amountCents", it) }
                 put("errorMessage", errorMessage ?: JSONObject.NULL)
                 put("completedAt", java.time.Instant.now().toString())
             })

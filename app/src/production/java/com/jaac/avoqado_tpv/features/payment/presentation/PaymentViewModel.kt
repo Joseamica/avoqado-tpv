@@ -10464,6 +10464,8 @@ class PaymentViewModel @Inject constructor(
         // ⚡ Performance: Start PIN dialog collectors only when transaction begins
         collectPinDialogFlows()
 
+        // Antes de la primera espera: en Idle la terminal se decía libre, un cobro del POS se abría encima y esto seguía hasta el lector (hz:15ec4b14:D7).
+        _state.value = PaymentState.Processing("Cargando configuración...")
         viewModelScope.launch {
             try {
                 // Hito 3 (D-8): si el motor ya devolvió esa venta, o no sabe si la devolvió, el SDK no la devuelve otra vez.
@@ -10519,7 +10521,6 @@ class PaymentViewModel @Inject constructor(
                     }
                 }
 
-                _state.value = PaymentState.Processing("Cargando configuración...")
                 awaitMerchantsLoaded()
                 Timber.i("✅ [REFUND] Merchants loaded: ${_merchants.value.size} accounts")
 

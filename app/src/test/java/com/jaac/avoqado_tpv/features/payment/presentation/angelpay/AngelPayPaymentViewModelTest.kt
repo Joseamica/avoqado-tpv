@@ -6912,6 +6912,133 @@ class AngelPayPaymentViewModelTest {
         totalOtherPayments = java.math.BigDecimal.ZERO, totalProductsSold = 0, durationMinutes = null,
     )
 
+    // ── hz:734e1db4:D2: con la franja «Sin conexión con Avoqado» ya puesta no se pregunta por la caja ──
+    // Medido en dos N86 con el SERVIDOR colgado: ~25 s por venta antes de «Forma de pago», para acabar en la caja guardada.
+
+    private fun conFranja() = com.jaac.avoqado_tpv.core.util.ConnectionStateManager().apply { setServerConnected(false) }
+
+    @Test
+    fun `P1 D2 con la franja puesta no se pregunta por la caja y el efectivo usa la guardada`() = runTest(testDispatcher) {
+        every { authRepository.getVenueId() } returns "v1"
+        every { authRepository.getStaffId() } returns "s1"
+        coEvery { shiftRepository.getCurrentShift("v1") } coAnswers { kotlinx.coroutines.awaitCancellation() } // colgado
+        coEvery { shiftRepository.getCachedOpenShift("v1") } returns turnoGuardado("shift-guardado")
+        val ctxSlot = slot<com.jaac.avoqado_tpv.features.payment.domain.model.PaymentContext>()
+        coEvery { recordPaymentUseCase(capture(ctxSlot), any(), any(), any()) } returns
+            Result.failure(java.net.ConnectException("ECONNREFUSED"))
+        val vm = createViewModel(connectionStateManager = conFranja())
+        try {
+            vm.initPayment(amount = "100.00")
+            assertThat(esperarQueSalgaDeIdle(vm)).isNotInstanceOf(AngelPayPaymentState.Error::class.java)
+
+            vm.startCashPayment()
+            runCurrent()
+            advanceUntilIdle()
+
+            esperarDesenlace(vm)
+            assertThat(ctxSlot.captured.shiftId).isEqualTo("shift-guardado")
+            coVerify(exactly = 0) { shiftRepository.getCurrentShift(any(), any()) }
+        } finally {
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `P1 D2 con la franja la tarjeta se apaga, y al volver la conexion pregunta por la caja antes de cobrar`() = runTest(testDispatcher) {
+        every { authRepository.getVenueId() } returns "v1"
+        every { authRepository.getStaffId() } returns "s1"
+        // Mientras tanto otro aparato cerró la caja: la guardada ya no vale para una tarjeta.
+        coEvery { shiftRepository.getCurrentShift("v1") } returns com.jaac.avoqado_tpv.core.domain.models.Result.Success(null)
+        coEvery { shiftRepository.getCachedOpenShift("v1") } returns turnoGuardado("shift-guardado")
+        val conexion = conFranja()
+        val vm = createViewModel(connectionStateManager = conexion)
+        // Sin suspender nunca: en cuanto el cuerpo suelta el hilo, `runTest` adelanta el reloj virtual y vence el tope de 12 s
+        // antes de que conteste el hilo de IO.
+        fun hasta(condicion: (AngelPayPaymentState) -> Boolean): AngelPayPaymentState {
+            repeat((TOPE_DE_ESPERA_MS / 10).toInt()) {
+                runCurrent()
+                vm.state.value.let { if (condicion(it)) return it }
+                Thread.sleep(10)
+            }
+            error("no llegó: ${vm.state.value}")
+        }
+        try {
+            vm.flujoSdkForzadoParaPruebas = true
+            vm.initPayment(amount = "100.00")
+            hasta { it !is AngelPayPaymentState.Idle }
+            vm.skipTip("100.00", null)
+            val metodos = hasta { it is AngelPayPaymentState.SelectingMerchant } as AngelPayPaymentState.SelectingMerchant
+            assertThat(metodos.motivoSinTarjeta).isNotNull()
+            coVerify(exactly = 0) { shiftRepository.getCurrentShift(any(), any()) }
+
+            conexion.setServerConnected(true)
+            hasta { (it as? AngelPayPaymentState.SelectingMerchant)?.motivoSinTarjeta == null }
+            vm.startCardPayment()
+            val estado = hasta { it is AngelPayPaymentState.Error } as AngelPayPaymentState.Error
+            assertThat(estado.message).contains("abrir la caja")
+            coVerify(exactly = 1) { shiftRepository.getCurrentShift("v1", any()) }
+            coVerify(exactly = 0) { paymentAttemptLedger.openAttempt(any(), any(), any(), any(), any(), any(), any(), any()) }
+        } finally {
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `P1 D2 con la franja y sin caja guardada se sigue preguntando`() = runTest(testDispatcher) {
+        every { authRepository.getVenueId() } returns "v1"
+        every { authRepository.getStaffId() } returns "s1"
+        // Sólo falló el latido: la caja sí contesta (Codex, 25-nov). No se bloquea la venta.
+        coEvery { shiftRepository.getCurrentShift("v1") } returns
+            com.jaac.avoqado_tpv.core.domain.models.Result.Success(turnoGuardado("shift-vigente"))
+        coEvery { shiftRepository.getCachedOpenShift("v1") } returns null
+        val vm = createViewModel(connectionStateManager = conFranja())
+        try {
+            vm.initPayment(amount = "100.00")
+            assertThat(esperarQueSalgaDeIdle(vm)).isNotInstanceOf(AngelPayPaymentState.Error::class.java)
+            coVerify(exactly = 1) { shiftRepository.getCurrentShift("v1", any()) }
+        } finally {
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `P1 D2 con la caja abierta aqui y sin aceptar por el SERVIDOR la tarjeta sigue encendida`() = runTest(testDispatcher) {
+        every { authRepository.getVenueId() } returns "v1"
+        every { authRepository.getStaffId() } returns "s1"
+        // Auditoría r1 #1: se abrió la caja durante la caída. El repositorio la contesta sin red, así que no hay espera que ahorrar.
+        val caja = turnoGuardado("caja-local").copy(localShiftSessionId = "caja-local")
+        coEvery { shiftRepository.getCurrentShift("v1") } returns com.jaac.avoqado_tpv.core.domain.models.Result.Success(caja)
+        coEvery { shiftRepository.getCachedOpenShift("v1") } returns caja
+        val vm = createViewModel(connectionStateManager = conFranja())
+        try {
+            vm.initPayment(amount = "100.00")
+            esperarQueSalgaDeIdle(vm)
+            vm.skipTip("100.00", null)
+            val metodos = esperarEstado(vm) { it is AngelPayPaymentState.SelectingMerchant } as AngelPayPaymentState.SelectingMerchant
+            assertThat(metodos.motivoSinTarjeta).isNull()
+        } finally {
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `P1 D2 un cobro REMOTO del POS sigue preguntando por la caja aunque haya franja`() = runTest(testDispatcher) {
+        every { authRepository.getVenueId() } returns "v1"
+        every { authRepository.getStaffId() } returns "s1"
+        coEvery { shiftRepository.getCurrentShift("v1") } returns sinServidor()
+        coEvery { shiftRepository.getCachedOpenShift("v1") } returns turnoGuardado("shift-guardado")
+        val vm = createViewModel(connectionStateManager = conFranja())
+        try {
+            vm.setSocketPaymentSource("SOCKET", "req-remoto-con-franja")
+            vm.initPayment(amount = "100.00")
+            assertThat(esperarQueSalgaDeIdle(vm)).isInstanceOf(AngelPayPaymentState.Error::class.java)
+            coVerify(exactly = 1) { shiftRepository.getCurrentShift("v1", any()) }
+            coVerify(exactly = 0) { shiftRepository.getCachedOpenShift(any()) }
+        } finally {
+            vm.viewModelScope.cancel()
+        }
+    }
+
     @Test
     fun `P1 sin servidor, el efectivo se cobra con el ultimo turno abierto guardado`() = runTest(testDispatcher) {
         every { authRepository.getVenueId() } returns "v1"

@@ -446,6 +446,24 @@ class ShiftReplayRoomTest {
         assertThat(subir()(saleA.toQueuedPayment())).isEqualTo(SyncOutcome.Synced)
     }
 
+    /** N86 y PAX, 30-dic: la pantalla pedía los totales al aceptarse la caja, 0.1 s antes de que subiera su cobro, y nadie avisaba después. */
+    @Test fun `D3 avisa que subieron los cobros despues de registrarlos y no avisa en una pasada vacia`() = runTest {
+        val a = rechazada()
+        sale(claimed = false)
+        val events = mutableListOf<String>()
+        serveOpens(events); serveCashSales()
+        coEvery { sales.pagar(venue, any(), any()) } coAnswers {
+            events += "cobro"
+            json("""{"success":true,"payment":{"paymentId":"${secondArg<String>()}","orderId":"${secondArg<String>()}","status":"COMPLETED","orderTotalCents":1000}}""")
+        }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { repo.cobrosSubidos.collect { events += "aviso" } }
+        repo.reenviarCajaRechazada(venue, a.localSessionId)
+        worker().doWork(); runCurrent()
+        assertThat(events).containsExactly("open:${a.localSessionId}", "cobro", "aviso").inOrder()
+        worker().doWork(); runCurrent()
+        assertThat(events).hasSize(3)
+    }
+
     @Test fun `D3 si otro aparato ya tenia caja la ventana lo dice en vez de que la acepto`() = runTest {
         val a = rechazada()
         assertThat(repo.reenviarCajaRechazada(venue, a.localSessionId)).isTrue()

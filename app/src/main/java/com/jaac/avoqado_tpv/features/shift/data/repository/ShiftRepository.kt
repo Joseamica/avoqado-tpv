@@ -130,6 +130,12 @@ class ShiftRepository(
      */
     val shiftChanges: kotlinx.coroutines.flow.SharedFlow<Unit> = _shiftChanges.asSharedFlow()
 
+    private val _cobrosSubidos = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /** hz:ce2d6088:D3 · Subieron cobros guardados: los totales que el servidor dio antes ya no son los de hoy. Aparte de [shiftChanges]: la caja no cambió. */
+    val cobrosSubidos: kotlinx.coroutines.flow.SharedFlow<Unit> = _cobrosSubidos.asSharedFlow()
+    fun avisarCobrosSubidos() { _cobrosSubidos.tryEmit(Unit) }
+
     /**
      * Check if Shift System is enabled
      * Used by UI and Logic to bypass shift requirements

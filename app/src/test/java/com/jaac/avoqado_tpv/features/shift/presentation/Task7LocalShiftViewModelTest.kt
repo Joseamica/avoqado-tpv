@@ -55,6 +55,7 @@ class Task7LocalShiftViewModelTest {
         every { storage.getToken() } returns "token"
         every { storage.isShiftSystemEnabled() } returns true
         every { repo.shiftChanges } returns changes
+        every { repo.cobrosSubidos } returns MutableSharedFlow()
         every { events.connectionRestoredEvents } returns MutableSharedFlow()
         every { connectivity.observe() } returns network
         every { connectivity.getCurrentNetworkStatus() } returns com.jaac.avoqado_tpv.core.util.NetworkStatus.Available

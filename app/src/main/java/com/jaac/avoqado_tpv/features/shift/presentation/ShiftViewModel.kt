@@ -194,6 +194,7 @@ class ShiftViewModel @Inject constructor(
         loadCurrentShift()
         listenToConnectionRestored()
         observeShiftChanges()
+        observarCobrosSubidos()
         timber.log.Timber.d("[PERF] ShiftVM.init ALL LAUNCHED")
     }
 
@@ -353,6 +354,17 @@ class ShiftViewModel @Inject constructor(
                 // El historial abierto era una foto: seguía diciendo «Cierre pendiente» de una caja ya cerrada (hz:ce2d6088:D4).
                 _localHistory.value?.let { loadLocalHistory(it.offset, refresco = true) }
             }
+        }
+    }
+
+    /**
+     * hz:ce2d6088:D3 · Al volver a mandar una caja con internet, los totales se pedían 0.1 s antes de que subiera su cobro y se quedaban en
+     * «TOTALES CONFIRMADOS · Ventas: $0.00» (N86 y PAX, 30-dic). Sólo con la caja abierta a la vista: a medio cierre, o con un aviso en
+     * pantalla, una recarga lo taparía (M-4).
+     */
+    private fun observarCobrosSubidos() {
+        viewModelScope.launch {
+            shiftRepository.cobrosSubidos.collect { if (_state.value is ShiftState.ShiftActive) loadCurrentShift() }
         }
     }
 

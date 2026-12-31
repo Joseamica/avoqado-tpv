@@ -32,6 +32,7 @@ import com.jaac.avoqado_tpv.features.tables.presentation.queSeTocan
 import com.jaac.avoqado_tpv.features.tables.presentation.seLlama
 import com.jaac.avoqado_tpv.features.tables.presentation.textos
 import com.jaac.avoqado_tpv.features.tables.presentation.textosCortados
+import com.jaac.avoqado_tpv.features.tables.presentation.textosPintados
 import com.jaac.avoqado_tpv.features.tables.presentation.tocar
 import com.jaac.avoqado_tpv.features.tables.presentation.tocarConElDedo
 import org.junit.After
@@ -40,6 +41,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import kotlin.math.abs
 
 /** hz:2eb4740a:D13 · El descuento que se pone solo, en la hoja de la venta y en la ficha del producto de Cobrar. */
 @RunWith(RobolectricTestRunner::class)
@@ -52,11 +54,12 @@ class AutomaticoEnLaHojaTest {
 
     private val latte = CartItem(type = CartItemType.ProductItem("p-1"), name = "Latte", unitPriceCents = 5000, automatico = horaFeliz)
     private val venta = mutableStateOf(CartState(items = listOf(latte)))
+    private val tocados = mutableListOf<String>()
 
     private fun hoja() = nodos {
         CartDetailsSheet(
-            cartState = venta.value, customerName = null, onCustomerTap = {}, onClose = {}, onClearCart = {}, onRemoveItem = {},
-            onIncrementQuantity = {}, onDecrementQuantity = {}, onAddNote = {}, onApplyTax = null, onCharge = {},
+            cartState = venta.value, customerName = null, onCustomerTap = {}, onClose = {}, onClearCart = {}, onRemoveItem = { tocados += "bote $it" },
+            onIncrementQuantity = { tocados += "+ $it" }, onDecrementQuantity = { tocados += "− $it" }, onAddNote = {}, onApplyTax = null, onCharge = {},
             onCambiarAutomatico = { id, quitar ->
                 venta.value = venta.value.copy(items = venta.value.items.map { if (it.id == id) it.copy(automaticoQuitado = quitar) else it })
             },
@@ -147,7 +150,8 @@ class AutomaticoEnLaHojaTest {
         return laVentanaAhora()
     }
 
-    private fun SemanticsNode.seVeCompleto() = size.height > 0 && boundsInRoot.height >= size.height - 1
+    private fun SemanticsNode.seVeCompleto() =
+        size.height > 0 && boundsInRoot.height >= size.height - 1 && boundsInRoot.width >= size.width - 1
 
     /** Codex código r2 #1 (hz:2eb4740a:D14): los extras empujaban el motivo fuera de la ventana y «Aplicar» nunca se prendía. */
     @Test
@@ -193,6 +197,39 @@ class AutomaticoEnLaHojaTest {
 
         tocarElDeNuez(abrir(dulce("Nuez", 500, quinceExtras)))
         assertThat(hastaAbajo().single { it.dice(PREGUNTA_DE_QUITAR) }.seVeCompleto()).isTrue()
+    }
+
+    /** hz:2eb4740a:D14 · Los extras se cortaban a un renglón junto al bote, que borra al primer toque. */
+    @Test
+    fun `en la hoja dos iguales se leen con todos sus extras, y menos, mas y el bote son de cada uno`() {
+        conLetraGrande()
+        val lattes = listOf("Vainilla", "Caramelo").map { extra ->
+            latte.copy(id = extra, automatico = null, selectedModifiers = listOf("Leche de avena", extra).map { SelectedModifier("g", "Extras", it, it, 0) })
+        }
+        venta.value = CartState(items = lattes)
+        val pantalla = hoja()
+
+        for (uno in lattes) {
+            val losExtras = "Leche de avena, ${uno.id}"
+            assertThat(textosCortados()).containsNoneOf("Latte", losExtras) // el Total queda abajo: se desliza hasta él
+            val extras = pantalla.single { it.dice(losExtras) }
+            for (boton in listOf("Quitar uno", "Agregar uno", "Quitar")) {
+                val suyo = pantalla.queSeTocan().filter { it.seLlama(boton) }.minBy { abs(it.boundsInRoot.center.y - extras.boundsInRoot.center.y) }
+                assertThat(suyo.seVeCompleto()).isTrue()
+                suyo.tocar()
+            }
+        }
+        assertThat(tocados).containsExactly("− Vainilla", "+ Vainilla", "bote Vainilla", "− Caramelo", "+ Caramelo", "bote Caramelo").inOrder()
+    }
+
+    @Test
+    fun `en la hoja un nombre largo se lee completo sin esperar a que se deslice`() {
+        conLetraGrande()
+        venta.value = CartState(items = listOf(latte.copy(name = "Corte de cabello y barba", automatico = null)))
+        val menos = hoja().queSeTocan().single { it.seLlama("Quitar uno") }
+        val (nombre, medida) = textosPintados().single { (nodo, _) -> nodo.dice("Corte de cabello y barba") }
+        assertThat(nombre.positionInRoot.x + medida.size.width).isAtMost(menos.positionInRoot.x)
+        assertThat(textosCortados()).doesNotContain("Corte de cabello y barba")
     }
 
     @Test

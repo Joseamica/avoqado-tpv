@@ -2,7 +2,6 @@ package com.jaac.avoqado_tpv.features.checkout.presentation.components.cart
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -605,16 +604,13 @@ private fun CartItemRow(
         }
         Spacer(modifier = Modifier.width(12.dp))
 
+        // Completos, en los renglones que hagan falta: el bote borra al primer toque y dos iguales sólo se distinguen por sus extras.
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = item.name,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                softWrap = false,
                 color = MaterialTheme.colorScheme.onSurface,
-                // Nombre largo → se desliza solo hacia la izquierda (marquee).
-                modifier = Modifier.basicMarquee(),
             )
             val subtitle = item.modifiersSummary ?: item.itemNote
             if (!subtitle.isNullOrBlank()) {
@@ -622,8 +618,6 @@ private fun CartItemRow(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

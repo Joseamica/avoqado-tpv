@@ -390,16 +390,23 @@ class SoloEfectivoSinRedTest {
         notes = null, createdAt = Instant.EPOCH, updatedAt = Instant.EPOCH, version = 4,
     )
 
+    private var relecturas = 0
+
     /** El MESERO cobra $25.00 en efectivo de una mesa que debía $272.00. [lectura] = lo que contesta el SERVIDOR al releer la cuenta. */
-    private fun reciboDeUnAbonoEnEfectivo(seRegistra: Boolean, lectura: Result<Order>): PaymentState.Success {
+    private fun reciboDeUnAbonoEnEfectivo(
+        seRegistra: Boolean,
+        lectura: Result<Order>,
+        falla: Exception = java.io.IOException("sin conexión"),
+    ): PaymentState.Success {
+        relecturas = 0
         val viewModel = blumon(
-            ordenes = mockk(relaxed = true) { coEvery { getOrder(any(), any()) } returns lectura },
+            ordenes = mockk(relaxed = true) { coEvery { getOrder(any(), any()) } answers { relecturas++; lectura } },
             copiaLocal = mockk(relaxed = true) { coEvery { getLocalOrder("orden-1") } returns cuentaConSaldo("272.00") },
             cola = mockk(relaxed = true) { coEvery { enqueue(any()) } returns Result.success(Unit) },
         )
         try {
             coEvery { registrarPago(context = any(), cardDetails = any(), authorizationNumber = any(), referenceNumber = any()) } returns
-                if (seRegistra) Result.success(recibo()) else Result.failure(java.io.IOException("sin conexión"))
+                if (seRegistra) Result.success(recibo()) else Result.failure(falla)
             viewModel.setSoloEfectivo(true)
             viewModel.submitAmountDirectToMerchant("25.00", orderId = "orden-1", orderNumber = "ORD-1", skipLocalOrderValidation = true)
             esperarMetodoDePago(viewModel)
@@ -424,6 +431,20 @@ class SoloEfectivoSinRedTest {
         assertThat(exito.remainingBalance).isNull()
     }
 
+    /** hz:cceb81fb:D1: el cobro ya agotó su plazo; releer la cuenta le sumaba hasta 25 s más a la CAJERA antes de «Total pagado». */
+    @Test
+    fun `D1 si el SERVIDOR no contesto el cobro no se relee la cuenta - los productos salen de la copia`() = runTest {
+        val exito = reciboDeUnAbonoEnEfectivo(
+            seRegistra = false, lectura = Result.success(cuentaConSaldo("272.00")), falla = java.net.SocketTimeoutException("timeout"),
+        )
+        assertThat(relecturas).isEqualTo(0)
+        assertThat(exito.orderItems).hasSize(1)
+        assertThat(exito.remainingBalance).isNull()
+        // Lo que falla al instante sigue releyendo, como siempre.
+        reciboDeUnAbonoEnEfectivo(seRegistra = false, lectura = Result.success(cuentaConSaldo("272.00")))
+        assertThat(relecturas).isEqualTo(1)
+    }
+
     @Test
     fun `D2 registrado pero sin poder releer la cuenta tampoco se usa la copia vieja`() = runTest {
         val exito = reciboDeUnAbonoEnEfectivo(seRegistra = true, lectura = Result.failure(java.io.IOException("sin conexión")))
@@ -442,7 +463,7 @@ class SoloEfectivoSinRedTest {
         listOf("sandbox", "production").forEach { variante ->
             val vm = java.io.File("src/$variante/java/com/jaac/avoqado_tpv/features/payment/presentation/PaymentViewModel.kt").readText()
             assertThat(vm).contains("remainingBalance = backendOrder?.remainingBalance,")
-            val enCola = vm.substringAfter("loadOrderData(orderIdForFlow, copiaLocalSiServidorMudo = true)").substringBefore("}.onFailure")
+            val enCola = vm.substringAfter("loadOrderData(orderIdForFlow, copiaLocal = sinRespuesta || connectionStateManager.servidorMudo())").substringBefore("}.onFailure")
             assertThat(enCola).contains("remainingBalance = null,")
             // Codex r1 #2: el encolado de la tarjeta no se lanza desde la pantalla, que puede haberse cerrado (D2 en PaymentViewModelTest).
             assertThat(Regex("""viewModelScope\.launch \{\s*handleOfflineQueueOutcome\(""").containsMatchIn(vm)).isFalse()

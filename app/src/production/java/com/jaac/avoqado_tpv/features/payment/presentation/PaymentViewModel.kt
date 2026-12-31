@@ -6948,7 +6948,8 @@ class PaymentViewModel @Inject constructor(
                         context = context,
                         cardDetails = CardDetails.CASH,
                         authorizationNumber = "EFECTIVO",
-                        referenceNumber = cashReference
+                        referenceNumber = cashReference,
+                        insistir = folioDelIntento != null,
                     )
                 }
 
@@ -7012,8 +7013,10 @@ class PaymentViewModel @Inject constructor(
                         // esta fila lleva el terminalPaymentRequestId del cobro que mandó la tablet.
                         runCatching { PaymentSyncScheduler.runNow(appContext) }
 
-                        // 📴 El efectivo quedó EN COLA: con la franja de «sin servidor», la copia local (97042c, Codex r3 #3).
-                        val orderData = loadOrderData(orderIdForFlow, copiaLocalSiServidorMudo = true)
+                        // 📴 El efectivo quedó EN COLA: con la franja de «sin servidor», o si su envío agotó el plazo (hz:cceb81fb:D1), la copia
+                        // local (97042c, Codex r3 #3). Un folio no tiene copia local.
+                        val sinRespuesta = folioDelIntento == null && error is java.io.InterruptedIOException
+                        val orderData = loadOrderData(orderIdForFlow, copiaLocal = sinRespuesta || connectionStateManager.servidorMudo())
                         _state.value = PaymentState.Success(
                             authCode = "EFECTIVO",
                             amount = currentState.totalAmount,
@@ -9210,8 +9213,8 @@ class PaymentViewModel @Inject constructor(
 
     private suspend fun loadOrderData(
         orderId: String?,
-        /** Sólo el efectivo que quedó EN COLA: con la franja, el GET sólo esperaría su plazo (~25 s) y el servidor aún no tiene ese pago. */
-        copiaLocalSiServidorMudo: Boolean = false,
+        /** Sólo el efectivo que quedó EN COLA y el servidor no contesta: el GET sólo esperaría su plazo (~25 s) y aún no tiene ese pago. */
+        copiaLocal: Boolean = false,
     ): OrderData? {
         if (orderId == null) {
             Timber.d("📦 [Order Data] Skipping load - Fast payment (no order)")
@@ -9221,7 +9224,7 @@ class PaymentViewModel @Inject constructor(
         Timber.d("📦 [Order Data] Loading data for order: $orderId")
         return try {
             val venueId = currentVenueId ?: authRepository.getVenueId()
-            val backendOrder = if (!venueId.isNullOrBlank() && !(copiaLocalSiServidorMudo && connectionStateManager.servidorMudo())) {
+            val backendOrder = if (!venueId.isNullOrBlank() && !copiaLocal) {
                 val result = orderRepository.getOrder(
                     venueId = venueId,
                     orderId = orderId

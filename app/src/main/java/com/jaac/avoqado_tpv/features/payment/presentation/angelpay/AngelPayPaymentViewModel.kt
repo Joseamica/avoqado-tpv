@@ -3111,6 +3111,7 @@ class AngelPayPaymentViewModel @Inject constructor(
                         cardDetails = CardDetails.CASH,
                         authorizationNumber = "EFECTIVO",
                         referenceNumber = referencia,
+                        insistir = folioDelIntento != null,
                     )
                 }
 

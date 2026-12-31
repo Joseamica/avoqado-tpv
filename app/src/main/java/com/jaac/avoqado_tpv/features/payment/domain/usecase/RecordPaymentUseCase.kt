@@ -206,6 +206,8 @@ class RecordPaymentUseCase @Inject constructor(
         authorizationNumber: String,
         referenceNumber: String,
         alreadyQueued: Boolean = false,
+        /** Efectivo de un folio de «Pedidos por pagar»: repite aunque nadie conteste; en la cola pierde su comanda de apoyo (hz:nube0000:na541080). */
+        insistir: Boolean = false,
     ): Result<PaymentReceipt> {
         // Seleccionar recorder basado en contexto (exhaustive when)
         val recorder = when (context) {
@@ -299,6 +301,7 @@ class RecordPaymentUseCase @Inject constructor(
             cardDetails = cardDetails,
             authorizationNumber = authorizationNumber,
             referenceNumber = referenceNumber,
+            unSoloPlazo = cashClaim != null && !insistir,
         )
         if (cashClaim != null) {
             val token = requireNotNull(cashClaim.claimToken)
@@ -348,13 +351,15 @@ class RecordPaymentUseCase @Inject constructor(
         cardDetails: CardDetails,
         authorizationNumber: String,
         referenceNumber: String,
+        /** Efectivo en vivo: si se agotó un plazo sin respuesta, no se espera otro (ver abajo). */
+        unSoloPlazo: Boolean = false,
     ): Result<PaymentReceipt> {
         var lastError: Exception? = null
         // Encargo 29ef3d (Codex r1): el último error puede ser un plazo vencido aunque un intento anterior SÍ tuviera
         // respuesta (500, 429…). Ése viaja como `suppressed` del final para que la cola cuente la pasada.
         var ultimoConRespuesta: Throwable? = null
 
-        repeat(MAX_RETRIES) { attemptIndex ->
+        for (attemptIndex in 0 until MAX_RETRIES) {
             val attemptNumber = attemptIndex + 1
 
             // Delay exponencial ANTES del intento (excepto el primero)
@@ -405,11 +410,18 @@ class RecordPaymentUseCase @Inject constructor(
             }
 
             Timber.w("⚠️ Retriable error (attempt $attemptNumber/$MAX_RETRIES): ${exception?.message}")
+
+            // hz:cceb81fb:D1 (founder, 31-dic): el efectivo ya está guardado y la cola lo sube con la misma llave. Si el servidor se cuelga
+            // antes de que salga la franja, la cajera espera UN plazo (~10 s), no cinco (~60 s medidos). Lo que falla al instante (sin
+            // internet, 503) sí se repite: no la hace esperar. Lo quitado el 21-nov (97042c) contaba también esas fallas.
+            if (unSoloPlazo && exception is java.io.InterruptedIOException) {
+                Timber.w("📴 Efectivo: el servidor no contestó en su plazo; queda en la cola | ref=$referenceNumber")
+                break
+            }
         }
 
-        // Si llegamos aquí, agotamos todos los intentos
-        Timber.e("❌ Payment recording failed after $MAX_RETRIES attempts")
-        // Copias locales: `lastError` y `ultimoConRespuesta` los cambia el lambda de `repeat` (sin smart cast).
+        // Si llegamos aquí, no hubo registro en vivo
+        Timber.e("❌ Payment recording failed")
         val errorFinal = lastError
         val conRespuesta = ultimoConRespuesta
         if (errorFinal != null && conRespuesta != null && conRespuesta !== errorFinal) {

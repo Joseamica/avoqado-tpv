@@ -642,17 +642,15 @@ class RecordPaymentUseCaseTest {
     }
 
     @Test
-    fun `P2 sin la franja los reintentos de siempre siguen - 503, plazo y luego 200 registra en vivo`() = runTest {
+    fun `P2 sin la franja los reintentos de siempre siguen - 503 y luego 200 registra en vivo`() = runTest {
         stubClaim()
         coEvery { fastRecorder.recordPayment(any(), any(), any(), any()) } returnsMany listOf(
-            Result.failure(BackendHttpException(503, "Servicio no disponible")),
-            Result.failure(java.net.SocketTimeoutException("timeout")),
-            Result.success(receipt),
+            Result.failure(BackendHttpException(503, "Servicio no disponible")), Result.success(receipt),
         )
 
         assertThat(conFranja(cashContext, CardDetails.CASH, authorization, reference).getOrNull()).isSameInstanceAs(receipt)
 
-        coVerify(exactly = 3) { fastRecorder.recordPayment(any(), any(), any(), any()) }
+        coVerify(exactly = 2) { fastRecorder.recordPayment(any(), any(), any(), any()) }
         coVerify(exactly = 1) { queue.markSynced(7L, ownToken) }
     }
 
@@ -682,17 +680,61 @@ class RecordPaymentUseCaseTest {
         coVerify(exactly = 0) { queue.release(any(), any(), any(), any()) }
     }
 
+    // hz:cceb81fb:D1 · el SERVIDOR se cuelga justo al cobrar y la franja todavía no sale: la cajera espera UN plazo, no cinco.
+
     @Test
-    fun `P2 efectivo que regresa en el segundo intento se registra en vivo`() = runTest {
-        stubClaim()
+    fun `D1 efectivo sin respuesta espera un solo plazo y va a la cola con su llave y sin sumar intento`() = runTest {
+        for (plazo in listOf(java.net.SocketTimeoutException("timeout"), java.io.InterruptedIOException("timeout"))) {
+            io.mockk.clearMocks(queue, fastRecorder); stubClaim(); stubRelease()
+            // Aunque el siguiente intento sí fuera a contestar: la cola lo sube y la pantalla pone el QR al subir.
+            coEvery { fastRecorder.recordPayment(any(), any(), any(), any()) } returnsMany listOf(Result.failure(plazo), Result.success(receipt))
+
+            val result = conFranja(cashContext, CardDetails.CASH, authorization, reference)
+
+            assertThat(result.exceptionOrNull()).isSameInstanceAs(plazo)
+            assertThat(useCase.isRetryable(result.exceptionOrNull())).isTrue()
+            coVerify(exactly = 1) { fastRecorder.recordPayment(any(), any(), any(), any()) }
+            coVerify(exactly = 1) { queue.release(7L, ownToken, 0, any()) }
+            coVerify(exactly = 0) { queue.markSynced(any(), any()) }
+            assertThat(stored?.syncStatus).isEqualTo(SyncStatus.PENDING)
+            assertThat(stored?.idempotencyKey).isEqualTo("de9d91c6-13fc-40e8-8044-27e129096ca8")
+        }
+    }
+
+    @Test
+    fun `D1 un 503 y luego un plazo tambien va a la cola y conserva que si hubo respuesta`() = runTest {
+        stubClaim(); stubRelease()
+        val plazo = java.net.SocketTimeoutException("timeout")
         coEvery { fastRecorder.recordPayment(any(), any(), any(), any()) } returnsMany listOf(
-            Result.failure(java.io.InterruptedIOException("timeout")), Result.success(receipt),
+            Result.failure(BackendHttpException(503, "Servicio no disponible")), Result.failure(plazo), Result.success(receipt),
         )
 
-        assertThat(conFranja(cashContext, CardDetails.CASH, authorization, reference).getOrNull()).isSameInstanceAs(receipt)
+        assertThat(conFranja(cashContext, CardDetails.CASH, authorization, reference).exceptionOrNull()).isSameInstanceAs(plazo)
 
         coVerify(exactly = 2) { fastRecorder.recordPayment(any(), any(), any(), any()) }
+        assertThat(com.jaac.avoqado_tpv.features.payment.domain.sync.nadieContesto(plazo)).isFalse()
+    }
+
+    @Test
+    fun `D1 el efectivo de un folio de Pedidos por pagar si insiste - en la cola perderia su comanda`() = runTest {
+        stubClaim()
+        coEvery { fastRecorder.recordPayment(any(), any(), any(), any()) } returnsMany listOf(
+            Result.failure(java.net.SocketTimeoutException("timeout")), Result.success(receipt),
+        )
+
+        assertThat(conFranja(cashContext, CardDetails.CASH, authorization, reference, insistir = true).getOrNull()).isSameInstanceAs(receipt)
+
         coVerify(exactly = 1) { queue.markSynced(7L, ownToken) }
+    }
+
+    @Test
+    fun `D1 la tarjeta y la cola conservan sus 5 intentos aunque nadie conteste`() = runTest {
+        coEvery { fastRecorder.recordPayment(any(), any(), any(), any()) } returns Result.failure(java.net.SocketTimeoutException("timeout"))
+
+        conFranja(cashContext.copy(merchantAccountId = "FULLTEST-merchant"), tarjeta, "auth", "ref-tarjeta")
+        conFranja(cashContext, CardDetails.CASH, authorization, reference, alreadyQueued = true)
+
+        coVerify(exactly = 10) { fastRecorder.recordPayment(any(), any(), any(), any()) }
     }
 
     @Test

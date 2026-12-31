@@ -5124,7 +5124,7 @@ class PaymentViewModelTest {
 
     private fun registroDelCobro(resultado: Result<PaymentReceipt>) {
         coEvery {
-            mockRecordPaymentUseCase(context = any(), cardDetails = any(), authorizationNumber = any(), referenceNumber = any())
+            mockRecordPaymentUseCase(any(), any(), any(), any(), any(), any())
         } returns resultado
     }
 
@@ -5183,6 +5183,8 @@ class PaymentViewModelTest {
             esperarEstado(viewModel) { it is PaymentState.Success }
 
             verify(exactly = 1) { despues.alConfirmarse(folioP4) }
+            // hz:cceb81fb:D1: un folio insiste aunque nadie conteste; en la cola perdería esta comanda.
+            coVerify(exactly = 1) { mockRecordPaymentUseCase(any(), any(), any(), any(), alreadyQueued = false, insistir = true) }
             assertThat(estadoAlLlamar).isNotInstanceOf(PaymentState.Success::class.java)
             assertThat((viewModel.state.value as PaymentState.Success).receipt?.paymentId).isEqualTo("pay-folio")
         } finally {
@@ -5202,6 +5204,8 @@ class PaymentViewModelTest {
             esperarEstado(viewModel) { it is PaymentState.Success }
 
             verify(exactly = 0) { despues.alConfirmarse(any()) }
+            // hz:cceb81fb:D1: sin folio, la CAJERA espera un solo plazo.
+            coVerify(exactly = 1) { mockRecordPaymentUseCase(any(), any(), any(), any(), alreadyQueued = false, insistir = false) }
         } finally {
             viewModel.viewModelScope.cancel()
         }

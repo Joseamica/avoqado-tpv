@@ -7762,7 +7762,7 @@ class AngelPayPaymentViewModelTest {
         every { authRepository.getVenueId() } returns "v1"
         every { authRepository.getStaffId() } returns "s1"
         every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(enableShifts = false)
-        coEvery { recordPaymentUseCase(any(), any(), any(), any()) } returns registro
+        coEvery { recordPaymentUseCase(any(), any(), any(), any(), any(), any()) } returns registro
     }
 
     @Test
@@ -7804,6 +7804,8 @@ class AngelPayPaymentViewModelTest {
             val final = esperarFinal(vm)
             assertThat((final as AngelPayPaymentState.Success).receipt?.paymentId).isEqualTo("pay-folio")
             verify(exactly = 1) { despues.alConfirmarse(folioP4) }
+            // hz:cceb81fb:D1: un folio insiste aunque nadie conteste; en la cola perdería esta comanda.
+            coVerify(exactly = 1) { recordPaymentUseCase(any(), any(), any(), any(), alreadyQueued = false, insistir = true) }
             assertThat((estadoAlLlamar as? AngelPayPaymentState.Success)?.receipt).isNull()
         } finally {
             vm.viewModelScope.cancel()
@@ -7823,6 +7825,8 @@ class AngelPayPaymentViewModelTest {
 
             assertThat(esperarFinal(vm)).isInstanceOf(AngelPayPaymentState.Success::class.java)
             verify(exactly = 0) { despues.alConfirmarse(any()) }
+            // hz:cceb81fb:D1: sin folio, la CAJERA espera un solo plazo.
+            coVerify(exactly = 1) { recordPaymentUseCase(any(), any(), any(), any(), alreadyQueued = false, insistir = false) }
         } finally {
             vm.viewModelScope.cancel()
         }

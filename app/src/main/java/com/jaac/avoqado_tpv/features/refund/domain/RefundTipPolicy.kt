@@ -72,8 +72,8 @@ internal fun resolveRefundTipSelection(
 }
 
 /**
- * Justo antes de pasar la tarjeta: por qué ya no vale lo que dice esta confirmación, o null. Mientras estuvo abierta, o debajo de otra pantalla, se pudo
- * registrar otro reembolso del mismo cobro, y su total y su propina ya son otros (hz:15ec4b14:D7, Codex r3 #2 y #3). La cola va primero: con ella
+ * Antes de CADA intento de abrir el lector: por qué ya no vale lo que se confirmó, o null. Mientras la confirmación estuvo abierta, o la tarjeta no se
+ * leyó, se pudo registrar otro reembolso del mismo cobro, y su total y su propina ya son otros (hz:15ec4b14:D7, Codex r3 y r4). La cola va primero: con ella
  * vacía, el SERVIDOR ya tiene todos los de esta terminal. Si no contesta se sigue como siempre: el registro ajusta lo que haga falta.
  */
 internal suspend fun otroReembolsoDelCobro(

@@ -176,6 +176,7 @@ fun PaymentScreen(
     refundTipCents: Int? = null,  // 💸 Optional explicit tip portion override (null = backend default proportional, 0 = sale-only)
     originalReferenceNumber: String? = null,  // 🧾 Hito 3: la referencia del cobro original (en uno del motor propio, su folio)
     alreadyRefunded: String? = null,  // 🧾 Hito 3: lo que ese cobro ya tiene reembolsado
+    antesDeReembolsar: suspend () -> String? = { null },  // 💸 hz:15ec4b14:D7: por qué ya no se hace este reembolso; null = adelante
     // 💳 PAY-LATER CONTEXT PARAMS
     wasPayLaterOrder: Boolean = false,  // 💳 True = order had customers (for contextual button)
     payLaterOrdersCount: Int = 0,  // 💳 Remaining pay-later orders count
@@ -670,6 +671,13 @@ fun PaymentScreen(
                         // 💸 REFUND MODE: Process refund instead of payment
                         if (isRefundMode && refundAmount != null && originalPaymentId != null) {
                             Timber.i("💸 [PaymentScreen] Refund mode detected - starting refund for payment: $originalPaymentId")
+
+                            // También tras «Reintentar», que vuelve aquí: mientras tanto se pudo registrar otro reembolso de ese cobro.
+                            antesDeReembolsar()?.let { motivo ->
+                                android.widget.Toast.makeText(context, motivo, android.widget.Toast.LENGTH_LONG).show()
+                                onRefundComplete()
+                                return@LaunchedEffect
+                            }
 
                             // Create RefundPayment context
                             val refundContext = PaymentContext.RefundPayment(

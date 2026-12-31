@@ -393,6 +393,27 @@ class HojaDelPagoTrasDevolverTest {
         assertThat(pagos.importeDeLaCaja(laLista())?.centavos).isEqualTo(500)
     }
 
+    /** Codex r4 #2: con la hoja de la caja a la vista entró otro reembolso, y «Reembolsar» abría con todo lo que quedaba en vez de los $5. */
+    @Test
+    fun `P1 si se registra otro reembolso con la hoja de la caja abierta, no ofrece todo lo que queda`() {
+        abrirDesdeVerEnPagos()
+        porId = { hay(pago) }
+        laCajaPide("p1")
+        enElServidor = pago.copy(refundedAmount = BigDecimal("4.00"))
+        RefundRecorder.avisarRegistrado()
+        esperar()
+        assertThat(pagos.getRefundAvailability(laHoja()!!).reason).startsWith("A este cobro ya se le hizo otro reembolso.")
+        pagos.initiateRefund(laHoja()!!)
+        esperar()
+        assertThat(nav.currentDestination?.route).isEqualTo(NavRoute.Payments.route)
+
+        // Cerrarla y abrirlo a mano ya es otra cosa: ahí elige quien usa la terminal.
+        pagos.dismissPaymentDetail()
+        pagos.showPaymentDetail(laLista())
+        entrarADevolver(laLista())
+        assertThat(paraDevolver).isNull()
+    }
+
     @Test
     fun `P1 lo que la terminal rechazo no reaparece al abrir ese pago a mano`() {
         abrirDesdeVerEnPagos()

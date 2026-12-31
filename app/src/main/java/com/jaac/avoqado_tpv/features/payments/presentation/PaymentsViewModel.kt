@@ -688,6 +688,7 @@ class PaymentsViewModel @Inject constructor(
 
     private fun mostrarDetalle(payment: Payment) {
         Timber.d("📋 [PaymentsViewModel] Showing payment detail: ${payment.id}")
+        if (yaNoVale(payment)) abiertoPorLaCaja = null
         _selectedPaymentForDetail.value = payment
         _showPaymentDetailSheet.value = true
     }
@@ -738,12 +739,15 @@ class PaymentsViewModel @Inject constructor(
 
     /**
      * Lo que eligió la caja para [payment], si aquí se abrió para eso y desde entonces no se le reembolsó nada más. Sobrevive a cerrar el detalle o a
-     * una tarjeta que no se leyó; se olvida cuando se abre otra solicitud de la caja. Con la lista sin recargar puede seguir saliendo: al confirmar se le
-     * pregunta al SERVIDOR (`otroReembolsoDelCobro`).
+     * una tarjeta que no se leyó; se olvida cuando se abre otra solicitud de la caja. Con la lista sin recargar puede seguir saliendo: antes de pedir la
+     * tarjeta se le pregunta al SERVIDOR (`otroReembolsoDelCobro`).
      */
     fun importeDeLaCaja(payment: Payment): ImportePedido? = abiertoPorLaCaja?.takeIf { (pago, _) ->
         pago.id == payment.id && (payment.refundedAmount ?: BigDecimal.ZERO) <= (pago.refundedAmount ?: BigDecimal.ZERO)
     }?.second
+
+    /** ¿A [payment] se le registró otro reembolso después de abrirlo la caja? La hoja que ella abrió no puede ofrecer entonces todo lo que queda. */
+    private fun yaNoVale(payment: Payment) = abiertoPorLaCaja?.first?.id == payment.id && importeDeLaCaja(payment) == null
 
     /** ¿Este pago tiene una devolución de AngelPay por confirmar o registrar? Se lee al abrir su detalle (por pago). */
     private suspend fun revisarDevolucionPorConfirmar(paymentId: String) {
@@ -834,6 +838,7 @@ class PaymentsViewModel @Inject constructor(
         if (orderKey in pendingRefundOrders && !(currentProcessor == ProcessorType.ANGELPAY && payment.id in porConfirmar)) {
             return RefundAvailability(false, "Hay un reembolso por confirmar. No vuelvas a reembolsar este pago.")
         }
+        if (!payment.isFullyRefunded && yaNoVale(payment)) return RefundAvailability(false, CAMBIO_CON_LA_HOJA_ABIERTA)
 
         if (paymentProcessor != null && paymentProcessor != currentProcessor) {
             val reason = when (paymentProcessor) {
@@ -890,6 +895,7 @@ class PaymentsViewModel @Inject constructor(
     private companion object {
         const val NO_ESTA_ESE_PAGO = "La terminal no encontró ese pago. Puede ser que quien la está usando no pueda ver los cobros de los demás."
         const val ABRIERON_OTRA_COSA = "En la terminal abrieron otra cosa mientras buscaba ese pago. Inténtalo otra vez."
+        const val CAMBIO_CON_LA_HOJA_ABIERTA = "A este cobro ya se le hizo otro reembolso. Ciérralo y pídelo otra vez desde la caja."
         const val SIN_PERMISO = "Quien está usando la terminal no tiene permiso para reembolsar. Que entre alguien que sí pueda e inténtalo otra vez."
         const val NO_SE_PUDO_BUSCAR = "La terminal no pudo cargar ese pago. Revisa su conexión e inténtalo otra vez."
     }

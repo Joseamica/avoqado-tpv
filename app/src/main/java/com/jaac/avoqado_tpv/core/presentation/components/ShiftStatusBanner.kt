@@ -75,6 +75,8 @@ import java.time.format.DateTimeFormatter
  * @param cachedInfo Cached shift info for offline display
  * @param onClick Callback when banner is tapped (navigate to Shifts screen)
  * @param modifier Modifier for customization
+ * @param zona La del negocio: la hora de apertura no es la del centro ni la del aparato. El Inicio siempre la da ([ConnectionBannerHost] la
+ *   exige); el valor por omisión es sólo para vistas previas y pruebas.
  * @param puedeAbrir Si su puesto abre la caja. Sin conexión no hay PIN de gerente que lo supla: se dice quién la abre. null = aquí no se puede
  *   abrir sin el servidor: ni se invita ni se señala a nadie.
  */
@@ -87,6 +89,7 @@ fun ShiftStatusBanner(
     modifier: Modifier = Modifier,
     localCaja: com.jaac.avoqado_tpv.features.shift.presentation.CajaLocalPresentation? = null,
     puedeAbrir: Boolean? = true,
+    zona: ZoneId = com.jaac.avoqado_tpv.core.util.VenueTimeZone.MEXICO,
 ) {
     // Determine which UI to show based on online/offline and cached state
     when {
@@ -119,6 +122,7 @@ fun ShiftStatusBanner(
         else -> {
             OnlineShiftBanner(
                 shift = shift,
+                zona = zona,
                 onClick = onClick,
                 modifier = modifier
             )
@@ -174,6 +178,7 @@ private fun LocalCajaBanner(
 @Composable
 private fun OnlineShiftBanner(
     shift: Shift?,
+    zona: ZoneId,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -230,7 +235,7 @@ private fun OnlineShiftBanner(
 
                         // Start time + duration
                         Text(
-                            text = formatShiftTime(shift.startTime, shift.durationMinutes),
+                            text = formatShiftTime(shift.startTime, shift.durationMinutes, zona),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
                         )
@@ -452,10 +457,10 @@ private fun OfflineUnknownBanner(
  * @param startTime ISO 8601 timestamp
  * @param durationMinutes Duration in minutes (null if shift is open but < 1 min)
  */
-private fun formatShiftTime(startTime: String, durationMinutes: Int?, zoneId: ZoneId = com.jaac.avoqado_tpv.core.util.VenueTimeZone.MEXICO): String {
+private fun formatShiftTime(startTime: String, durationMinutes: Int?, zona: ZoneId): String {
     return try {
         val instant = Instant.parse(startTime)
-        val localTime = instant.atZone(zoneId).toLocalTime()
+        val localTime = instant.atZone(zona).toLocalTime()
         val formatter = DateTimeFormatter.ofPattern("HH:mm")
         val formattedTime = localTime.format(formatter)
 

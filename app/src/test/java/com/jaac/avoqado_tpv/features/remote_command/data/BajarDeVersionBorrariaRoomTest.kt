@@ -17,6 +17,8 @@ import com.jaac.avoqado_tpv.core.data.local.entity.LocalCryptoOperationEntity
 import com.jaac.avoqado_tpv.core.data.local.entity.LocalShiftSessionEntity
 import com.jaac.avoqado_tpv.features.remote_command.domain.hayAlgoQueBajarDeVersionBorraria
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
+import com.jaac.avoqado_tpv.features.timeclock.data.local.ChecadaPendienteEntity
+import com.jaac.avoqado_tpv.features.timeclock.data.local.ENTRADA
 import com.jaac.avoqado_tpv.features.verification.data.local.PROOF_ROW_NUMBER_ONLY
 import com.jaac.avoqado_tpv.features.verification.data.local.ProofOfSaleQueueEntity
 import kotlinx.coroutines.test.runTest
@@ -162,5 +164,17 @@ class BajarDeVersionBorrariaRoomTest {
         dao.insertar(folio(1, "v1").copy(estado = EstadoDelIntento.NO_SE, reporte = EstadoDelReporte.CONCILIAR))
         assertThat(db.hayAlgoQueBajarDeVersionBorraria()).isTrue()
         assertThat(dao.contarSinRegistrador()).isEqualTo(0)
+    }
+
+    /** hz:47a60776:D2: una entrada hecha sin internet sólo existe en esta terminal, también la que el SERVIDOR no aceptó y su persona no ha leído. */
+    @Test fun `una checada por subir o rechazada frena bajar de version`() = runTest {
+        val dao = db.checadasPendientesDao()
+        assertThat(db.hayAlgoQueBajarDeVersionBorraria()).isFalse()
+        dao.guardar(ChecadaPendienteEntity("k1", "v2", null, "s1", ENTRADA, firma = "f", ocurrioAt = 1))
+        assertThat(db.hayAlgoQueBajarDeVersionBorraria()).isTrue()
+        dao.aRevision("k1", "YA_TIENE_SALIDA", "no")
+        assertThat(db.hayAlgoQueBajarDeVersionBorraria()).isTrue()
+        dao.borrar("k1")
+        assertThat(db.hayAlgoQueBajarDeVersionBorraria()).isFalse()
     }
 }

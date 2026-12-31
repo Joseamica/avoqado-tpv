@@ -262,7 +262,13 @@ class AuthRepository @Inject constructor(
         Timber.d("💾 Saving session to SecureStorage")
 
         // Save tokens (D19: con la misma llave que una renovación en vuelo, y los dos en una sola escritura)
-        synchronized(sesionLock) { secureStorage.saveSessionTokens(authResponse.accessToken, authResponse.refreshToken, authResponse.firmaDeAutor?.let { authResponse.staffId to it }) }
+        synchronized(sesionLock) {
+            secureStorage.saveSessionTokens(
+                authResponse.accessToken, authResponse.refreshToken,
+                firmaDeAutor = authResponse.firmaDeAutor?.let { authResponse.staffId to it },
+                firmaChecador = authResponse.firmaChecador?.let { authResponse.staffId to it },
+            )
+        }
 
         // Save auth context
         // hz:44e1b3e6:D1: si la retiraron mientras el SERVIDOR contestaba este PIN, sigue retirada; la sesión sólo sirve para subir lo guardado.
@@ -415,69 +421,40 @@ class AuthRepository @Inject constructor(
     private var turnoPie = 0L
 
     /**
-     * Verify PIN and create session for Timeclock
+     * hz:47a60776:D2: vuelve a pedir la sesión de quien ya está adentro, con el PIN que tecleó al entrar. Trae su firma del checador (la que falta en
+     * una sesión de antes de actualizar la app) y su puesto de hoy. Nunca cambia de persona ni de sucursal: si ese PIN ya es de alguien más, no guarda nada.
      *
-     * Used by Timeclock feature to verify employee identity and create
-     * a session so that subsequent API calls (getTimeEntries, clockIn, etc.) work.
-     *
-     * Flow:
-     * 1. Send PIN to backend
-     * 2. Receive tokens + staff info
-     * 3. Save session to SecureStorage (required for API calls)
-     * 4. Return staff info for Timeclock UI
-     *
-     * Note: Session is created here. When user presses "Done" on Timeclock screen,
-     * heartbeat/payment sync are started and user navigates to Home.
-     * If user presses "Back", the session should be cleared via logout().
-     *
-     * @param venueId Venue identifier
-     * @param pin 4-6 digit numeric PIN
-     * @return Result with staff info or error
+     * @return falla con [ApiException] si no se supo (sin red, el SERVIDOR no contestó); con otra excepción, si el SERVIDOR dijo que no.
      */
-    suspend fun verifyPinOnly(venueId: String, pin: String): kotlin.Result<com.jaac.avoqado_tpv.features.timeclock.presentation.StaffInfo> {
+    suspend fun comprobarMiPin(): kotlin.Result<Unit> {
+        val sesion = secureStorage.getRefreshToken()
+        val venueId = secureStorage.getVenueId()
+        val pin = secureStorage.getStaffPin()
+        val serialNumber = secureStorage.getSerialNumber()
+        if (venueId == null || pin == null || serialNumber == null) return kotlin.Result.failure(Exception("Sal y vuelve a entrar con tu PIN."))
+        val yaNoEsSuyo = kotlin.Result.failure<Unit>(Exception("Tu PIN ya cambió. Sal y vuelve a entrar con el nuevo."))
         return try {
-            Timber.d("📡 Verifying PIN for timeclock at venue $venueId")
-
-            val serialNumber = secureStorage.getSerialNumber()
-                ?: return kotlin.Result.failure(Exception("El dispositivo debe activarse primero"))
-
-            val request = PinLoginRequest(
-                pin = pin,
-                serialNumber = serialNumber
-            ).toDto()
-            val response = apiService.loginWithPin(venueId, request)
-
-            if (response.isSuccessful && response.body() != null) {
-                val authDto = response.body()!!
-                val authResponse = authDto.toDomain()
-
-                // Save session so API calls work (getTimeEntries, clockIn, etc.)
-                saveSession(authResponse)
-                refrescarDatosDelNegocio(authResponse.venueId)
-                Timber.d("✅ PIN verified and session saved for: ${authResponse.staff.displayName}")
-
-                kotlin.Result.success(
-                    com.jaac.avoqado_tpv.features.timeclock.presentation.StaffInfo(
-                        id = authResponse.staffId,
-                        name = authResponse.staff.displayName
-                    )
-                )
-            } else {
-                Timber.w("⚠️ PIN verification failed: HTTP ${response.code()}")
-                if (response.code() >= 500) return kotlin.Result.failure(ApiException.HttpError(response.code(), "verifyPin"))
-
-                val errorMessage = when (response.code()) {
-                    401 -> "PIN incorrecto"
-                    404 -> "Usuario no encontrado"
-                    429 -> "Demasiados intentos. Espera un momento."
-                    else -> "Error de verificación"
+            val response = apiService.loginWithPin(venueId, PinLoginRequest(pin = pin, serialNumber = serialNumber).toDto())
+            val nueva = response.body()?.toDomain()
+            when {
+                response.isSuccessful && nueva != null -> {
+                    if (nueva.staffId != secureStorage.getStaffId() || nueva.venueId != venueId) return yaNoEsSuyo
+                    // Si salió mientras tanto, esta respuesta no la vuelve a meter.
+                    if (!siSigueLaSesion(sesion) { saveSession(nueva) }) return kotlin.Result.failure(deOtraSesion().exception)
+                    kotlin.Result.success(Unit)
                 }
-
-                kotlin.Result.failure(Exception(errorMessage))
+                response.code() == 404 -> yaNoEsSuyo
+                response.code() in 400..499 && response.code() != 429 -> {
+                    val motivo = runCatching { JSONObject(response.errorBody()?.string().orEmpty()).optString("message") }.getOrNull()
+                    kotlin.Result.failure(Exception(motivo?.takeIf { it.isNotBlank() } ?: "Sal y vuelve a entrar con tu PIN."))
+                }
+                else -> kotlin.Result.failure(ApiException.HttpError(response.code(), "comprobarMiPin"))
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Timber.w(e, "❌ PIN verification failed")
-            kotlin.Result.failure(if (e is java.io.IOException) ApiException.NetworkError(e) else Exception("Error de conexión"))
+            kotlin.Result.failure(if (e is java.io.IOException) ApiException.NetworkError(e) else ApiException.Unknown(e))
         }
     }
 

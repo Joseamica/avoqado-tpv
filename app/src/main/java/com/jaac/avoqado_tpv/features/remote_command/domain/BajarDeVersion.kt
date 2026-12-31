@@ -31,6 +31,7 @@ private val REVISIONES_ANTES_DE_BAJAR_DE_VERSION: List<suspend AvoqadoDatabase.(
     { syncIntentDao().contarQueBajarDeVersionBorraria() },            // Mesas: por subir o rechazadas
     { localShiftSessionDao().contarQueBajarDeVersionBorraria() },     // cajas que el servidor no tiene
     { proofOfSaleQueueDao().contarQueBajarDeVersionBorraria() },      // fotos y números de vinculación (PlayTelecom)
+    { checadasPendientesDao().contarQueBajarDeVersionBorraria() },    // entradas y salidas del reloj checador
     { localCryptoOperationDao().contarQueBajarDeVersionBorraria() },  // cobros cripto sin desenlace del servidor
     { withContext(Dispatchers.IO) { libretaDao().contarSinTerminar() } }, // cobros con tarjeta del motor propio por registrar
 )
@@ -40,8 +41,8 @@ fun esBajarDeVersion(versionCode: Int?): Boolean =
     versionCode != null && versionCode < com.jaac.avoqado_tpv.BuildConfig.VERSION_CODE
 
 const val MENSAJE_BAJAR_DE_VERSION_BORRARIA =
-    "No se bajó de versión: borraría ventas de mesas, cortes de caja, cobros cripto, cobros con tarjeta por registrar o fotos y " +
-        "números de vinculación que no han subido o esperan revisión. Resuélvelos y vuelve a mandarla."
+    "No se bajó de versión: borraría ventas de mesas, cortes de caja, cobros cripto, cobros con tarjeta por registrar, checadas o " +
+        "fotos y números de vinculación que no han subido o esperan revisión. Resuélvelos y vuelve a mandarla."
 
 /** hz:b50625ca:D7: la Nexgo (sin el SDK de la PAX) no instala versiones de Avoqado; la actualiza AngelPay. */
 const val MENSAJE_SIN_ACTUALIZACIONES_DE_AVOQADO =

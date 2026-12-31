@@ -102,64 +102,30 @@ remove(KEY_TPV_REQUIRE_CLOCK_IN_PHOTO)
 remove(KEY_TPV_REQUIRE_CLOCK_OUT_PHOTO)
 ```
 
-**Key Code Pattern:**
-
-```kotlin
-// TimeclockViewModel.kt
-fun clockIn() {
-    viewModelScope.launch {
-        val settings = tpvSettingsRepository.getCurrentSettings()
-        val requirePhoto = settings.requireClockInPhoto
-
-        if (requirePhoto) {
-            // Show camera for selfie capture
-            // GPS is captured automatically when photo is taken
-            _events.emit(TimeclockEvent.ShowPhotoCapture(isClockOut = false))
-        } else {
-            // Clock in without photo
-            performClockIn(staffId, staffName, photoUrl = null)
-        }
-    }
-}
-
-private suspend fun performClockIn(staffId: String, staffName: String, photoUrl: String?) {
-    val settings = tpvSettingsRepository.getCurrentSettings()
-    val captureGps = settings.requireClockInPhoto // GPS auto-captured when photo required
-
-    val gpsLocation = if (captureGps) {
-        locationService.getCurrentLocation()
-    } else null
-
-    // Send to backend with photo URL + GPS coordinates
-}
-```
-
 ## Data Flow
 
-### Clock-In with Photo Verification
+One tap on Home is one check-in. It is stored on the terminal BEFORE any network call and sent by `ColaDeChecadas` (hz:47a60776:D2), so it works offline.
 
 ```
-1. User taps "Registrar entrada"
-2. TimeclockViewModel checks tpvSettingsRepository.getCurrentSettings().requireClockInPhoto
-3. If true:
-   a. Launch camera for selfie
-   b. Upload photo to Firebase Storage
-   c. Capture GPS location automatically
-   d. Send TimeEntry with:
-      - checkInPhotoUrl: "https://..."
-      - clockInLatitude: 19.4326
-      - clockInLongitude: -99.1332
-      - clockInAccuracy: 15.0 (meters)
-4. TimeEntry created in backend
-5. Success → Show confirmation
+Home (TimeclockStatusCard)
+  "Sin registro de entrada" → one tap        "Registrar salida" → "¿Registrar tu salida?" → confirm
+        │                                            │
+        └──────────────► TimeclockViewModel ◄────────┘
+                           photos, if TpvSettings asks for them (last confirm = the check-in)
+                                 │
+                           ColaDeChecadas.checar()
+                             1. Room `checadas_pendientes` + photos moved to filesDir/checadas
+                             2. GPS (if photos are required), then photos to Firebase, then
+                                POST mobile/venues/{venueId}/time-clock/registrar
+                             3. the person waits 12 s at most, then reads "guardada"
 ```
 
-### Clock-Out with Photo Verification
-
-Same flow but uses:
-- `requireClockOutPhoto` setting
-- `checkOutPhotoUrl` field
-- `clockOutLatitude/Longitude/Accuracy` fields
+- **Who:** the row carries `firmaChecador`, the signature the server returns at PIN login. No session is needed to send it, so it goes out whoever is logged in.
+- **Order:** per person, in the order they tapped. Unanswered rows retry forever; a row the server rejects is shown to its owner on Home until they tap "Entendido".
+- **Same key on every retry:** the server never registers the same check-in twice.
+- **Photos never lose a check-in:** after 24 h without uploading, the row goes without them.
+- **Clock-out fields:** `requireClockOutPhoto` (selfie) and `requireDepositPhoto` (voucher), `checkOutPhotoUrl`, `clockOutLatitude/Longitude/Accuracy`.
+- **PIN login itself still needs internet.**
 
 ## Database Schema
 
@@ -202,6 +168,7 @@ Tests covered:
 - [ ] TPV: No photo prompt when `requireClockInPhoto = false`
 - [ ] TPV: Same behavior for clock-out with `requireClockOutPhoto`
 - [ ] Offline: Settings cached for offline clock-in/out
+- [ ] Offline: clock-in/out is stored, survives killing the app, and goes out on its own when the network returns
 
 ## Migration Notes
 

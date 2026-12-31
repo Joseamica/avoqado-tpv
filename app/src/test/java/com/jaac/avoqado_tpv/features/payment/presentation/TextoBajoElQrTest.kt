@@ -11,9 +11,12 @@ class TextoBajoElQrTest {
         PaymentReceipt("pago-1", liga, "abc", BigDecimal("100.00"), BigDecimal.ZERO, serverStatus = estado)
     private val escanea = "Escanea el código QR para descargar el ticket y dejar una calificación"
 
-    @Test fun `con liga o esperando el recibo pide escanear como siempre`() {
+    @Test fun `con liga pide escanear como siempre`() {
         assertThat(textoBajoElQr(recibo("https://example.invalid/r/abc"))).isEqualTo(escanea)
-        assertThat(textoBajoElQr(null)).isEqualTo(escanea)
+    }
+
+    @Test fun `mientras no llega el recibo no pide escanear un cuadro vacio`() {
+        assertThat(textoBajoElQr(null)).isEqualTo("Preparando el ticket…")
     }
 
     @Test fun `registrado sin liga dice que ya quedo registrado`() {

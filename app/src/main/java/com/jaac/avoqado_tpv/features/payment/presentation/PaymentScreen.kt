@@ -3877,8 +3877,11 @@ internal fun letraDeLosBotonesDelTicket() = MaterialTheme.typography.labelMedium
 
 /** hz:6e9bf65f:D12: lo que dice bajo el cuadro del QR. */
 internal fun textoBajoElQr(receipt: com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt?): String =
-    if (registradoSinTicket(receipt)) "Ya quedó registrado en Avoqado"
-    else "Escanea el código QR para descargar el ticket y dejar una calificación"
+    when {
+        receipt == null -> "Preparando el ticket…" // hz:nube0000:nac9e359: todavía no hay QR que escanear
+        registradoSinTicket(receipt) -> "Ya quedó registrado en Avoqado"
+        else -> "Escanea el código QR para descargar el ticket y dejar una calificación"
+    }
 
 /**
  * D34: el botón de un cobro que dejó saldo. En la terminal dice «Continuar pagando $X» y abre la cuenta; en un abono que mandó

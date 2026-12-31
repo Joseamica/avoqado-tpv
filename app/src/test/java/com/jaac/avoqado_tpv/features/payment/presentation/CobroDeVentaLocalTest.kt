@@ -844,6 +844,34 @@ class CobroDeVentaLocalTest {
         assertThat((vm.state.value as PaymentState.Success).receipt!!.paymentId).isEqualTo("pago-2")
     }
 
+    // hz:nube0000:nac9e359: sin aviso, la pantalla pedía escanear un QR vacío y no decía que el efectivo quedó guardado.
+    @Test fun `el efectivo de Pago rapido o Mesas en cola dice que quedo guardado hasta que se registra`() = runTest {
+        pagoRapidoEnCola()
+        assertThat((vm.state.value as PaymentState.Success).pendingSyncMessage)
+            .isEqualTo("El cobro se guardó en la terminal y se sube solo: no lo cobres otra vez.")
+
+        coEvery { registrar(any(), any(), any(), any(), alreadyQueued = true) } returns
+            Result.success(PaymentReceipt("pago-2", liga, "abc", BigDecimal("100.00"), BigDecimal.ZERO, serverStatus = "COMPLETED"))
+        subeLaCola()
+        esperar("El aviso se quedó puesto") { (vm.state.value as PaymentState.Success).pendingSyncMessage == null }
+        assertThat((vm.state.value as PaymentState.Success).receipt!!.receiptUrl).isEqualTo(liga)
+    }
+
+    @Test fun `si el servidor rechaza el efectivo en cola el aviso deja de prometer que se sube solo`() = runTest {
+        val porRevisar = "Venta guardada: necesita revisión. Pide apoyo al gerente."
+        pagoRapidoEnCola()
+        val exito = vm.state.value as PaymentState.Success
+        val fila = dao.findByReference(exito.referenceNumber!!, "venue-1")!!
+
+        dejarFila(fila.copy(idempotencyKey = "c000000000000000000000099", syncStatus = "FAILED", claimToken = null)) // la de otro cobro no
+        sigueSinRegistrar("otra llave")
+        assertThat(vm.state.value).isEqualTo(exito)
+
+        dejarFila(fila.copy(syncStatus = "FAILED", claimToken = null))
+        esperar("Siguió prometiendo que se sube solo") { (vm.state.value as PaymentState.Success).pendingSyncMessage == porRevisar }
+        assertThat(vm.state.value).isEqualTo(exito.copy(pendingSyncMessage = porRevisar))
+    }
+
     @Test fun `D12 un pago que el servidor guardo con duda no se pinta como registrado`() = runTest {
         pagoRapidoEnCola()
         coEvery { registrar(any(), any(), any(), any(), alreadyQueued = true) } returns

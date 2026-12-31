@@ -101,7 +101,7 @@ fun ProductDetailSheet(
     val modifierTotalCents = elegidos.sumOf { it.priceInCents }
     val totalCents = basePriceCents + modifierTotalCents
     val formattedTotal = "$${String.format(java.util.Locale.US, "%,.2f", totalCents / 100.0)}"
-    val rebajaCents = automatico?.rebajaCents(totalCents.toLong()) ?: 0
+    val rebajaCents = automatico?.rebajaCents(totalCents.toLong(), piezas = 1) ?: 0
 
     // Groups sorted by displayOrder — same order the UI renders them.
     val orderedGroups = remember(product.id) {

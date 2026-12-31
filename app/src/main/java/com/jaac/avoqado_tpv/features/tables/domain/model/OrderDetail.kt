@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.tables.domain.model
 
 import com.google.gson.annotations.SerializedName
+import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeExtrasEnviados
 import java.math.BigDecimal
 
 /**
@@ -236,9 +237,14 @@ internal val OrderDetailItem.nombre: String
 internal val OrderDetailItem.loQueSeCobra: BigDecimal
     get() = chargedTotal ?: total
 
-/** hz:2eb4740a:D13: «Hora feliz · Café americano» si [descuento] es de un solo producto de esta cuenta; si no, [etiqueta] a secas. */
-internal fun OrderDetail.conSuProducto(etiqueta: String, descuento: OrderDiscountLine): String =
-    items.firstOrNull { it.id == descuento.itemId }?.let { "$etiqueta · ${it.nombre}" } ?: etiqueta
+/**
+ * hz:2eb4740a:D13: «Hora feliz · Café americano (Leche de avena)» si [descuento] es de un solo producto de esta cuenta; si no, [etiqueta] a
+ * secas. Con sus extras: dos iguales con el mismo descuento sólo se distinguen por ellos.
+ */
+internal fun OrderDetail.conSuProducto(etiqueta: String, descuento: OrderDiscountLine): String {
+    val producto = items.firstOrNull { it.id == descuento.itemId } ?: return etiqueta
+    return "$etiqueta · ${producto.nombre}" + etiquetaDeExtrasEnviados(producto.modifiers)?.let { " ($it)" }.orEmpty()
+}
 
 data class OrderDetailModifier(
     /**

@@ -19,7 +19,8 @@ class AutomaticosDeCajaTest {
 
     private fun regla(
         id: String = "r1",
-        value: Double = 10.0,
+        value: Double? = 10.0,
+        montoCents: Int? = null,
         priority: Int = 0,
         scope: String = "ITEM",
         productIds: List<String> = emptyList(),
@@ -30,13 +31,13 @@ class AutomaticosDeCajaTest {
         timeFrom: String? = null,
         timeUntil: String? = null,
     ) = ReglaAutomatica(
-        id = id, name = "Regla $id", value = value, priority = priority, scope = scope,
+        id = id, name = "Regla $id", value = value, montoCents = montoCents, priority = priority, scope = scope,
         productIds = productIds, categoryIds = categoryIds, validFrom = validFrom, validUntil = validUntil,
         daysOfWeek = daysOfWeek, timeFrom = timeFrom, timeUntil = timeUntil, firma = "firma-$id",
     )
 
-    private fun elegida(vararg reglas: ReglaAutomatica, producto: String = "p1", categoria: String? = "c1") =
-        AutomaticosDeCaja.elegir(reglas.toList(), producto, categoria, ahora, zona)?.id
+    private fun elegida(vararg reglas: ReglaAutomatica, producto: String = "p1", categoria: String? = "c1", precioCents: Long = 5000) =
+        AutomaticosDeCaja.elegir(reglas.toList(), producto, categoria, precioCents, ahora, zona)?.id
 
     @Test
     fun `la ventana de dias y horas contesta igual que el SERVIDOR`() {
@@ -123,6 +124,33 @@ class AutomaticosDeCajaTest {
         val b = regla(id = "b")
         assertEquals("a", elegida(a, b))
         assertEquals("a", elegida(b, a))
+    }
+
+    /** Tabla `rebajaDelAutomatico.json`, la misma del SERVIDOR y de ANDROID: gana la que más le rebaja a una pieza de ese precio. */
+    @Test
+    fun `entre un porcentaje y un monto gana la misma que en el SERVIDOR, lleguen en el orden que lleguen`() {
+        val casos = JsonParser.parseString(File("src/test/resources/rebajaDelAutomatico.json").readText()).asJsonObject.getAsJsonArray("gana")
+        assertTrue("La tabla llegó con ${casos.size()} casos", casos.size() >= 8)
+
+        casos.map { it.asJsonArray }.forEach { caso ->
+            val reglas = caso[1].asJsonArray.map { it.asJsonObject }.map {
+                regla(id = it["id"].asString, value = it["value"]?.asDouble, montoCents = it["montoCents"]?.asInt, priority = it["priority"].asInt)
+            }
+            listOf(reglas, reglas.reversed()).forEach {
+                assertEquals("$caso", caso[2].asString, elegida(*it.toTypedArray(), precioCents = caso[0].asLong))
+            }
+        }
+    }
+
+    @Test
+    fun `un precio grande se compara sin desbordarse`() {
+        // $300,000.00: el 20 % son $60,000 contra $1. En 32 bits, ese 20 % saldría negativo.
+        assertEquals("b", elegida(regla(id = "a", value = null, montoCents = 100), regla(id = "b", value = 20.0), precioCents = 30_000_000))
+    }
+
+    @Test
+    fun `dos porcentajes que se firman igual empatan y gana el id menor`() {
+        assertEquals("a", elegida(regla(id = "a", value = 10.001), regla(id = "b", value = 10.004)))
     }
 
     @Test

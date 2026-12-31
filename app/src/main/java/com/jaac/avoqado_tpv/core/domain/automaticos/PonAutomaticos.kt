@@ -13,8 +13,11 @@ class PonAutomaticos @Inject constructor(
     private val reglasDeCaja: ReglasDeCaja,
     private val secureStorage: SecureStorage,
 ) {
-    /** [catalogAt] es el de la bajada de ese producto: usa las reglas de esa misma o, sin pareja (el escáner), las de la más nueva. */
-    fun para(productId: String, categoryId: String?, catalogAt: String?): AutomaticoDelRenglon? {
+    /**
+     * [precioCents] es el de una pieza sin extras. [catalogAt] es el de la bajada de ese producto: usa las reglas de esa misma o, sin
+     * pareja (el escáner), las de la más nueva.
+     */
+    fun para(productId: String, categoryId: String?, precioCents: Long, catalogAt: String?): AutomaticoDelRenglon? {
         val bajadas = reglasDeCaja.bajadas
         val nueva = bajadas.firstOrNull() ?: return null
         val suya = bajadas.find { it.catalogAt == catalogAt } ?: nueva
@@ -22,7 +25,7 @@ class PonAutomaticos @Inject constructor(
         if (suya.reglas.isEmpty() || suya.venueId != secureStorage.getVenueId()) return null
         val ahora = reglasDeCaja.marcaDeSalida()
         val hora = horaDelServidor(nueva, ahora.arranque, ahora.transcurrido, ahora.reloj)
-        return AutomaticosDeCaja.elegir(suya.reglas, productId, categoryId, hora, VenueTimeZone.get(secureStorage))
-            ?.let { AutomaticoDelRenglon(it.id, it.name, it.value, it.firma, hora.toString()) }
+        return AutomaticosDeCaja.elegir(suya.reglas, productId, categoryId, precioCents, hora, VenueTimeZone.get(secureStorage))
+            ?.let { AutomaticoDelRenglon(it.id, it.name, it.value ?: 0.0, it.firma, hora.toString(), it.montoCents) }
     }
 }

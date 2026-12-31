@@ -46,6 +46,7 @@ import com.jaac.avoqado_tpv.features.tables.data.TARJETA_REGISTRANDOSE
 import com.jaac.avoqado_tpv.features.tables.data.TARJETA_SUBIENDOSE
 import com.jaac.avoqado_tpv.features.tables.data.TARJETA_SIN_REGISTRAR
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
+import com.jaac.avoqado_tpv.features.tables.data.SaldoSinRed
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.domain.EsperaDeMesa
 import com.jaac.avoqado_tpv.features.tables.domain.NivelDeEspera
@@ -57,6 +58,7 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.MenuProduct
 import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
+import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailModifier
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDiscountLine
 import com.jaac.avoqado_tpv.features.tables.domain.model.RenglonDeLaTarjeta
 import com.jaac.avoqado_tpv.features.tables.domain.model.SIN_MESA
@@ -506,14 +508,87 @@ class MesasEnPantallaTest {
         }
     }
 
-    private fun cuentaDe(check: OrderDetail?, cargando: Boolean = false, porActualizar: Boolean = false, totalPorCambiar: Boolean = false) = nodos {
+    private fun cuentaDe(
+        check: OrderDetail?,
+        cargando: Boolean = false,
+        porActualizar: Boolean = false,
+        totalPorCambiar: Boolean = false,
+        porEnviar: List<PendingRoundCart.Line> = emptyList(),
+        enLaCola: List<PendingRoundCart.Line> = emptyList(),
+        recienEnviadas: List<PendingRoundCart.Line> = emptyList(),
+        conInternet: Boolean = true,
+    ) = nodos {
         TableOrderScreenContent(
             session = TableSession.Active(tableId = "m10", tableNumber = "M10", areaName = "Salón", orderId = "orden-1", nombre = "Comida de Luis"),
             check = check, isLoadingCheck = cargando, checkLoadFailed = false, isSending = false, sendTakingLong = false,
-            pendingLines = emptyList(), queuedLines = emptyList(), porActualizar = porActualizar, totalPorCambiar = totalPorCambiar,
+            pendingLines = porEnviar, queuedLines = enLaCola, recienEnviadas = recienEnviadas, porActualizar = porActualizar,
+            totalPorCambiar = totalPorCambiar, isOnline = conInternet,
             readOnly = false, readOnlyForPayment = false, lockOwnerName = null, snackbarHostState = SnackbarHostState(),
             onNavigateBack = {}, onAddProducts = {}, onSendRound = {}, onRetryLoad = {}, onNavigateToCheckout = {},
         )
+    }
+
+    /** Una mesa abierta sin internet en esta terminal: [mandados], lo que ya se envió; [reabierta], la app se reinició y ya no los puede listar. */
+    private fun abiertaAqui(
+        saldo: SaldoSinRed,
+        mandados: List<PendingRoundCart.Line> = emptyList(),
+        porEnviar: List<PendingRoundCart.Line> = emptyList(),
+        reabierta: Boolean = false,
+    ) = nodos {
+        TableOrderScreenContent(
+            session = TableSession.Active(tableId = "m10", tableNumber = "M10", areaName = "Salón", orderId = "local-1", isProvisional = true),
+            check = null, isLoadingCheck = false, checkLoadFailed = false, isSending = false, sendTakingLong = false,
+            pendingLines = porEnviar, queuedLines = mandados, rondaSinSubir = reabierta || mandados.isNotEmpty(), saldoSinRed = saldo,
+            readOnly = false, readOnlyForPayment = false, lockOwnerName = null, snackbarHostState = SnackbarHostState(), isOnline = false,
+            onNavigateBack = {}, onAddProducts = {}, onSendRound = {}, onRetryLoad = {}, onNavigateToCheckout = {},
+        )
+    }.textos()
+
+    /** hz:2eb4740a:D14: con «$10 menos», una crema de $8 deja la mesa en $0.00: no hay qué cobrar y el pie no decía por qué. */
+    @Test
+    fun D14_la_mesa_abierta_sin_internet_que_sus_descuentos_dejaron_en_cero_dice_cuando_se_cierra() {
+        val diezMenos = AutomaticoDelRenglon("r1", "Cremas", 0.0, "firma", "2026-12-29T18:00:00Z", montoCents = 1000)
+        val crema = PendingRoundCart.Line(productId = "p", name = "Crema de manos", unitPrice = BigDecimal("8.00"), automatico = diezMenos)
+        val corte = PendingRoundCart.Line(productId = "c", name = "Corte", unitPrice = BigDecimal("50.00"), quantity = 3, automatico = diezMenos)
+        fun saldo(rondas: String, cobrado: String = "0.00") = SaldoSinRed.Conocido(BigDecimal(rondas), BigDecimal(cobrado))
+
+        val mesas = mapOf(
+            "en cero" to abiertaAqui(saldo("0.00"), listOf(crema)),
+            "en cero, con otra ronda en cero" to abiertaAqui(saldo("0.00"), listOf(crema, crema.copy(lineId = "otra"))),
+            "en cero, tras reiniciar la app" to abiertaAqui(saldo("0.00"), reabierta = true),
+            "en cero, con algo por enviar" to abiertaAqui(saldo("0.00"), listOf(crema), porEnviar = listOf(corte)),
+            "sin nada enviado" to abiertaAqui(saldo("0.00")),
+            "ya pagada" to abiertaAqui(saldo("120.00", cobrado = "120.00"), listOf(corte)),
+            "recién enviada: el saldo todavía es el de antes de esa ronda" to abiertaAqui(saldo("0.00"), listOf(crema, corte)),
+            "en gris" to abiertaAqui(SaldoSinRed.EnGris(MESA_COBRO_POR_REVISAR), listOf(crema)),
+            "con saldo" to abiertaAqui(saldo("120.00"), listOf(corte)),
+        )
+
+        assertThat(mesas.queDicenCuandoSeCierran())
+            .containsExactly("en cero", "en cero, con otra ronda en cero", "en cero, tras reiniciar la app")
+        assertThat(mesas.filterValues { textos -> textos.any { it.startsWith("Cobrar") || it == "Cerrar cuenta" } }.keys).containsExactly("con saldo")
+        assertThat(mesas.getValue("en gris")).contains(MESA_COBRO_POR_REVISAR)
+    }
+
+    private fun Map<String, List<String>>.queDicenCuandoSeCierran() =
+        filterValues { "Esta cuenta está en \$0.00: ciérrala cuando vuelva la conexión." in it }.keys
+
+    /** Codex código r1 #3 (hz:2eb4740a:D14): la mesa se abrió con internet, su cuenta quedó en $0.00 y se cayó la red. */
+    @Test
+    fun D14_la_cuenta_en_cero_del_SERVIDOR_no_pide_cerrarla_mientras_le_falte_sumar_algo() {
+        val regalada = OrderDetail(id = "orden-1", items = listOf(cafe), total = BigDecimal.ZERO, amountLeft = BigDecimal.ZERO)
+        val corte = listOf(PendingRoundCart.Line(productId = "c", name = "Corte", unitPrice = BigDecimal("50.00")))
+        val enCero = corte.map { it.copy(unitPrice = BigDecimal("0.00")) }
+
+        val mesas = mapOf(
+            "sin nada por enviar" to cuentaDe(regalada, conInternet = false),
+            "otra ronda en cero en la cola" to cuentaDe(regalada, enLaCola = enCero, conInternet = false),
+            "algo por enviar" to cuentaDe(regalada, porEnviar = corte, conInternet = false),
+            "algo en la cola" to cuentaDe(regalada, enLaCola = corte, conInternet = false),
+            "algo que el SERVIDOR ya recibió y la cuenta no trae" to cuentaDe(regalada, recienEnviadas = corte, conInternet = false),
+        ).mapValues { it.value.textos() }
+
+        assertThat(mesas.queDicenCuandoSeCierran()).containsExactly("sin nada por enviar", "otra ronda en cero en la cola")
     }
 
     /** Con internet lento, tras una cortesía la cuenta se queda ~3 s con el importe de antes: el botón no lo promete. */
@@ -670,6 +745,50 @@ class MesasEnPantallaTest {
 
         assertThat(pregunta("cafe")).isEqualTo("Hora feliz · Café · -$10.00")
         assertThat(pregunta(null)).isEqualTo("Hora feliz · -$10.00")
+    }
+
+    /** Codex código r2 #2 (hz:2eb4740a:D14): dos «Promo · Dulce −$10.00» iguales, y quitar uno u otro no le cobra lo mismo a cada persona. */
+    @Test
+    fun D14_al_quitar_el_descuento_dos_productos_iguales_se_distinguen_por_sus_extras() {
+        fun dulce(extra: String, precio: String) =
+            OrderDetailItem(extra, productName = "Dulce", total = BigDecimal(precio), modifiers = listOf(OrderDetailModifier(id = extra, name = extra)))
+        val deDos = deTres.copy(
+            items = listOf(dulce("Fresa", "13.00"), dulce("Nuez", "18.00")),
+            subtotal = BigDecimal("31.00"), discountAmount = BigDecimal("20.00"), total = BigDecimal("11.00"),
+            orderDiscounts = listOf("Fresa", "Nuez").map { OrderDiscountLine("promo-$it", "Promo", BigDecimal("10.00"), itemId = it) },
+        )
+        for (forma in listOf<(OrderDetail) -> OrderDetail>({ it }, ::conTarjeta)) {
+            var cuenta by mutableStateOf(deDos)
+            val quitados = mutableListOf<String>()
+            val resumen = nodos {
+                CheckSummaryCard(forma(cuenta), cuenta.total, onRemoveDiscount = { id ->
+                    quitados += id
+                    cuenta = cuenta.copy(orderDiscounts = cuenta.orderDiscounts.filter { it.id != id })
+                })
+            }
+            assertThat(resumen.textos().filter { "Dulce" in it }).containsExactly("Promo · Dulce (Fresa)", "Promo · Dulce (Nuez)").inOrder()
+
+            val deFresa = resumen.single { it.dice("Promo · Dulce (Fresa)") }.boundsInRoot.center.y
+            resumen.queSeTocan().filter { it.dice("Quitar") }.minBy { kotlin.math.abs(it.boundsInRoot.center.y - deFresa) }.tocar()
+            assertThat(laVentanaAhora().textos()).contains("Promo · Dulce (Fresa) · -$10.00")
+            laVentanaAhora().queSeTocan().single { it.dice("Quitar") }.tocar()
+
+            assertThat(quitados).containsExactly("promo-Fresa")
+            assertThat(laPantallaAhora().textos().filter { "Dulce" in it }).containsExactly("Promo · Dulce (Nuez)")
+        }
+    }
+
+    /** Con muchos extras, el importe va al final de la pregunta: se baja hasta él. */
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun D14_con_muchos_extras_la_pregunta_de_quitar_se_desliza() {
+        conLetraGrande()
+        val extras = (1..25).map { OrderDetailModifier(id = "e$it", name = "Cubierta de temporada sin azúcar añadida número $it") }
+        val cuenta = conHoraFeliz(itemId = "cafe").let { it.copy(items = it.items.map { item -> item.copy(modifiers = extras) }) }
+        nodos { CheckSummaryCard(cuenta, cuenta.total) }.queSeTocan().first { it.dice("Quitar") }.tocar()
+
+        val sePuedeBajar = laVentanaAhora().mapNotNull { it.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange) }.map { it.maxValue() }
+        assertThat(sePuedeBajar.singleOrNull() ?: 0f).isGreaterThan(0f)
     }
 
     /** hz:14c40593:D17: el pie ya dice que falta subir el cobro; un cambio de la cuenta le ganaría. */

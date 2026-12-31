@@ -405,7 +405,7 @@ data class TableCheckoutState(
     /**
      * hz:f0b1dac7:D1: la cuenta leída del SERVIDOR es una regalada completa ([regaladaCompleta]) y no le falta nada. Se cierra con un
      * efectivo de $0.00, como en Mesas de ANDROID (`TableOrderViewModel`: «cobrar $0 es justo lo que la cierra»); el SERVIDOR sólo lo
-     * acepta si el saldo de verdad es 0. Una abierta sin red aquí no: no se le puede regalar sin el SERVIDOR.
+     * acepta si el saldo de verdad es 0. Una abierta sin red aquí no: el cierre en $0.00 sólo se hace con red.
      */
     val cierraEnCero: Boolean
         get() = !isProvisional && remaining.signum() == 0 && check?.regaladaCompleta() == true

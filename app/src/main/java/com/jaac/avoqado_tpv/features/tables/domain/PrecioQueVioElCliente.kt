@@ -28,6 +28,9 @@ class PreciosCambiaronException(val cambios: List<CambioDePrecio>) : Exception("
 
 internal fun BigDecimal.enCentavos(): Int = movePointRight(2).setScale(0, RoundingMode.HALF_UP).toInt()
 
+/** El precio que elige el descuento automático: el catálogo admite hasta $99,999,999.99 y en 32 bits caben $21,474,836.47. */
+internal fun BigDecimal.enCentavosLong(): Long = movePointRight(2).setScale(0, RoundingMode.HALF_UP).toLong()
+
 /** ¿Un precio del menú de [antes] todavía vale para el SERVIDOR al llegar el de [ahora]? Las dos horas las puso él: no cuenta el reloj de la terminal. */
 internal fun sigueContando(antes: String?, ahora: String?): Boolean = runCatching {
     Duration.between(Instant.parse(antes!!), Instant.parse(ahora!!)) <= VENTANA_DEL_MENU

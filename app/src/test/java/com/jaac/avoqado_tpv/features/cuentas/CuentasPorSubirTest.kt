@@ -12,6 +12,7 @@ import com.jaac.avoqado_tpv.core.data.network.interceptors.RespuestaAjenaExcepti
 import com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler
 import com.jaac.avoqado_tpv.features.checkout.data.CarritoEnCurso
 import com.jaac.avoqado_tpv.features.checkout.data.DiscoLleno
+import com.jaac.avoqado_tpv.features.checkout.diezMenos
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItem
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItemType
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
@@ -480,6 +481,22 @@ class CuentasPorSubirTest {
             .isEqualTo("""{"firma":"v1.firma","addedAt":"2026-12-29T18:00:00.000Z"}""")
         assertThat(pedido["subtotal"].asInt to pedido["total"].asInt).isEqualTo(10000 to 8000)
         assertThat(cuentas.cuentasPorSubir.value).isEmpty() // el SERVIDOR la guardó por lo mismo: no hay nada que revisar
+    }
+
+    /** hz:2eb4740a:D14 */
+    @Test fun `P1 la cuenta con un descuento en pesos sube con su total rebajado, aunque la app haya muerto`() = runTest {
+        servidor.crear = { orden(total = "80") }
+        val rebajada = CartState(items = cart.items.map { it.copy(automatico = diezMenos) })
+        abrir().guardarCuenta("v1", "k1", rebajada, ana, subeSola = true)
+
+        val cuentas = abrir() // la app murió y volvió
+        cuentas.subir()
+
+        val pedido = servidor.subidas.single()
+        assertThat(pedido.getAsJsonArray("items").single().asJsonObject["autoDiscount"].toString())
+            .isEqualTo("""{"firma":"v1.firma","addedAt":"2026-12-29T18:00:00.000Z"}""")
+        assertThat(pedido["subtotal"].asInt to pedido["total"].asInt).isEqualTo(10000 to 8000)
+        assertThat(cuentas.cuentasPorSubir.value).isEmpty()
     }
 
     /** Codex código r2 #6: al volver a «Cobrar» seguía viviendo sólo aquí, pero ya nadie la contaba. */

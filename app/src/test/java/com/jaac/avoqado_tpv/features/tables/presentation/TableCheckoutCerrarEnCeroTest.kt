@@ -76,6 +76,19 @@ class TableCheckoutCerrarEnCeroTest {
         assertThat(TableCheckoutState(check = regalada, remaining = BigDecimal.ZERO).cierreEnCeroEsperaPor).isNull()
     }
 
+    /** hz:2eb4740a:D14: $10 menos en una crema de $8; no hubo cortesía y el cierre es el mismo. */
+    @Test
+    fun D14_la_cuenta_que_su_descuento_dejo_en_cero_tambien_espera_la_conexion() {
+        val crema = OrderDetailItem(id = "item-1", productName = "Crema", total = BigDecimal("8.00"))
+        val rebajada = regalada.copy(items = listOf(crema), subtotal = BigDecimal("8.00"), discountAmount = BigDecimal("8.00"))
+        val sinRed = TableCheckoutState(check = rebajada, remaining = BigDecimal.ZERO, isOnline = false)
+
+        assertThat(sinRed.cierraEnCero).isTrue()
+        assertThat(avisosDelPie(sinRed, cardSupportsThisSplit = true).aviso)
+            .isEqualTo("Esta cuenta está en \$0.00: ciérrala cuando vuelva la conexión.")
+        assertThat(sinRed.copy(isOnline = true).cierreEnCeroEsperaPor).isNull()
+    }
+
     @Test
     fun D1_codex_r1_1_la_cuenta_regalada_completa_ensena_Pagar_en_la_mesa() {
         assertThat(checkoutButtonVisible(readOnlyForPayment = false, isProvisional = false, checkTotal = BigDecimal.ZERO, regaladaCompleta = true)).isTrue()

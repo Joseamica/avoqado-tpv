@@ -6,6 +6,8 @@ import com.jaac.avoqado_tpv.core.domain.automaticos.AutomaticoDelRenglon
 import com.jaac.avoqado_tpv.core.domain.automaticos.PonAutomaticos
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
+import com.jaac.avoqado_tpv.features.checkout.diezPesosOVeintePorCiento
+import com.jaac.avoqado_tpv.features.checkout.preciosQueNoCabenEnUnInt
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.data.TablesRepository
@@ -53,7 +55,7 @@ class TableMenuViewModelTest {
         soltarMain()
     }
 
-    private fun createViewModel(): TableMenuViewModel = TableMenuViewModel(
+    private fun createViewModel(ponAutomaticos: PonAutomaticos = this.ponAutomaticos): TableMenuViewModel = TableMenuViewModel(
         repository = repository,
         tableSession = tableSession,
         pendingCart = pendingCart,
@@ -63,7 +65,7 @@ class TableMenuViewModelTest {
         ponAutomaticos = ponAutomaticos,
     )
 
-    private val ponAutomaticos = mockk<PonAutomaticos> { every { para(any(), any(), any()) } returns null }
+    private val ponAutomaticos = mockk<PonAutomaticos> { every { para(any(), any(), any(), any()) } returns null }
 
     private val conexion = ConnectionStateManager()
 
@@ -397,7 +399,7 @@ class TableMenuViewModelTest {
     @Test
     fun D13_el_producto_entra_con_el_descuento_de_su_menu_y_la_cuadricula_sigue_con_su_precio() = runTest {
         val hora = "2026-12-29T18:00:00.000Z"
-        every { ponAutomaticos.para("Agua", "cat-1", hora) } returns feliz
+        every { ponAutomaticos.para("Agua", "cat-1", 4500, hora) } returns feliz
         coEvery { repository.getProducts(venueId) } returns Result.success(listOf(producto("Agua", "cat-1").copy(catalogAt = hora), producto("Pan", "cat-1")))
         coEvery { repository.getCategories(venueId) } returns Result.success(emptyList())
         val vm = createViewModel()
@@ -418,9 +420,20 @@ class TableMenuViewModelTest {
         val agua = vm.productoVigente("Agua")!!
 
         vm.addWithModifiers(agua, 1, emptyList(), automatico = feliz)
-        every { ponAutomaticos.para(any(), any(), any()) } returns feliz
+        every { ponAutomaticos.para(any(), any(), any(), any()) } returns feliz
         vm.addWithModifiers(agua, 1, emptyList(), automatico = null)
 
         assertThat(pendingCart.lines.value.map { it.automatico }).containsExactly(feliz, null).inOrder()
+    }
+
+    @Test
+    fun D14_con_un_precio_que_no_cabe_en_32_bits_gana_el_mismo_que_en_el_SERVIDOR() = runTest {
+        coEvery { repository.getProducts(venueId) } returns Result.success(emptyList())
+        coEvery { repository.getCategories(venueId) } returns Result.success(emptyList())
+        val vm = createViewModel(diezPesosOVeintePorCiento())
+
+        val ganan = preciosQueNoCabenEnUnInt.map { vm.automaticoDe(producto("Collar", "cat-1").copy(price = it))?.id }
+
+        assertThat(ganan).containsExactly("veinte", "veinte")
     }
 }

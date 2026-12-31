@@ -6,11 +6,16 @@ import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.printer.ImpresoraPax
 import com.jaac.avoqado_tpv.core.printer.PrinterManager
 import com.jaac.avoqado_tpv.features.checkout.data.ImpresoraDeVentaGuardada
+import com.jaac.avoqado_tpv.features.checkout.diezMenos
+import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItem
+import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItemType
+import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
 import com.jaac.avoqado_tpv.features.checkout.domain.model.ExtraDeTicket
 import com.jaac.avoqado_tpv.features.checkout.domain.model.RenglonDeTicket
 import com.jaac.avoqado_tpv.features.checkout.domain.model.VentaLocal
 import com.jaac.avoqado_tpv.features.checkout.domain.descuentoParaImprimir
 import com.jaac.avoqado_tpv.features.checkout.domain.descuentosParaImprimir
+import com.jaac.avoqado_tpv.features.checkout.domain.renglonesDeTicket
 import com.jaac.avoqado_tpv.features.checkout.domain.renglonesParaImprimir
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPayTicketBuilder
 import io.mockk.every
@@ -120,12 +125,29 @@ class TicketDeVentaGuardadaTest {
         assertThat(papel).contains("TOTAL: $40.00")
     }
 
-    @Test fun `el papel de la Nexgo trae el descuento que se puso solo con su nombre`() {
+    private fun nexgoDe(venta: VentaLocal): List<String> {
         val ticket = AngelPayTicketBuilder().buildPaymentTicket(
-            amount = BigDecimal("40.00"), tipAmount = BigDecimal.ZERO, authCode = "EFECTIVO", referenceNumber = null, venueName = "Boutique",
-            staffName = null, orderNumber = null, orderItems = renglonesParaImprimir(conHoraFeliz), discountAmount = descuentoParaImprimir(conHoraFeliz),
-            descuentos = descuentosParaImprimir(conHoraFeliz), isCash = true,
+            amount = BigDecimal.valueOf(venta.totalCents.toLong(), 2), tipAmount = BigDecimal.ZERO, authCode = "EFECTIVO", referenceNumber = null,
+            venueName = "Boutique", staffName = null, orderNumber = null, orderItems = renglonesParaImprimir(venta),
+            discountAmount = descuentoParaImprimir(venta), descuentos = descuentosParaImprimir(venta), isCash = true,
         )
-        assertThat((ticket.header + ticket.body + ticket.footer).map { "${it.left} ${it.right}" }).containsAtLeast("1 x Cafe $50.00 MXN", "Subtotal $50.00 MXN", "Hora feliz -$10.00 MXN").inOrder()
+        return (ticket.header + ticket.body + ticket.footer).map { "${it.left} ${it.right}" }
+    }
+
+    @Test fun `el papel de la Nexgo trae el descuento que se puso solo con su nombre`() {
+        assertThat(nexgoDe(conHoraFeliz)).containsAtLeast("1 x Cafe $50.00 MXN", "Subtotal $50.00 MXN", "Hora feliz -$10.00 MXN").inOrder()
+    }
+
+    /** hz:2eb4740a:D14 · «$10 menos» en 3 cremas de $50, del carrito al papel de las dos marcas. */
+    @Test fun `con pesos por pieza el papel dice lo que rebajan todas y el total de la pantalla`() = runTest {
+        val cremas = CartItem(type = CartItemType.ProductItem("p-1"), name = "Crema", unitPriceCents = 5000, quantity = 3, automatico = diezMenos.copy(nombre = "Cremas"))
+        val cart = CartState(items = listOf(cremas))
+        val tres = venta.copy(totalCents = cart.totalCents, renglones = renglonesDeTicket(cart, venta.llave, emptyMap()))
+
+        val papel = papelDe(tres)
+        assertThat(papel).containsMatch("Crema +\\$150.00")
+        assertThat(papel).containsMatch("Cremas: +-\\$30.00 MXN")
+        assertThat(papel).contains("TOTAL: $120.00")
+        assertThat(nexgoDe(tres)).containsAtLeast("3 x Crema $150.00 MXN", "Subtotal $150.00 MXN", "Cremas -$30.00 MXN").inOrder()
     }
 }

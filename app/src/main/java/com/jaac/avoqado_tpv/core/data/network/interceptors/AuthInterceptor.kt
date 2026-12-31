@@ -60,7 +60,9 @@ class AuthInterceptor @Inject constructor(
         val token = secureStorage.getToken()
 
         // If token exists, add Authorization header
-        if (token != null) {
+        if (originalRequest.header("Authorization") != null) {
+            // hz:5930cb52:D1: pregunta por otra persona guardada en la terminal, con la sesión de ella.
+        } else if (token != null) {
             requestBuilder.header("Authorization", "Bearer $token")
                 .tag(SesionDeLaPeticion::class.java, sesion)
             Timber.d("🔐 [Auth] Added Authorization + Version headers to ${originalRequest.url}")

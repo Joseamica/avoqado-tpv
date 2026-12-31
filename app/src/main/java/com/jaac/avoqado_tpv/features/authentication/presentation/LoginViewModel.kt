@@ -51,10 +51,11 @@ class LoginViewModel @Inject constructor(
      * @param venueId Venue ID from activation
      */
     fun loginWithPin(pin: String, venueId: String) {
+        // Dos toques en «Ir»: el segundo llega antes de que la pantalla lo apague, y ya sin el PIN.
+        if (_state.value is LoginState.Loading) return
+        _state.value = LoginState.Loading
         viewModelScope.launch {
-            _state.value = LoginState.Loading
-
-            val result = authRepository.loginWithPin(pin, venueId)
+            val result = authRepository.loginWithPin(pin, venueId, conMemoria = true)
 
             _state.value = when (result) {
                 is Result.Success -> {

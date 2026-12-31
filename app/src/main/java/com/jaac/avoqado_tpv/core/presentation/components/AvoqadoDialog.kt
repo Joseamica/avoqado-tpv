@@ -50,7 +50,8 @@ fun AvoqadoDialog(
     dismissText: String = "Cancel",
     onConfirm: () -> Unit,
     icon: ImageVector? = null,
-    isDangerous: Boolean = false
+    isDangerous: Boolean = false,
+    confirmEnabled: Boolean = true
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -85,7 +86,8 @@ fun AvoqadoDialog(
                 onClick = {
                     onConfirm()
                     onDismiss()
-                }
+                },
+                enabled = confirmEnabled
             )
         },
         dismissButton = {

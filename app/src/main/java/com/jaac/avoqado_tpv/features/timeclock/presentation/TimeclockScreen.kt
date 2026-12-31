@@ -1,9 +1,6 @@
 package com.jaac.avoqado_tpv.features.timeclock.presentation
 
-import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -20,17 +17,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
@@ -40,25 +33,14 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoLoadingOverlay
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
-import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
-import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntry
-import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntryStatus
 import com.jaac.avoqado_tpv.features.verification.presentation.components.CameraPreviewScreen
-import kotlinx.coroutines.delay
 import java.io.File
-import java.math.BigDecimal
-import java.time.Duration
-import java.time.LocalDateTime
-import java.time.LocalTime
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
+/** Sólo se llega desde Inicio, con la entrada o la salida ya pedida. [onTerminar]: de vuelta a Inicio. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TimeclockScreen(
-    onNavigateBack: () -> Unit,
-    onNavigateToLogin: () -> Unit,
-    onAutoLogin: () -> Unit,
+    onTerminar: () -> Unit,
     viewModel: TimeclockViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -68,37 +50,17 @@ fun TimeclockScreen(
         File(context.cacheDir, "clockin_photos").apply { mkdirs() }
     }
 
-    BackHandler(onBack = onNavigateBack) // como la flecha: sin esto Inicio regresaba sin volver a preguntar
+    BackHandler(onBack = onTerminar)
 
-    val hasAutoAction = viewModel.hasAutoAction
+    LaunchedEffect(state) { if (state is TimeclockState.Terminado) onTerminar() }
 
-    LaunchedEffect(Unit) {
-        viewModel.events.collect { event ->
-            when (event) {
-                is TimeclockEvent.NavigateToLogin -> onAutoLogin()
-                is TimeclockEvent.ClockInSuccess -> {
-                    if (hasAutoAction) onAutoLogin()
-                }
-                is TimeclockEvent.ClockOutSuccess -> {
-                    if (hasAutoAction) onAutoLogin()
-                }
-                is TimeclockEvent.AutoActionSkipped -> onAutoLogin()
-                // Sin `else`: un evento nuevo que nadie enseñe no compila (así se perdían los errores, hz:4c6cc82a:D17).
-                is TimeclockEvent.BreakStarted, is TimeclockEvent.BreakEnded -> {}
-            }
-        }
-    }
-
-    when (val currentState = state) {
-        is TimeclockState.CapturingPhoto -> {
-            CameraPreviewScreen(
-                onPhotoCaptured = viewModel::onPhotoCaptured,
-                onClose = viewModel::cancelPhotoCapture,
-                outputDirectory = outputDirectory
-            )
-            return
-        }
-        else -> { /* Continue */ }
+    if (state is TimeclockState.CapturingPhoto) {
+        CameraPreviewScreen(
+            onPhotoCaptured = viewModel::onPhotoCaptured,
+            onClose = viewModel::cancelPhotoCapture,
+            outputDirectory = outputDirectory
+        )
+        return
     }
 
     Scaffold(
@@ -106,9 +68,9 @@ fun TimeclockScreen(
         topBar = {
             TopAppBar(
                 title = { }, // Title is inside the content for cleaner look
-                windowInsets = androidx.compose.foundation.layout.WindowInsets(0.dp),
+                windowInsets = WindowInsets(0.dp),
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
+                    IconButton(onClick = onTerminar) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver")
                     }
                 },
@@ -124,30 +86,12 @@ fun TimeclockScreen(
                 .padding(paddingValues)
         ) {
             when (val currentState = state) {
-                is TimeclockState.Loading -> AvoqadoLoadingOverlay("Cargando...")
-                is TimeclockState.Processing -> {
-                    // Show last known state with overlay
-                    viewModel.ultimaLectura?.let { PulseContent(state = it, onClockIn = {}, onClockOut = {}, onDone = {}) }
-                    AvoqadoLoadingOverlay(currentState.message)
-                }
-                is TimeclockState.Ready -> {
-                    if (viewModel.isAutoActionPending) {
-                        AvoqadoLoadingOverlay("Procesando...")
-                    } else {
-                        PulseContent(
-                            state = currentState,
-                            onClockIn = viewModel::clockIn,
-                            onClockOut = viewModel::clockOut,
-                            onDone = viewModel::navigateToLogin
-                        )
-                    }
-                }
+                is TimeclockState.Processing -> AvoqadoLoadingOverlay(currentState.message)
                 is TimeclockState.RequiresPhoto -> {
                     ClockInPhotoPrompt(
                         staffName = currentState.staffName,
                         canSkip = currentState.canSkip,
                         photoType = currentState.photoType,
-                        aviso = currentState.aviso,
                         onTakePhoto = viewModel::startPhotoCapture,
                         onSkip = viewModel::skipPhoto,
                         onCancel = viewModel::cancelPhotoCapture,
@@ -158,460 +102,52 @@ fun TimeclockScreen(
                     PhotoConfirmationScreen(
                         staffName = currentState.staffName,
                         localPath = currentState.localPath,
-                        isClockOut = currentState.isClockOut,
                         photoType = currentState.photoType,
                         onConfirm = viewModel::confirmPhoto,
                         onRetake = viewModel::retakePhoto,
                         onCancel = viewModel::cancelPhotoCapture
                     )
                 }
-                is TimeclockState.UploadingPhoto -> {
-                    AvoqadoLoadingOverlay("Subiendo foto...")
-                }
-                is TimeclockState.Error -> ErrorContent(currentState.message, viewModel::retry, onNavigateBack)
-                is TimeclockState.InvalidPin -> ErrorContent(currentState.message, null, onNavigateBack)
-                else -> {}
+                is TimeclockState.Resultado -> Resultado(currentState, viewModel::listo)
+                is TimeclockState.Error -> ErrorContent(
+                    currentState.message, (viewModel::retry).takeIf { currentState.sePuedeReintentar }, onTerminar
+                )
+                is TimeclockState.CapturingPhoto, is TimeclockState.Terminado -> {}
             }
         }
     }
 }
 
-/**
- * Avoqado Pulse UI Design
- * Focused on "Immersive Status" and "Thumb Ergonomics".
- */
+/** Cómo quedó, cuando no basta con regresar a Inicio. Se queda hasta que la persona lo lea. */
 @Composable
-private fun PulseContent(
-    state: TimeclockState.Ready,
-    onClockIn: () -> Unit,
-    onClockOut: () -> Unit,
-    onDone: () -> Unit
-) {
-    val status = state.currentEntry?.status ?: TimeEntryStatus.CLOCKED_OUT
-    
-    // Semantic Colors based on Status
-    val statusColor by animateColorAsState(
-        targetValue = when (status) {
-            TimeEntryStatus.CLOCKED_IN -> MaterialTheme.colorScheme.primary
-            TimeEntryStatus.ON_BREAK -> MaterialTheme.avoqadoColors.statusWarning
-            else -> MaterialTheme.colorScheme.surfaceVariant
-        },
-        label = "statusColor"
-    )
-
-    val contentColor by animateColorAsState(
-        targetValue = when (status) {
-            TimeEntryStatus.CLOCKED_IN -> MaterialTheme.colorScheme.onPrimary
-            TimeEntryStatus.ON_BREAK -> Color.Black
-            else -> MaterialTheme.colorScheme.onSurfaceVariant
-        },
-        label = "contentColor"
-    )
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()) // Enable scrolling for safety
-            .padding(horizontal = 16.dp, vertical = 8.dp), // Reduce padding
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp) // Consistent spacing
-    ) {
-        // 1. Header Section (Staff Info)
-        StaffHeader(state.staffName, state.totalHoursToday)
-
-        state.aviso?.let { AvisoEnRojo(it) }
-
-        // Auto Clock-Out Notice - Show if last entry was auto-closed by system
-        val lastAutoClosedEntry = state.recentEntries.firstOrNull { it.autoClockOut }
-        if (lastAutoClosedEntry != null && state.currentEntry == null) {
-            AutoClockOutNotice(
-                note = lastAutoClosedEntry.autoClockOutNote ?: "Turno cerrado automáticamente"
-            )
-        }
-
-        // 2. Hero Section (The Pulse Card) - No weight, let it size to content
-        PulseStatusCard(
-            status = status,
-            currentEntry = state.currentEntry,
-            backgroundColor = statusColor,
-            contentColor = contentColor
-        )
-
-        Spacer(modifier = Modifier.weight(1f)) // Push actions to bottom if space permits
-
-        // 3. Thumb Zone (Actions)
-        ThumbZoneActions(
-            status = status,
-            canProceedToLogin = state.canProceedToLogin,
-            onClockIn = onClockIn,
-            onClockOut = onClockOut,
-            onDone = onDone
-        )
-    }
-}
-
-/** Lo que no quedó. Se queda fijo hasta el siguiente intento: quien ya se iba lo alcanza a leer. */
-@Composable
-private fun AvisoEnRojo(aviso: AvisoDelChecador) {
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .semantics { liveRegion = LiveRegionMode.Assertive },
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.errorContainer,
-        contentColor = MaterialTheme.colorScheme.onErrorContainer
-    ) {
+private fun Resultado(resultado: TimeclockState.Resultado, onListo: () -> Unit) {
+    val guardada = resultado.aviso == null
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val minContentHeight = maxHeight
         Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(aviso.titulo, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text(aviso.detalle, style = MaterialTheme.typography.bodyMedium)
-        }
-    }
-}
-
-/**
- * Notice banner shown when the user's last entry was auto-closed by the system.
- * This informs the employee that the system automatically clocked them out.
- */
-@Composable
-private fun AutoClockOutNotice(note: String) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
-        tonalElevation = 2.dp
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .heightIn(min = minContentHeight)
+                .padding(32.dp)
+                .semantics { liveRegion = LiveRegionMode.Assertive },
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically)
         ) {
             Icon(
-                imageVector = Icons.Default.Info,
+                if (guardada) Icons.Default.CheckCircle else Icons.Default.Info,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(56.dp),
+                tint = if (guardada) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
             )
-            Text(
-                text = note.removePrefix("[Sistema] "), // Clean up the note for display
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onTertiaryContainer
-            )
-        }
-    }
-}
-
-@Composable
-private fun StaffHeader(name: String, hoursToday: BigDecimal) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 16.dp, bottom = 8.dp) // Added breathing room
-    ) {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceVariant, // Slightly lighter/distinct background
-            modifier = Modifier.size(56.dp) // Increased from 40.dp for better visibility
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Text(
-                    text = name.take(1).uppercase(),
-                    style = MaterialTheme.typography.headlineSmall, // Larger initial
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            Text(resultado.titulo, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+            resultado.detalle?.let {
+                Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+            }
+            Button(onClick = onListo, modifier = Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(16.dp)) {
+                Text("Listo", fontWeight = FontWeight.Bold)
             }
         }
-        Spacer(modifier = Modifier.width(16.dp)) // Increased spacing
-        Column(
-            verticalArrangement = Arrangement.Center
-        ) {
-            Text(
-                text = name, // Display FULL name
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-            )
-            if (hoursToday > BigDecimal.ZERO) {
-                Text(
-                    text = "${hoursToday.setScale(2)}h trabajadas hoy", // More descriptive text
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f) // Better contrast
-                )
-            } else {
-                 Text(
-                    text = "Comenzando turno",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PulseStatusCard(
-    status: TimeEntryStatus,
-    currentEntry: TimeEntry?,
-    backgroundColor: Color,
-    contentColor: Color
-) {
-    // 2. Breathing Animation Setup
-    val infiniteTransition = rememberInfiniteTransition(label = "breathing")
-    val scale by infiniteTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = if (status != TimeEntryStatus.CLOCKED_OUT) 1.1f else 1f, // Only breathe if active
-        animationSpec = infiniteRepeatable(
-            animation = tween(1000, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "iconScale"
-    )
-
-    // 3. Visual Depth (Gradient)
-    val backgroundBrush = Brush.verticalGradient(
-        colors = listOf(
-            backgroundColor,
-            backgroundColor.copy(alpha = 0.8f) // Slightly darker/transparent at bottom
-        )
-    )
-
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 200.dp),
-        shape = RoundedCornerShape(24.dp),
-        // Use transparent container to allow Brush background
-        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp) // Higher elevation for depth
-    ) {
-        // Box needed to apply Brush background
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(backgroundBrush)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                // Icon Badge with Breathing Animation
-                Surface(
-                    shape = CircleShape,
-                    color = contentColor.copy(alpha = 0.2f),
-                    modifier = Modifier
-                        .size(48.dp)
-                        .scale(scale) // Apply breathing effect
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = when (status) {
-                                TimeEntryStatus.CLOCKED_IN -> Icons.Default.Work
-                                TimeEntryStatus.ON_BREAK -> Icons.Default.Coffee
-                                else -> Icons.Default.Schedule
-                            },
-                            contentDescription = null,
-                            tint = contentColor,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                Text(
-                    text = when (status) {
-                        TimeEntryStatus.CLOCKED_IN -> "TRABAJANDO"
-                        TimeEntryStatus.ON_BREAK -> "EN DESCANSO"
-                        else -> "FUERA DE TURNO"
-                    },
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = 1.5.sp,
-                    color = contentColor.copy(alpha = 0.9f)
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                if (status == TimeEntryStatus.CLOCKED_OUT) {
-                    RealtimeClock(color = contentColor)
-                } else {
-                    if (currentEntry != null) {
-                        ElapsedTimeHero(startTime = currentEntry.clockInTime, color = contentColor)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun RealtimeClock(color: Color) {
-    val venueZone = remember { com.jaac.avoqado_tpv.core.util.VenueTimeZone.MEXICO }
-    var currentTime by remember { mutableStateOf(LocalTime.now(venueZone)) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            currentTime = LocalTime.now(venueZone)
-            delay(1000)
-        }
-    }
-    val formatter = remember { DateTimeFormatter.ofPattern("HH:mm") }
-
-    // 1. Fix Jittery Timer (Monospace)
-    Text(
-        text = currentTime.format(formatter),
-        style = MaterialTheme.typography.displayMedium.copy(
-            fontSize = 56.sp,
-            fontWeight = FontWeight.Light,
-            fontFamily = FontFamily.Monospace, // STABILITY
-            letterSpacing = (-2).sp // Tighten monospace gaps
-        ),
-        color = color
-    )
-    Text(
-        text = LocalDateTime.now(venueZone).format(DateTimeFormatter.ofPattern("d MMM", Locale("es", "MX"))),
-        style = MaterialTheme.typography.bodyLarge,
-        color = color.copy(alpha = 0.8f)
-    )
-}
-
-@Composable
-private fun ElapsedTimeHero(startTime: LocalDateTime, color: Color) {
-    val venueZone = remember { com.jaac.avoqado_tpv.core.util.VenueTimeZone.MEXICO }
-    var duration by remember { mutableStateOf(Duration.ZERO) }
-    LaunchedEffect(startTime) {
-        while (true) {
-            duration = Duration.between(startTime, LocalDateTime.now(venueZone))
-            delay(1000)
-        }
-    }
-    val hours = duration.toHours()
-    val minutes = duration.toMinutes() % 60
-    val seconds = duration.seconds % 60
-    
-    // 1. Fix Jittery Timer (Monospace)
-    Row(verticalAlignment = Alignment.Bottom) {
-        Text(
-            text = String.format("%02d:%02d", hours, minutes),
-            style = MaterialTheme.typography.displayMedium.copy(
-                fontSize = 56.sp,
-                fontWeight = FontWeight.Medium,
-                fontFamily = FontFamily.Monospace, // STABILITY
-                letterSpacing = (-2).sp
-            ),
-            color = color
-        )
-        Text(
-            text = String.format(":%02d", seconds),
-            style = MaterialTheme.typography.titleLarge.copy(
-                fontFamily = FontFamily.Monospace // STABILITY
-            ),
-            color = color.copy(alpha = 0.6f),
-            modifier = Modifier.padding(bottom = 8.dp)
-        )
-    }
-}
-
-/**
- * Action buttons in the thumb zone (lower part of screen for easy access).
- *
- * @param status Current clock-in/out status
- * @param canProceedToLogin Whether the "LISTO" button should be shown.
- *        False when requireClockInToLogin is enabled AND user has no active clock-in.
- *        This prevents users from bypassing the clock-in requirement to login.
- */
-@Composable
-private fun ThumbZoneActions(
-    status: TimeEntryStatus,
-    canProceedToLogin: Boolean,
-    onClockIn: () -> Unit,
-    onClockOut: () -> Unit,
-    onDone: () -> Unit
-) {
-    Column(
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        when (status) {
-            TimeEntryStatus.CLOCKED_OUT -> {
-                PrimaryActionButton(
-                    text = "ENTRADA",
-                    icon = Icons.Default.Login,
-                    color = MaterialTheme.colorScheme.primary,
-                    onClick = onClockIn,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            TimeEntryStatus.CLOCKED_IN -> {
-                PrimaryActionButton(
-                    text = "SALIDA",
-                    icon = Icons.Default.Logout,
-                    color = MaterialTheme.colorScheme.error,
-                    onClick = onClockOut,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            TimeEntryStatus.ON_BREAK -> {
-                // ON_BREAK entries from backend handled same as CLOCKED_IN
-                PrimaryActionButton(
-                    text = "SALIDA",
-                    icon = Icons.Default.Logout,
-                    color = MaterialTheme.colorScheme.error,
-                    onClick = onClockOut,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            else -> {
-                PrimaryActionButton(
-                    text = "ENTRADA",
-                    icon = Icons.Default.Login,
-                    color = MaterialTheme.colorScheme.primary,
-                    onClick = onClockIn,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-
-        // Only show "LISTO" button if user can proceed to login
-        // Hidden when requireClockInToLogin is enabled and user has no active clock-in
-        if (canProceedToLogin) {
-            OutlinedButton(
-                onClick = onDone,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp),
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Text("LISTO", fontWeight = FontWeight.Bold)
-            }
-        }
-    }
-}
-
-@Composable
-private fun PrimaryActionButton(
-    text: String,
-    icon: ImageVector,
-    color: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Button(
-        onClick = onClick,
-        modifier = modifier.height(56.dp), // Slightly reduced height
-        shape = RoundedCornerShape(16.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = color),
-        elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp)
-    ) {
-        Icon(icon, null, modifier = Modifier.size(20.dp))
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -620,7 +156,6 @@ private fun ClockInPhotoPrompt(
     staffName: String,
     canSkip: Boolean,
     photoType: PhotoType = PhotoType.CLOCK_IN_SELFIE,
-    aviso: AvisoDelChecador? = null,
     onTakePhoto: () -> Unit,
     onSkip: () -> Unit,
     onCancel: () -> Unit,
@@ -683,8 +218,6 @@ private fun ClockInPhotoPrompt(
                         )
                     }
                 }
-
-                aviso?.let { AvisoEnRojo(it) }
 
                 // Title
                 Text(
@@ -762,7 +295,7 @@ private fun ClockInPhotoPrompt(
                     onClick = onCancel,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(44.dp),
+                        .height(48.dp),
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Text("Cancelar")
@@ -802,14 +335,13 @@ private fun ClockInPhotoPrompt(
 }
 
 /**
- * Photo confirmation screen showing the captured photo before upload.
+ * Photo confirmation screen showing the captured photo before saving it.
  * User can confirm to proceed or retake if the photo is not satisfactory.
  */
 @Composable
 private fun PhotoConfirmationScreen(
     staffName: String,
     localPath: String,
-    isClockOut: Boolean,
     photoType: PhotoType = PhotoType.CLOCK_IN_SELFIE,
     onConfirm: () -> Unit,
     onRetake: () -> Unit,
@@ -984,84 +516,25 @@ private fun ErrorContent(message: String, onRetry: (() -> Unit)?, onBack: () -> 
     }
 }
 
-@Preview(name = "Pulse - Working", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_NO)
+@Preview(name = "Salida guardada sin internet", showBackground = true, widthDp = 360, heightDp = 640)
 @Composable
-private fun PulseWorkingPreview() {
+private fun PreviewSalidaGuardada() {
+    AvoqadoTheme { Resultado(TimeclockState.Resultado("Salida guardada a las 6:05 p. m.", "Sin conexión: se manda sola."), onListo = {}) }
+}
+
+@Preview(name = "Salida con aviso", showBackground = true, widthDp = 360, heightDp = 640)
+@Composable
+private fun PreviewConAviso() {
     AvoqadoTheme {
-        PulseContent(
-            state = TimeclockState.Ready(
-                staffId = "1", staffName = "Fernando",
-                currentEntry = TimeEntry(
-                    id = "1",
-                    staffId = "1",
-                    staffName = "Fernando",
-                    venueId = "1",
-                    clockInTime = LocalDateTime.now().minusHours(2).minusMinutes(15),
-                    clockOutTime = null,
-                    jobRole = "Waiter",
-                    totalHours = null,
-                    breakMinutes = 0,
-                    status = TimeEntryStatus.CLOCKED_IN,
-                    checkInPhotoUrl = null,
-                    breaks = emptyList(),
-                    autoClockOut = false,
-                    autoClockOutNote = null
-                ),
-                recentEntries = emptyList(),
-                totalHoursToday = BigDecimal.ZERO
-            ),
-            {}, {}, {}
+        Resultado(
+            TimeclockState.Resultado("Ese turno ya se cerró a las 5:00 p. m. Tu salida de las 6:05 p. m. quedó anotada para tu gerente.", aviso = "x"),
+            onListo = {}
         )
     }
 }
 
-@Preview(name = "Pulse - Salida sin confirmar", showBackground = true, widthDp = 360, heightDp = 640)
+@Preview(name = "Foto de entrada", showBackground = true, widthDp = 360, heightDp = 640)
 @Composable
-private fun PulseConAvisoPreview() {
-    AvoqadoTheme {
-        PulseContent(
-            state = TimeclockState.Ready(
-                staffId = "1", staffName = "Fernando", currentEntry = null, recentEntries = emptyList(), totalHoursToday = BigDecimal.ZERO,
-                aviso = AvisoDelChecador(
-                    "No se pudo confirmar tu salida",
-                    "Sin conexión. Inténtalo otra vez. Si ya quedó, no se repite. Si te tienes que ir, avísale a tu gerente."
-                )
-            ),
-            {}, {}, {}
-        )
-    }
-}
-
-@Preview(name = "Pulse - Auto Clock Out Notice", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_NO)
-@Composable
-private fun PulseAutoClockOutPreview() {
-    AvoqadoTheme {
-        PulseContent(
-            state = TimeclockState.Ready(
-                staffId = "1",
-                staffName = "Fernando",
-                currentEntry = null, // Not clocked in
-                recentEntries = listOf(
-                    TimeEntry(
-                        id = "1",
-                        staffId = "1",
-                        staffName = "Fernando",
-                        venueId = "1",
-                        clockInTime = LocalDateTime.now().minusHours(14),
-                        clockOutTime = LocalDateTime.now().minusHours(2),
-                        jobRole = "Waiter",
-                        totalHours = BigDecimal("12.00"),
-                        breakMinutes = 30,
-                        status = TimeEntryStatus.CLOCKED_OUT,
-                        checkInPhotoUrl = null,
-                        breaks = emptyList(),
-                        autoClockOut = true,
-                        autoClockOutNote = "[Sistema] Salida automática: el turno excedió 12 horas"
-                    )
-                ),
-                totalHoursToday = BigDecimal("12.00")
-            ),
-            {}, {}, {}
-        )
-    }
+private fun PreviewFoto() {
+    AvoqadoTheme { ClockInPhotoPrompt(staffName = "Ana López", canSkip = true, onTakePhoto = {}, onSkip = {}, onCancel = {}) }
 }

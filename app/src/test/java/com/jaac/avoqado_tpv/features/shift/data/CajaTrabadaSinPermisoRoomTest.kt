@@ -455,8 +455,18 @@ class CajaTrabadaSinPermisoRoomTest {
         assertThat(db.localShiftSessionDao().abierta(venue)!!.localSessionId).isEqualTo(b.localSessionId)
         assertThat(db.localShiftSessionDao().leer(venue, a.localSessionId)!!.closeStatus).isEqualTo("PENDING")
 
-        // Codex r3 #2: con otra caja también por enviar, la que no se destraba sigue siendo la rechazada.
+        // hz:ce2d6088:D3: abrir la siguiente volvió a mandar la rechazada; ahora sí está por enviarse.
         repo.guardarCierreLocal(venue, b.localSessionId, null, null).getOrThrow()
+        entraCocina()
+        val otraVez = repo.abrirCajaConPin(venue, "cocina", BigDecimal("800.00"), "tok-1")
+        assertThat((otraVez as Result.Error).exception.userMessage).contains("todavía no se envía")
+
+        // Codex r3 #2: la vuelve a rechazar y la otra sigue por enviar; la que no se destraba sigue siendo la rechazada.
+        staff = "cajera"; permisos = "tpv-shifts:create,tpv-shifts:close,shifts:read,payments:create"
+        coEvery { api.openShift(venue, any()) } returns Response.error(422, "{}".toResponseBody()) andThenThrows java.io.IOException("sin red")
+        repo.sincronizarAperturasLocales(venue)
+        assertThat(db.localShiftSessionDao().leer(venue, a.localSessionId)!!.openingStatus).isEqualTo("REVIEW")
+        assertThat(db.localShiftSessionDao().leer(venue, b.localSessionId)!!.openingStatus).isEqualTo("PENDING")
         entraCocina()
         val mezcla = repo.abrirCajaConPin(venue, "cocina", BigDecimal("800.00"), "tok-1")
         assertThat((mezcla as Result.Error).exception.userMessage).contains("entre con su usuario")

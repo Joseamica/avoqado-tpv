@@ -2,7 +2,6 @@ package com.jaac.avoqado_tpv.features.shift.presentation
 
 import android.app.Application
 import android.content.ComponentName
-import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.getValue
@@ -16,6 +15,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.features.shift.domain.Shift
 import com.jaac.avoqado_tpv.features.shift.domain.ShiftStatus
+import com.jaac.avoqado_tpv.features.tables.presentation.ActividadSinRecursos
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
@@ -31,13 +31,13 @@ import java.math.BigDecimal
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, application = Application::class, sdk = [28], qualifiers = "w360dp-h640dp-xhdpi")
 class CerrarCajaRechazadaTest {
-    private val compose = createAndroidComposeRule<ComponentActivity>()
+    private val compose = createAndroidComposeRule<ActividadSinRecursos>()
 
     @get:Rule
     val reglas: TestRule = RuleChain.outerRule(object : ExternalResource() {
         override fun before() {
             val app = ApplicationProvider.getApplicationContext<Application>()
-            shadowOf(app.packageManager).addActivityIfNotPresent(ComponentName(app, ComponentActivity::class.java))
+            shadowOf(app.packageManager).addActivityIfNotPresent(ComponentName(app, ActividadSinRecursos::class.java))
         }
     }).around(compose)
 

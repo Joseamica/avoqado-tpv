@@ -417,13 +417,18 @@ class PendientesViewModelTest {
         assertEquals("Espera a su entrada", filaDe(inicio, yo(), true, setOf("e")).texto)
         assertEquals("Espera a su inicio de comida", filaDe(fin, yo(), true, setOf("i")).texto)
 
-        fun rechazada(tocoA: String) = filaDe(
-            pieza(TipoPieza.COMIDA_INICIO, EstadoPieza.RECHAZADA, "YA_TIENE_SALIDA", "del servidor", """{"clockOutTime":"2026-11-10T20:00:00.000Z"}""")
-                .copy(creadaAt = java.time.Instant.parse(tocoA).toEpochMilli()),
+        // La pieza pudo rehacerse horas después («Usar esa entrada»): manda la hora del toque, no la de la fila.
+        fun rechazada(tocoA: String, tipo: String = TipoPieza.COMIDA_INICIO) = filaDe(
+            pieza(tipo, EstadoPieza.RECHAZADA, "YA_TIENE_SALIDA", "del servidor", """{"clockOutTime":"2026-11-10T20:00:00.000Z"}""")
+                .copy(creadaAt = java.time.Instant.parse("2026-11-10T23:00:00Z").toEpochMilli(), cuerpoJson = """{"ocurrioAt":"$tocoA"}"""),
             yo(), true, emptySet(),
         )
         assertEquals("Tu gerente ya revisó este turno: tu comida no se guardó.", rechazada("2026-11-10T18:00:00Z").texto)
         assertEquals("Ya habías marcado tu salida: tu comida no se guardó.", rechazada("2026-11-10T20:05:00Z").texto)
+        assertEquals(
+            "Tu gerente ya revisó este turno: la hora en que terminaste no se guardó.",
+            rechazada("2026-11-10T18:30:00Z", TipoPieza.COMIDA_FIN).texto,
+        )
         assertEquals(listOf(Accion.QUITAR), acciones(rechazada("2026-11-10T18:00:00Z")))
     }
 }

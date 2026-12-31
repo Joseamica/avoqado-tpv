@@ -72,11 +72,18 @@ private fun dato(p: Pieza, campo: String): String? = objetoJson(p.rechazoDatosJs
 internal fun precioActual(p: Pieza): BigDecimal? = dato(p, "precioActual")?.toBigDecimalOrNull()?.setScale(2)
 private const val COMIDA_TRAS_LA_SALIDA = "Ya habías marcado tu salida: tu comida no se guardó."
 private const val COMIDA_YA_REVISADA = "Tu gerente ya revisó este turno: tu comida no se guardó."
+private const val FIN_YA_REVISADO = "Tu gerente ya revisó este turno: la hora en que terminaste no se guardó."
 
-/** `YA_TIENE_SALIDA` también lo contesta un turno que el gerente ya revisó: ahí la comida es de antes de la salida. */
+private fun horaDe(texto: String?) = texto?.let { runCatching { Instant.parse(it) }.getOrNull() }
+
+/**
+ * `YA_TIENE_SALIDA` también lo contesta un turno que el gerente ya revisó: ahí la comida es de antes de la salida. Se compara la hora
+ * del toque: `creadaAt` cambia si la pieza se rehízo con «Usar esa entrada».
+ */
 private fun yaHabiaSalido(p: Pieza): Boolean {
-    val salida = dato(p, "clockOutTime")?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
-    return salida != null && p.creadaAt >= salida
+    val salida = horaDe(dato(p, "clockOutTime")) ?: return false
+    val toque = horaDe(objetoJson(p.cuerpoJson)?.get("ocurrioAt")?.takeIf { it.isJsonPrimitive }?.asString) ?: Instant.ofEpochMilli(p.creadaAt)
+    return toque >= salida
 }
 private fun String?.siHay() = this?.takeIf { it.isNotBlank() }
 
@@ -105,7 +112,9 @@ fun filaDe(p: Pieza, yo: Identidad, hayRed: Boolean, llavesVivas: Set<String>, n
                 code == "ASIGNACION_CAMBIO" -> "Te volvieron a asignar esta SIM: vuelve a decidir"
                 code == "YA_TIENE_ENTRADA" && deOtroDia -> "Tu entrada de otro día sigue abierta: pídele a tu supervisor que la cierre"
                 code == "YA_TIENE_ENTRADA" && !entradaDeAqui -> "Tu entrada abierta es de ${nombre(dato(p, "venueId"))}: marca la salida ahí"
-                code == "YA_TIENE_SALIDA" && p.tipo in TipoPieza.COMIDAS -> if (yaHabiaSalido(p)) COMIDA_TRAS_LA_SALIDA else COMIDA_YA_REVISADA
+                // El fin sólo se rechaza así si el gerente ya revisó el turno: la comida sí quedó, con sus 45 minutos.
+                code == "YA_TIENE_SALIDA" && p.tipo == TipoPieza.COMIDA_FIN -> FIN_YA_REVISADO
+                code == "YA_TIENE_SALIDA" && p.tipo == TipoPieza.COMIDA_INICIO -> if (yaHabiaSalido(p)) COMIDA_TRAS_LA_SALIDA else COMIDA_YA_REVISADA
                 code in DESCARTADOS && notaDelSupervisor != null -> "Tu supervisor no la aceptó: $notaDelSupervisor"
                 // Codex r2: una fila guardada por la 0.4.0 trae el texto viejo («Mis SIMs»); se lee el de hoy.
                 code == SubidorDeGracia.CORRECCION_SIN_SESION -> SubidorDeGracia.TEXTO_CORRECCION_SIN_SESION

@@ -36,7 +36,7 @@ class AutomaticosDeCajaTest {
         daysOfWeek = daysOfWeek, timeFrom = timeFrom, timeUntil = timeUntil, firma = "firma-$id",
     )
 
-    private fun elegida(vararg reglas: ReglaAutomatica, producto: String = "p1", categoria: String? = "c1", precioCents: Int = 5000) =
+    private fun elegida(vararg reglas: ReglaAutomatica, producto: String = "p1", categoria: String? = "c1", precioCents: Long = 5000) =
         AutomaticosDeCaja.elegir(reglas.toList(), producto, categoria, precioCents, ahora, zona)?.id
 
     @Test
@@ -137,7 +137,7 @@ class AutomaticosDeCajaTest {
                 regla(id = it["id"].asString, value = it["value"]?.asDouble, montoCents = it["montoCents"]?.asInt, priority = it["priority"].asInt)
             }
             listOf(reglas, reglas.reversed()).forEach {
-                assertEquals("$caso", caso[2].asString, elegida(*it.toTypedArray(), precioCents = caso[0].asInt))
+                assertEquals("$caso", caso[2].asString, elegida(*it.toTypedArray(), precioCents = caso[0].asLong))
             }
         }
     }

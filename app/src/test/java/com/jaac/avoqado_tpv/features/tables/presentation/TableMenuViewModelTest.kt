@@ -6,6 +6,8 @@ import com.jaac.avoqado_tpv.core.domain.automaticos.AutomaticoDelRenglon
 import com.jaac.avoqado_tpv.core.domain.automaticos.PonAutomaticos
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
+import com.jaac.avoqado_tpv.features.checkout.diezPesosOVeintePorCiento
+import com.jaac.avoqado_tpv.features.checkout.preciosQueNoCabenEnUnInt
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.data.TablesRepository
@@ -53,7 +55,7 @@ class TableMenuViewModelTest {
         soltarMain()
     }
 
-    private fun createViewModel(): TableMenuViewModel = TableMenuViewModel(
+    private fun createViewModel(ponAutomaticos: PonAutomaticos = this.ponAutomaticos): TableMenuViewModel = TableMenuViewModel(
         repository = repository,
         tableSession = tableSession,
         pendingCart = pendingCart,
@@ -422,5 +424,16 @@ class TableMenuViewModelTest {
         vm.addWithModifiers(agua, 1, emptyList(), automatico = null)
 
         assertThat(pendingCart.lines.value.map { it.automatico }).containsExactly(feliz, null).inOrder()
+    }
+
+    @Test
+    fun D14_con_un_precio_que_no_cabe_en_32_bits_gana_el_mismo_que_en_el_SERVIDOR() = runTest {
+        coEvery { repository.getProducts(venueId) } returns Result.success(emptyList())
+        coEvery { repository.getCategories(venueId) } returns Result.success(emptyList())
+        val vm = createViewModel(diezPesosOVeintePorCiento())
+
+        val ganan = preciosQueNoCabenEnUnInt.map { vm.automaticoDe(producto("Collar", "cat-1").copy(price = it))?.id }
+
+        assertThat(ganan).containsExactly("veinte", "veinte")
     }
 }

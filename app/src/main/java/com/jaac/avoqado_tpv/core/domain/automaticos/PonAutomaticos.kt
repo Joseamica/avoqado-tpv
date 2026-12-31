@@ -17,7 +17,7 @@ class PonAutomaticos @Inject constructor(
      * [precioCents] es el de una pieza sin extras. [catalogAt] es el de la bajada de ese producto: usa las reglas de esa misma o, sin
      * pareja (el escáner), las de la más nueva.
      */
-    fun para(productId: String, categoryId: String?, precioCents: Int, catalogAt: String?): AutomaticoDelRenglon? {
+    fun para(productId: String, categoryId: String?, precioCents: Long, catalogAt: String?): AutomaticoDelRenglon? {
         val bajadas = reglasDeCaja.bajadas
         val nueva = bajadas.firstOrNull() ?: return null
         val suya = bajadas.find { it.catalogAt == catalogAt } ?: nueva

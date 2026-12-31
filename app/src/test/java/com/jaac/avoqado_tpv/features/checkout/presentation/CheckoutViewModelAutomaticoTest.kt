@@ -6,10 +6,12 @@ import com.jaac.avoqado_tpv.core.domain.automaticos.PonAutomaticos
 import com.jaac.avoqado_tpv.features.checkout.cafe
 import com.jaac.avoqado_tpv.features.checkout.cobrarDePrueba
 import com.jaac.avoqado_tpv.features.checkout.diezMenos
+import com.jaac.avoqado_tpv.features.checkout.diezPesosOVeintePorCiento
 import com.jaac.avoqado_tpv.features.checkout.domain.model.PaymentNavigationPayload
 import com.jaac.avoqado_tpv.features.checkout.domain.model.SelectedModifier
 import com.jaac.avoqado_tpv.features.checkout.horaFeliz
 import com.jaac.avoqado_tpv.features.checkout.ordenCreada
+import com.jaac.avoqado_tpv.features.checkout.preciosQueNoCabenEnUnInt
 import com.jaac.avoqado_tpv.features.ordering.domain.Order
 import com.jaac.avoqado_tpv.features.ordering.domain.OrderRepository
 import com.jaac.avoqado_tpv.soltarMain
@@ -96,6 +98,14 @@ class CheckoutViewModelAutomaticoTest {
     fun `el precio que decide va en centavos y redondeado, no recortado`() {
         vm.automaticoPara(cafe().copy(price = BigDecimal("49.995")))
         verify { pon.para("p-1", "cat-1", 5000, any()) }
+    }
+
+    @Test
+    fun `con un precio que no cabe en 32 bits gana el mismo que en el SERVIDOR`() {
+        val cobrar = cobrarDePrueba(diezPesosOVeintePorCiento())
+        val ganan = preciosQueNoCabenEnUnInt.map { cobrar.automaticoPara(cafe().copy(price = it))?.id }
+        cobrar.viewModelScope.cancel()
+        assertThat(ganan).containsExactly("veinte", "veinte")
     }
 
     /** La ficha se abre a las 18:59 con «−$10.00»; dan las 19:01 y entonces se toca «Agregar». Y al revés. */

@@ -74,7 +74,10 @@ data class AuthResponseDto(
     @SerializedName("firmaDeAutor") val firmaDeAutor: String? = null,
 
     /** hz:47a60776:D2: con ella suben las checadas de esta persona, aunque ya haya otra adentro (`null` con un SERVIDOR anterior). */
-    @SerializedName("firmaChecador") val firmaChecador: String? = null
+    @SerializedName("firmaChecador") val firmaChecador: String? = null,
+
+    /** hz:5930cb52:D1: cambia con cada cambio de PIN; con ella la terminal olvida el que recuerda (`null` con un SERVIDOR anterior). */
+    @SerializedName("pinVersion") val pinVersion: String? = null
 )
 
 /**
@@ -171,7 +174,9 @@ data class StaffPermissionsData(
     @SerializedName("staffId") val staffId: String,
     @SerializedName("venueId") val venueId: String,
     @SerializedName("role") val role: String,
-    @SerializedName("permissions") val permissions: List<String>
+    @SerializedName("permissions") val permissions: List<String>,
+    /** La misma de [AuthResponseDto.pinVersion]. */
+    @SerializedName("pinVersion") val pinVersion: String? = null
 )
 
 // ========== Domain → DTO Mappers ==========

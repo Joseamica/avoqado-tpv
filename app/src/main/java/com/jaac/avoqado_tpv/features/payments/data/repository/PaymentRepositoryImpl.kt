@@ -48,7 +48,8 @@ class PaymentRepositoryImpl @Inject constructor(
         pageSize: Int,
         fromDate: Instant?,
         toDate: Instant?,
-        staffId: String?
+        staffId: String?,
+        paymentId: String?,
     ): Result<PaginatedPayments> = withContext(Dispatchers.IO) {
         try {
             Timber.d("💳 [PaymentRepository] Fetching payments (page=$pageNumber, size=$pageSize)")
@@ -57,7 +58,8 @@ class PaymentRepositoryImpl @Inject constructor(
             val requestBody = PaymentHistoryRequestBody(
                 fromDate = fromDate?.let { formatInstant(it) },
                 toDate = toDate?.let { formatInstant(it) },
-                staffId = staffId
+                staffId = staffId,
+                paymentId = paymentId,
             )
 
             Timber.d("📤 [PaymentRepository] Request: pageSize=$pageSize, pageNumber=$pageNumber, fromDate=${requestBody.fromDate}, toDate=${requestBody.toDate}, staffId=$staffId")

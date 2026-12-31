@@ -1117,13 +1117,13 @@ class HomeViewModelTest {
     // D669: DEVOLUCIÓN PEDIDA POR EL POS CON LA TERMINAL BLOQUEADA
     // ========================================
 
-    private suspend fun pedirDevolucion(requestId: String) {
+    private suspend fun pedirDevolucion(requestId: String, amountCents: Long? = null, tipRefundCents: Int? = null) {
         withContext(Dispatchers.IO) {
             kotlinx.coroutines.withTimeout(5_000) { fakeSocketEvents.subscriptionCount.first { it > 0 } }
         }
         fakeSocketEvents.emit(com.jaac.avoqado_tpv.core.data.realtime.events.SocketEvent.TerminalRefundRequest(
             requestId = requestId, paymentId = "pay-1", maxRefundableCents = 1000, reason = null,
-            venueId = "venue-123", timestamp = "2026-11-21T12:00:00Z",
+            venueId = "venue-123", timestamp = "2026-11-21T12:00:00Z", amountCents = amountCents, tipRefundCents = tipRefundCents,
         ))
     }
 
@@ -1163,7 +1163,8 @@ class HomeViewModelTest {
         pedirDevolucion("refund-libre")
 
         verify(exactly = 1) { remotePaymentCoordinator.submitSocketRefundRequest(match { it.socketRequestId == "refund-libre" }) }
-        verify(exactly = 1) { socketManager.emitTerminalRefundResult("refund-libre", "opened", any()) }
+        // «La abrí» lo contesta la pantalla cuando el pago ya quedó enfrente (`HojaDelPagoTrasDevolverTest`).
+        verify(exactly = 0) { socketManager.emitTerminalRefundResult("refund-libre", any(), any(), any()) }
         vm.viewModelScope.cancel()
     }
 
@@ -1178,6 +1179,49 @@ class HomeViewModelTest {
 
         verify(exactly = 0) { socketManager.emitTerminalRefundResult("refund-repetida", any(), any()) }
         verify(exactly = 0) { remotePaymentCoordinator.submitSocketRefundRequest(any()) }
+        vm.viewModelScope.cancel()
+    }
+
+    // ========================================
+    // hz:15ec4b14:D7: LA CAJA ELIGIÓ UN IMPORTE
+    // ========================================
+
+    @Test
+    fun `P1 D7 el importe y la propina que se eligieron en la caja llegan a la pantalla, y aqui no se dice que ya abrio`() = runTest(testDispatcher) {
+        val vm = createViewModel().apply { devuelveUnaParte = { true } }
+
+        pedirDevolucion("refund-parcial", amountCents = 5_000, tipRefundCents = 0)
+
+        verify(exactly = 1) {
+            remotePaymentCoordinator.submitSocketRefundRequest(
+                match { it.socketRequestId == "refund-parcial" && it.amountCents == 5_000L && it.tipRefundCents == 0 },
+            )
+        }
+        verify(exactly = 0) { socketManager.emitTerminalRefundResult("refund-parcial", any(), any(), any()) }
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `P1 D7 la terminal que solo reembolsa completo no se abre con el total cuando le piden una parte`() = runTest(testDispatcher) {
+        val vm = createViewModel().apply { devuelveUnaParte = { false } }
+
+        pedirDevolucion("refund-parcial", amountCents = 5_000)
+
+        verify(exactly = 0) { remotePaymentCoordinator.submitSocketRefundRequest(any()) }
+        verify(exactly = 1) {
+            socketManager.emitTerminalRefundResult("refund-parcial", "rejected", match { it.startsWith("Esta terminal sólo reembolsa el cobro completo") }, any())
+        }
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `D7 sin importe se abre como siempre, tambien en la que solo reembolsa completo`() = runTest(testDispatcher) {
+        val vm = createViewModel().apply { devuelveUnaParte = { false } }
+
+        pedirDevolucion("refund-completa")
+
+        verify(exactly = 1) { remotePaymentCoordinator.submitSocketRefundRequest(match { it.amountCents == null && it.tipRefundCents == null }) }
+        verify(exactly = 0) { socketManager.emitTerminalRefundResult("refund-completa", any(), any(), any()) }
         vm.viewModelScope.cancel()
     }
 }

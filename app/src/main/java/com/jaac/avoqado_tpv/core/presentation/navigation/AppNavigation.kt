@@ -125,6 +125,8 @@ import com.jaac.avoqado_tpv.features.payment.presentation.split.SplitByProductSc
 import com.jaac.avoqado_tpv.features.payment.presentation.split.SplitByPersonScreen
 import com.jaac.avoqado_tpv.features.payment.domain.model.SplitType
 import com.jaac.avoqado_tpv.features.payment.domain.model.RefundReason
+import com.jaac.avoqado_tpv.features.refund.domain.otroReembolsoDelCobro
+import com.jaac.avoqado_tpv.features.refund.presentation.ImportePedido
 import com.jaac.avoqado_tpv.features.refund.presentation.RefundConfirmationScreen
 import com.jaac.avoqado_tpv.features.payments.domain.models.Payment
 import androidx.navigation.NavType
@@ -161,6 +163,8 @@ interface AppNavigationEntryPoint {
     fun cuentasPorSubir(): com.jaac.avoqado_tpv.features.cuentas.data.CuentasPorSubir
     fun cobroConSaldo(): com.jaac.avoqado_tpv.features.giftcards.data.CobroConSaldoRepository
     fun recordAngelPayRefundUseCase(): com.jaac.avoqado_tpv.features.payment.domain.usecase.RecordAngelPayRefundUseCase
+    fun refundQueueRepository(): com.jaac.avoqado_tpv.features.payment.domain.repository.RefundQueueRepository
+    fun paymentRepository(): com.jaac.avoqado_tpv.features.payments.domain.repository.PaymentRepository
     fun paymentStateProvider(): com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.PaymentStateProvider
     fun commandExecutor(): com.jaac.avoqado_tpv.features.remote_command.domain.CommandExecutor
     // D661 (ronda 4): el bloqueo y el mantenimiento de la app; bajo sus velos no sale la banda de pagados en línea.
@@ -744,31 +748,36 @@ fun AppNavigation(
             commandWindow.beginAction()
             try {
             // Nunca se le quita la pantalla a un cobro en curso: el cliente que
-            // está pagando manda sobre una devolución que puede esperar.
-            if (paymentStateProvider.isCharging()) {
+            // está pagando manda sobre una devolución que puede esperar. `isCharging` sólo cubre la llamada al banco: con «Acerca o inserta la
+            // tarjeta» a la vista, el detalle se abría encima (hz:15ec4b14:D7). Es la misma regla que usa un cobro del POS.
+            val enPantallaDeCobro = navController.currentDestination?.route.let { it == NavRoute.Payment.route || it == NavRoute.AngelPayPayment.route }
+            if (paymentStateProvider.isCharging() || CobroRemotoDelPos.motivoParaNoIniciar(enPantallaDeCobro, paymentStateProvider) != null) {
                 Timber.w("↩️ [Refund] Ignorada — hay un cobro en curso (paymentId=${request.paymentId})")
+                socketManager.emitTerminalRefundResult(request.socketRequestId, "rejected", "La terminal está ocupada con un cobro o un reembolso. Espera a que termine e inténtalo otra vez.")
                 return@collect
             }
             // D20 (Codex r6 #2): con la sesión cerrada y la cajera viendo su resultado, nada se abre encima (va al PIN al salir).
             if (salidaAlPinPendiente != null) {
                 Timber.w("↩️ [Refund] Ignorada — la sesión se cerró y la cajera ve el resultado de su cobro (paymentId=${request.paymentId})")
+                socketManager.emitTerminalRefundResult(request.socketRequestId, "rejected", SalidaAlPin.MOTIVO_SIN_SESION)
                 return@collect
             }
 
             // D669 (Codex r1 #2): `HomeViewModel` ya la rechaza con candado, pero un LOCK que se estaba aplicando al llegar termina
-            // antes de este punto (`beginAction` lo espera). Con candado no se abre nada; el `opened` que ya salió es el límite declarado.
+            // antes de este punto (`beginAction` lo espera). Con candado no se abre nada.
             com.jaac.avoqado_tpv.features.payment.presentation.CobroRemotoDelPos.motivoDelCandado(
                 bloqueada = lockScreenManager.isCurrentlyLocked(),
                 enMantenimiento = maintenanceManager.isCurrentlyInMaintenance(),
                 esDevolucion = true,
             )?.let { motivo ->
                 Timber.w("↩️ [Refund] No se abre la devolución (paymentId=${request.paymentId}): $motivo")
+                socketManager.emitTerminalRefundResult(request.socketRequestId, "rejected", motivo)
                 return@collect
             }
             Timber.i("↩️ [Refund] Abriendo pago ${request.paymentId} para devolución")
-            navController.navigate(NavRoute.Payments.createRoute(autoOpenPaymentId = request.paymentId, solicitud = request.socketRequestId)) {
-                launchSingleTop = true
-            }
+            navController.abrirReembolsoDeLaCaja(
+                NavRoute.Payments.createRoute(request.paymentId, request.socketRequestId, request.amountCents, request.tipRefundCents),
+            )
             } finally { commandWindow.endAction() }
         }
     }
@@ -2273,6 +2282,12 @@ fun AppNavigation(
                 refundTipCents = refundTipCents,
                 originalReferenceNumber = originalReferenceNumber,
                 alreadyRefunded = alreadyRefunded,
+                antesDeReembolsar = {
+                    otroReembolsoDelCobro(
+                        originalPaymentId.orEmpty(), refundVenueId.orEmpty(), alreadyRefunded?.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                        kioskEntryPoint.refundQueueRepository(), kioskEntryPoint.paymentRepository(),
+                    ).also { navController.currentBackStackEntryFlow.first { it.id == backStackEntry.id } } // con otra pantalla encima no abre el lector
+                },
                 // 💳 PAY-LATER CONTEXT PARAMS
                 wasPayLaterOrder = wasPayLaterOrder,
                 payLaterOrdersCount = payLaterOrdersCount,
@@ -2640,10 +2655,16 @@ fun AppNavigation(
                 },
                 autoOpenPaymentId = autoOpenPaymentId,
                 autoOpenSolicitud = backStackEntry.arguments?.getString("solicitud"),
+                autoOpenImporte = ImportePedido.deLaRuta(backStackEntry.arguments),
+                sigueAlFrente = { navController.currentBackStackEntry?.id == backStackEntry.id },
+                onRespuestaALaCaja = { solicitud, motivo, abrioCon ->
+                    if (motivo == null) socketManager.emitTerminalRefundResult(solicitud, "opened", amountCents = abrioCon)
+                    else socketManager.emitTerminalRefundResult(solicitud, "rejected", motivo)
+                },
                 onBack = {
                     navController.safePopBackStack()
                 },
-                onNavigateToRefund = { payment: Payment ->
+                onNavigateToRefund = { payment: Payment, pedido ->
                     // Store payment data in savedStateHandle for RefundConfirmationScreen
                     navController.currentBackStackEntry?.savedStateHandle?.apply {
                         set("paymentId", payment.id)
@@ -2667,6 +2688,7 @@ fun AppNavigation(
                         set("paymentVenueId", payment.venueId)
                         // AngelPay transaction reference for post-operations auto-refund.
                         set("referenceNumber", payment.referenceNumber ?: "")
+                        ImportePedido.pasar(pedido, this)
                     }
                     navController.navigate(NavRoute.RefundConfirmation.createRoute(payment.id))
                 }
@@ -2709,6 +2731,7 @@ fun AppNavigation(
             val devuelveUnaParte = BuildConfig.ENABLE_PAX_SDK && !initializationManager.lectorDelMotor()
 
             RefundConfirmationScreen(
+                pedidoDeLaCaja = remember(paymentId) { ImportePedido.de(paymentHandle) },
                 paymentId = paymentId,
                 orderNumber = orderNumber,
                 originalAmount = originalAmount,

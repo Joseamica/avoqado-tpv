@@ -177,6 +177,7 @@ fun PaymentScreen(
     refundTipCents: Int? = null,  // 💸 Optional explicit tip portion override (null = backend default proportional, 0 = sale-only)
     originalReferenceNumber: String? = null,  // 🧾 Hito 3: la referencia del cobro original (en uno del motor propio, su folio)
     alreadyRefunded: String? = null,  // 🧾 Hito 3: lo que ese cobro ya tiene reembolsado
+    antesDeReembolsar: suspend () -> String? = { null },  // 💸 hz:15ec4b14:D7: por qué ya no se hace este reembolso; null = adelante
     // 💳 PAY-LATER CONTEXT PARAMS
     wasPayLaterOrder: Boolean = false,  // 💳 True = order had customers (for contextual button)
     payLaterOrdersCount: Int = 0,  // 💳 Remaining pay-later orders count
@@ -662,6 +663,7 @@ fun PaymentScreen(
 
                 // LEGACY: Old idle state (redirect to new flow)
                 is PaymentState.Idle -> {
+                    var noSeReembolso by remember { mutableStateOf<String?>(null) }
                     LaunchedEffect(initialAmount, skipReview, orderId, orderNumber, splitType, isRefundMode, externalTipCents, externalRating, externalSkipReview, propinaYaElegidaCents, ventaLocalJson) {
                         // 🧾 hz:nube0000:nac244bc: con un cobro ya hecho en esta pantalla, Idle es la salida: no se vuelve a arrancar.
                         if (huboCobroEnEstaPantalla) return@LaunchedEffect
@@ -671,6 +673,12 @@ fun PaymentScreen(
                         // 💸 REFUND MODE: Process refund instead of payment
                         if (isRefundMode && refundAmount != null && originalPaymentId != null) {
                             Timber.i("💸 [PaymentScreen] Refund mode detected - starting refund for payment: $originalPaymentId")
+
+                            // También tras «Reintentar», que vuelve aquí: mientras tanto se pudo registrar otro reembolso de ese cobro.
+                            antesDeReembolsar()?.let { motivo ->
+                                noSeReembolso = motivo // a pantalla completa: un Toast corta la frase a dos renglones
+                                return@LaunchedEffect
+                            }
 
                             // Create RefundPayment context
                             val refundContext = PaymentContext.RefundPayment(
@@ -772,7 +780,10 @@ fun PaymentScreen(
                     }
 
                     // Show loading while processing
-                    if (huboCobroEnEstaPantalla || initialAmount != null || isRefundMode) {
+                    val motivo = noSeReembolso
+                    if (motivo != null) {
+                        PaymentErrorContent(message = motivo, canRetry = false, isRefund = true, cancelText = "Entendido", onRetry = {}, onCancel = onRefundComplete)
+                    } else if (huboCobroEnEstaPantalla || initialAmount != null || isRefundMode) {
                         AvoqadoLoadingOverlay(
                             message = when {
                                 huboCobroEnEstaPantalla -> "Un momento..."

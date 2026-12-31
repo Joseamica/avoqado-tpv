@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.tables.domain.model
 
+import com.google.gson.JsonElement
 import com.google.gson.annotations.SerializedName
 import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeExtrasEnviados
 import java.math.BigDecimal
@@ -78,6 +79,12 @@ data class OrderDetail(
     val customerName: String? = null,
     val customerPhone: String? = null,
     val customerId: String? = null,
+    /**
+     * hz:2eb4740a:D14: `{id, name}` del grupo del cliente que le pusieron en la tablet, o `JsonNull` si no tiene. `null` = no vino (la respuesta
+     * de «Enviar ronda», o un SERVIDOR anterior) y no quiere decir «sin grupo»: por eso no es un objeto propio.
+     */
+    @SerializedName("customerGroup")
+    val customerGroup: JsonElement? = null,
     val specialRequests: String? = null,
     val tableId: String? = null,
     /** "Mesa {number}" ya armado por el server — solo en `getOrder`/`addItemsToOrder`. */

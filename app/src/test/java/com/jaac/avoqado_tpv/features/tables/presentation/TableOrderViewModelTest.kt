@@ -157,6 +157,7 @@ class TableOrderViewModelTest {
         socketManager = socketManager,
         connectionStateManager = conexion,
         separarCuenta = separarCuenta,
+        ponAutomaticos = mockk(),
     ).apply { alVolverAlFrente() } // la pantalla al frente
 
     // region — D1 (hz:163ad26c:D1): la pantalla de la mesa se entera de lo que OTRO aparato le hace a la cuenta

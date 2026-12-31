@@ -2,9 +2,11 @@ package com.jaac.avoqado_tpv.features.tables.presentation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.google.gson.JsonObject
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.core.data.network.PermisoRequeridoException
+import com.jaac.avoqado_tpv.core.domain.automaticos.PonAutomaticos
 import com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizacion
 import com.jaac.avoqado_tpv.features.permissions.presentation.override.AutorizacionDeGerente
 import com.jaac.avoqado_tpv.features.permissions.presentation.override.conGerente
@@ -96,6 +98,7 @@ class TableOrderViewModel @Inject constructor(
     /** hz:f0b1dac7:D1 (Codex r3 #3): si el SERVIDOR contesta (el Wi‑Fi puede estar conectado sin salida). */
     connectionStateManager: ConnectionStateManager,
     private val separarCuenta: SepararCuenta,
+    private val ponAutomaticos: PonAutomaticos,
 ) : ViewModel() {
     /** La hora que se le enseña al mesero es la del negocio, no el desfase que trae el servidor. */
     val zonaDelNegocio: java.time.ZoneId get() = com.jaac.avoqado_tpv.core.util.VenueTimeZone.get(secureStorage)
@@ -404,12 +407,19 @@ class TableOrderViewModel @Inject constructor(
                 _efectivoPorConfirmar.value = porConfirmar
                 selloDeLaPintada = sello
                 pendingCart.yaVienen(leida.id, leida.rondasQueTrae)
+                decidirPorSuCliente(leida.id, leida)
                 _check.value = leida
                 loadCheck()
             } finally {
                 _abriendoCuentaAparte.value = false
             }
         }
+    }
+
+    /** hz:2eb4740a:D14: el cliente lo pone la tablet; aquí sólo se respeta el de la última lectura que lo dijo. */
+    private fun decidirPorSuCliente(orderId: String, leida: OrderDetail) {
+        val grupo = leida.customerGroup ?: return
+        pendingCart.cambiarDeCliente(orderId, (grupo as? JsonObject)?.get("id")?.asString, ponAutomaticos)
     }
 
     /** D16: revisa en la cola (en disco) si una ronda de [session] cayó en una cuenta aparte. Sin red: no lee nada del SERVIDOR. */
@@ -810,6 +820,7 @@ class TableOrderViewModel @Inject constructor(
                     selloDeLaPintada = sello
                     _efectivoPorConfirmar.value = porConfirmar ?: java.math.BigDecimal.ZERO
                     pendingCart.yaVienen(session.orderId, detail.rondasQueTrae)
+                    decidirPorSuCliente(session.orderId, detail)
                     _check.value = detail
                     if (cambiosAntes == cambiosDeAqui) _porActualizar.value = false
                     _totalPorCambiar.value = totalPorCambiar

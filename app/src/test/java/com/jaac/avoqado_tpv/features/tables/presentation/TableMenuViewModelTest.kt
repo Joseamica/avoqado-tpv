@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
+import com.jaac.avoqado_tpv.features.checkout.sinAutomaticos
 import com.jaac.avoqado_tpv.soltarMain
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.core.domain.automaticos.AutomaticoDelRenglon
@@ -65,7 +66,7 @@ class TableMenuViewModelTest {
         ponAutomaticos = ponAutomaticos,
     )
 
-    private val ponAutomaticos = mockk<PonAutomaticos> { every { para(any(), any(), any(), any(), any()) } returns null }
+    private val ponAutomaticos = sinAutomaticos()
 
     private val conexion = ConnectionStateManager()
 

@@ -1,10 +1,14 @@
 package com.jaac.avoqado_tpv.features.tables.data
 
+import com.jaac.avoqado_tpv.core.domain.automaticos.Agregado
 import com.jaac.avoqado_tpv.core.domain.automaticos.AutomaticoDelRenglon
+import com.jaac.avoqado_tpv.core.domain.automaticos.Decidido
+import com.jaac.avoqado_tpv.core.domain.automaticos.PonAutomaticos
 import com.jaac.avoqado_tpv.core.domain.automaticos.esElMismoQue
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.AddOrderItemRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.AutoDiscountRequest
 import com.jaac.avoqado_tpv.features.tables.domain.enCentavos
+import com.jaac.avoqado_tpv.features.tables.domain.enCentavosLong
 import com.jaac.avoqado_tpv.features.tables.domain.model.CambioDePrecio
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuProduct
 import com.jaac.avoqado_tpv.features.tables.domain.sigueContando
@@ -54,6 +58,9 @@ class PendingRoundCart @Inject constructor() {
         val agregadoEn: String? = null,
         /** Los que se le quitaron y ya no trae: no le vuelven solos. */
         val automaticosQuitados: Set<String> = emptySet(),
+        val categoryId: String? = null,
+        /** Con un cliente de qué grupo se decidió su descuento (`null` = sin grupo, o antes de leer la cuenta). Ver [cambiarDeCliente]. */
+        val grupoId: String? = null,
     ) {
         /**
          * Este renglón con el menú [ahora] (hz:nube0000:na9926fa): si algo bajó, el efectivo que se cobre sin red tiene que ser el nuevo; si
@@ -95,6 +102,19 @@ class PendingRoundCart @Inject constructor() {
         /** Lo que se le dice de él al SERVIDOR: nada si está quitado o no rebaja ni un centavo. */
         internal val autoDiscount: AutoDiscountRequest?
             get() = automatico?.takeIf { rebajaCents > 0 }?.let { AutoDiscountRequest(it.firma, it.agregadoEn) }
+
+        /** Todos los que se le quitaron, también el que trae: con ellos el SERVIDOR no se los vuelve a poner. */
+        internal val quitadas: Set<String> get() = automaticosQuitados + listOfNotNull(automatico?.id?.takeIf { automaticoQuitado })
+
+        /** Con el mismo grupo no se mueve nada, ni regresa el que se quitó a mano. */
+        internal fun alCambiarDeCliente(pon: PonAutomaticos, grupoId: String?): Line {
+            if (this.grupoId == grupoId) return this
+            val queda = pon.alCambiarDeCliente(
+                Agregado(productId, categoryId, unitPrice.enCentavosLong(), catalogAt, agregadoEn, importeCents, quantity),
+                Decidido(automatico, automaticoQuitado, automaticosQuitados), grupoId,
+            )
+            return copy(automatico = queda.automatico, automaticoQuitado = queda.quitado, automaticosQuitados = queda.quitadas, grupoId = grupoId)
+        }
     }
 
     /**
@@ -120,6 +140,9 @@ class PendingRoundCart @Inject constructor() {
 
     /** La mesa de cada cuenta que sigue con su id local (abierta sin red), para reconocerla en el plano cuando ya trae el real. */
     private val mesasSinRed = mutableMapOf<String, String>()
+
+    /** hz:2eb4740a:D14: el grupo del cliente de cada cuenta, según su última lectura completa; la que no está, no tiene o no se ha leído. */
+    private val grupos = mutableMapOf<String, String>()
 
     /** La cuenta que se está viendo — ver [ensureOrder]. */
     private var cuenta = SIN_CUENTA
@@ -152,6 +175,11 @@ class PendingRoundCart @Inject constructor() {
      */
     val recienEnviadas: StateFlow<List<Line>> = _recienEnviadas.asStateFlow()
 
+    private val _grupo = MutableStateFlow<String?>(null)
+
+    /** El de la cuenta que se está viendo: con él se decide el descuento de lo que se agregue. */
+    val grupo: StateFlow<String?> = _grupo.asStateFlow()
+
     val itemCount: Int get() = _lines.value.sumOf { it.quantity }
     val total: BigDecimal get() = _lines.value.fold(BigDecimal.ZERO) { acc, line -> acc + line.lineTotal }
 
@@ -164,6 +192,7 @@ class PendingRoundCart @Inject constructor() {
 
     private fun pintar() {
         val suyas = rondasEnCamino.filter { it.cuenta == cuenta }
+        _grupo.value = grupos[cuenta]
         _enCamino.value = suyas.flatMap { it.lineas }
         _lines.value = borradores[cuenta].orEmpty()
         _porEnviar.value = suyas.filterNot { it.intentId in enLaCuenta }.flatMap { it.lineas } + _lines.value
@@ -229,7 +258,8 @@ class PendingRoundCart @Inject constructor() {
     /**
      * Tap simple en el grid, sin modificadores — agrupa con una línea igual existente (mismo producto, sin modificadores y al MISMO precio: si
      * el dueño lo cambió entre dos toques, el segundo es otro renglón, como en «Cobrar»). También con la misma regla de descuento
-     * automático, aunque a ese renglón se le haya quitado: la pieza nueva sigue sin él y «Volver a poner» se lo regresa a todas.
+     * automático, aunque a ese renglón se le haya quitado: la pieza nueva sigue sin él y «Volver a poner» se lo regresa a todas. Con uno que
+     * recuerda haber quitado otro no: a la pieza nueva nadie se lo ha quitado (hz:2eb4740a:D14).
      */
     fun addSimple(
         productId: String,
@@ -237,18 +267,23 @@ class PendingRoundCart @Inject constructor() {
         unitPrice: BigDecimal,
         catalogAt: String? = null,
         automatico: AutomaticoDelRenglon? = null,
+        categoryId: String? = null,
+        agregadoEn: String? = null,
     ) {
         cambiar { lineas ->
             val existing = lineas.firstOrNull {
                 it.productId == productId && it.modifiers.isEmpty() && it.notes == null && it.unitPrice.compareTo(unitPrice) == 0 &&
-                    it.automatico.esElMismoQue(automatico)
+                    it.automatico.esElMismoQue(automatico) && it.automaticosQuitados.isEmpty()
             }
             if (existing != null) {
                 // La más nueva de las dos horas: el SERVIDOR las manda siempre con el mismo formato ISO en UTC, así que se ordenan como texto.
                 val hora = listOfNotNull(existing.catalogAt, catalogAt).maxOrNull()
                 lineas.map { if (it.lineId == existing.lineId) it.copy(quantity = it.quantity + 1, catalogAt = hora) else it }
             } else {
-                lineas + Line(productId = productId, name = name, unitPrice = unitPrice, catalogAt = catalogAt, automatico = automatico)
+                lineas + Line(
+                    productId = productId, name = name, unitPrice = unitPrice, catalogAt = catalogAt, automatico = automatico,
+                    categoryId = categoryId, agregadoEn = agregadoEn, grupoId = grupo.value,
+                )
             }
         }
     }
@@ -263,6 +298,8 @@ class PendingRoundCart @Inject constructor() {
         notes: String? = null,
         catalogAt: String? = null,
         automatico: AutomaticoDelRenglon? = null,
+        categoryId: String? = null,
+        agregadoEn: String? = null,
     ) {
         if (quantity < 1) return
         val nueva = Line(
@@ -274,6 +311,9 @@ class PendingRoundCart @Inject constructor() {
             notes = notes,
             catalogAt = catalogAt,
             automatico = automatico,
+            categoryId = categoryId,
+            agregadoEn = agregadoEn,
+            grupoId = grupo.value,
         )
         cambiar { it + nueva }
     }
@@ -289,6 +329,16 @@ class PendingRoundCart @Inject constructor() {
     /** «Quitar» y «Volver a poner» del descuento automático, para todas las piezas del renglón. */
     fun quitarAutomatico(lineId: String, quitar: Boolean) {
         cambiar { lineas -> lineas.map { if (it.lineId == lineId) it.copy(automaticoQuitado = quitar) else it } }
+    }
+
+    /**
+     * hz:2eb4740a:D14: una lectura completa de la cuenta [id] dice que su cliente es de [grupoId] (`null` = sin cliente, o sin grupo). Lo
+     * capturado que se decidió con otro se decide otra vez; lo que ya se mandó (en camino o en la cola) sale como estaba.
+     */
+    @Synchronized
+    fun cambiarDeCliente(id: String, grupoId: String?, pon: PonAutomaticos) {
+        if (grupoId == null) grupos.remove(id) else grupos[id] = grupoId
+        cambiar(id) { lineas -> lineas.map { it.alCambiarDeCliente(pon, grupoId) } }
     }
 
     fun remove(lineId: String) {
@@ -321,6 +371,8 @@ class PendingRoundCart @Inject constructor() {
                 displayedModifierPrices = line.modifiers.takeIf { it.isNotEmpty() && line.catalogAt != null }?.associate { it.id to it.price.enCentavos() },
                 catalogAt = line.catalogAt,
                 autoDiscount = line.autoDiscount,
+                addedAt = line.agregadoEn,
+                removedAutoDiscounts = line.quitadas.toList().ifEmpty { null },
             )
         }
     }

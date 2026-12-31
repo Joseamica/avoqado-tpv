@@ -254,17 +254,20 @@ class TableMenuViewModel @Inject constructor(
 
     /** El descuento que se le pone solo a [product] en este momento (hz:2eb4740a:D13). La hoja de extras lo pide UNA vez, al abrirse. */
     fun automaticoDe(product: MenuProduct): AutomaticoDelRenglon? =
-        ponAutomaticos.para(product.id, product.categoryId, product.price.enCentavosLong(), product.catalogAt, grupoId = null) // D14-T3
+        ponAutomaticos.para(product.id, product.categoryId, product.price.enCentavosLong(), product.catalogAt, pendingCart.grupo.value)
 
     /** Tap simple — solo para productos SIN grupos de modificadores. */
     fun addSimple(product: MenuProduct) {
         if (_uiState.value.esElGuardado) delGuardado += product.id
+        val automatico = automaticoDe(product)
         pendingCart.addSimple(
             productId = product.id,
             name = product.name,
             unitPrice = product.price,
             catalogAt = product.catalogAt,
-            automatico = automaticoDe(product),
+            automatico = automatico,
+            categoryId = product.categoryId,
+            agregadoEn = horaDe(automatico),
         )
     }
 
@@ -284,8 +287,13 @@ class TableMenuViewModel @Inject constructor(
             modifiers = selected,
             catalogAt = product.catalogAt,
             automatico = automatico,
+            categoryId = product.categoryId,
+            agregadoEn = horaDe(automatico),
         )
     }
+
+    /** hz:2eb4740a:D14: con la hoja abierta a las 6:59, la hora del producto es la de su descuento, no la de «Agregar». */
+    private fun horaDe(automatico: AutomaticoDelRenglon?): String = automatico?.agregadoEn ?: ponAutomaticos.horaDeAgregar()
 }
 
 /** D86: el aviso de «Agregar productos» cuando el menú es el guardado en la terminal. */

@@ -3,6 +3,7 @@ package com.jaac.avoqado_tpv.features.tables.data
 import com.google.common.truth.Truth.assertThat
 import com.google.gson.Gson
 import com.jaac.avoqado_tpv.core.domain.automaticos.AutomaticoDelRenglon
+import com.jaac.avoqado_tpv.core.domain.automaticos.ponDeLaTabla
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.AutoDiscountRequest
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuModifier
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuModifierGroup
@@ -610,6 +611,68 @@ class PendingRoundCartTest {
 
         assertThat(linea().lineTotal).isEqualTo(BigDecimal("32.00"))
         assertThat(linea().automatico).isEqualTo(feliz)
+    }
+
+    // hz:2eb4740a:D14: el cliente de la cuenta
+
+    private val pon = ponDeLaTabla()
+    private fun cafeDe(grupoId: String?, agregadoEn: String = HOY) = cart.addSimple(
+        "cafe", "Café", BigDecimal("50.00"), HOY, pon.para("cafe", "bebidas", 5000, HOY, grupoId), categoryId = "bebidas", agregadoEn = agregadoEn,
+    )
+
+    /** Mientras iba en camino la tablet quitó al cliente: al regresar a «Por enviar» ya no es de él. */
+    @Test
+    fun D14_una_ronda_que_regresa_se_decide_con_el_cliente_de_la_siguiente_lectura() {
+        cart.ensureOrder("A")
+        cart.cambiarDeCliente("A", "A", pon)
+        cafeDe("A")
+        val ronda = cart.apartar("A")!!
+        cart.cambiarDeCliente("A", null, pon)
+        assertThat(ronda.lineas.single().automatico?.id).isEqualTo("A30")
+
+        cart.devolver(ronda)
+        cart.cambiarDeCliente("A", null, pon)
+
+        assertThat(linea().automatico?.id).isEqualTo("G10")
+        assertThat(linea().lineTotal).isEqualTo(BigDecimal("45.00"))
+    }
+
+    @Test
+    fun D14_dos_piezas_iguales_se_juntan_con_la_hora_mas_vieja() {
+        cafeDe("A", agregadoEn = AYER)
+        cafeDe("A", agregadoEn = HOY)
+
+        assertThat(linea().quantity).isEqualTo(2)
+        assertThat(linea().agregadoEn).isEqualTo(AYER)
+    }
+
+    /** Al renglón de antes se le había quitado el de otro cliente; la pieza nueva no recuerda nada y sí lo puede traer. */
+    @Test
+    fun D14_una_pieza_nueva_no_se_junta_con_un_renglon_que_recuerda_haber_quitado_otro() {
+        cart.cambiarDeCliente("", "B", pon)
+        cafeDe("B")
+        cart.quitarAutomatico(linea().lineId, quitar = true)
+        cart.cambiarDeCliente("", null, pon)
+        assertThat(linea().automatico).isNull()
+
+        cart.addSimple("cafe", "Café", BigDecimal("50.00"), HOY, automatico = null, categoryId = "bebidas", agregadoEn = HOY)
+        assertThat(cart.lines.value.map { it.quantity to it.automaticosQuitados }).containsExactly(1 to setOf("B15"), 1 to emptySet<String>()).inOrder()
+
+        cart.cambiarDeCliente("", "B", pon)
+        assertThat(cart.lines.value.map { it.automatico?.id }).containsExactly(null, "B15").inOrder()
+    }
+
+    @Test
+    fun D14_uno_quitado_que_todavia_trae_tambien_viaja_como_quitado() {
+        cart.ensureOrder("A")
+        cafeDe("A")
+        cart.quitarAutomatico(linea().lineId, quitar = true)
+
+        val item = cart.apartar("A")!!.items.single()
+
+        assertThat(item.removedAutoDiscounts).containsExactly("A30")
+        assertThat(item.addedAt).isEqualTo(HOY)
+        assertThat(item.autoDiscount).isNull()
     }
 
     /** hz:2eb4740a:D14: pesos por pieza. */

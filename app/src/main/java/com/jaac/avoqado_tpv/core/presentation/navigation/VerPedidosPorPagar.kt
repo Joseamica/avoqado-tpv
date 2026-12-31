@@ -29,6 +29,21 @@ internal fun NavController.verPedidosPorPagar(ventaEnCurso: Boolean) {
 }
 
 /**
+ * Abre en «Pagos» ([ruta]) el cobro que la caja pide reembolsar. Se quita la confirmación que ya estaba abierta, con su tarjeta si ya había acabado: con
+ * «Atrás» regresaba, y se reembolsaba un importe que la caja ya había cambiado (hz:15ec4b14:D7, Codex r2 #2).
+ */
+internal fun NavController.abrirReembolsoDeLaCaja(ruta: String) {
+    val confirmacion = NavRoute.RefundConfirmation.route
+    val abajo = previousBackStackEntry
+    val habia = currentDestination?.route == confirmacion ||
+        abajo?.destination?.route == confirmacion && abajo.savedStateHandle.get<Boolean>("isRefundMode") == true
+    navigate(ruta) {
+        if (habia) popUpTo(confirmacion) { inclusive = true }
+        launchSingleTop = true
+    }
+}
+
+/**
  * Sale de la confirmación de una devolución de la Nexgo ([entrada]) al terminar de registrarla; [refrescarPagos] pide a «Pagos» recargar.
  *
  * D661 · Ruling 116: sólo si [entrada] sigue arriba. El registro puede tardar hasta 25 s después de que AngelPay contestó, ya sin la

@@ -153,7 +153,9 @@ class PaymentsViewModel @Inject constructor(
     private var aperturas = 0
 
     /** Lo que pidió la caja del pago que SÍ se abrió aquí, y cuánto se le había reembolsado entonces. */
-    private class Abierto(val paymentId: String, val reembolsado: BigDecimal, val pedido: ImportePedido)
+    private class Abierto(val pago: Payment, val pedido: ImportePedido) {
+        val registrados = RefundRecorder.cuantosDe(pago.id)
+    }
     private var abiertoPorLaCaja: Abierto? = null
 
     // Payment selected for refund (to be passed to navigation)
@@ -712,40 +714,40 @@ class PaymentsViewModel @Inject constructor(
         contestar: (motivo: String?) -> Unit = {},
     ) {
         val turno = ++aperturas
-        if (deLaCaja) abiertoPorLaCaja = null
+        fun enLaLista() = when (val actual = _state.value) {
+            is PaymentsState.Success -> actual.payments
+            is PaymentsState.LoadingMore -> actual.payments
+            else -> emptyList()
+        }.firstOrNull { it.id == paymentId }
         viewModelScope.launch {
-            val enLaLista = when (val actual = _state.value) {
-                is PaymentsState.Success -> actual.payments
-                is PaymentsState.LoadingMore -> actual.payments
-                else -> emptyList()
-            }.firstOrNull { it.id == paymentId }
-            val pago = enLaLista?.takeIf { !deLaCaja } ?: run {
+            val pago = enLaLista()?.takeIf { !deLaCaja } ?: run {
                 val resultado = paymentRepository.getPaymentHistory(secureStorage.getVenueId().orEmpty(), 1, 1, paymentId = paymentId)
-                if (resultado !is Result.Success) return@launch contestar(NO_SE_PUDO_BUSCAR)
-                val pagos = resultado.data.payments
-                pagos.firstOrNull { it.id == paymentId } ?: enLaLista?.takeIf { pagos.isNotEmpty() } ?: return@launch contestar(NO_ESTA_ESE_PAGO)
+                val pagos = (resultado as? Result.Success)?.data?.payments
+                // La lista se mira otra vez: a «Ver en Pagos» el pago le pudo llegar mientras se buscaba.
+                pagos?.firstOrNull { it.id == paymentId } ?: enLaLista()?.takeIf { !deLaCaja || !pagos.isNullOrEmpty() }
+                    ?: return@launch contestar(if (pagos == null) NO_SE_PUDO_BUSCAR else NO_ESTA_ESE_PAGO)
             }
             _canProcessRefund.value = permissionsRepository.hasPermission("payments:refund")
             revisarDevolucionPorConfirmar(paymentId)
             if (turno != aperturas || !sigueAlFrente()) return@launch contestar(ABRIERON_OTRA_COSA)
             mostrarDetalle(pago)
             val puede = getRefundAvailability(pago)
-            val motivo = when {
-                !puede.canRefund -> puede.reason ?: "Este pago no se puede reembolsar en esta terminal."
-                !_canProcessRefund.value -> SIN_PERMISO // el detalle se ve, pero sin «Reembolsar»
-                else -> null
-            }
-            if (motivo == null && pedido != null) abiertoPorLaCaja = Abierto(pago.id, pago.refundedAmount ?: BigDecimal.ZERO, pedido)
+            val motivo = if (puede.canRefund) null else puede.reason ?: "Este pago no se puede reembolsar en esta terminal."
+            // El importe cambia junto con el detalle. Antes se borraba al empezar a buscar, y el detalle que seguía a la vista abría con el total.
+            if (deLaCaja) abiertoPorLaCaja = pedido?.takeIf { motivo == null }?.let { Abierto(pago, it) }
             contestar(motivo)
         }
     }
 
     /**
      * Lo que eligió la caja para [payment], si aquí se abrió para eso y desde entonces no se le reembolsó nada más. Sobrevive a cerrar el detalle o a
-     * una tarjeta que no se leyó; se olvida con la siguiente solicitud de la caja.
+     * una tarjeta que no se leyó; se olvida cuando se abre otra solicitud de la caja. Lo registrado en esta terminal se cuenta aparte: la lista puede
+     * no haberse recargado.
      */
-    fun importeDeLaCaja(payment: Payment): ImportePedido? =
-        abiertoPorLaCaja?.takeIf { it.paymentId == payment.id && (payment.refundedAmount ?: BigDecimal.ZERO) <= it.reembolsado }?.pedido
+    fun importeDeLaCaja(payment: Payment): ImportePedido? = abiertoPorLaCaja?.takeIf {
+        it.pago.id == payment.id && it.registrados == RefundRecorder.cuantosDe(payment.id) &&
+            (payment.refundedAmount ?: BigDecimal.ZERO) <= (it.pago.refundedAmount ?: BigDecimal.ZERO)
+    }?.pedido
 
     /** ¿Este pago tiene una devolución de AngelPay por confirmar o registrar? Se lee al abrir su detalle (por pago). */
     private suspend fun revisarDevolucionPorConfirmar(paymentId: String) {
@@ -831,7 +833,7 @@ class PaymentsViewModel @Inject constructor(
         if (!_canProcessRefund.value) {
             return RefundAvailability(
                 canRefund = false,
-                reason = "Solo administradores pueden procesar reembolsos",
+                reason = SIN_PERMISO,
             )
         }
 

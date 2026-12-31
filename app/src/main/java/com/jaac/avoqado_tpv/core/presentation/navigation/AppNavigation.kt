@@ -745,10 +745,12 @@ fun AppNavigation(
             commandWindow.beginAction()
             try {
             // Nunca se le quita la pantalla a un cobro en curso: el cliente que
-            // está pagando manda sobre una devolución que puede esperar.
-            if (paymentStateProvider.isCharging()) {
+            // está pagando manda sobre una devolución que puede esperar. `isCharging` sólo cubre la llamada al banco: con «Acerca o inserta la
+            // tarjeta» a la vista, el detalle se abría encima (hz:15ec4b14:D7). Es la misma regla que usa un cobro del POS.
+            val enPantallaDeCobro = navController.currentDestination?.route.let { it == NavRoute.Payment.route || it == NavRoute.AngelPayPayment.route }
+            if (paymentStateProvider.isCharging() || CobroRemotoDelPos.motivoParaNoIniciar(enPantallaDeCobro, paymentStateProvider) != null) {
                 Timber.w("↩️ [Refund] Ignorada — hay un cobro en curso (paymentId=${request.paymentId})")
-                socketManager.emitTerminalRefundResult(request.socketRequestId, "rejected", "La terminal está cobrando. Espera a que termine e inténtalo otra vez.")
+                socketManager.emitTerminalRefundResult(request.socketRequestId, "rejected", "La terminal está ocupada con un cobro o un reembolso. Espera a que termine e inténtalo otra vez.")
                 return@collect
             }
             // D20 (Codex r6 #2): con la sesión cerrada y la cajera viendo su resultado, nada se abre encima (va al PIN al salir).
@@ -770,9 +772,9 @@ fun AppNavigation(
                 return@collect
             }
             Timber.i("↩️ [Refund] Abriendo pago ${request.paymentId} para devolución")
-            navController.navigate(NavRoute.Payments.createRoute(request.paymentId, request.socketRequestId, request.amountCents, request.tipRefundCents)) {
-                launchSingleTop = true
-            }
+            navController.abrirReembolsoDeLaCaja(
+                NavRoute.Payments.createRoute(request.paymentId, request.socketRequestId, request.amountCents, request.tipRefundCents),
+            )
             } finally { commandWindow.endAction() }
         }
     }
@@ -2664,8 +2666,8 @@ fun AppNavigation(
                 autoOpenSolicitud = backStackEntry.arguments?.getString("solicitud"),
                 autoOpenImporte = ImportePedido.deLaRuta(backStackEntry.arguments),
                 sigueAlFrente = { navController.currentBackStackEntry?.id == backStackEntry.id },
-                onRespuestaALaCaja = { solicitud, motivo, importe ->
-                    if (motivo == null) socketManager.emitTerminalRefundResult(solicitud, "opened", amountCents = importe?.centavos)
+                onRespuestaALaCaja = { solicitud, motivo, abrioCon ->
+                    if (motivo == null) socketManager.emitTerminalRefundResult(solicitud, "opened", amountCents = abrioCon)
                     else socketManager.emitTerminalRefundResult(solicitud, "rejected", motivo)
                 },
                 onBack = {

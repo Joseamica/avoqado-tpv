@@ -2,9 +2,14 @@ package com.jaac.avoqado_tpv.features.refund.presentation
 
 import android.app.Application
 import android.os.Bundle
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.lifecycle.SavedStateHandle
 import com.google.common.truth.Truth.assertThat
+import com.jaac.avoqado_tpv.features.payment.data.repository.RefundRecorder
 import com.jaac.avoqado_tpv.features.tables.presentation.TAMANO_DE_LA_TERMINAL
 import com.jaac.avoqado_tpv.features.tables.presentation.apagado
 import com.jaac.avoqado_tpv.features.tables.presentation.cerrarPantallas
@@ -56,10 +61,11 @@ class ImportePedidoEnLaCajaTest {
     }
 
     @Test
-    fun `dice cuanto es de propina, y sin propina o sin reparto no habla de ella`() {
+    fun `P1 cada reparto de la propina dice su frase, porque la caja pide compararla, y sin propina no habla de ella`() {
         assertThat(abrir(ImportePedido(BigDecimal("60.00"), tipRefundCents = 1_000)).textos())
             .contains("Es el importe que se eligió en la caja, con $10.00 de propina.")
-        assertThat(abrir(ImportePedido(BigDecimal("60.00"), tipRefundCents = null)).textos()).contains("Es el importe que se eligió en la caja.")
+        assertThat(abrir(ImportePedido(BigDecimal("60.00"), tipRefundCents = null)).textos())
+            .contains("Es el importe que se eligió en la caja. Incluye la propina.")
         assertThat(abrir(ImportePedido(BigDecimal("60.00"), tipRefundCents = 0), propina = "0.00").textos())
             .contains("Es el importe que se eligió en la caja.")
     }
@@ -87,6 +93,32 @@ class ImportePedidoEnLaCajaTest {
         assertThat(textos).containsNoneOf("Elegir otro importe", "Es el importe que se eligió en la caja. La propina no se reembolsa.")
         boton("Reembolsar $120.00").tocar()
         assertThat(confirmados).containsExactly(BigDecimal("120.00") to null)
+    }
+
+    /** Codex r2 #2: «Atrás» regresaba a una confirmación de antes del reembolso, con una propina que ya se había devuelto. */
+    @Test
+    fun `P1 si el cobro ya se reembolso desde otra pantalla, al volver a esta ya no reembolsa y dice que hacer`() {
+        var taparla by mutableStateOf(false)
+        nodos {
+            val guardado = rememberSaveableStateHolder()
+            if (!taparla) guardado.SaveableStateProvider("confirmacion") {
+                RefundConfirmationScreen(
+                    paymentId = "p-otra-vez", orderNumber = "120", originalAmount = BigDecimal("120.00"), originalTipAmount = BigDecimal("20.00"),
+                    paymentMethod = "Tarjeta", createdAt = Instant.parse("2026-12-30T16:00:00Z"), merchantAccountId = "m1", blumonSerialNumber = "",
+                    pedidoDeLaCaja = ImportePedido(BigDecimal("60.00"), 2_000), onNavigateBack = {}, onConfirmRefund = { _, _, _ -> },
+                )
+            }
+        }
+        fun taparYVolver() { taparla = true; esperar(); taparla = false; esperar() }
+
+        RefundRecorder.avisarRegistrado("otro cobro")
+        taparYVolver()
+        assertThat(boton("Reembolsar $60.00").apagado()).isFalse()
+
+        RefundRecorder.avisarRegistrado("p-otra-vez")
+        taparYVolver()
+        assertThat(boton("Reembolsar $60.00").apagado()).isTrue()
+        assertThat(laPantallaAhora().textos()).contains("Este cobro ya se reembolsó desde otra pantalla. Regresa y ábrelo otra vez en «Pagos».")
     }
 
     @Test

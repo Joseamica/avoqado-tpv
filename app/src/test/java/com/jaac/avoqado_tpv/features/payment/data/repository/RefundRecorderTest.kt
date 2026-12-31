@@ -195,6 +195,6 @@ class RefundRecorderTest {
         assertThat(RefundRecorder.registrados.value).isEqualTo(antes)
         coEvery { api.recordRefund(any(), any(), any(), any()) } returns Response.success(mockk<RefundResponse>(relaxed = true))
         registrar()
-        assertThat(RefundRecorder.registrados.value).isEqualTo(antes + 1)
+        assertThat(RefundRecorder.registrados.value).isEqualTo(antes + "pay-orig")
     }
 }

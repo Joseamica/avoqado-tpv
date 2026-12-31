@@ -73,8 +73,8 @@ fun PaymentsScreen(
     autoOpenImporte: ImportePedido? = null,
     /** ¿«Pagos» sigue enfrente? El pago se busca en el SERVIDOR, y mientras tanto pudieron abrir otra pantalla encima. */
     sigueAlFrente: () -> Boolean = { true },
-    /** Sólo si lo pidió la caja: null = el pago quedó enfrente (con ese importe) y se puede reembolsar; si no, por qué. */
-    onRespuestaALaCaja: (solicitud: String, motivo: String?, importe: ImportePedido?) -> Unit = { _, _, _ -> },
+    /** Sólo si lo pidió la caja: motivo null = el pago quedó enfrente, con [abrioCon] centavos por reembolsar; si no, por qué. */
+    onRespuestaALaCaja: (solicitud: String, motivo: String?, abrioCon: Long?) -> Unit = { _, _, _ -> },
     onBack: () -> Unit = {},
     onNavigateToRefund: (Payment, ImportePedido?) -> Unit = { _, _ -> },
     /** D20: «Por revisar», debajo de la barra de arriba, para que se vea aunque el historial no cargue sin red. */
@@ -130,7 +130,11 @@ fun PaymentsScreen(
         if (state is PaymentsState.Loading || state is PaymentsState.Error && autoOpenSolicitud == null) return@LaunchedEffect
         autoOpenedKey = estaVez
         viewModel.abrirPorId(pid, deLaCaja = autoOpenSolicitud != null, pedido = autoOpenImporte, sigueAlFrente = sigueAlFrente) { motivo ->
-            if (autoOpenSolicitud != null) onRespuestaALaCaja(autoOpenSolicitud, motivo, autoOpenImporte)
+            // Con cuánto abrió, también si es todo lo que queda: sólo así la caja sabe que lo tiene enfrente.
+            if (autoOpenSolicitud != null) onRespuestaALaCaja(
+                autoOpenSolicitud, motivo,
+                autoOpenImporte?.centavos ?: viewModel.selectedPaymentForDetail.value?.getRefundableAmount()?.movePointRight(2)?.toLong(),
+            )
             // «Ver en Pagos» que no lo encontró: se abre cuando aparezca en la lista, como siempre.
             else if (!viewModel.showPaymentDetailSheet.value && sigueAlFrente()) autoOpenedKey = null
         }

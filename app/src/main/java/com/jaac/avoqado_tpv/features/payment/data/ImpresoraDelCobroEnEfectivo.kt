@@ -39,6 +39,9 @@ data class TicketDeEfectivo(
         val extras: List<Extra> = emptyList(),
         val nota: String? = null,
         val cortesia: Boolean = false,
+        /** Lo que se vendió por peso (hz:2d85d6fc:D1); null en lo demás. */
+        val kilos: Double? = null,
+        val precioPorKilo: BigDecimal = BigDecimal.ZERO,
     )
 
     data class Extra(val nombre: String, val precio: BigDecimal)
@@ -100,7 +103,7 @@ class ImpresoraDelCobroEnEfectivo @Inject constructor(
         productName = r.nombre,
         productSku = null,
         quantity = r.cantidad,
-        unitPrice = r.importe.divide(BigDecimal(r.cantidad.coerceAtLeast(1)), 2, RoundingMode.HALF_UP),
+        unitPrice = if (r.kilos != null) r.precioPorKilo else r.importe.divide(BigDecimal(r.cantidad.coerceAtLeast(1)), 2, RoundingMode.HALF_UP),
         totalPrice = r.importe,
         modifiers = r.extras.mapIndexed { n, e ->
             ProductModifier(id = "extra-$n", name = e.nombre, priceAdjustment = e.precio, type = ModifierType.MULTIPLE_CHOICE)
@@ -110,5 +113,6 @@ class ImpresoraDelCobroEnEfectivo @Inject constructor(
         kitchenStatus = KitchenStatus.PENDING,
         createdAt = Instant.now(),
         sentToKitchenAt = null,
+        weightQuantity = r.kilos,
     )
 }

@@ -130,11 +130,13 @@ internal fun ticketDelEfectivo(receipt: CashReceiptSummary): TicketDeEfectivo {
         renglones = cuenta?.items.orEmpty().map { item ->
             TicketDeEfectivo.Renglon(
                 cantidad = item.quantity,
-                nombre = item.nombre,
+                nombre = item.productName ?: "Producto",
                 importe = item.total,
                 extras = item.modifiers.map { TicketDeEfectivo.Extra(it.name, it.price) },
                 nota = item.notes,
                 cortesia = item.isCortesia,
+                kilos = item.weightQuantity,
+                precioPorKilo = item.unitPrice,
             )
         },
         descuentos = cuenta?.descuentosDelPapel().orEmpty(),

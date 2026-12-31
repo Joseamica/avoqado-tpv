@@ -73,7 +73,8 @@ fun OrderItemDetailDto.toOrderItem(): OrderItem {
         createdAt = Instant.parse(createdAt),
         sentToKitchenAt = sentToKitchenAt?.let { Instant.parse(it) },
         externalId = externalId,
-        esPaquete = creditPackId != null
+        esPaquete = creditPackId != null,
+        weightQuantity = weightQuantity
     )
 }
 

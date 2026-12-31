@@ -18,6 +18,7 @@ import com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository
 import com.jaac.avoqado_tpv.features.shift.domain.*
 import io.mockk.*
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
@@ -413,11 +414,13 @@ class Task7LocalShiftViewModelTest {
     /** hz:ce2d6088:D4 · El historial abierto era una foto; y al refrescarse solo no regresa a la página que ya dejaron. */
     @Test fun `el historial abierto se pone al dia cuando cambia una caja y respeta la pagina`() = runTest {
         fun pagina(offset: Int, estado: String) = com.jaac.avoqado_tpv.features.shift.data.repository.LocalShiftPage(40, listOf(row.copy(closeStatus = estado)), offset)
+        every { storage.getString("permissions_cache", null) } returns "venue|staff\nshifts:read"
         val vm = vm(); runCurrent()
         changes.emit(Unit); runCurrent()
         coVerify(exactly = 0) { repo.sesionesLocales(any(), any()) } // cerrado: no lee de más
         coEvery { repo.sesionesLocales("venue", 0) } returns pagina(0, "PENDING")
         vm.loadLocalHistory(0); runCurrent()
+        coEvery { permissions.hasPermission("shifts:read") } coAnswers { awaitCancellation() } // permisos vencidos y SERVIDOR colgado
         coEvery { repo.sesionesLocales("venue", 0) } returns pagina(0, "CONFIRMED")
         changes.emit(Unit); runCurrent()
         assertThat(vm.localHistory.value!!.sessions.single().closeStatus).isEqualTo("CONFIRMED")
@@ -425,9 +428,25 @@ class Task7LocalShiftViewModelTest {
         coEvery { repo.sesionesLocales("venue", 0) } coAnswers { lenta.await(); pagina(0, "REVIEW") }
         coEvery { repo.sesionesLocales("venue", 20) } returns pagina(20, "NONE")
         changes.emit(Unit); runCurrent()
+        coEvery { permissions.hasPermission("shifts:read") } returns true
         vm.loadLocalHistory(20); runCurrent()
         lenta.complete(Unit); runCurrent()
         assertThat(vm.localHistory.value!!.offset).isEqualTo(20)
+    }
+
+    /** Opus código r3 #2: la caja que abrió otro aparato no avisa; se nota al actualizar Caja. */
+    @Test fun `el historial abierto trae la caja nueva que abrio otro aparato`() = runTest {
+        every { storage.getString("permissions_cache", null) } returns "venue|staff\nshifts:read"
+        fun pagina(vararg ids: String) = com.jaac.avoqado_tpv.features.shift.data.repository.LocalShiftPage(ids.size, ids.map { row.copy(localSessionId = it) }, 0)
+        coEvery { repo.sesionesLocales("venue", 0) } returns pagina(row.localSessionId)
+        val vm = vm(); runCurrent(); vm.loadLocalHistory(0); runCurrent()
+        vm.refresh(); runCurrent()
+        coVerify(exactly = 1) { repo.sesionesLocales(any(), any()) } // la misma caja: no lee de más
+        coEvery { repo.sesionesLocales("venue", 0) } returns pagina("otra", row.localSessionId)
+        coEvery { repo.leerCajaLocal("venue") } returns com.jaac.avoqado_tpv.features.shift.data.repository.CajaLocalSnapshot(
+            shift, row.copy(localSessionId = "otra"), LocalShiftSummary(BigDecimal("50.00"), null, "OPEN", "CONFIRMED", "NONE", null))
+        vm.refresh(); runCurrent()
+        assertThat(vm.localHistory.value!!.sessions.map { it.localSessionId }).containsExactly("otra", row.localSessionId).inOrder()
     }
 
     private fun ventanaConRegistros() {

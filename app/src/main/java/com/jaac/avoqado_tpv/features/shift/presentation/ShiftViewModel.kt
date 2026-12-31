@@ -412,6 +412,13 @@ class ShiftViewModel @Inject constructor(
         _isInitialLoading.value = false
     }
 
+    /** Si la caja ya es otra (la abrieron en otro aparato), el historial abierto también la enseña (hz:ce2d6088:D4). */
+    private fun publicarCajaLocal(caja: com.jaac.avoqado_tpv.features.shift.data.repository.CajaLocalSnapshot?) {
+        val antes = _localCaja.value?.session?.localSessionId
+        _localCaja.value = caja?.let { CajaLocalPresentation(it.row, it.summary) }
+        if (caja?.row?.localSessionId != antes) _localHistory.value?.let { loadLocalHistory(it.offset, refresco = true) }
+    }
+
     fun loadCurrentShift() { loadCaja(refreshing = false) }
     fun refresh() { loadCaja(refreshing = true) }
 
@@ -440,7 +447,7 @@ class ShiftViewModel @Inject constructor(
                 if (!vigente()) return@launch
                 val local = bootstrap.local
                 val legacyFallback = bootstrap.shift.takeIf { local == null }
-                _localCaja.value = local?.let { CajaLocalPresentation(it.row, it.summary) }
+                publicarCajaLocal(local)
                 if (local != null) publishShift(local.shift, priorHistory)
                 else if (legacyFallback != null) publishShift(legacyFallback, priorHistory)
                 // Con el servidor colgado, Caja se quedaba 31 s en «Cargando» antes de ofrecer «Abrir caja» (PAX, hz:ce2d6088:D1).
@@ -452,7 +459,7 @@ class ShiftViewModel @Inject constructor(
                         // Revalidar la fila DESPUÉS de HTTP antes de mostrar sus métricas.
                         val fresh = shiftRepository.leerCajaLocal(venueId)
                         if (!vigente()) return@launch
-                        _localCaja.value = fresh?.let { CajaLocalPresentation(it.row, it.summary) }
+                        publicarCajaLocal(fresh)
                         if (remote?.financialTotalsKnown != false) alContestarElServidor()
                         if (fresh != null) {
                             val row = fresh.row
@@ -967,7 +974,7 @@ class ShiftViewModel @Inject constructor(
         }
     }
 
-    /** [refresco]: nadie lo pidió; si mientras cambiaron de página o cerraron el historial, no lo toca. */
+    /** [refresco]: nadie lo pidió; si mientras cambiaron de página o cerraron el historial, no lo toca, y no espera al SERVIDOR. */
     fun loadLocalHistory(offset: Int = 0, refresco: Boolean = false) {
         val venue = secureStorage.getVenueId() ?: return
         val staff = secureStorage.getStaffId(); val token = secureStorage.getToken(); val epoch = gestosDePantalla.get()
@@ -975,7 +982,9 @@ class ShiftViewModel @Inject constructor(
             secureStorage.getStaffId() == staff && secureStorage.getToken() == token
         viewModelScope.launch {
             try {
-                if (!permissionsRepository.hasPermission("shifts:read") || !vigente()) return@launch
+                val puede = if (refresco) PermissionsRepository.enLaUltimaListaEfectiva(secureStorage, "shifts:read")
+                    else permissionsRepository.hasPermission("shifts:read")
+                if (!puede || !vigente()) return@launch
                 val page = shiftRepository.sesionesLocales(venue, offset)
                 if (vigente() && (!refresco || _localHistory.value?.offset == offset)) _localHistory.value = page
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }

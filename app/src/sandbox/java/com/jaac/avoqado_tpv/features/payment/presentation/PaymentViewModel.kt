@@ -2600,9 +2600,10 @@ class PaymentViewModel @Inject constructor(
             return CajaParaCobrar(ultima, sinRespuesta = ultima == null)
         }
         // Normal path: live fetch first, with fallback to the cache only on a network error.
-        // hz:6e9bf65f:D1: la tarjeta que sin servidor no se cobra espera 12 s y no 25. A nadie más se le acorta: ahí la respuesta tardía
-        // cambiaría con qué caja se acepta el cobro (Codex r1 #1 y r2 #2).
-        val result = if (!esTarjeta || permiteUltimoConocido) shiftRepository.getCurrentShift(venueId)
+        // hz:6e9bf65f:D1: la tarjeta que sin servidor no se cobra espera 12 s y no 25.
+        // hz:cceb81fb:D1: el EFECTIVO espera 10 s cada pregunta. El tope es del repositorio: corta sólo la red y se queda con lo que el
+        // SERVIDOR sí contestó (Codex r1 #1 de aquel trabajo). Vencido, vale la última caja abierta guardada, igual que si nunca contesta.
+        val result = if (!esTarjeta || permiteUltimoConocido) shiftRepository.getCurrentShift(venueId, if (esEfectivo) 10_000L else null)
             else withTimeoutOrNull(12_000L) { shiftRepository.getCurrentShift(venueId) } ?: return CajaParaCobrar(null, sinRespuesta = true)
         return when (result) {
             is com.jaac.avoqado_tpv.core.domain.models.Result.Success ->

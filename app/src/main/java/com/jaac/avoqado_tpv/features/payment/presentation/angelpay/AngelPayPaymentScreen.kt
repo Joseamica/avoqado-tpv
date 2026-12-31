@@ -364,6 +364,8 @@ fun AngelPayPaymentScreen(
 
     // Trigger approved animation when entering Success state
     LaunchedEffect(state) {
+        // hz:cceb81fb:D1: el recibo «EN COLA» ya dijo «Cobro aprobado»; al llegar su recibo pasa directo, sin repetir la animación.
+        if (state is AngelPayPaymentState.Queued) showSuccessContent = true
         if (state is AngelPayPaymentState.Success && !showSuccessContent) {
             showApprovedAnimation = true
         }

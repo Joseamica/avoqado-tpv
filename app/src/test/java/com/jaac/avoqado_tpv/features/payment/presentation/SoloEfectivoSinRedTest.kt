@@ -814,7 +814,7 @@ class SoloEfectivoSinRedTest {
     /** La caja contesta [alPreguntar] mientras hay red; sin red, nadie contesta y queda la última que esta terminal confirmó. */
     private fun cajaConTurnos(alPreguntar: suspend () -> Respuesta<Shift?>): ShiftRepository =
         mockk(relaxed = true) {
-            coEvery { getCurrentShift(any()) } coAnswers { if (conexion.isFullyConnected()) alPreguntar() else nadieContesta }
+            coEvery { getCurrentShift(any(), any()) } coAnswers { if (conexion.isFullyConnected()) alPreguntar() else nadieContesta }
             coEvery { getCachedOpenShift(any()) } returns turno("turno-guardado")
         }
 

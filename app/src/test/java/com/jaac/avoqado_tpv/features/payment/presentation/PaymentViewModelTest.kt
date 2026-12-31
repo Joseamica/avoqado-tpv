@@ -219,7 +219,7 @@ class PaymentViewModelTest {
         // Configure ShiftRepository (uses custom Result, not kotlin.Result)
         mockShiftRepository = mockk(relaxed = true) {
             every { isShiftSystemEnabled() } returns true
-            coEvery { getCurrentShift(any()) } returns AppResult.Success(
+            coEvery { getCurrentShift(any(), any()) } returns AppResult.Success(
                 Shift(
                     id = testShiftId,
                     venueId = testVenueId,
@@ -1064,7 +1064,7 @@ class PaymentViewModelTest {
     @Test
     fun `startPayment with no shift open shows error with shift button`() = runTest {
         every { mockShiftRepository.isShiftSystemEnabled() } returns true
-        coEvery { mockShiftRepository.getCurrentShift(any()) } returns AppResult.Success(null)
+        coEvery { mockShiftRepository.getCurrentShift(any(), any()) } returns AppResult.Success(null)
 
         val viewModel = createViewModel()
         viewModel.startPayment("100.00")
@@ -1085,7 +1085,7 @@ class PaymentViewModelTest {
     fun `offline cobro with relaxed flag falls back to cached open shift`() = runTest {
         // Shifts enabled, but the live shift fetch fails because our backend is unreachable.
         every { mockShiftRepository.isShiftSystemEnabled() } returns true
-        coEvery { mockShiftRepository.getCurrentShift(any()) } returns
+        coEvery { mockShiftRepository.getCurrentShift(any(), any()) } returns
             AppResult.Error(com.jaac.avoqado_tpv.core.domain.models.ApiException.NetworkError(RuntimeException("offline")))
         coEvery { mockShiftRepository.getCachedOpenShift(any()) } returns Shift(
             id = testShiftId,
@@ -1120,7 +1120,7 @@ class PaymentViewModelTest {
         // Fast path: the live getCurrentShift is SKIPPED (no ~30s hang) because the backend is
         // already known-unreachable; the cached OPEN shift is used directly and the payment is
         // NOT blocked on the shift check.
-        coVerify(exactly = 0) { mockShiftRepository.getCurrentShift(any()) }
+        coVerify(exactly = 0) { mockShiftRepository.getCurrentShift(any(), any()) }
         coVerify { mockShiftRepository.getCachedOpenShift(any()) }
         val state = viewModel.state.value
         val blockedOnShift = state is PaymentState.Error && state.showOpenShiftButton
@@ -1132,7 +1132,7 @@ class PaymentViewModelTest {
     // hz:6e9bf65f:D1 — el SERVIDOR callado no es «No hay caja abierta»: la tarjeta no se cobra, pero se dice por qué.
     private fun servidorCallado() {
         every { mockShiftRepository.isShiftSystemEnabled() } returns true
-        coEvery { mockShiftRepository.getCurrentShift(any()) } returns
+        coEvery { mockShiftRepository.getCurrentShift(any(), any()) } returns
             AppResult.Error(com.jaac.avoqado_tpv.core.domain.models.ApiException.NetworkError(RuntimeException("timeout")))
         every { mockTpvSettingsRepository.getCurrentSettings() } returns TpvSettings.DEFAULT
         // El latido todavía no se entera: el toque pasa la revisión de red y llega a la pregunta de la caja.
@@ -1170,7 +1170,7 @@ class PaymentViewModelTest {
     @Test
     fun `D1 tarjeta - si el servidor contesta un error de verdad sigue como antes`() = runTest {
         servidorCallado()
-        coEvery { mockShiftRepository.getCurrentShift(any()) } returns
+        coEvery { mockShiftRepository.getCurrentShift(any(), any()) } returns
             AppResult.Error(com.jaac.avoqado_tpv.core.domain.models.ApiException.HttpError(403, "Forbidden"))
         val viewModel = createViewModel()
         viewModel.startPayment("100.00")
@@ -1189,7 +1189,7 @@ class PaymentViewModelTest {
             every { status } returns com.jaac.avoqado_tpv.features.shift.domain.ShiftStatus.CLOSED
             every { sinConfirmar } returns true
         }
-        coEvery { mockShiftRepository.getCurrentShift(any()) } returns AppResult.Success(sinConfirmar)
+        coEvery { mockShiftRepository.getCurrentShift(any(), any()) } returns AppResult.Success(sinConfirmar)
         val viewModel = createViewModel()
         try {
             viewModel.submitAmountDirectToMerchant("100.00")
@@ -1217,7 +1217,7 @@ class PaymentViewModelTest {
             viewModel.startPayment("100.00")
             testDispatcher.scheduler.advanceUntilIdle()
             val aviso = viewModel.state.value as PaymentState.Error
-            coEvery { mockShiftRepository.getCurrentShift(any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+            coEvery { mockShiftRepository.getCurrentShift(any(), any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
 
             viewModel.retryPayment(aviso.context)
             testDispatcher.scheduler.runCurrent()
@@ -1241,7 +1241,7 @@ class PaymentViewModelTest {
             viewModel.startPayment("100.00")
             testDispatcher.scheduler.advanceUntilIdle()
             val aviso = viewModel.state.value as PaymentState.Error
-            coEvery { mockShiftRepository.getCurrentShift(any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+            coEvery { mockShiftRepository.getCurrentShift(any(), any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
 
             viewModel.processCashPaymentFromError(aviso.context)
             testDispatcher.scheduler.runCurrent()
@@ -1281,7 +1281,7 @@ class PaymentViewModelTest {
     @Test
     fun `D1 la tarjeta espera por la caja a lo mas 12 s y el efectivo no se acorta`() = runTest {
         servidorCallado()
-        coEvery { mockShiftRepository.getCurrentShift(any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+        coEvery { mockShiftRepository.getCurrentShift(any(), any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
         val viewModel = createViewModel()
         try {
             viewModel.submitAmountDirectToMerchant("100.00")
@@ -1310,7 +1310,7 @@ class PaymentViewModelTest {
             viewModel.startPayment("100.00")
             testDispatcher.scheduler.advanceUntilIdle()
             val aviso = viewModel.state.value as PaymentState.Error
-            coEvery { mockShiftRepository.getCurrentShift(any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+            coEvery { mockShiftRepository.getCurrentShift(any(), any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
 
             viewModel.processCashPaymentFromError(aviso.context)
             testDispatcher.scheduler.runCurrent()
@@ -1334,7 +1334,7 @@ class PaymentViewModelTest {
     ) {
         servidorCallado()
         val orden = java.util.Collections.synchronizedList(mutableListOf<String>())
-        coEvery { mockShiftRepository.getCurrentShift(any()) } coAnswers {
+        coEvery { mockShiftRepository.getCurrentShift(any(), any()) } coAnswers {
             orden += "caja"
             AppResult.Success(
                 mockk<com.jaac.avoqado_tpv.features.shift.domain.Shift>(relaxed = true) {
@@ -1439,7 +1439,7 @@ class PaymentViewModelTest {
     fun `D1 caja abierta aqui que el servidor no pudo confirmar - no pasa la tarjeta y el efectivo si`() = runTest {
         // Codex r3 #3: el servidor dijo «no hay caja abierta» y no contestó qué pasó con la guardada aquí.
         servidorCallado()
-        coEvery { mockShiftRepository.getCurrentShift(any()) } returns AppResult.Success(
+        coEvery { mockShiftRepository.getCurrentShift(any(), any()) } returns AppResult.Success(
             mockk<com.jaac.avoqado_tpv.features.shift.domain.Shift>(relaxed = true) {
                 every { status } returns com.jaac.avoqado_tpv.features.shift.domain.ShiftStatus.OPEN
                 every { sinConfirmar } returns true
@@ -1493,7 +1493,7 @@ class PaymentViewModelTest {
     @Test
     fun `D1 si la cajera sale mientras se pregunta por la caja, el aviso no llega a la pantalla siguiente`() = runTest {
         servidorCallado()
-        coEvery { mockShiftRepository.getCurrentShift(any()) } coAnswers {
+        coEvery { mockShiftRepository.getCurrentShift(any(), any()) } coAnswers {
             kotlinx.coroutines.delay(12_000)
             AppResult.Error(com.jaac.avoqado_tpv.core.domain.models.ApiException.NetworkError(RuntimeException("timeout")))
         }
@@ -1507,6 +1507,31 @@ class PaymentViewModelTest {
         assertThat(viewModel.state.value).isEqualTo(PaymentState.Idle)
 
         viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `D1 el efectivo espera la caja 10 s y no 25, y la tarjeta conserva su propio tope`() = runTest {
+        // hz:cceb81fb:D1: con el SERVIDOR colgado, «Verificando caja...» eran 25 s antes de los 10 del registro.
+        servidorCallado()
+        coEvery { mockShiftRepository.getCachedOpenShift(any()) } returns null
+        val viewModel = createViewModel()
+        try {
+            viewModel.submitAmountDirectToMerchant("100.00")
+            viewModel.processCashPayment("100.00")
+            kotlinx.coroutines.withContext(Dispatchers.Default) {
+                kotlinx.coroutines.withTimeout(2_000) { while (viewModel.state.value !is PaymentState.Error) kotlinx.coroutines.delay(10) }
+            }
+            coVerify(exactly = 1) { mockShiftRepository.getCurrentShift(any(), 10_000L) }
+            coVerify(exactly = 0) { mockShiftRepository.getCurrentShift(any(), null) }
+
+            viewModel.resetPayment()
+            viewModel.submitAmountDirectToMerchant("100.00")
+            viewModel.startPayment("100.00")
+            testDispatcher.scheduler.advanceUntilIdle()
+            coVerify(exactly = 1) { mockShiftRepository.getCurrentShift(any(), null) }
+        } finally {
+            viewModel.viewModelScope.cancel()
+        }
     }
 
     @Test
@@ -1536,7 +1561,7 @@ class PaymentViewModelTest {
     @Test
     fun `P1 efectivo sin servidor con el flag por defecto usa el ultimo turno abierto guardado`() = runTest {
         every { mockShiftRepository.isShiftSystemEnabled() } returns true
-        coEvery { mockShiftRepository.getCurrentShift(any()) } returns
+        coEvery { mockShiftRepository.getCurrentShift(any(), any()) } returns
             AppResult.Error(com.jaac.avoqado_tpv.core.domain.models.ApiException.NetworkError(RuntimeException("ECONNREFUSED")))
         coEvery { mockShiftRepository.getCachedOpenShift(any()) } returns Shift(
             id = testShiftId, venueId = testVenueId, staffId = testStaffId, staffName = "Cached Staff",
@@ -1578,7 +1603,7 @@ class PaymentViewModelTest {
     @Test
     fun `P1 efectivo sin servidor y SIN turno guardado dice que es la conexion, no que falta abrir caja`() = runTest {
         every { mockShiftRepository.isShiftSystemEnabled() } returns true
-        coEvery { mockShiftRepository.getCurrentShift(any()) } returns
+        coEvery { mockShiftRepository.getCurrentShift(any(), any()) } returns
             AppResult.Error(com.jaac.avoqado_tpv.core.domain.models.ApiException.NetworkError(RuntimeException("ECONNREFUSED")))
         coEvery { mockShiftRepository.getCachedOpenShift(any()) } returns null
         every { mockTpvSettingsRepository.getCurrentSettings() } returns TpvSettings.DEFAULT
@@ -2357,7 +2382,7 @@ class PaymentViewModelTest {
     @Test
     fun `startPayment with disabled shift system bypasses shift check`() = runTest {
         every { mockShiftRepository.isShiftSystemEnabled() } returns false
-        coEvery { mockShiftRepository.getCurrentShift(any()) } returns AppResult.Success(null)
+        coEvery { mockShiftRepository.getCurrentShift(any(), any()) } returns AppResult.Success(null)
 
         val viewModel = createViewModel()
         viewModel.startPayment("100.00")
@@ -4303,7 +4328,7 @@ class PaymentViewModelTest {
 
             // Ahora sí: el fetch del turno se estaciona, como con el socket medio muerto.
             val compuerta = CompletableDeferred<Unit>()
-            coEvery { mockShiftRepository.getCurrentShift(any()) } coAnswers {
+            coEvery { mockShiftRepository.getCurrentShift(any(), any()) } coAnswers {
                 compuerta.await()
                 AppResult.Success(turnoAbiertoDePrueba())
             }
@@ -4354,7 +4379,7 @@ class PaymentViewModelTest {
             val pantallaDeCobro = viewModel.state.value as PaymentState.SelectingMerchant
 
             val compuerta = CompletableDeferred<Unit>()
-            coEvery { mockShiftRepository.getCurrentShift(any()) } coAnswers {
+            coEvery { mockShiftRepository.getCurrentShift(any(), any()) } coAnswers {
                 compuerta.await()
                 AppResult.Success(turnoAbiertoDePrueba())
             }
@@ -4390,7 +4415,7 @@ class PaymentViewModelTest {
             esperarSelectingMerchant(viewModel)
 
             val compuerta = CompletableDeferred<Unit>()
-            coEvery { mockShiftRepository.getCurrentShift(any()) } coAnswers {
+            coEvery { mockShiftRepository.getCurrentShift(any(), any()) } coAnswers {
                 compuerta.await()
                 AppResult.Success(turnoAbiertoDePrueba())
             }
@@ -4480,7 +4505,7 @@ class PaymentViewModelTest {
             esperarSelectingMerchant(viewModel)
 
             // El fetch del turno se estaciona, como con el socket medio muerto.
-            coEvery { mockShiftRepository.getCurrentShift(any()) } coAnswers {
+            coEvery { mockShiftRepository.getCurrentShift(any(), any()) } coAnswers {
                 compuerta.await()
                 AppResult.Success(turnoAbiertoDePrueba())
             }

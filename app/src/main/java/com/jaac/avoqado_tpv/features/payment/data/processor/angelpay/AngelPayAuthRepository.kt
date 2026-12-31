@@ -464,8 +464,7 @@ class AngelPayAuthRepository @Inject constructor(
                 if (reportMerchants) {
                     reportDiscoveredMerchantsIfPossible()
                 }
-                refreshTerminalConfigQuietly(esperaCorta)
-                runConfigValidation()
+                runConfigValidation(laFrescaLlego = refreshTerminalConfigQuietly(esperaCorta))
                 return Result.success(Unit)
             }
         }
@@ -582,8 +581,7 @@ class AngelPayAuthRepository @Inject constructor(
                         if (reportMerchants) {
                             reportDiscoveredMerchantsIfPossible()
                         }
-                        refreshTerminalConfigQuietly(esperaCorta)
-                        runConfigValidation()
+                        runConfigValidation(laFrescaLlego = refreshTerminalConfigQuietly(esperaCorta))
                         Result.success(Unit)
                     }
                     is AuthenticateSimpleResult.MerchantSelectionRequired -> {
@@ -819,8 +817,7 @@ class AngelPayAuthRepository @Inject constructor(
             if (reportMerchants) {
                 reportDiscoveredMerchantsIfPossible()
             }
-            refreshTerminalConfigQuietly(esperaCorta = !reportMerchants)
-            runConfigValidation()
+            runConfigValidation(laFrescaLlego = refreshTerminalConfigQuietly(esperaCorta = !reportMerchants))
         } else {
             val err = result.exceptionOrNull()
             val kind = if (esFallaDeRed(err)) AuthErrorKind.SIN_RED else AuthErrorKind.OTHER
@@ -951,8 +948,11 @@ class AngelPayAuthRepository @Inject constructor(
      *
      * If no config is cached yet (cold start race), this is a no-op — the next
      * `fetchConfig()` heartbeat will surface drift later.
+     *
+     * [laFrescaLlego] `false` = se revisa con la guardada porque venció [TOPE_DE_LA_CONFIG_MS]. Si con ella no se podría cobrar, antes de
+     * apagar la tarjeta sí se espera la fresca: un dato viejo la dejaba apagada hasta reiniciar la app (hz:f423222d:D3).
      */
-    private suspend fun runConfigValidation() {
+    private suspend fun runConfigValidation(laFrescaLlego: Boolean) {
         val config = terminalConfigRepository.getCachedConfig() ?: return
         // Multi-AngelPay accounts per venue (2026-05-19): pass the current
         // SDK-session account ID so the validator scopes the intersection
@@ -962,6 +962,7 @@ class AngelPayAuthRepository @Inject constructor(
         when (val result = configValidator.validate(config, currentAngelPayAccountId)) {
             is ValidationResult.AllClear -> { /* keep Authenticated */ }
             is ValidationResult.PartialOperable -> {
+                if (!laFrescaLlego) return // deja cobrar, y con la guardada no se afirma que falten cuentas: lo dirá la siguiente revisión
                 _state.value = AngelPayAuthState.ConfigMismatchBanner(
                     onlyInSdk = result.onlyInSdk,
                     onlyInAvoqado = result.onlyInAvoqado,
@@ -980,7 +981,11 @@ class AngelPayAuthRepository @Inject constructor(
                 }
             }
             is ValidationResult.HardBlock -> {
-                contestarError(AngelPayAuthState.AuthError(result.message))
+                if (laFrescaLlego) contestarError(AngelPayAuthState.AuthError(result.message))
+                else {
+                    refreshTerminalConfigQuietly(esperaCorta = false)
+                    runConfigValidation(laFrescaLlego = true)
+                }
             }
             is ValidationResult.Unavailable -> {
                 // Transport failure querying the SDK — drift UNKNOWN. Keep the
@@ -1133,18 +1138,23 @@ class AngelPayAuthRepository @Inject constructor(
      *
      * If the refresh fails (network blip), the validator falls back to its cached
      * config and may emit a transient mismatch banner. The next refresh corrects it.
-     * [esperaCorta]: lo mismo si no contesta en [TOPE_DE_LA_CONFIG_MS] (hz:f423222d:D3).
+     * [esperaCorta]: lo mismo si no contesta en [TOPE_DE_LA_CONFIG_MS] (hz:f423222d:D3). Contesta `false` sólo si venció ese tope.
      */
-    private suspend fun refreshTerminalConfigQuietly(esperaCorta: Boolean) {
-        runCatching {
-            val serial = deviceInfoManager.getSerialNumber()
-            Timber.tag(LOG_TAG).i("Refreshing terminal config post-report so validator sees fresh merchant intersection")
-            val lectura = withTimeoutOrNull(if (esperaCorta) TOPE_DE_LA_CONFIG_MS else Long.MAX_VALUE) { terminalConfigRepository.fetchConfig(serial) }
-                ?: Result.failure(TerminalConfigUnreachableException("La configuración no llegó en $TOPE_DE_LA_CONFIG_MS ms"))
-            lectura
-                .onSuccess { Timber.tag(LOG_TAG).i("Post-report config refresh OK") }
-                .onFailure { Timber.tag(LOG_TAG).w(it, "Post-report config refresh failed — validator may emit transient mismatch") }
+    private suspend fun refreshTerminalConfigQuietly(esperaCorta: Boolean): Boolean {
+        Timber.tag(LOG_TAG).i("Refreshing terminal config post-report so validator sees fresh merchant intersection")
+        val leer: suspend () -> Unit = {
+            runCatching {
+                terminalConfigRepository.fetchConfig(deviceInfoManager.getSerialNumber())
+                    .onSuccess { Timber.tag(LOG_TAG).i("Post-report config refresh OK") }
+                    .onFailure { Timber.tag(LOG_TAG).w(it, "Post-report config refresh failed — validator may emit transient mismatch") }
+            }
         }
+        if (!esperaCorta) leer()
+        else if (withTimeoutOrNull(TOPE_DE_LA_CONFIG_MS) { leer() } == null) {
+            Timber.tag(LOG_TAG).w("La configuración no llegó en %d ms: se revisa con la guardada", TOPE_DE_LA_CONFIG_MS)
+            return false
+        }
+        return true
     }
 }
 

@@ -1064,9 +1064,61 @@ class AngelPayAuthRepositoryTest {
         coEvery { sdkGateway.authenticateSimple(any(), any()) } returns Result.success(AuthenticateSimpleResult.Success)
 
         assertTrue(repo.ensureAuthenticatedAs("acc-cuid-1").isSuccess)
-
         assertEquals(10_000L, currentTime)
-        coVerify(exactly = 1) { configValidator.validate(any(), any()) }
+
+        // Lo de cada cobro: la sesión ya está viva en esa cuenta.
+        every { sdkGateway.isAuthenticated() } returns true
+        coEvery { sdkGateway.getUserMerchants() } returns Result.success(listOf(mockk(relaxed = true) { every { id } returns 11 }))
+        fresca = false
+        assertTrue(repo.ensureAuthenticatedAs("acc-cuid-1").isSuccess)
+        assertEquals(20_000L, currentTime)
+        coVerify(exactly = 2) { configValidator.validate(any(), any()) }
+        coVerify(exactly = 1) { sdkGateway.authenticateSimple(any(), any()) }
+    }
+
+    @Test
+    fun `D3 si con la configuracion guardada no se podria cobrar espera la fresca antes de apagar la tarjeta`() = runTest(dispatcher) {
+        servidorCallado()
+        var fresca = false
+        coEvery { terminalConfigRepository.fetchConfig(any()) } coAnswers { delay(10_000); fresca = true; Result.success(mockk(relaxed = true)) }
+        coEvery { configValidator.validate(any(), any()) } answers {
+            if (fresca) ValidationResult.AllClear else ValidationResult.HardBlock("ningún comercio coincide")
+        }
+        coEvery { sdkGateway.authenticateSimple(any(), any()) } returns Result.success(AuthenticateSimpleResult.Success)
+
+        assertTrue(repo.ensureAuthenticated(esperaCorta = true).isSuccess)
+
+        assertEquals(AngelPayAuthState.Authenticated, repo.state.value)
+        assertEquals(13_000L, currentTime)
+    }
+
+    @Test
+    fun `D3 con la configuracion guardada no se avisa que faltan cuentas ni se le reporta al panel`() = runTest(dispatcher) {
+        val api = servidorCallado()
+        val estados = mutableListOf<String>()
+        coEvery { api.reportValidation(any(), any(), any(), any(), any(), any()) } coAnswers { estados += secondArg<String>(); Result.success(Unit) }
+        coEvery { configValidator.validate(any(), any()) } returns
+            ValidationResult.PartialOperable(operableIds = setOf(11), onlyInSdk = setOf(12), onlyInAvoqado = emptySet())
+        coEvery { sdkGateway.authenticateSimple(any(), any()) } returns Result.success(AuthenticateSimpleResult.Success)
+
+        assertTrue(repo.ensureAuthenticated(esperaCorta = true).isSuccess)
+
+        delay(1)
+
+        assertEquals(listOf("AUTHENTICATED"), estados)
+        assertEquals(AngelPayAuthState.Authenticated, repo.state.value)
+    }
+
+    @Test
+    fun `D3 si ni la fresca llega se apaga la tarjeta como siempre`() = runTest(dispatcher) {
+        servidorCallado()
+        coEvery { configValidator.validate(any(), any()) } returns ValidationResult.HardBlock("ningún comercio coincide")
+        coEvery { sdkGateway.authenticateSimple(any(), any()) } returns Result.success(AuthenticateSimpleResult.Success)
+
+        repo.ensureAuthenticated(esperaCorta = true)
+
+        assertTrue(repo.state.value is AngelPayAuthState.AuthError)
+        coVerify(exactly = 2) { configValidator.validate(any(), any()) }
     }
 
     @Test
@@ -1074,8 +1126,9 @@ class AngelPayAuthRepositoryTest {
         val api = servidorCallado()
         val primero = CompletableDeferred<Unit>()
         val estados = mutableListOf<String>()
+        var llamadas = 0
         coEvery { api.reportValidation(any(), any(), any(), any(), any(), any()) } coAnswers {
-            if (estados.isEmpty()) primero.await()
+            if (++llamadas == 1) primero.await() // sólo el primero espera: sin la fila, el segundo saldría antes
             estados += secondArg<String>()
             Result.success(Unit)
         }
@@ -1083,7 +1136,7 @@ class AngelPayAuthRepositoryTest {
         coEvery { sdkGateway.authenticateSimple(any(), any()) } returns Result.success(AuthenticateSimpleResult.Success)
 
         repo.alcance = backgroundScope
-        assertTrue(repo.ensureAuthenticated(esperaCorta = true).isSuccess)
+        assertTrue(repo.ensureAuthenticated().isSuccess)
         assertTrue("salió ${estados} antes que el primero", estados.isEmpty())
         primero.complete(Unit)
         delay(1) // cede el turno: con el despachador «unconfined» lo encolado corre hasta que la prueba suspende

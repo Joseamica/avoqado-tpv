@@ -366,6 +366,8 @@ class PrinterManager @Inject constructor(
                     TotalesDelCobro.renglonesDelProducto(item.quantity.toString(), item.productName, item.formattedTotalPrice)
                         .forEach { printerInstance.printStr("$it\n", null) }
 
+                    item.kilosDelPapel?.let { printerInstance.printStr("  $it\n", null) }
+
                     // Modifiers (if any) - indented
                     if (item.modifiers.isNotEmpty()) {
                         item.modifiers.forEach { modifier ->
@@ -1783,7 +1785,7 @@ class PrinterManager @Inject constructor(
             // ========================================
             orderItems.forEach { item ->
                 // Product line: "3x Pizza Margherita"
-                printerInstance.printStr("${item.quantity}x ${item.productName}\n", null)
+                printerInstance.printStr("${item.quantity}x ${item.nombreEnCocina}\n", null)
 
                 // Modifiers (if any) - indented with bullet
                 if (item.modifiers.isNotEmpty()) {

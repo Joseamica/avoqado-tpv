@@ -51,7 +51,7 @@ class ReciboDelEfectivoTest {
         id = "i1", productName = "Café", quantity = 2, total = BigDecimal("90.00"), notes = "sin azúcar",
         modifiers = listOf(OrderDetailModifier(id = "m1", name = "Leche de avena", price = BigDecimal("10.00"))),
     )
-    private val queso = OrderDetailItem(id = "i2", productName = "Queso", total = BigDecimal("45.00"), weightQuantity = 0.350)
+    private val queso = OrderDetailItem(id = "i2", productName = "Queso", unitPrice = BigDecimal("128.57"), total = BigDecimal("45.00"), weightQuantity = 0.350)
     private val pan = OrderDetailItem(id = "i3", productName = "Pan", total = BigDecimal("0.00"), isCortesia = true)
 
     /** $135.00 de productos, 10 % de descuento y $20.00 de descorche: $141.50. */
@@ -88,7 +88,8 @@ class ReciboDelEfectivoTest {
         assertThat(papel.total).isEqualTo(BigDecimal("154.00"))
         assertThat(papel.propina).isEqualTo(BigDecimal("12.50"))
         assertThat(papel.renglones.map { "${it.cantidad} ${it.nombre} ${it.importe}" })
-            .containsExactly("2 Café 90.00", "1 Queso · 0.35 kg 45.00", "1 Pan 0.00").inOrder()
+            .containsExactly("2 Café 90.00", "1 Queso 45.00", "1 Pan 0.00").inOrder()
+        assertThat(papel.renglones.map { it.kilos to it.precioPorKilo }[1]).isEqualTo(0.350 to BigDecimal("128.57")) // hz:2d85d6fc:D1
         assertThat(papel.renglones.first().extras).containsExactly(TicketDeEfectivo.Extra("Leche de avena", BigDecimal("10.00")))
         assertThat(papel.renglones.first().nota).isEqualTo("sin azúcar")
         assertThat(papel.renglones.last().cortesia).isTrue()

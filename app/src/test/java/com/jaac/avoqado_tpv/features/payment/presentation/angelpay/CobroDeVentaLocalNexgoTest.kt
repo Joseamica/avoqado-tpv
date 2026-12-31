@@ -842,6 +842,27 @@ class CobroDeVentaLocalNexgoTest {
         comprobarElEnvioDelTicket()
     }
 
+    @Test fun `D8 sin escribir nada el ticket se manda a la ficha del cliente, y si escriben otro, a ese`() = runTest {
+        Assume.assumeFalse(BuildConfig.ENABLE_PAX_SDK)
+        vm.initPayment("100.00", skipReview = true); vm.startCashPayment(); fin()
+        val vern = com.jaac.avoqado_tpv.features.ordering.domain.Customer("c-vern", "Vern", null, null, null, 0, 0, BigDecimal.ZERO, null)
+        val correos = mutableListOf<com.jaac.avoqado_tpv.features.payment.data.dto.SendReceiptRequest>()
+        val telefonos = mutableListOf<com.jaac.avoqado_tpv.features.payment.data.dto.SendWhatsAppReceiptRequest>()
+        coEvery { envios.sendReceipt(any(), any(), capture(correos)) } returns retrofit2.Response.success(SendReceiptResponse(success = true))
+        coEvery { envios.sendReceiptWhatsApp(any(), any(), capture(telefonos)) } returns retrofit2.Response.success(SendReceiptResponse(success = true))
+        fun enviar(envio: () -> Unit): String? {
+            vm.clearSendReceiptMessage(); envio()
+            esperar("No terminó el envío") { !vm.isSendingReceipt.value && vm.sendReceiptMessage.value != null }
+            return vm.sendReceiptMessage.value
+        }
+        assertThat(enviar { vm.sendReceiptByEmail(null, vern) }).isEqualTo("✓ Ticket enviado al correo de Vern")
+        assertThat(enviar { vm.sendReceiptByWhatsApp(null, vern) }).isEqualTo("✓ Ticket enviado por WhatsApp")
+        enviar { vm.sendReceiptByEmail("otro@ejemplo.mx", vern) }
+        enviar { vm.sendReceiptByWhatsApp("525500002222", vern) }
+        assertThat(correos.map { it.recipientEmail to it.recipientCustomerId }).isEqualTo(listOf(null to "c-vern", "otro@ejemplo.mx" to null))
+        assertThat(telefonos.map { it.recipientPhone to it.recipientCustomerId }).isEqualTo(listOf(null to "c-vern", "525500002222" to null))
+    }
+
     // hz:7a1c7b0b:D2: el ticket ya no muere con la pantalla; si falla después de salir, se dice de qué cobro era.
     private val delAnterior = "No salió el ticket del cobro anterior. Imprímelo después desde «Pagos»."
 

@@ -1279,7 +1279,7 @@ class PaymentViewModelTest {
     }
 
     @Test
-    fun `D1 la tarjeta espera por la caja a lo mas 12 s y el efectivo no se acorta`() = runTest {
+    fun `D1 la tarjeta espera por la caja a lo mas 12 s y al efectivo no se le corta por fuera del repositorio`() = runTest {
         servidorCallado()
         coEvery { mockShiftRepository.getCurrentShift(any(), any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
         val viewModel = createViewModel()
@@ -1291,7 +1291,7 @@ class PaymentViewModelTest {
             testDispatcher.scheduler.advanceTimeBy(200)
             assertServidorCallado(viewModel.state.value)
 
-            // Codex r1 #1 y r2 #2: cortar la pregunta cambiaría con qué caja se acepta el efectivo.
+            // Codex r1 #1: un tope por fuera borraría lo que el SERVIDOR sí contestó (un 403). El suyo va en el repositorio (hz:cceb81fb:D1).
             viewModel.processCashPaymentFromError((viewModel.state.value as PaymentState.Error).context)
             testDispatcher.scheduler.advanceTimeBy(20_000)
             assertThat((viewModel.state.value as PaymentState.Processing).esEfectivo).isTrue()

@@ -83,6 +83,8 @@ interface RemotePaymentRequestDao {
             AND state IN ('AUTORIZANDO','INDETERMINADO','HOST_RESPONDIO','AUTORIZADO','REGISTRO_FALLIDO')
             AND instr(payment_context_json, '"cobradoPor":"MOTOR"') = 0
             AND NOT """ + com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity.SQL_CONTRADICCION + """
+            -- hz:15ec4b14:D11: lo que el banco ya aprobó no está «sin confirmar»: lo nombra la franja (`observarAprobadosPorSubir`).
+            AND NOT """ + com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity.SQL_APROBADO_SIN_SUBIR + """
             ORDER BY created_at DESC LIMIT 50)
         UNION ALL
         SELECT * FROM (

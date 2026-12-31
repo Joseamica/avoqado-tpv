@@ -18,6 +18,16 @@ class AvisoDeCobrosPendientesTest {
         assertThat(AvisoDeCobrosPendientes.texto(emptyList(), ahora)).isNull()
     }
 
+    /** hz:15ec4b14:D11: lo que dice la franja de los cobros que el banco YA aprobó y siguen sólo en la terminal. */
+    @Test fun `lo aprobado por subir se nombra por su importe, hasta tres`() {
+        fun texto(vararg centavos: Long) = AvisoDeCobrosPendientes.aprobadosPorSubir(centavos.toList())
+        assertThat(texto()).isNull()
+        assertThat(texto(2_000)).isEqualTo("Cobro aprobado de \$20.00 por subir: no lo cobres otra vez")
+        assertThat(texto(2_000, 8_510)).isEqualTo("2 cobros aprobados por subir (\$20.00 y \$85.10): no los cobres otra vez")
+        assertThat(texto(2_000, 885_600, 30_000)).isEqualTo("3 cobros aprobados por subir (\$20.00, \$8,856.00 y \$300.00): no los cobres otra vez")
+        assertThat(texto(2_000, 1, 1, 1)).isEqualTo("4 cobros aprobados por subir (el último, de \$20.00): no los cobres otra vez")
+    }
+
     @Test fun `P1 con una obligacion dice cuanto y desde cuando`() {
         val texto = AvisoDeCobrosPendientes.texto(listOf(obligacion(12050, 3 * 60_000)), ahora)
         assertThat(texto).contains("120.50")

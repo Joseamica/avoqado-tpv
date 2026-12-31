@@ -2397,8 +2397,10 @@ class TableCheckoutViewModel @Inject constructor(
     fun applyDiscount(discountId: String) {
         // D2 (hz:2a215c44:D2): el ámbito viene de la lista que la CAJERA tiene en pantalla; fuera de ella, como antes (de cuenta).
         val deCuenta = _availableDiscounts.value.firstOrNull { it.id == discountId }?.deCuenta ?: true
+        val vistos = _state.value.check?.items?.map { it.id }
+        val localOrderId = tableSession.current()?.localOrderId
         cambiarElImporte(_isApplyingDiscount) { vId, orderId ->
-            repository.applyDiscount(vId, orderId, discountId, deCuenta).fold(
+            repository.applyDiscount(vId, orderId, discountId, deCuenta, vistos, localOrderId).fold(
                 onSuccess = { outcome ->
                     _isApplyingDiscount.value = false
                     terminaUnCambio()

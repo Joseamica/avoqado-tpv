@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.jaac.avoqado_tpv.core.printer.PrinterManager
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
@@ -250,7 +251,9 @@ internal fun textoDelReembolsoEnElCierre(rechazado: com.jaac.avoqado_tpv.feature
 @Composable
 fun LocalCajaReviewDialog(review: LocalCajaReview, avisoDeLaApertura: String?, onDismiss: () -> Unit, onPage: (Int) -> Unit,
     onCash: (Long) -> Unit, onCrypto: (String) -> Unit, onRetry: () -> Unit, onRefundSeen: (String) -> Unit = {}) {
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("Registros de esta caja") },
+    AlertDialog(onDismissRequest = onDismiss,
+        properties = DialogProperties(dismissOnClickOutside = false), // en «Consultando…» se encoge y el segundo toque caía fuera y la cerraba
+        title = { Text("Registros de esta caja") },
         text = { LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item { Text(if (review.busy) "Consultando…" else review.page?.let { "${it.total} ${if (it.total == 1) "registro" else "registros"} que el cierre espera" } ?: "Lista pendiente de confirmar") }
             // A quien no puede revisar la caja no se le pide el toque: el suyo no la manda (Opus código r2 #2).

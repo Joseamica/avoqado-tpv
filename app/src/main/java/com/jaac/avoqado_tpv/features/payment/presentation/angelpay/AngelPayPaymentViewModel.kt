@@ -1652,7 +1652,20 @@ class AngelPayPaymentViewModel @Inject constructor(
             val shiftsEnabled = tpvSettingsRepository.getCurrentSettings().enableShifts
             turnoSinConfirmar = false
             val shift = if (shiftsEnabled) {
-                val shiftResult = withContext(Dispatchers.IO) {
+                // Un cobro REMOTO del POS llegó por el socket: el servidor está ahí y el REST falló de
+                // paso (celda 15 de `cobro-remoto-pos-a-tpv.md`). Se conserva la guarda de siempre —
+                // la caché sólo abriría «Efectivo sobre un remoto», defecto conocido y sin cerrar.
+                val esCobroRemoto = _paymentSource == CobroRemotoDelPos.FUENTE_SOCKET
+                // hz:734e1db4:D2: con la franja «Sin conexión con Avoqado» puesta, preguntar sólo cuesta ~25 s y termina en la caja
+                // guardada. Se va directo a ella, como la PAX (`resolveCurrentShiftForPayment`); la tarjeta pregunta al tocarla
+                // ([confirmarCajaYCobrarConTarjeta]). Sin caja guardada se pregunta como siempre. No se le pone un tope a la consulta: a
+                // medias deja la caja vieja cerrada y la nueva sin guardar (Codex, 25-nov).
+                val cajaSinPreguntar = if (!esCobroRemoto && connectionStateManager.servidorMudo()) {
+                    withContext(Dispatchers.IO) { shiftRepository.getCachedOpenShift(venueId) }
+                } else {
+                    null
+                }
+                val shiftResult = if (cajaSinPreguntar != null) null else withContext(Dispatchers.IO) {
                     shiftRepository.getCurrentShift(venueId)
                 }
                 if (ventaAlEntrar != null && ventaLocal !== ventaAlEntrar) return@launch
@@ -1661,13 +1674,9 @@ class AngelPayPaymentViewModel @Inject constructor(
                 // contestó, vale el último turno abierto que ESTE aparato confirmó; el efectivo se
                 // encola y el servidor atribuye el turno al llegar. Tarjeta y cripto siguen
                 // esperando al servidor ([turnoSinConfirmar]).
-                val sinServidor = (shiftResult as? com.jaac.avoqado_tpv.core.domain.models.Result.Error)
+                val sinServidor = cajaSinPreguntar != null || (shiftResult as? com.jaac.avoqado_tpv.core.domain.models.Result.Error)
                     ?.exception?.servidorNoContesto == true
-                // Un cobro REMOTO del POS llegó por el socket: el servidor está ahí y el REST falló de
-                // paso (celda 15 de `cobro-remoto-pos-a-tpv.md`). Se conserva la guarda de siempre —
-                // la caché sólo abriría «Efectivo sobre un remoto», defecto conocido y sin cerrar.
-                val esCobroRemoto = _paymentSource == CobroRemotoDelPos.FUENTE_SOCKET
-                val resolved = shiftResult.getOrNull()
+                val resolved = cajaSinPreguntar ?: shiftResult?.getOrNull()
                     ?: if (sinServidor && !esCobroRemoto) {
                         withContext(Dispatchers.IO) { shiftRepository.getCachedOpenShift(venueId) }
                     } else {

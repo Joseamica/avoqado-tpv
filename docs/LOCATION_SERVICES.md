@@ -212,7 +212,7 @@ Backend proxies this to Google Geolocation API (API key stays server-side).
 | Parameter | Value | Location | Notes |
 |-----------|-------|----------|-------|
 | Overall location timeout | 20,000ms | `LocationService.getCurrentLocation()` default | Overridden by caller |
-| Clock-in/out GPS timeout | 45,000ms | `TimeclockViewModel.performClockIn/Out()` | Accommodates GPS cold start |
+| Clock-in/out GPS timeout | 45,000ms | `TimeclockViewModel.guardar()` + `ColaDeChecadas.ubicar()` | Accommodates GPS cold start |
 | GPS fallback timeout | `timeoutMs / 2` | `getLocationFromAndroidManager()` | Half of remaining time budget |
 | Last known location max age | 5 minutes | `getLastKnownLocation()` and `getLocationFromAndroidManager()` | Rejects stale cached locations |
 | WiFi AP limit | 10 | `getWifiAccessPoints()` | More than enough for accuracy |
@@ -332,7 +332,7 @@ LocationService (@Singleton, @Inject constructor)
 TimeclockViewModel (@HiltViewModel)
 ├── LocationService
 ├── TpvSettingsRepository  ← decides if GPS capture is needed
-└── TimeEntryRepository    ← sends location to backend
+└── ColaDeChecadas         ← stores the check-in first, then adds the location and sends it
 ```
 
 ---

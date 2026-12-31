@@ -48,6 +48,13 @@ class LoggingInterceptorTest {
             .isEqualTo("""{"id":"i1","firmaDeAutor":"***","seq":7}""")
     }
 
+    @Test fun `hz47a60776 D2 la firma del checador no sale en el log, ni al recibirla ni al mandarla`() {
+        assertThat(LoggingInterceptor.censurarCuerpoSensible("""{"staffId":"s1","firmaChecador":"eyJh.eyJz.abc-_1"}"""))
+            .isEqualTo("""{"staffId":"s1","firmaChecador":"***"}""")
+        assertThat(LoggingInterceptor.censurarCuerpoSensible("""{"tipo":"ENTRADA","firma":"eyJh.eyJz.abc-_1","llave":"k1"}"""))
+            .isEqualTo("""{"tipo":"ENTRADA","firma":"***","llave":"k1"}""")
+    }
+
     @Test fun `la autorizacion del descuento del cliente no sale en el log, el resto del cuerpo si`() {
         val cuerpo = """{"orderDiscountId":"d-10","discount":10.0,"total":90.0,"autorizacionDelDescuento":"tok-d","externalId":"llave-1"}"""
         assertThat(LoggingInterceptor.censurarCuerpoSensible(cuerpo))

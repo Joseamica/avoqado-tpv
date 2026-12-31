@@ -22,7 +22,8 @@ data class TimeEntry(
     val depositPhotoUrl: String? = null, // Firebase URL: bank deposit voucher at clock-out
     val breaks: List<TimeEntryBreak>,
     val autoClockOut: Boolean = false, // Was this entry auto-closed by the system?
-    val autoClockOutNote: String? = null // Reason for auto clock-out
+    val autoClockOutNote: String? = null, // Reason for auto clock-out
+    val llaveEntrada: String? = null, // la llave del toque que lo abrió (ColaDeChecadas), aquí o en otro aparato
 ) {
     /**
      * Check if the employee is currently on a break

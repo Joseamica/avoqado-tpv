@@ -47,6 +47,8 @@ import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerUnknownRecovery
 import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity
 import com.jaac.avoqado_tpv.features.payment.domain.processor.ProcessorType
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
+import com.jaac.avoqado_tpv.features.timeclock.data.local.ChecadaPendienteEntity
+import com.jaac.avoqado_tpv.features.timeclock.data.local.ENTRADA
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -168,6 +170,22 @@ class RetiroDeTerminalRoomTest {
         assertThat(aparato.isDeviceActivated()).isFalse()
 
         db.syncIntentDao().resolve("cobro-1", SyncIntentEntity.STATUS_ACKED, null, null, null)
+        aparato.checkActivationStatusWithBackend()
+        quedoBorrada()
+    }
+
+    /** hz:47a60776:D2: sube con su firma, también sin nadie adentro; aun así, la terminal espera a que suba. */
+    @Test fun `con una checada sin subir no se borra, y se borra cuando ya subio`() = runBlocking {
+        val checadas = db.checadasPendientesDao()
+        checadas.guardar(ChecadaPendienteEntity("c1", NEGOCIO, "fonda", "mesera", ENTRADA, "firma"))
+        aparato.checkActivationStatusWithBackend()
+        assertThat(storage.getVenueId()).isEqualTo(NEGOCIO)
+        assertThat(retiro.aviso()).isEqualTo("Esta terminal fue retirada. Tiene movimientos sin registrar o sin revisar: déjala prendida y con internet, no la borres y avisa a Avoqado si en una hora dice lo mismo.")
+
+        checadas.aRevision("c1", "YA_TIENE_ENTRADA", "Ya tenía una entrada.") // no sube sola: espera a que alguien la vea
+        assertThat(retiro.aviso()).endsWith("no la borres y avisa a Avoqado.")
+
+        checadas.borrar("c1")
         aparato.checkActivationStatusWithBackend()
         quedoBorrada()
     }

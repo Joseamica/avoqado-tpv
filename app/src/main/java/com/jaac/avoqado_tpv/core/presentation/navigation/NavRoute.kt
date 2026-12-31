@@ -29,15 +29,13 @@ sealed class NavRoute(val route: String) {
     data object Login : NavRoute("login")
 
     /**
-     * Timeclock screen - Employee clock in/out and breaks
-     * Accessed from Login screen with PIN (without creating full session)
+     * El reloj checador: se abre desde Inicio, con la persona adentro y su entrada o su salida ya pedida (hz:47a60776:D2).
      *
-     * @param venueId Venue identifier
-     * @param pin Staff PIN for verification
+     * @param accion `ENTRADA` o `SALIDA`
+     * @param turno el que la persona vio y cierra con su salida: su id, `local:<llave>`, o vacío si no vio ninguno
      */
-    data object Timeclock : NavRoute("timeclock/{venueId}/{pin}?fromHome={fromHome}&autoAction={autoAction}") {
-        fun createRoute(venueId: String, pin: String, fromHome: Boolean = false, autoAction: String = "") =
-            "timeclock/$venueId/$pin?fromHome=$fromHome&autoAction=$autoAction"
+    data object Timeclock : NavRoute("timeclock/{accion}?turno={turno}") {
+        fun createRoute(accion: String, turno: String) = "timeclock/$accion?turno=$turno"
     }
 
     /**

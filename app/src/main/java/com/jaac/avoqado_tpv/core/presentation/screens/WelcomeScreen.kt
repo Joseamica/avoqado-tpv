@@ -115,9 +115,10 @@ import com.jaac.avoqado_tpv.features.shift.domain.ShiftStatus
 import com.jaac.avoqado_tpv.features.shift.presentation.CachedShiftInfo
 import com.jaac.avoqado_tpv.features.shift.presentation.turnoPermiteVender
 import com.jaac.avoqado_tpv.features.modules.domain.model.ModuleSalesGoal
+import com.jaac.avoqado_tpv.core.presentation.components.AvisoDeLaChecada
 import com.jaac.avoqado_tpv.core.presentation.components.TimeclockStatusCard
 import com.jaac.avoqado_tpv.features.messaging.presentation.TpvMessageUiModel
-import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntry
+import com.jaac.avoqado_tpv.features.timeclock.data.Asistencia
 import dagger.hilt.android.EntryPointAccessors
 import java.math.BigDecimal
 
@@ -165,8 +166,7 @@ fun WelcomeScreen(
     onNavigateToMySales: () -> Unit = {},  // 📊 Telecom: My sales history
     onNavigateToMyCommissions: () -> Unit = {},  // 💰 Telecom: My commissions
     onNavigateToMisSims: () -> Unit = {},  // 📱 Telecom: SIM custody inbox
-    onNavigateToTimeclock: () -> Unit = {},  // ⏱ Navigate to TimeclockScreen from WelcomeScreen
-    onNavigateToTimeclockForClockOut: () -> Unit = {},  // ⏱ Navigate to TimeclockScreen for clock-out
+    onChecar: (accion: String, turno: String) -> Unit = { _, _ -> },  // ⏱ Al reloj checador, con el turno que se vio
     onNavigateToMessages: () -> Unit = {},  // 📨 Navigate to Messages screen
     onNavigateToTrainings: () -> Unit = {},  // 🎓 Navigate to Trainings screen
     onNavigateToPendingVerifications: () -> Unit = {},  // 📸 Navigate to Pending Verifications
@@ -237,7 +237,7 @@ fun WelcomeScreen(
     val salesGoals by viewModel.salesGoals.collectAsStateWithLifecycle()
 
     // ⏱ Attendance state from HomeViewModel (for timeclock card + button gating)
-    val currentTimeEntry by viewModel.currentTimeEntry.collectAsStateWithLifecycle()
+    val asistencia by viewModel.asistencia.collectAsStateWithLifecycle()
     val requireClockInToLogin by viewModel.requireClockInToLogin.collectAsStateWithLifecycle()
     val isAttendanceLoading by viewModel.isAttendanceLoading.collectAsStateWithLifecycle()
 
@@ -336,11 +336,13 @@ fun WelcomeScreen(
         onNavigateToMySales = onNavigateToMySales,  // 📊 Telecom: Mis Ventas
         onNavigateToMyCommissions = onNavigateToMyCommissions,  // 💰 Telecom: Mis Comisiones
         onNavigateToMisSims = onNavigateToMisSims,  // 📱 Telecom: Mis SIMs
-        currentTimeEntry = currentTimeEntry,
+        asistencia = asistencia,
         requireClockInToLogin = requireClockInToLogin,
         isAttendanceLoading = isAttendanceLoading,
-        onNavigateToTimeclock = onNavigateToTimeclock,
-        onNavigateToTimeclockForClockOut = onNavigateToTimeclockForClockOut,
+        onChecar = onChecar,
+        alPreguntarPorLaChecada = viewModel::ponerAlDiaLasFotos,
+        zonaDelNegocio = viewModel.zonaDelNegocio,
+        onAvisoLeido = viewModel::entendido,
         onNavigateToMessages = onNavigateToMessages,
         onNavigateToTrainings = onNavigateToTrainings,
         pendingVerificationsCount = pendingVerificationsCount,
@@ -567,11 +569,13 @@ internal fun WelcomeScreenContent(
     onNavigateToMySales: () -> Unit = {},  // 📊 Telecom: My sales history
     onNavigateToMyCommissions: () -> Unit = {},  // 💰 Telecom: My commissions
     onNavigateToMisSims: () -> Unit = {},  // 📱 Telecom: SIM custody inbox
-    currentTimeEntry: TimeEntry? = null,  // ⏱ Current attendance entry
+    asistencia: Asistencia = Asistencia(null),  // ⏱ Lo que la terminal sabe de su turno
     requireClockInToLogin: Boolean = false,  // ⏱ Whether clock-in is required
     isAttendanceLoading: Boolean = false,  // ⏱ Loading state for attendance
-    onNavigateToTimeclock: () -> Unit = {},  // ⏱ Navigate to TimeclockScreen for clock-in
-    onNavigateToTimeclockForClockOut: () -> Unit = {},  // ⏱ Navigate for clock-out
+    onChecar: (accion: String, turno: String) -> Unit = { _, _ -> },
+    alPreguntarPorLaChecada: suspend () -> Unit = {},
+    zonaDelNegocio: java.time.ZoneId = com.jaac.avoqado_tpv.core.util.VenueTimeZone.MEXICO,
+    onAvisoLeido: (llave: String) -> Unit = {},
     onNavigateToMessages: () -> Unit = {},  // 📨 Navigate to Messages screen
     onNavigateToTrainings: () -> Unit = {},  // 🎓 Navigate to Trainings screen
     pendingVerificationsCount: Int = 0,  // 📸 Pending proof-of-sale verifications
@@ -702,6 +706,7 @@ internal fun WelcomeScreenContent(
     val motivoSinTurno = if (isOffline && abrirAqui == null) "Sin conexión" else "Abre la caja primero"
 
     // ⏱ Attendance gating: require clock-in before operational buttons
+    val currentTimeEntry = asistencia.turno
     val motivoSinEntrada = motivoDeAsistencia(currentTimeEntry?.status, requireClockInToLogin, leyendo = isAttendanceLoading)
     val canWork = motivoSinEntrada == null
 
@@ -1122,14 +1127,16 @@ internal fun WelcomeScreenContent(
                         // ═══════════════════════════════════════════════════════════════
                         // TIMECLOCK STATUS CARD
                         // Shows attendance status: clock-in/out, elapsed time
-                        // Visible when requireClockInToLogin is enabled OR user has active entry
+                        // Visible when requireClockInToLogin is enabled OR user has an entry without clock-out
                         // ═══════════════════════════════════════════════════════════════
-                        if (requireClockInToLogin || currentTimeEntry != null) {
+                        asistencia.aviso?.let { aviso -> AvisoDeLaChecada(aviso.texto, onEntendido = { onAvisoLeido(aviso.llave) }) }
+                        if (requireClockInToLogin || asistencia.tieneTurno) {
                             TimeclockStatusCard(
-                                currentEntry = currentTimeEntry,
+                                asistencia = asistencia,
                                 isLoading = isAttendanceLoading,
-                                onClockIn = onNavigateToTimeclock,
-                                onClockOut = onNavigateToTimeclockForClockOut
+                                onChecar = onChecar,
+                                zona = zonaDelNegocio,
+                                alPreguntar = alPreguntarPorLaChecada
                             )
                         }
 

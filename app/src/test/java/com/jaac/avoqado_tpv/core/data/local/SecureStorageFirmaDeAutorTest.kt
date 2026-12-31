@@ -10,7 +10,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** hz:14c40593:D7: la firma de autor sólo se usa si es de quien está adentro. El almacén es el real, sin su cifrado (no existe en la JVM). */
+/** hz:14c40593:D7 y hz:47a60776:D2: la firma de autor y la del checador sólo se usan si son de quien está adentro. El almacén es el real, sin su cifrado (no existe en la JVM). */
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, application = Application::class, sdk = [28])
 class SecureStorageFirmaDeAutorTest {
@@ -21,7 +21,7 @@ class SecureStorageFirmaDeAutorTest {
     }
 
     private fun entra(staffId: String, firma: String?) {
-        storage.saveSessionTokens("token-$staffId", "refresh-$staffId", firma?.let { staffId to it })
+        storage.saveSessionTokens("token-$staffId", "refresh-$staffId", firma?.let { staffId to it }, firma?.let { staffId to "checador.$it" })
         storage.saveStaffId(staffId)
     }
 
@@ -29,10 +29,13 @@ class SecureStorageFirmaDeAutorTest {
     fun `cada persona usa la suya y al salir no queda ninguna`() {
         entra("ana", "firma.de.ana")
         assertThat(storage.getFirmaDeAutor()).isEqualTo("firma.de.ana")
+        assertThat(storage.getFirmaChecador()).isEqualTo("checador.firma.de.ana")
         entra("luis", "firma.de.luis")
         assertThat(storage.getFirmaDeAutor()).isEqualTo("firma.de.luis")
+        assertThat(storage.getFirmaChecador()).isEqualTo("checador.firma.de.luis")
         storage.clearSession()
         assertThat(storage.getFirmaDeAutor()).isNull()
+        assertThat(storage.getFirmaChecador()).isNull()
     }
 
     @Test
@@ -40,6 +43,7 @@ class SecureStorageFirmaDeAutorTest {
         entra("ana", "firma.de.ana")
         entra("ana", null)
         assertThat(storage.getFirmaDeAutor()).isNull()
+        assertThat(storage.getFirmaChecador()).isNull()
     }
 
     /** Se regresa la app a una versión que no conoce la firma: ahí sale Ana y entra Luis sin tocarla, y luego se vuelve a actualizar. */
@@ -49,5 +53,6 @@ class SecureStorageFirmaDeAutorTest {
         prefs.edit().putString("session_token", "token-luis").putString("refresh_token", "refresh-luis").putString("staff_id", "luis").commit()
         assertThat(storage.getStaffId()).isEqualTo("luis")
         assertThat(storage.getFirmaDeAutor()).isNull()
+        assertThat(storage.getFirmaChecador()).isNull()
     }
 }

@@ -136,6 +136,10 @@ interface PaymentQueueRepository {
     fun observarEstadoDeVenta(referenceNumber: String): kotlinx.coroutines.flow.Flow<EstadoEnCola?> =
         kotlinx.coroutines.flow.emptyFlow()
 
+    /** hz:15ec4b14:D11: las tarjetas aprobadas que siguen sólo en esta terminal. Por omisión no emite nada (los dobles de prueba). */
+    fun observarAprobadosPorSubir(): kotlinx.coroutines.flow.Flow<List<com.jaac.avoqado_tpv.core.data.local.dao.AprobadoPorSubir>> =
+        kotlinx.coroutines.flow.emptyFlow()
+
     /**
      * hz:6e9bf65f:D12: el ticket que el SERVIDOR devolvió al subir la venta de esa [llave]. Quien sube lo recuerda ANTES de [markSynced], para
      * que el éxito que siga a la vista lo encuentre al ver su fila en SUCCESS. Sólo en memoria: si la app muere, ese éxito también.

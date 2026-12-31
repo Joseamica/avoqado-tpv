@@ -445,6 +445,14 @@ class ShiftReplayRoomTest {
         assertThat(subir()(saleA.toQueuedPayment())).isEqualTo(SyncOutcome.Synced)
     }
 
+    @Test fun `D3 si otro aparato ya tenia caja la ventana lo dice en vez de que la acepto`() = runTest {
+        val a = rechazada()
+        assertThat(repo.reenviarCajaRechazada(venue, a.localSessionId)).isTrue()
+        coEvery { api.openShift(venue, any()) } returns Response.success(ShiftResponse(true, remote(disposition = "ADOPTED")))
+        repo.sincronizarAperturasLocales(venue)
+        assertThat(repo.avisoDeLaApertura(venue, a.localSessionId, reenviada = true)).startsWith("Ya había una caja abierta con fondo")
+    }
+
     @Test fun `D3 volver a mandar no toca una caja confirmada, una por enviar ni la de otra sucursal`() = runTest {
         val a = local()
         assertThat(repo.reenviarCajaRechazada(venue, a.localSessionId)).isFalse() // por enviar

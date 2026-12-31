@@ -936,6 +936,7 @@ class ShiftRepository(
         return when {
             row.openingStatus == "REVIEW" -> if (row.createdAt > dao.ultimaSinRechazar(venueId)) TEXTO_CAJA_SE_PUEDE_REENVIAR else TEXTO_CAJA_YA_NO_SE_REENVIA
             !reenviada -> null
+            row.openingDisposition == "ADOPTED" -> row.lastError // «Ya había una caja abierta con fondo…»: la ligó a la de otro aparato
             row.openingStatus == "CONFIRMED" -> TEXTO_CAJA_ACEPTADA
             else -> TEXTO_CAJA_REENVIADA
         }

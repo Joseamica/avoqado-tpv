@@ -119,7 +119,6 @@ class ShiftViewModel @Inject constructor(
     private var acknowledgedLocalSessionId: String? = null
     private val _localHistory = MutableStateFlow<com.jaac.avoqado_tpv.features.shift.data.repository.LocalShiftPage?>(null)
     val localHistory = _localHistory.asStateFlow()
-    val zonaDelNegocio: java.time.ZoneId get() = com.jaac.avoqado_tpv.core.util.VenueTimeZone.get(secureStorage)
     private val _localReview = MutableStateFlow<LocalCajaReview?>(null)
     val localReview = _localReview.asStateFlow()
 

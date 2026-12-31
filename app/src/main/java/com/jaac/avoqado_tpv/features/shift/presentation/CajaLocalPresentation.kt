@@ -103,6 +103,7 @@ data class CajaLocalPresentation(val session: LocalShiftSessionEntity, val summa
         append("RESUMEN DE CAJA\nPROVISIONAL\n\n")
         append(title).append("\n\n")
         knownLines.forEach { append(it).append("\n\n") }
+        if (aperturaRechazada || cierreRechazado) append(notice).append("\n\n")
         append(description).append("\n\n")
         append("NO ES UN CORTE DEFINITIVO\n\n")
         append("Caja local:\n").append(session.localSessionId).append("\n\n")
@@ -116,7 +117,7 @@ internal const val TEXTO_APERTURA_RECHAZADA =
     "El servidor no aceptó la apertura de esta caja, así que no se va a subir sola. Pide a un gerente que la revise."
 /** Lo que dice «Cerrar caja» antes de confirmar, si esta caja no la aceptó el SERVIDOR. */
 internal const val TEXTO_CERRAR_SIN_APERTURA =
-    "El servidor no aceptó la apertura de esta caja: el cierre se guarda en este aparato, pero no se va a enviar solo."
+    "El servidor no aceptó la apertura de esta caja. Si no queda ningún cobro por resolver, el cierre se guarda en este aparato, pero no se va a enviar solo."
 private const val TEXTO_CIERRE_RECHAZADO =
     "El servidor no aceptó el cierre de esta caja, así que no se va a enviar solo. Pide a un gerente que lo revise."
 

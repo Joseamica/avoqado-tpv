@@ -2172,6 +2172,14 @@ private fun PaymentSuccessContent(
                             text = if (isRefund) "Reembolso aprobado" else "Cobro aprobado",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        // hz:nube0000:nac9e359: el aviso empuja «Total pagado» fuera de la vista; el importe se lee aquí sin deslizar.
+                        Text(
+                            text = "$${String.format(java.util.Locale.US, "%,.2f", totalAmount)}",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }

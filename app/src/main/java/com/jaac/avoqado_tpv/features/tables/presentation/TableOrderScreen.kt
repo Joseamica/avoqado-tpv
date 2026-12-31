@@ -775,7 +775,7 @@ internal fun TableOrderScreenContent(
                     if (deLaCola.isNotEmpty()) {
                         item(key = "de-la-cola") { SectionHeader("En la cuenta") }
                         items(deLaCola, key = { "cola-${it.id}" }) {
-                            LineRowCard(it.nombre, it.cantidad, it.parteCents?.let { parte -> BigDecimal.valueOf(parte, 2) }, null, null)
+                            LineRowCard(it.nombre, it.cantidad, it.parteCents?.let { parte -> BigDecimal.valueOf(parte, 2) }, it.extras, null)
                         }
                     }
 

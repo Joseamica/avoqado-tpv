@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
 import android.app.Application
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.ui.semantics.SemanticsNode
 import com.google.common.truth.Truth.assertThat
 import com.google.gson.JsonParser
@@ -188,6 +189,7 @@ class TresComensalesSinRedTest {
         separarYCobrar(TACOS)
 
         volverALaOriginal()
+        assertThat(enVerCuenta()).containsAtLeast("En la cuenta", "1× Dulce", "Fresa", "$8.00", "1× Dulce", "Nuez", "$8.00").inOrder()
         assertThat(laHojaDeSeparar().textos()).containsAtLeast("1× Dulce", "Fresa", "$8.00", "1× Dulce", "Nuez", "$8.00").inOrder()
 
         mesa = mesa.reabrir()
@@ -202,6 +204,21 @@ class TresComensalesSinRedTest {
         assertThat(servidor.cuentas.values.map { cuenta -> cuenta.renglones.map { it.id } })
             .containsExactly(listOf(deFresa.id), listOf(TACOS.id), listOf(deNuez.id)).inOrder()
         assertThat(mesa.rechazadas()).isEmpty()
+    }
+
+    /** Lo que se lee en «Ver cuenta» sin internet. */
+    private fun enVerCuenta(): List<String> {
+        val ver = mesa.entrarAVerCuenta()
+        mesa.hasta("sabe qué trae la cuenta") { ver.separable.value != null }
+        return nodos {
+            TableOrderScreenContent(
+                session = mesa.session.current()!!, check = null, isLoadingCheck = false, checkLoadFailed = false, isSending = false,
+                sendTakingLong = false, pendingLines = emptyList(), queuedLines = emptyList(), saldoSinRed = ver.saldoSinRed.value,
+                separable = ver.separable.value, readOnly = false, readOnlyForPayment = false, lockOwnerName = null,
+                snackbarHostState = SnackbarHostState(), onNavigateBack = {}, onAddProducts = {}, onSendRound = {}, onRetryLoad = {},
+                onNavigateToCheckout = {}, isOnline = false,
+            )
+        }.textos()
     }
 
     private fun laHojaDeSeparar(): List<SemanticsNode> {

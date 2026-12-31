@@ -55,7 +55,7 @@ class Task7CajaPresentationTest {
         listOf(rechazada, rechazada.copy(localStatus = "CLOSED", closeOperationId = "closeA", closeStatus = "PENDING")).forEach {
             val p = ui(it)
             assertThat(p.title).isEqualTo("Caja pendiente de revisión")
-            assertThat(p.notice).isEqualTo("El servidor no aceptó la apertura de esta caja. Para volver a mandarla, toca «Revisar registros pendientes» y luego «Actualizar / enviar».")
+            assertThat(p.notice).isEqualTo("El servidor no aceptó la apertura de esta caja. Para volver a mandarla: Caja, «Revisar registros pendientes» y «Actualizar / enviar».")
             assertThat(p.description).isEqualTo("Lo cobrado en efectivo sigue guardado en esta terminal. Si la vuelve a rechazar, pide a un gerente que la revise. Código para soporte: Apertura HTTP 404.")
             assertThat(p.paper()).doesNotContain("Se enviará")
             assertThat(p.paper()).doesNotContain("se enviarán")

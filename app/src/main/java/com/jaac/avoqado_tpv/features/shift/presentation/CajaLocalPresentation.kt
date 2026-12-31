@@ -115,7 +115,7 @@ data class CajaLocalPresentation(val session: LocalShiftSessionEntity, val summa
 }
 
 internal const val TEXTO_APERTURA_RECHAZADA =
-    "El servidor no aceptó la apertura de esta caja. Para volver a mandarla, toca «Revisar registros pendientes» y luego «Actualizar / enviar»."
+    "El servidor no aceptó la apertura de esta caja. Para volver a mandarla: Caja, «Revisar registros pendientes» y «Actualizar / enviar»."
 /** Lo que dice «Cerrar caja» antes de confirmar, si esta caja no la aceptó el SERVIDOR. */
 internal const val TEXTO_CERRAR_SIN_APERTURA =
     "El servidor no aceptó la apertura de esta caja. Si no queda ningún cobro por resolver, el cierre se guarda en este aparato y se enviará cuando el servidor acepte la caja."

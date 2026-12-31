@@ -26,8 +26,15 @@ import com.jaac.avoqado_tpv.features.shift.domain.Shift
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.onSubscription
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import timber.log.Timber
 import java.math.BigDecimal
@@ -115,6 +122,24 @@ class ShiftViewModel @Inject constructor(
     private val _localReview = MutableStateFlow<LocalCajaReview?>(null)
     val localReview = _localReview.asStateFlow()
 
+    /** hz:ce2d6088:D3 · La caja que se volvió a mandar desde «Registros de esta caja». */
+    private val cajaReenviada = MutableStateFlow<String?>(null)
+
+    /**
+     * hz:ce2d6088:D3 · Lo que esa ventana dice de la apertura. Sigue a la caja y no al toque: con la ventana abierta el SERVIDOR la puede aceptar o
+     * volver a rechazar (Codex código r1 #2). Va aparte de [localReview] para no depender de su «Consultando…» ni tapar su error.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val avisoDeLaApertura: StateFlow<String?> = combine(_localReview.map { it?.sessionId }.distinctUntilChanged(), cajaReenviada,
+        shiftRepository.shiftChanges.onSubscription { emit(Unit) }) { caja, reenviada, _ -> caja to (caja == reenviada) }
+        .mapLatest { (caja, reenviada) ->
+            val venue = secureStorage.getVenueId()
+            if (caja == null || venue == null) null
+            else try { shiftRepository.avisoDeLaApertura(venue, caja, reenviada) }
+                catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (error: Exception) { Timber.w(error, "No se pudo leer cómo va la apertura de esta caja"); null }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), null) // 0: al abrir otra caja no sale el aviso de la anterior
+
     // Pull-to-refresh state
     /** M-4: al cerrar se le pregunta a Avoqado hasta 5 s (D3); mientras tanto la pantalla dice que está cerrando. */
     private val _cerrandoCaja = MutableStateFlow(false)
@@ -169,6 +194,7 @@ class ShiftViewModel @Inject constructor(
         loadCurrentShift()
         listenToConnectionRestored()
         observeShiftChanges()
+        observarCobrosSubidos()
         timber.log.Timber.d("[PERF] ShiftVM.init ALL LAUNCHED")
     }
 
@@ -325,7 +351,20 @@ class ShiftViewModel @Inject constructor(
             shiftRepository.shiftChanges.collect {
                 Timber.i("🔄 [ShiftViewModel] El turno cambió desde otra pantalla — recargando")
                 loadCurrentShift()
+                // El historial abierto era una foto: seguía diciendo «Cierre pendiente» de una caja ya cerrada (hz:ce2d6088:D4).
+                _localHistory.value?.let { loadLocalHistory(it.offset, refresco = true) }
             }
+        }
+    }
+
+    /**
+     * hz:ce2d6088:D3 · Al volver a mandar una caja con internet, los totales se pedían 0.1 s antes de que subiera su cobro y se quedaban en
+     * «TOTALES CONFIRMADOS · Ventas: $0.00» (N86 y PAX, 30-dic). Sólo con la caja abierta a la vista: a medio cierre, o con un aviso en
+     * pantalla, una recarga lo taparía (M-4).
+     */
+    private fun observarCobrosSubidos() {
+        viewModelScope.launch {
+            shiftRepository.cobrosSubidos.collect { if (_state.value is ShiftState.ShiftActive) loadCurrentShift() }
         }
     }
 
@@ -385,6 +424,13 @@ class ShiftViewModel @Inject constructor(
         _isInitialLoading.value = false
     }
 
+    /** Si la caja ya es otra (la abrieron en otro aparato), el historial abierto también la enseña (hz:ce2d6088:D4). */
+    private fun publicarCajaLocal(caja: com.jaac.avoqado_tpv.features.shift.data.repository.CajaLocalSnapshot?) {
+        val antes = _localCaja.value?.session?.localSessionId
+        _localCaja.value = caja?.let { CajaLocalPresentation(it.row, it.summary) }
+        if (caja?.row?.localSessionId != antes) _localHistory.value?.let { loadLocalHistory(it.offset, refresco = true) }
+    }
+
     fun loadCurrentShift() { loadCaja(refreshing = false) }
     fun refresh() { loadCaja(refreshing = true) }
 
@@ -413,7 +459,7 @@ class ShiftViewModel @Inject constructor(
                 if (!vigente()) return@launch
                 val local = bootstrap.local
                 val legacyFallback = bootstrap.shift.takeIf { local == null }
-                _localCaja.value = local?.let { CajaLocalPresentation(it.row, it.summary) }
+                publicarCajaLocal(local)
                 if (local != null) publishShift(local.shift, priorHistory)
                 else if (legacyFallback != null) publishShift(legacyFallback, priorHistory)
                 // Con el servidor colgado, Caja se quedaba 31 s en «Cargando» antes de ofrecer «Abrir caja» (PAX, hz:ce2d6088:D1).
@@ -425,7 +471,7 @@ class ShiftViewModel @Inject constructor(
                         // Revalidar la fila DESPUÉS de HTTP antes de mostrar sus métricas.
                         val fresh = shiftRepository.leerCajaLocal(venueId)
                         if (!vigente()) return@launch
-                        _localCaja.value = fresh?.let { CajaLocalPresentation(it.row, it.summary) }
+                        publicarCajaLocal(fresh)
                         if (remote?.financialTotalsKnown != false) alContestarElServidor()
                         if (fresh != null) {
                             val row = fresh.row
@@ -940,22 +986,26 @@ class ShiftViewModel @Inject constructor(
         }
     }
 
-    fun loadLocalHistory(offset: Int = 0) {
+    /** [refresco]: nadie lo pidió; si mientras cambiaron de página o cerraron el historial, no lo toca, y no espera al SERVIDOR. */
+    fun loadLocalHistory(offset: Int = 0, refresco: Boolean = false) {
         val venue = secureStorage.getVenueId() ?: return
         val staff = secureStorage.getStaffId(); val token = secureStorage.getToken(); val epoch = gestosDePantalla.get()
         fun vigente() = gestosDePantalla.get() == epoch && secureStorage.getVenueId() == venue &&
             secureStorage.getStaffId() == staff && secureStorage.getToken() == token
         viewModelScope.launch {
             try {
-                if (!permissionsRepository.hasPermission("shifts:read") || !vigente()) return@launch
+                val puede = if (refresco) PermissionsRepository.enLaUltimaListaEfectiva(secureStorage, "shifts:read")
+                    else permissionsRepository.hasPermission("shifts:read")
+                if (!puede || !vigente()) return@launch
                 val page = shiftRepository.sesionesLocales(venue, offset)
-                if (vigente()) _localHistory.value = page
+                if (vigente() && (!refresco || _localHistory.value?.offset == offset)) _localHistory.value = page
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
               catch (error: Exception) { Timber.w(error, "No se pudo leer el historial local de Caja") }
         }
     }
 
-    fun reviewLocalCaja(sessionId: String, offset: Int = 0) {
+    /** [enviar]: el toque de «Actualizar / enviar»; si el SERVIDOR rechazó la apertura de esta caja, la vuelve a mandar (hz:ce2d6088:D3). */
+    fun reviewLocalCaja(sessionId: String, offset: Int = 0, enviar: Boolean = false) {
         if (_localReview.value?.let { it.busy && it.sessionId == sessionId } == true) return
         val venue = secureStorage.getVenueId() ?: return
         val staff = secureStorage.getStaffId(); val token = secureStorage.getToken(); val epoch = gestosDePantalla.get()
@@ -968,11 +1018,17 @@ class ShiftViewModel @Inject constructor(
         fun soltar() { if (_localReview.value === owner) _localReview.value = owner.copy(busy = false, error = TEXTO_SESION_CAMBIO_EN_LA_LISTA) }
         viewModelScope.launch {
             try {
+                suspend fun reenviar() { if (shiftRepository.reenviarCajaRechazada(venue, sessionId)) cajaReenviada.value = sessionId }
+                // El toque primero, con la última lista guardada: preguntar el permiso puede esperar al SERVIDOR, y si mientras cierran la
+                // ventana la caja debe quedar formada igual (Codex código r1 #1).
+                val yaPuede = PermissionsRepository.enLaUltimaListaEfectiva(secureStorage, "shifts:read")
+                if (enviar && yaPuede) reenviar()
                 if (!permissionsRepository.hasPermission("shifts:read")) {
                     if (vigente()) _localReview.value = owner.copy(busy = false, error = TEXTO_SIN_PERMISO_DE_REVISAR) else soltar()
                     return@launch
                 }
                 if (!vigente()) { soltar(); return@launch }
+                if (enviar && !yaPuede) reenviar()
                 val page = shiftRepository.obligacionesDelCierreLocal(venue, sessionId, offset)
                 val cash = shiftRepository.efectivoRevisableDelCierre(venue, page)
                 val rechazos = rechazosDeReembolsos(venue, page)
@@ -1256,8 +1312,6 @@ class ShiftViewModel @Inject constructor(
 private const val PERMISO_CERRAR = "tpv-shifts:close"
 private const val TEXTO_CAJA_SIN_SUBIR =
     "Esta caja todavía no llega al servidor. Se sube sola con conexión cuando entre alguien que pueda abrir caja; después podrás pedir el PIN de un gerente para cerrarla."
-private const val TEXTO_APERTURA_RECHAZADA =
-    "El servidor no aceptó la apertura de esta caja, así que no se va a subir sola. Pide a un gerente que la revise."
 private const val TEXTO_YA_SIN_CASILLA =
     "Ya no tienes permiso para cerrar la caja. Toca «Cerrar caja» otra vez para pedir el PIN de un gerente."
 private const val MOTIVO_PIN_CERRAR = "Tu puesto no puede cerrar la caja. Un gerente o el dueño pone su PIN para cerrarla."

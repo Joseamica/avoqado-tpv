@@ -57,7 +57,7 @@ class LocalCajaContentTest {
             LocalCajaContent(ui(), false, true, true, false,
                 { actions += "close" }, { actions += "open" }, { actions += "done" }, { actions += "adopt" },
                 { id, offset -> actions += "review:$id:$offset" }, { actions += "history:$it" }, null,
-                financialShift = financialShift)
+                financialShift = financialShift, zona = com.jaac.avoqado_tpv.core.util.VenueTimeZone.MEXICO)
         } }
         compose.onNodeWithText("Caja abierta").assertIsDisplayed()
         compose.onNodeWithText("Fondo capturado: $50.00").assertIsDisplayed()
@@ -80,7 +80,7 @@ class LocalCajaContentTest {
         val closed = row.copy(localStatus = "CLOSED", closeOperationId = "closeA", closeStatus = "PENDING",
             cashReconciliationAction = "COUNTED", countedCash = "72.00")
         compose.setContent { AvoqadoTheme {
-            LocalCajaContent(ui(closed), true, false, false, true, {}, {}, { done++ }, {}, { _, _ -> }, {}, null)
+            LocalCajaContent(ui(closed), true, false, false, true, {}, {}, { done++ }, {}, { _, _ -> }, {}, null, zona = com.jaac.avoqado_tpv.core.util.VenueTimeZone.MEXICO)
         } }
         compose.onNodeWithText("Sin conexión · guardado en este aparato").assertIsDisplayed()
         compose.onNodeWithText("Cierre pendiente").assertIsDisplayed()
@@ -101,7 +101,7 @@ class LocalCajaContentTest {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.3f)) {
                 AvoqadoTheme(darkTheme = true) {
                     LocalCajaContent(ui(conflict), false, true, true, true, {}, {}, {}, { adopts++ },
-                        { _, _ -> reviews++ }, {}, null)
+                        { _, _ -> reviews++ }, {}, null, zona = com.jaac.avoqado_tpv.core.util.VenueTimeZone.MEXICO)
                 }
             }
         }
@@ -120,7 +120,7 @@ class LocalCajaContentTest {
             countedCash = "72.00", cashReconciliationAction = "COUNTED",
             closeEvidenceJson = "{\"operation\":{\"countApplied\":false}}")
         compose.setContent { AvoqadoTheme {
-            LocalCajaContent(ui(ignored), false, true, true, true, {}, {}, {}, {}, { _, _ -> }, {}, null)
+            LocalCajaContent(ui(ignored), false, true, true, true, {}, {}, {}, {}, { _, _ -> }, {}, null, zona = com.jaac.avoqado_tpv.core.util.VenueTimeZone.MEXICO)
         } }
         compose.onNodeWithText("Caja cerrada").assertIsDisplayed()
         compose.onNodeWithText("El conteo no se aplicó al cierre.").assertIsDisplayed()
@@ -131,7 +131,7 @@ class LocalCajaContentTest {
     @Test fun unknownTotalsNeverBecomeZerosAndPermissionsStillDisableClosing() {
         compose.setContent { AvoqadoTheme {
             LocalCajaContent(ui(row.copy(startingCash = null)), true, false, true, false, {}, {}, {}, {},
-                { _, _ -> }, {}, null, financialShift = financialShift.copy(financialTotalsKnown = false))
+                { _, _ -> }, {}, null, financialShift = financialShift.copy(financialTotalsKnown = false), zona = com.jaac.avoqado_tpv.core.util.VenueTimeZone.MEXICO)
         } }
         compose.onNodeWithText("Fondo no disponible").assertIsDisplayed()
         compose.onNodeWithText("Cerrar caja").assertIsNotEnabled()
@@ -146,7 +146,7 @@ class LocalCajaContentTest {
         var actions = 0
         compose.setContent { AvoqadoTheme {
             LocalCajaContent(ui(current.value), false, true, true, false, { actions++ }, { actions++ },
-                { actions++ }, { actions++ }, { _, _ -> actions++ }, { actions++ }, null)
+                { actions++ }, { actions++ }, { _, _ -> actions++ }, { actions++ }, null, zona = com.jaac.avoqado_tpv.core.util.VenueTimeZone.MEXICO)
         } }
         compose.onNodeWithText("Ver detalles").performClick()
         compose.onNodeWithText("Ocultar detalles").assertIsDisplayed()

@@ -161,6 +161,7 @@ fun ShiftScreen(
                         onClose = { viewModel.pedirCerrarCaja { showCloseDialog = true } }, onOpen = { showOpenDialog = true },
                         onDone = viewModel::acknowledgeClosedShift, onAdopt = viewModel::adoptRemoteCaja,
                         onReview = viewModel::reviewLocalCaja, onHistory = viewModel::loadLocalHistory, history = localHistory,
+                        zona = viewModel.zonaDelNegocio,
                         financialShift = (state as? ShiftState.ShiftActive)?.shift?.takeIf { it.hasKnownFinancialTotals() })
                 } else when (val currentState = state) {
                 is ShiftState.Loading -> {
@@ -174,6 +175,7 @@ fun ShiftScreen(
                     ) {
                         ActiveShiftContent(
                             shift = currentState.shift,
+                            zona = viewModel.zonaDelNegocio,
                             onCloseShift = { viewModel.pedirCerrarCaja { showCloseDialog = true } },
                             canCloseShift = canCloseShift
                         )
@@ -181,6 +183,7 @@ fun ShiftScreen(
                         if (currentState.shiftHistory.isNotEmpty()) {
                             ShiftHistoryList(
                                 shifts = currentState.shiftHistory,
+                                zona = viewModel.zonaDelNegocio,
                                 onShiftClick = { shift -> selectedShift = shift }
                             )
                         }
@@ -200,6 +203,7 @@ fun ShiftScreen(
                         if (currentState.shiftHistory.isNotEmpty()) {
                             ShiftHistoryList(
                                 shifts = currentState.shiftHistory,
+                                zona = viewModel.zonaDelNegocio,
                                 onShiftClick = { shift -> selectedShift = shift }
                             )
                         }
@@ -262,14 +266,15 @@ fun ShiftScreen(
         // Dialogs
         localReview?.let { review ->
             val context = LocalContext.current
-            LocalCajaReviewDialog(review, viewModel::dismissLocalReview,
+            val avisoDeLaApertura by viewModel.avisoDeLaApertura.collectAsStateWithLifecycle()
+            LocalCajaReviewDialog(review, avisoDeLaApertura, viewModel::dismissLocalReview,
                 onPage = { viewModel.reviewLocalCaja(review.sessionId, it) },
                 onCash = viewModel::acknowledgeLocalCash, onCrypto = viewModel::queryLocalCrypto,
                 onRefundSeen = viewModel::acknowledgeLocalRefund,
                 onRetry = {
                     viewModel.reintentarPagos(pedirPasada = { com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.runNow(context) })
                     // En el mismo toque, no después: si cierran la ventana mientras se guarda, no se vuelve a abrir (Codex r1 #4).
-                    viewModel.reviewLocalCaja(review.sessionId, review.page?.offset ?: 0)
+                    viewModel.reviewLocalCaja(review.sessionId, review.page?.offset ?: 0, enviar = true)
                 })
         }
         if (showOpenDialog) {
@@ -301,7 +306,8 @@ fun ShiftScreen(
                 onSkipped = {
                     viewModel.closeShift(reconciliationAction = CashReconciliationAction.SKIPPED)
                     showCloseDialog = false
-                }
+                },
+                aperturaRechazada = localCaja?.aperturaRechazada == true,
             )
         }
 
@@ -309,6 +315,7 @@ fun ShiftScreen(
         selectedShift?.let { shift ->
             ShiftDetailDialog(
                 shift = shift,
+                zona = viewModel.zonaDelNegocio,
                 onDismiss = { selectedShift = null }
             )
         }
@@ -323,6 +330,7 @@ fun ShiftScreen(
 @Composable
 private fun ActiveShiftContent(
     shift: Shift,
+    zona: ZoneId,
     onCloseShift: () -> Unit,
     canCloseShift: Boolean = true
 ) {
@@ -377,7 +385,7 @@ private fun ActiveShiftContent(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 // Shift details
-                ShiftDetailRow(label = "Inicio", value = formatTime(shift.startTime))
+                ShiftDetailRow(label = "Inicio", value = formatTime(shift.startTime, zona))
                 ShiftDetailRow(label = "Duración", value = formatDuration(shift.durationMinutes))
                 val financialLines = shift.financialDisplayLines()
                 if (financialLines != null) financialLines.forEach { (label, value) ->
@@ -827,6 +835,7 @@ private fun ErrorContent(
 @Composable
 private fun ShiftHistoryList(
     shifts: List<Shift>,
+    zona: ZoneId,
     onShiftClick: (Shift) -> Unit
 ) {
     Column(
@@ -850,6 +859,7 @@ private fun ShiftHistoryList(
             items(shifts) { shift ->
                 ShiftHistoryCard(
                     shift = shift,
+                    zona = zona,
                     onClick = { onShiftClick(shift) }
                 )
             }
@@ -865,6 +875,7 @@ private fun ShiftHistoryList(
 @Composable
 private fun ShiftHistoryCard(
     shift: Shift,
+    zona: ZoneId,
     onClick: () -> Unit
 ) {
     Card(
@@ -889,7 +900,7 @@ private fun ShiftHistoryCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = formatDate(shift.startTime),
+                    text = formatDate(shift.startTime, zona),
                     style = MaterialTheme.typography.titleSmall.copy(
                         fontWeight = FontWeight.Bold
                     ),
@@ -1032,7 +1043,7 @@ private fun ShiftDetailRow(
 /**
  * Format time from ISO 8601 to HH:mm
  */
-private fun formatTime(isoTime: String, zoneId: ZoneId = com.jaac.avoqado_tpv.core.util.VenueTimeZone.MEXICO): String {
+private fun formatTime(isoTime: String, zoneId: ZoneId): String {
     return try {
         val instant = Instant.parse(isoTime)
         val localTime = instant.atZone(zoneId).toLocalTime()
@@ -1083,7 +1094,7 @@ private fun formatDurationForHistory(minutes: Int?): String {
 /**
  * Format date from ISO 8601 to "dd MMM, HH:mm"
  */
-private fun formatDate(isoTime: String, zoneId: ZoneId = com.jaac.avoqado_tpv.core.util.VenueTimeZone.MEXICO): String {
+internal fun formatDate(isoTime: String, zoneId: ZoneId): String {
     return try {
         val instant = Instant.parse(isoTime)
         val dateTime = instant.atZone(zoneId)
@@ -1102,6 +1113,7 @@ private fun formatDate(isoTime: String, zoneId: ZoneId = com.jaac.avoqado_tpv.co
 @Composable
 private fun ShiftDetailDialog(
     shift: Shift,
+    zona: ZoneId,
     onDismiss: () -> Unit
 ) {
     AlertDialog(
@@ -1115,7 +1127,7 @@ private fun ShiftDetailDialog(
                     )
                 )
                 Text(
-                    text = formatDate(shift.startTime),
+                    text = formatDate(shift.startTime, zona),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
                 )
@@ -1255,6 +1267,7 @@ private fun ShiftDetailDialog(
 private fun ShiftScreenActivePreview() {
     AvoqadoTheme {
         ActiveShiftContent(
+            zona = com.jaac.avoqado_tpv.core.util.VenueTimeZone.MEXICO,
             shift = Shift(
                 id = "shift-123",
                 venueId = "venue-1",
@@ -1295,6 +1308,7 @@ private fun ShiftScreenNoActivePreview() {
 private fun ShiftDetailDialogPreview() {
     AvoqadoTheme {
         ShiftDetailDialog(
+            zona = com.jaac.avoqado_tpv.core.util.VenueTimeZone.MEXICO,
             shift = Shift(
                 id = "shift-456",
                 venueId = "venue-1",

@@ -18,6 +18,7 @@ import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
 import com.jaac.avoqado_tpv.features.tables.data.CuentaParaSeparar
 import com.jaac.avoqado_tpv.features.tables.data.RenglonDeCuenta
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
+import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailModifier
 import com.jaac.avoqado_tpv.features.tables.domain.model.loQueSeCobra
 import com.jaac.avoqado_tpv.features.tables.domain.model.pesos
 import java.math.BigDecimal
@@ -94,7 +95,11 @@ fun SplitOrderSheet(
     ) {
         ListaQueSeDesliza {
             items(renglones, key = { it.id }) { renglon ->
-                val item = leidos[renglon.id] ?: OrderDetailItem(id = renglon.id, productName = renglon.nombre, quantity = renglon.cantidad)
+                // Sin lectura, lo guardado al separar: sus extras ya vienen juntos en un solo texto.
+                val item = leidos[renglon.id] ?: OrderDetailItem(
+                    id = renglon.id, productName = renglon.nombre, quantity = renglon.cantidad,
+                    modifiers = listOfNotNull(renglon.extras?.let { OrderDetailModifier(name = it) }),
+                )
                 SelectableItemRow(
                     item = item,
                     precio = renglon.parteCents?.let { BigDecimal.valueOf(it, 2) } ?: item.loQueSeCobra,

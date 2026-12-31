@@ -1,7 +1,9 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
 import android.app.Application
+import androidx.compose.ui.semantics.SemanticsNode
 import com.google.common.truth.Truth.assertThat
+import com.google.gson.JsonParser
 import com.jaac.avoqado_tpv.features.tables.data.RenglonDeCuenta
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes.PAY_CASH
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes.SPLIT_ORDER
@@ -24,12 +26,15 @@ import org.robolectric.annotation.Config
 @Config(manifest = Config.NONE, application = Application::class, sdk = [28])
 class TresComensalesSinRedTest {
 
-    private val mesa = MesaDePrueba()
+    private var mesa = MesaDePrueba()
     private val servidor = mesa.servidor
     private lateinit var cobrar: TableCheckoutViewModel
 
     @After
-    fun cerrar() = mesa.cerrar()
+    fun cerrar() {
+        cerrarPantallas()
+        mesa.cerrar()
+    }
 
     @Test
     fun `P1 cada quien paga lo suyo sin internet y al volver no queda nada por resolver`() {
@@ -166,12 +171,53 @@ class TresComensalesSinRedTest {
         assertThat(mesa.rechazadas()).isEmpty()
     }
 
+    /** Codex código r2 #4 (hz:2eb4740a:D14): la segunda separación sale de lo guardado, que no traía los extras: dos «1× Dulce $8.00» iguales. */
+    @Test
+    @Config(qualifiers = TAMANO_DE_LA_TERMINAL)
+    fun `D14 sin internet la segunda separación dice los extras de cada uno, también al reabrir la app`() {
+        val deFresa = RenglonDeCuenta("dulce-fresa", "Dulce", cantidad = 1, parteCents = 800)
+        val deNuez = RenglonDeCuenta("dulce-nuez", "Dulce", cantidad = 1, parteCents = 800)
+        servidor.cuentas.getValue(ORIGINAL).renglones.run { clear(); addAll(listOf(TACOS, deFresa, deNuez)) }
+        servidor.ademas = {
+            getAsJsonArray("items").map { it.asJsonObject }.forEach { producto ->
+                val extra = mapOf(deFresa.id to "Fresa", deNuez.id to "Nuez")[producto.get("id").asString] ?: return@forEach
+                producto.add("modifiers", JsonParser.parseString("""[{"id":"$extra","name":"$extra"}]"""))
+            }
+        }
+        abrirYQuedarseSinInternet(debe = "134.80")
+        separarYCobrar(TACOS)
+
+        volverALaOriginal()
+        assertThat(laHojaDeSeparar().textos()).containsAtLeast("1× Dulce", "Fresa", "$8.00", "1× Dulce", "Nuez", "$8.00").inOrder()
+
+        mesa = mesa.reabrir()
+        volverALaOriginal()
+        laHojaDeSeparar().queSeTocan().single { it.dice("Nuez") }.tocar()
+        laVentanaAhora().queSeTocan().single { it.dice("Separar y cobrar $8.00") }.tocar()
+        mesa.hasta("se separa") { cobrar.state.value.cuentaNueva }
+        cobrar = mesa.entrarACobrar()
+        cobrarTodo()
+
+        volverElInternet()
+        assertThat(servidor.cuentas.values.map { cuenta -> cuenta.renglones.map { it.id } })
+            .containsExactly(listOf(deFresa.id), listOf(TACOS.id), listOf(deNuez.id)).inOrder()
+        assertThat(mesa.rechazadas()).isEmpty()
+    }
+
+    private fun laHojaDeSeparar(): List<SemanticsNode> {
+        mesa.abrirLaHoja(cobrar)
+        val pantalla = cobrar.state.value
+        return nodos(enVentana = true) {
+            SplitOrderSheet(pantalla.separar!!, pantalla.check?.items.orEmpty(), onDismiss = {}, onConfirm = cobrar::separar)
+        }
+    }
+
     // ── Lo que hace el MESERO ───────────────────────────────────────────────
 
-    private fun abrirYQuedarseSinInternet() {
+    private fun abrirYQuedarseSinInternet(debe: String = "247.50") {
         mesa.tocarEnElPlano()
         cobrar = mesa.entrarACobrar()
-        mesa.hasta("lee la cuenta") { cobrar.state.value.remaining.toPlainString() == "247.50" && cobrar.state.value.check != null }
+        mesa.hasta("lee la cuenta") { cobrar.state.value.remaining.toPlainString() == debe && cobrar.state.value.check != null }
         mesa.ponerInternet(false)
     }
 

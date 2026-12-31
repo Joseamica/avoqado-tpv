@@ -94,9 +94,9 @@ internal fun sinSeparar(): SepararCuenta = mockk {
  * es el de la prueba y su reloj sólo camina con [hasta] (al paso del real) y con [pasan].
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-internal class MesaDePrueba {
+internal class MesaDePrueba(antes: MesaDePrueba? = null) {
 
-    val servidor = ServidorDeMesas()
+    val servidor: ServidorDeMesas = antes?.servidor ?: ServidorDeMesas()
     val session = TableSession()
     val pendingCart = PendingRoundCart()
     val dineroDeTarjeta = mockk<DineroDeTarjetaDeLaCuenta>().also {
@@ -106,7 +106,7 @@ internal class MesaDePrueba {
         coEvery { it.yaSeRegistro(any()) } returns false
     }
 
-    private val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Application>(), AvoqadoDatabase::class.java)
+    private val db: AvoqadoDatabase = antes?.db ?: Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Application>(), AvoqadoDatabase::class.java)
         .allowMainThreadQueries()
         .build()
     val dao: SyncIntentDao = spyk(db.syncIntentDao())
@@ -151,6 +151,12 @@ internal class MesaDePrueba {
     fun cerrar() {
         abiertas.forEach { it.viewModelScope.cancel() }
         db.close()
+    }
+
+    /** La app se cierra y se vuelve a abrir: sólo queda lo guardado en la terminal. */
+    fun reabrir(): MesaDePrueba {
+        abiertas.forEach { it.viewModelScope.cancel() }
+        return MesaDePrueba(antes = this)
     }
 
     // ── Lo que hace el MESERO ───────────────────────────────────────────────

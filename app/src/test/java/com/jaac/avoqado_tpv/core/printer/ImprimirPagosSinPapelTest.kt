@@ -63,7 +63,8 @@ class ImprimirPagosSinPapelTest {
 
     private fun manager(pax: ImpresoraTermica? = null): PrinterManager {
         val gateway = AngelPaySdkGateway().apply { receiptPrinterFactory = { nexgo } }
-        val manager = PrinterManager(mockk(relaxed = true), mockk(relaxed = true), javax.inject.Provider { gateway })
+        // Contexto de verdad: con uno de mentiras, leer el logo del ticket no acaba nunca y se come la memoria.
+        val manager = PrinterManager(org.robolectric.RuntimeEnvironment.getApplication(), mockk(relaxed = true), javax.inject.Provider { gateway })
         PrinterManager::class.java.getDeclaredField("esHardwarePax").apply { isAccessible = true }.setBoolean(manager, pax != null)
         if (pax != null) PrinterManager::class.java.getDeclaredField("impresoraPax\$delegate").apply { isAccessible = true }.set(manager, lazyOf(pax))
         return manager
@@ -78,11 +79,18 @@ class ImprimirPagosSinPapelTest {
         { printHistoricalReport(listOf(periodo), venueId = "v1") },
     )
 
+    /** hz:f423222d:D2: el ticket del efectivo de Mesas, el resumen provisional de la caja y la prueba de Configuración decían «impreso» sin papel. */
+    private fun PrinterManager.todosEnNexgo() = todos() + listOf(
+        { printReceipt(receiptUrl = null, amount = "90.00", authCode = "EFECTIVO") },
+        { printLocalShiftSummary(mockk { every { paper() } returns "RESUMEN PROVISIONAL" }) },
+        { printTest() },
+    )
+
     private fun Result<Unit>.aviso() = exceptionOrNull()?.message
 
     @Test fun `Nexgo sin papel no manda el ticket y dice la causa`() {
         estado = SdkResult.Printer_PaperLack
-        manager().todos().forEach { assertEquals(sinPapel, it().aviso()) }
+        manager().todosEnNexgo().forEach { assertEquals(sinPapel, it().aviso()) }
         verify(exactly = 0) { AngelPaySDK.printTicket(any()) }
     }
 
@@ -92,16 +100,16 @@ class ImprimirPagosSinPapelTest {
             estado = SdkResult.Printer_PaperLack
             Result.success(Unit)
         }
-        manager().todos().forEach {
+        manager().todosEnNexgo().forEach {
             estado = SdkResult.Success
             assertEquals(sinPapel, it().aviso())
         }
-        verify(exactly = 5) { AngelPaySDK.printTicket(any()) }
+        verify(exactly = 8) { AngelPaySDK.printTicket(any()) }
     }
 
     @Test fun `Nexgo espera a que la impresora termine antes de decir que salio`() {
         every { AngelPaySDK.printTicket(any()) } answers { ocupada = 3; Result.success(Unit) }
-        manager().todos().forEach {
+        manager().todosEnNexgo().forEach {
             assertTrue(it().isSuccess)
             assertEquals("contestó antes de que terminara", 0, ocupada)
         }
@@ -120,7 +128,7 @@ class ImprimirPagosSinPapelTest {
             CallResult("C219", "ERROR", "CONFIG", "La reimpresión de tickets está deshabilitada para este comercio"),
         )
         every { AngelPaySDK.printTicket(any()) } returns Result.failure<Unit>(negativa)
-        manager().todos().forEach {
+        manager().todosEnNexgo().forEach {
             assertEquals("No salió el ticket. La reimpresión de tickets está deshabilitada para este comercio.", it().aviso())
         }
         verify(exactly = 0) { nexgo.startPrint(any(), any()) }

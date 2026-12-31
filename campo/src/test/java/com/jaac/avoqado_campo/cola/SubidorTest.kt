@@ -398,6 +398,13 @@ class SubidorTest {
         assertFalse(File(fotosDe(r.fotosJson).single().archivo).exists())
     }
 
+    @Test fun `subir la entrada refresca la copia y subir la salida no`() = runBlocking {
+        encolador.entrada(quienSoy.generacion, ChecadaNueva("v1", null, null, null, null, null, "Entrada"))
+        assertTrue(subidor().vaciar().copiaPorRefrescar)
+        encolador.salida(quienSoy.generacion, ChecadaNueva("v1", null, null, null, null, null, "Salida"))
+        assertFalse(subidor().vaciar().copiaPorRefrescar)
+    }
+
     @Test fun `aceptar 3 SIMs con una fallida queda AVISO con la fila fallida`() = runBlocking {
         val p = pieza(tipo = TipoPieza.CUSTODIA_ACEPTAR)
         responder = { _, _ ->

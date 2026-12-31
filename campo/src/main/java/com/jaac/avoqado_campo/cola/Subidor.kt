@@ -19,7 +19,7 @@ import java.io.File
 
 /**
  * [cortadoPor]: `SIN_RED` · `REINTENTABLE` (una pieza espera) · `NECESITA_PIN` · `OTRA_SUCURSAL` · `GRACIA` (desvinculado o dado
- * de baja: sigue la Tarea 7) · `DESCONOCIDO` · `null` (se vació todo lo que se podía). [copiaPorRefrescar]: una VENTA o CUSTODIA quedó.
+ * de baja: sigue la Tarea 7) · `DESCONOCIDO` · `null` (se vació todo lo que se podía). [copiaPorRefrescar]: una VENTA, ENTRADA o CUSTODIA quedó.
  */
 data class ResultadoDeVaciado(
     val subidas: Int,
@@ -136,7 +136,8 @@ class Subidor(
                     if (!traeSuResultado(p.tipo, k.cuerpo)) { esperar(p, null); return corte(REINTENTABLE) }
                     hecha(p, k.cuerpo)
                     subidas++
-                    if (p.tipo == TipoPieza.VENTA || p.tipo.startsWith("CUSTODIA_")) copia = true
+                    // La ENTRADA: así los ajustes de la sucursal (la comida, la salida olvidada) son los de hoy al empezar el turno.
+                    if (p.tipo == TipoPieza.VENTA || p.tipo == TipoPieza.ENTRADA || p.tipo.startsWith("CUSTODIA_")) copia = true
                 }
                 // La pieza salió con la sesión de SU sucursal (regla 1 con la instantánea `yo`): «otra sucursal» es la respuesta a eso.
                 is RespuestaDelServidor.Reintentable -> when {

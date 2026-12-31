@@ -2401,7 +2401,9 @@ private fun PaymentSuccessContent(
                         DashedDivider()
                     }
 
-                    Spacer(modifier = Modifier.height(if (sinQr) 4.dp else 24.dp))
+                    // Sin desglose, el total queda al centro de lo que ocupaba: la raya punteada sigue a la altura de las muescas del papel.
+                    val huecoDelDesglose = if (desglose == null) 32.dp else 0.dp
+                    Spacer(modifier = Modifier.height((if (sinQr) 4.dp else 24.dp) + huecoDelDesglose))
 
                     // Total pagado / Total reembolsado
                     Row(
@@ -2480,7 +2482,7 @@ private fun PaymentSuccessContent(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(24.dp))
+                    Spacer(modifier = Modifier.height(24.dp + huecoDelDesglose))
                 }
             }
         }
@@ -3604,6 +3606,28 @@ private fun PaymentSuccessWithReceiptPreview() {
     }
 }
 
+@androidx.compose.ui.tooling.preview.Preview(name = "Reembolso", showBackground = true)
+@Composable
+private fun ReembolsoAprobadoPreview() {
+    com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme {
+        PaymentSuccessContent(
+            authCode = "123456",
+            amount = "30.00",
+            receipt = com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt(
+                paymentId = "dev_abc123",
+                receiptUrl = "https://example.invalid/r/dev",
+                accessKey = "",
+                amount = java.math.BigDecimal("30.00"),
+                tipAmount = java.math.BigDecimal.ZERO
+            ),
+            isRefund = true,
+            onNavigateHome = {},
+            onNewOrder = {},
+            onNewFastPayment = {}
+        )
+    }
+}
+
 // 🔴 Fix round 1 (device spec): a bare showBackground=true preview at desktop proportions
 // would never have shown the banner sitting below the fold under a QR shimmer that never
 // resolves — the finding that drove moving the banner to the top. Use the real PAX A910S
@@ -3858,7 +3882,7 @@ internal fun letraDeLosBotonesDelTicket() = MaterialTheme.typography.labelMedium
 
 /**
  * hz:nube0000:na3cbfc9: «Monto» y «Propina» bajo el total. Sin el recibo del SERVIDOR (sin red, o mientras contesta) salen de lo que cobró la
- * terminal. `null` en un reembolso: su parte de propina la reparte el SERVIDOR y no la regresa, así que sólo se enseña el total.
+ * terminal. `null` en un reembolso: casi siempre su parte de propina la reparte el SERVIDOR y no la regresa, así que sólo se enseña el total.
  */
 internal fun montoYPropina(
     receipt: com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt?,

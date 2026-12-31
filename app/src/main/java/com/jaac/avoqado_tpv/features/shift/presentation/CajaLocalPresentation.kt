@@ -3,6 +3,8 @@ package com.jaac.avoqado_tpv.features.shift.presentation
 import com.jaac.avoqado_tpv.core.util.CurrencyFormatter
 import com.google.gson.JsonParser
 import com.jaac.avoqado_tpv.core.data.local.entity.LocalShiftSessionEntity
+import com.jaac.avoqado_tpv.features.shift.data.repository.APERTURA_SIN_PERMISO
+import com.jaac.avoqado_tpv.features.shift.data.repository.TEXTO_CAJA_ESPERA_A_QUIEN_PUEDA
 import com.jaac.avoqado_tpv.features.shift.domain.LocalShiftSummary
 import com.jaac.avoqado_tpv.features.shift.domain.Shift
 import java.math.BigDecimal
@@ -77,6 +79,7 @@ data class CajaLocalPresentation(val session: LocalShiftSessionEntity, val summa
         session.closeStatus == "REVIEW" -> session.lastError ?: "Se conserva la intención original; requiere revisión."
         hasLocalClose && session.closeStatus != "CONFIRMED" -> "Las ventas pendientes se enviarán antes del cierre. El cierre permanece guardado; todavía no es un corte definitivo."
         canAdopt -> "El servidor ya tenía otra caja. Los dos fondos se conservan separados. Adoptarla sólo cambia los gestos nuevos."
+        session.openingStatus != "CONFIRMED" && session.lastError?.startsWith(APERTURA_SIN_PERMISO) == true -> TEXTO_CAJA_ESPERA_A_QUIEN_PUEDA
         session.openingStatus != "CONFIRMED" -> "Se enviará al recuperar la conexión. Otros aparatos todavía pueden mostrar otra caja."
         else -> "Los importes completos del corte se consultan en el servidor."
     }

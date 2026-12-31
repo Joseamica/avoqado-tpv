@@ -101,6 +101,16 @@ class CerrarCajaRechazadaTest {
         compose.onNodeWithText("1 registro que el cierre espera").assertIsDisplayed()
     }
 
+    /** Opus código r2 #2: le pedía el toque a quien no la puede mandar. */
+    @Test fun `a quien no puede revisar la caja no le pide volver a mandarla`() {
+        compose.setContent { AvoqadoTheme { MaterialTheme(typography = Typography()) {
+            LocalCajaReviewDialog(LocalCajaReview("s", error = TEXTO_SIN_PERMISO_DE_REVISAR), "Toca «Actualizar / enviar»",
+                onDismiss = {}, onPage = {}, onCash = {}, onCrypto = {}, onRetry = {})
+        } } }
+        compose.onNodeWithText(TEXTO_SIN_PERMISO_DE_REVISAR).assertIsDisplayed()
+        compose.onNodeWithText("Toca «Actualizar / enviar»").assertDoesNotExist()
+    }
+
     @Test fun `las demas cajas dicen lo de siempre`() {
         pintar(false)
         compose.onNodeWithText("se envía después de las ventas pendientes", substring = true).assertIsDisplayed()

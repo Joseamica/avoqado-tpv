@@ -21,6 +21,7 @@ import com.jaac.avoqado_tpv.features.payment.domain.usecase.SubirVentaGuardadaUs
 import com.jaac.avoqado_tpv.features.shift.data.dto.*
 import com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository
 import com.jaac.avoqado_tpv.features.shift.data.repository.TEXTO_CAJA_ACEPTADA
+import com.jaac.avoqado_tpv.features.shift.data.repository.TEXTO_CAJA_ESPERA_A_QUIEN_PUEDA
 import com.jaac.avoqado_tpv.features.shift.data.repository.TEXTO_CAJA_REENVIADA
 import com.jaac.avoqado_tpv.features.shift.data.repository.TEXTO_CAJA_SE_PUEDE_REENVIAR
 import com.jaac.avoqado_tpv.features.shift.data.repository.TEXTO_CAJA_YA_NO_SE_REENVIA
@@ -451,6 +452,18 @@ class ShiftReplayRoomTest {
         coEvery { api.openShift(venue, any()) } returns Response.success(ShiftResponse(true, remote(disposition = "ADOPTED")))
         repo.sincronizarAperturasLocales(venue)
         assertThat(repo.avisoDeLaApertura(venue, a.localSessionId, reenviada = true)).startsWith("Ya había una caja abierta con fondo")
+    }
+
+    /** Opus código r2 #3: con 403 no la manda la conexión, sino alguien que pueda abrir caja. */
+    @Test fun `D3 si nadie de los que la piden puede abrir caja dice a quien espera y avisa una vez`() = runTest {
+        val a = rechazada()
+        assertThat(repo.reenviarCajaRechazada(venue, a.localSessionId)).isTrue()
+        coEvery { api.openShift(venue, any()) } returns Response.error(403, "{}".toResponseBody())
+        var avisos = 0
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { repo.shiftChanges.collect { avisos++ } }
+        repeat(2) { repo.sincronizarAperturasLocales(venue); runCurrent() }
+        assertThat(avisos).isEqualTo(1)
+        assertThat(repo.avisoDeLaApertura(venue, a.localSessionId, reenviada = true)).isEqualTo(TEXTO_CAJA_ESPERA_A_QUIEN_PUEDA)
     }
 
     @Test fun `D3 volver a mandar no toca una caja confirmada, una por enviar ni la de otra sucursal`() = runTest {

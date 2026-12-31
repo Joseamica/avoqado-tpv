@@ -33,7 +33,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
-import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -131,7 +131,7 @@ class ShiftViewModel @Inject constructor(
      */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val avisoDeLaApertura: StateFlow<String?> = combine(_localReview.map { it?.sessionId }.distinctUntilChanged(), cajaReenviada,
-        shiftRepository.shiftChanges.onStart { emit(Unit) }) { caja, reenviada, _ -> caja to (caja == reenviada) }
+        shiftRepository.shiftChanges.onSubscription { emit(Unit) }) { caja, reenviada, _ -> caja to (caja == reenviada) }
         .mapLatest { (caja, reenviada) ->
             val venue = secureStorage.getVenueId()
             if (caja == null || venue == null) null

@@ -39,6 +39,9 @@ internal const val TEXTO_CAJA_SE_PUEDE_REENVIAR =
     "El servidor no aceptó la apertura de esta caja. Toca «Actualizar / enviar» para volver a mandarla."
 internal const val TEXTO_CAJA_REENVIADA =
     "Esta caja se vuelve a mandar en cuanto haya internet. Si el servidor la acepta, sus cobros en efectivo se registran solos."
+/** El motivo guardado cuando ni quien la abrió ni quien está adentro pueden abrir caja: espera a alguien que pueda, no a la conexión. */
+internal const val APERTURA_SIN_PERMISO = "Apertura HTTP 403"
+internal const val TEXTO_CAJA_ESPERA_A_QUIEN_PUEDA = "Se manda sola en cuanto un cajero o gerente entre con su usuario en esta terminal."
 internal const val TEXTO_CAJA_ACEPTADA = "El servidor ya aceptó esta caja. Sus cobros en efectivo se registran solos."
 internal const val TEXTO_CAJA_YA_NO_SE_REENVIA =
     "Después de esta caja ya se abrió otra en esta terminal, así que no se puede volver a mandar desde aquí. Lo cobrado sigue guardado: escribe a soporte de Avoqado."
@@ -936,8 +939,9 @@ class ShiftRepository(
         return when {
             row.openingStatus == "REVIEW" -> if (row.createdAt > dao.ultimaSinRechazar(venueId)) TEXTO_CAJA_SE_PUEDE_REENVIAR else TEXTO_CAJA_YA_NO_SE_REENVIA
             !reenviada -> null
-            row.openingDisposition == "ADOPTED" -> row.lastError // «Ya había una caja abierta con fondo…»: la ligó a la de otro aparato
+            row.openingDisposition == "ADOPTED" -> row.adoptionNotice // «Ya había una caja abierta con fondo…»: la ligó a la de otro aparato
             row.openingStatus == "CONFIRMED" -> TEXTO_CAJA_ACEPTADA
+            row.lastError?.startsWith(APERTURA_SIN_PERMISO) == true -> TEXTO_CAJA_ESPERA_A_QUIEN_PUEDA
             else -> TEXTO_CAJA_REENVIADA
         }
     }
@@ -1435,7 +1439,7 @@ class ShiftRepository(
             if (candidate.openingStatus !in listOf("PENDING", "SYNCING")) continue
             // El SERVIDOR ya dijo que ni quien la abrió ni quien está adentro pueden abrir caja: espera a alguien que pueda, sin insistir en
             // cada pasada (cada 403 es una nota en la bitácora del dueño).
-            if (candidate.lastError?.startsWith("Apertura HTTP 403") == true && runCatching { autoridadLocal(venueId, "tpv-shifts:create") }.isFailure) continue
+            if (candidate.lastError?.startsWith(APERTURA_SIN_PERMISO) == true && runCatching { autoridadLocal(venueId, "tpv-shifts:create") }.isFailure) continue
             val row = reclamarSesion(candidate, opening = true) ?: continue
             val token = requireNotNull(row.claimToken)
             try {
@@ -1578,7 +1582,9 @@ class ShiftRepository(
      */
     private suspend fun soltarSesion(row: LocalShiftSessionEntity, status: String, error: String?) = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
         val changed = database.localShiftSessionDao().liberar(row.venueId, row.localSessionId, requireNotNull(row.claimToken), status, error, System.currentTimeMillis())
-        if (changed == 1 && status == "REVIEW") _shiftChanges.tryEmit(Unit)
+        // «Sin permiso» también cambia lo que se lee en pantalla; sólo la primera vez, para no recargar Caja en cada pasada.
+        val sinPermiso = error != row.lastError && error?.startsWith(APERTURA_SIN_PERMISO) == true
+        if (changed == 1 && (status == "REVIEW" || sinPermiso)) _shiftChanges.tryEmit(Unit)
     }
 
     private suspend fun guardarCierreAcreditado(row: LocalShiftSessionEntity, operation: com.jaac.avoqado_tpv.features.shift.data.dto.ShiftOperationDto?, shiftId: String?, shiftStatus: String?, evidence: String): Boolean {

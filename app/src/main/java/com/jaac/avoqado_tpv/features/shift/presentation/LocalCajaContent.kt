@@ -251,7 +251,8 @@ fun LocalCajaReviewDialog(review: LocalCajaReview, avisoDeLaApertura: String?, o
     AlertDialog(onDismissRequest = onDismiss, title = { Text("Registros de esta caja") },
         text = { LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item { Text(if (review.busy) "Consultando…" else review.page?.let { "${it.total} ${if (it.total == 1) "registro" else "registros"} que el cierre espera" } ?: "Lista pendiente de confirmar") }
-            avisoDeLaApertura?.let { item { Text(it) } }
+            // A quien no puede revisar la caja no se le pide el toque: el suyo no la manda (Opus código r2 #2).
+            avisoDeLaApertura?.takeIf { review.error != TEXTO_SIN_PERMISO_DE_REVISAR }?.let { item { Text(it) } }
             review.error?.let { item { Text(it) } }
             review.page?.rows?.forEach { row -> item(key = "${row.owner}:${row.ownerId}") {
                 Text(review.refundRejections[row.ownerId].takeIf { row.owner == "REFUND" } ?: textoDelPendienteDelCierre(row.owner))

@@ -66,6 +66,13 @@ class Task7CajaPresentationTest {
         assertThat(ui(rechazada.copy(lastError = null)).description).isEqualTo("Lo cobrado en efectivo sigue guardado en esta terminal. Si la vuelve a rechazar, pide a un gerente que la revise.")
     }
 
+    /** hz:ce2d6088:D3 (Opus código r2 #3): con 403 la conexión no basta. */
+    @Test fun `una apertura que espera a quien pueda abrir caja no promete salir con la conexion`() {
+        assertThat(ui(row.copy(openingStatus = "PENDING", lastError = "Apertura HTTP 403: consulta o reintenta con la misma llave.")).description)
+            .isEqualTo("Se manda sola en cuanto un cajero o gerente entre con su usuario en esta terminal.")
+        assertThat(ui(row.copy(openingStatus = "PENDING", lastError = "timeout")).description).startsWith("Se enviará al recuperar la conexión.")
+    }
+
     @Test fun `un cierre que el servidor rechazo lo dice en llano y los demas motivos se quedan igual`() {
         val cerrada = row.copy(openingStatus = "CONFIRMED", localStatus = "CLOSED", closeOperationId = "closeA", closeStatus = "REVIEW")
         val p = ui(cerrada.copy(lastError = "Cierre HTTP 422; se conserva su conteo."))

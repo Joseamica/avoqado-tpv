@@ -2,6 +2,7 @@ package com.jaac.avoqado_tpv.features.ordering.domain
 
 import com.jaac.avoqado_tpv.features.payment.domain.model.SplitType
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.Instant
 
 /**
@@ -156,8 +157,21 @@ data class OrderItem(
     /** Llave con que la TPV dio de alta el renglón (D23). Sólo viene del SERVIDOR; puede faltar en renglones viejos. */
     val externalId: String? = null,
     /** Un paquete de clases: se cobra, pero no se prepara (hz:3a184f5b:D7). */
-    val esPaquete: Boolean = false
+    val esPaquete: Boolean = false,
+    /** Los kilos de lo que se vendió por peso ([quantity] es 1 y [unitPrice], el precio por kilo); null en lo demás (hz:2d85d6fc:D1). */
+    val weightQuantity: Double? = null
 ) {
+    private val kilos: String?
+        get() = weightQuantity?.let { "${BigDecimal.valueOf(it).setScale(3, RoundingMode.HALF_UP).toPlainString()} kg" }
+
+    /** «0.500 kg x $180.00/kg», debajo del producto en el papel. Con «x»: el «×» de la tablet no está comprobado en la impresora de la PAX. */
+    val kilosDelPapel: String?
+        get() = kilos?.let { if (unitPrice.signum() > 0) "$it x ${String.format(java.util.Locale.US, "$%,.2f", unitPrice)}/kg" else it }
+
+    /** «Arrachera (0.850 kg)» en la comanda, igual que `nombreEnCocina` del SERVIDOR y la de la tablet. */
+    val nombreEnCocina: String
+        get() = kilos?.let { "$productName ($it)" } ?: productName
+
     /** Lo que costó el producto sin sus extras, por toda la cantidad. Sale de [totalPrice], que vale igual venga de donde venga. */
     val importeSinExtras: BigDecimal
         get() = if (isCortesia) BigDecimal.ZERO else totalPrice - modifiers.sumOf { it.priceAdjustment } * quantity.toBigDecimal()

@@ -95,6 +95,7 @@ import com.jaac.avoqado_tpv.features.payment.presentation.components.PaymentAppr
 import com.jaac.avoqado_tpv.features.payment.presentation.components.AvisoDeNombreRepetido
 import com.jaac.avoqado_tpv.features.payment.presentation.components.NotaDelDestino
 import com.jaac.avoqado_tpv.features.payment.presentation.components.WhatsAppReceiptDialog
+import com.jaac.avoqado_tpv.features.payment.presentation.components.deQuienEsLaVenta
 import com.jaac.avoqado_tpv.features.payment.presentation.components.notaDelDestino
 import com.jaac.avoqado_tpv.features.verification.data.ProofSlot
 import com.jaac.avoqado_tpv.features.verification.presentation.mensajeDePruebaDeVenta
@@ -3168,10 +3169,18 @@ internal fun EmailReceiptDialog(
     isLoadingRecentCustomers: Boolean = false,
     onSearchCustomer: (String) -> Unit = {},
     onLoadRecentCustomers: () -> Unit = {},
-    onResetSearch: () -> Unit = {}
+    onResetSearch: () -> Unit = {},
+    clienteDeLaVenta: Customer? = null,
 ) {
     var email by remember { mutableStateOf("") }
     var elegido by remember { mutableStateOf<Customer?>(null) }
+    // Puede llegar con la ventana ya abierta: nunca pisa a quien ya eligieron ni lo que ya escribieron.
+    LaunchedEffect(clienteDeLaVenta) {
+        if (clienteDeLaVenta != null && elegido == null && email.isEmpty()) {
+            elegido = clienteDeLaVenta
+            email = clienteDeLaVenta.email.orEmpty()
+        }
+    }
     val correoOculto = elegido?.contactoOculto?.correo == true
     var searchQuery by remember { mutableStateOf("") }
     val emailFocusRequester = remember { FocusRequester() }
@@ -3353,7 +3362,7 @@ internal fun EmailReceiptDialog(
                 }
 
                 Text(
-                    text = if (showCustomerSearch) "o escribe el correo manualmente" else "Escribe el correo",
+                    text = if (showCustomerSearch) "o escribe el correo manualmente" else elegido?.let(::deQuienEsLaVenta) ?: "Escribe el correo",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

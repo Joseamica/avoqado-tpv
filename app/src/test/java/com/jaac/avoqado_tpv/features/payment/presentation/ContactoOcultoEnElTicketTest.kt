@@ -21,6 +21,7 @@ import com.jaac.avoqado_tpv.features.tables.presentation.TAMANO_DE_LA_TERMINAL
 import com.jaac.avoqado_tpv.features.tables.presentation.apagado
 import com.jaac.avoqado_tpv.features.tables.presentation.cerrarPantallas
 import com.jaac.avoqado_tpv.features.tables.presentation.dice
+import com.jaac.avoqado_tpv.features.tables.presentation.laListaDesplegada
 import com.jaac.avoqado_tpv.features.tables.presentation.laVentanaAhora
 import com.jaac.avoqado_tpv.features.tables.presentation.nodos
 import com.jaac.avoqado_tpv.features.tables.presentation.queSeTocan
@@ -136,6 +137,66 @@ class ContactoOcultoEnElTicketTest {
         assertThat(ventana).contains("showCustomerSearch = false")
         assertThat(nodos(enVentana = true) { WhatsAppReceiptDialog(onDismiss = {}, onSend = alEnviar, showCustomerSearch = false) }.textos())
             .doesNotContain("Buscar cliente")
+    }
+
+    private fun correoDe(c: Customer?) = nodos(enVentana = true) {
+        EmailReceiptDialog(onDismiss = {}, onSend = alEnviar, showCustomerSearch = false, clienteDeLaVenta = c)
+    }
+    private fun whatsAppDe(c: Customer?) = nodos(enVentana = true) {
+        WhatsAppReceiptDialog(onDismiss = {}, onSend = alEnviar, showCustomerSearch = false, clienteDeLaVenta = c)
+    }
+
+    @Test fun `D8 la Nexgo trae puesto el correo de quien compro y dice de quien es`() {
+        assertThat(correoDe(ana).textos()).contains("Cliente de la venta: Ana")
+        assertThat(escrito(campo())).isEqualTo("ana@ejemplo.mx")
+        boton("Enviar").tocar()
+        assertThat(enviados).isEqualTo(listOf("ana@ejemplo.mx" to "c-ana"))
+    }
+
+    @Test fun `D8 la Nexgo trae puesto el telefono de quien compro`() {
+        assertThat(whatsAppDe(ana).textos()).contains("Cliente de la venta: Ana")
+        assertThat(escrito(campo())).isEqualTo("5500001111")
+        boton("Enviar ticket").tocar()
+        assertThat(enviados).isEqualTo(listOf("525500001111" to "c-ana"))
+    }
+
+    @Test fun `D8 sin verlo se manda a su ficha sin escribir nada`() {
+        assertThat(correoDe(vern).textos()).contains("Se manda al correo de Vern. Si escribes otro, se manda a ese.")
+        boton("Enviar").tocar()
+        cerrarPantallas()
+        assertThat(whatsAppDe(vern).textos()).contains("Se manda al teléfono de Vern. Si escribes otro, se manda a ese.")
+        boton("Enviar ticket").tocar()
+        assertThat(enviados).isEqualTo(listOf(null to "c-vern", null to "c-vern"))
+    }
+
+    @Test fun `D8 una venta sin cliente se escribe a mano como antes`() {
+        assertThat(correoDe(null).textos()).contains("Escribe el correo")
+        assertThat(boton("Enviar").apagado()).isTrue()
+        escribir("otro@ejemplo.mx")
+        boton("Enviar").tocar()
+        assertThat(enviados).isEqualTo(listOf("otro@ejemplo.mx" to null))
+    }
+
+    @Test fun `D8 si el cliente llega tarde no pisa lo que ya escribieron`() {
+        val llega = androidx.compose.runtime.mutableStateOf<Customer?>(null)
+        nodos(enVentana = true) { EmailReceiptDialog(onDismiss = {}, onSend = alEnviar, showCustomerSearch = false, clienteDeLaVenta = llega.value) }
+        escribir("otro@ejemplo.mx")
+        llega.value = ana
+        assertThat(laVentanaAhora().textos()).doesNotContain("Cliente de la venta: Ana")
+        assertThat(escrito(campo())).isEqualTo("otro@ejemplo.mx")
+        boton("Enviar").tocar()
+        assertThat(enviados).isEqualTo(listOf("otro@ejemplo.mx" to null))
+    }
+
+    @Test fun `D8 si el cliente llega tarde no cambia el pais que ya eligieron`() {
+        val llega = androidx.compose.runtime.mutableStateOf<Customer?>(null)
+        nodos(enVentana = true) { WhatsAppReceiptDialog(onDismiss = {}, onSend = alEnviar, showCustomerSearch = false, clienteDeLaVenta = llega.value) }
+        boton("+52").tocar()
+        laListaDesplegada().queSeTocan().first { it.dice("\uD83C\uDDFA\uD83C\uDDF8  EE.UU. (+1)") }.tocar()
+        llega.value = beto // sin teléfono: ponía México otra vez
+        escribir("3050001111")
+        boton("Enviar ticket").tocar()
+        assertThat(enviados).isEqualTo(listOf("13050001111" to null))
     }
 
     @Test fun `al SERVIDOR le llega uno de los dos, nunca un vacio`() {

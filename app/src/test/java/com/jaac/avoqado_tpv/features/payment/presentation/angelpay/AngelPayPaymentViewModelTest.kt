@@ -7870,6 +7870,34 @@ class AngelPayPaymentViewModelTest {
         coVerify(exactly = 1) { ordenes.getOrder("v1", "orden-1") }
     }
 
+    // hz:20bf198f:D8: a quién mandarle el ticket sin volver a escribirlo. Lo contesta el SERVIDOR por el COBRO, no por la cuenta.
+    private fun contestaDeQuien(json: String) =
+        retrofit2.Response.success(com.google.gson.Gson().fromJson(json, com.jaac.avoqado_tpv.features.payment.data.dto.ClienteDelCobroResponse::class.java))
+
+    @Test fun `D8 el ticket sale para quien pago ese cobro, tambien sin cuenta a la mano, y sin saberlo se escribe a mano`() = runTest(testDispatcher) {
+        org.junit.Assume.assumeFalse(com.jaac.avoqado_tpv.BuildConfig.ENABLE_PAX_SDK)
+        ticketDeTarjeta(mockk(), orderId = null) { vm -> // «Otro importe» del POS: la terminal nunca supo la cuenta
+            coEvery { paymentApiService.getPaymentCustomer("v1", "pay-1") } returns
+                contestaDeQuien("""{"success":true,"customer":{"id":"ana","firstName":"Ana","phone":"5500001111","totalSpent":"120.50"}}""")
+            assertThat(vm.clienteDelCobro("pay-1")?.let { it.id to it.phone }).isEqualTo("ana" to "5500001111")
+            coEvery { paymentApiService.getPaymentCustomer("v1", "pay-1") } returns contestaDeQuien("""{"success":true,"customer":null}""") // dividida
+            assertThat(vm.clienteDelCobro("pay-1")).isNull()
+            coEvery { paymentApiService.getPaymentCustomer("v1", "pay-1") } returns
+                retrofit2.Response.error(404, okhttp3.ResponseBody.create(null, "")) // SERVIDOR anterior
+            assertThat(vm.clienteDelCobro("pay-1")).isNull()
+            coEvery { paymentApiService.getPaymentCustomer("v1", "pay-1") } throws java.io.IOException("sin red")
+            assertThat(vm.clienteDelCobro("pay-1")).isNull()
+            assertThat(vm.clienteDelCobro(null)).isNull()
+        }
+        coVerify(exactly = 4) { paymentApiService.getPaymentCustomer(any(), any()) }
+    }
+
+    @Test fun `D8 con el servidor mudo no se le pregunta por el cliente`() = runTest(testDispatcher) {
+        org.junit.Assume.assumeFalse(com.jaac.avoqado_tpv.BuildConfig.ENABLE_PAX_SDK)
+        ticketDeTarjeta(mockk(relaxed = true), "orden-1", servidorMudoAlImprimir = true) { vm -> assertThat(vm.clienteDelCobro("pay-1")).isNull() }
+        coVerify(exactly = 0) { paymentApiService.getPaymentCustomer(any(), any()) }
+    }
+
     @Test fun `D15 un pago rapido con tarjeta no pide ninguna cuenta y su ticket sale igual que antes`() = runTest(testDispatcher) {
         org.junit.Assume.assumeFalse(com.jaac.avoqado_tpv.BuildConfig.ENABLE_PAX_SDK)
         val ordenes = mockk<com.jaac.avoqado_tpv.features.ordering.domain.OrderRepository>()

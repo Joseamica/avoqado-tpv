@@ -50,6 +50,7 @@ class NuevaOrdenNoReabreElCobroTest {
         val pregunta = idle.indexOf("antesDeReembolsar()?.let")
         val salida = idle.indexOf("return@LaunchedEffect", pregunta)
         assertThat(pregunta).isAtLeast(0)
+        assertThat(salida).isGreaterThan(pregunta)
         assertThat(salida).isLessThan(idle.indexOf("viewModel.startRefund("))
         val navegacion = File("src/main/java/com/jaac/avoqado_tpv/core/presentation/navigation/AppNavigation.kt").readText()
         assertThat(navegacion.substringAfter("antesDeReembolsar = {").substringBefore("},")).contains("otroReembolsoDelCobro(")

@@ -2055,6 +2055,20 @@ class PaymentViewModelTest {
         vm.viewModelScope.cancel()
     }
 
+    /** hz:15ec4b14:D7, Codex r5: mientras leía su cola seguía en Idle, la terminal se decía libre y un cobro del POS se abría encima. */
+    @Test
+    fun `P1 el reembolso ocupa la terminal desde que arranca, antes de leer su cola`() = runTest {
+        coEvery { mockRefundQueueRepository.unresolvedForPayment("pay-001") } coAnswers { kotlinx.coroutines.awaitCancellation() }
+        every { mockGetMerchantsUseCase.invoke() } returns flowOf(listOf(testMerchantA))
+        val vm = createViewModel()
+
+        vm.startRefund(createRefundContext())
+
+        assertThat(vm.state.value).isInstanceOf(PaymentState.Processing::class.java)
+        assertThat(CobroRemotoDelPos.motivoParaNoIniciar(enPantallaDeCobro = true, estado = paymentStateHolder)).isNotNull()
+        vm.viewModelScope.cancel()
+    }
+
     @Test
     fun `P2 con la devolucion anterior rechazada el candado dice el motivo y no promete que se registre sola`() = runTest {
         // hz:876d904b:D1: una fila rechazada para siempre no se reintenta; «espera a que se registre» era una espera infinita.

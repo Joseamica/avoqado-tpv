@@ -171,9 +171,10 @@ class SinCaminoHumanoTest {
         val hoy = base()
         try {
             sembrar(hoy, motor = false)
-            // Lo de hoy: las tres sin confirmar y la contradicción.
-            assertEquals(listOf(0, 0, 0, 1), avisos(hoy).map { it.contradiccion }.sorted())
-            assertEquals(List(4) { 12_300L }, avisos(hoy).map { it.totalCentavos })
+            // Lo de hoy: las dos sin confirmar y la contradicción. La que el banco aprobó y no se registró ya no es una duda: la nombra
+            // la franja «Cobro aprobado de $X por subir» (hz:15ec4b14:D11).
+            assertEquals(listOf(0, 0, 1), avisos(hoy).map { it.contradiccion }.sorted())
+            assertEquals(List(3) { 12_300L }, avisos(hoy).map { it.totalCentavos })
         } finally {
             hoy.close()
         }

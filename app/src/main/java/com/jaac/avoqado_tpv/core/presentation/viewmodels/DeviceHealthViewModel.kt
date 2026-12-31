@@ -2,7 +2,9 @@ package com.jaac.avoqado_tpv.core.presentation.viewmodels
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.jaac.avoqado_tpv.core.data.local.dao.AprobadoPorSubir
 import com.jaac.avoqado_tpv.core.data.network.UpdateMode
+import com.jaac.avoqado_tpv.core.remotepayment.AvisoDeCobrosPendientes
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.ConnectivityObserver
 import com.jaac.avoqado_tpv.core.util.DeviceHealthMonitor
@@ -131,6 +133,16 @@ class DeviceHealthViewModel @Inject constructor(
         _connectionRetry.value = ConnectionRetryState.Idle
     }
 
+    private var aprobados: List<AprobadoPorSubir> = emptyList()
+
+    /** Cuándo vio esta app cada aprobado por primera vez (ahí se aprobó, o ahí se abrió la app), y los que llevan [TARDA_EN_SUBIR_MS] sin subir. */
+    private val vistosDesde = mutableMapOf<String, Long>()
+    private val tardanEnSubir = mutableSetOf<String>()
+
+    /** hz:15ec4b14:D11: qué tarjeta ya se aprobó y no ha subido, para la franja; null = ninguna en los últimos 10 min. */
+    private val _loCobrado = MutableStateFlow<String?>(null)
+    val loCobrado: StateFlow<String?> = _loCobrado.asStateFlow()
+
     private var monitoringJob: Job? = null
     private var networkObserverJob: Job? = null
     private var simulatedAlertsObserverJob: Job? = null
@@ -157,6 +169,22 @@ class DeviceHealthViewModel @Inject constructor(
         observeConnectionState()
         observeUpdates()
         observePaymentQueue()
+        viewModelScope.launch {
+            paymentQueueRepository.observarAprobadosPorSubir().collect { lista ->
+                aprobados = lista
+                val ids = lista.mapTo(mutableSetOf()) { it.id }
+                vistosDesde.keys.retainAll(ids)
+                tardanEnSubir.retainAll(ids)
+                lista.filter { vistosDesde.putIfAbsent(it.id, System.currentTimeMillis()) == null }.forEach {
+                    viewModelScope.launch {
+                        delay(TARDA_EN_SUBIR_MS)
+                        if (it.id in vistosDesde) tardanEnSubir += it.id
+                        updateAlerts()
+                    }
+                }
+                updateAlerts()
+            }
+        }
     }
 
     // ══════════════════════════════════════════════════════════════════════
@@ -183,7 +211,7 @@ class DeviceHealthViewModel @Inject constructor(
      */
     fun dismissAlert(alert: DeviceAlert) {
         if (alert.priority > 2) { // Only non-critical alerts can be dismissed
-            if (alert is DeviceAlert.PendingPayments) dismissedPayments = alert else dismissedAlerts.add(alert.type)
+            if (alert is DeviceAlert.PendingPayments) dismissedPayments = alert.copy(sonLoCobrado = false) else dismissedAlerts.add(alert.type)
             updateAlerts()
             Timber.d("🏥 [DeviceHealth] Alert dismissed: ${alert.type}")
         }
@@ -381,6 +409,14 @@ class DeviceHealthViewModel @Inject constructor(
             alerts.add(DeviceAlert.SlowConnection(connectionState.latencyMs ?: 0L))
         }
 
+        // hz:15ec4b14:D11: las tarjetas aprobadas que siguen sólo aquí. A los 10 min el cliente ya se fue, como en el aviso verde.
+        val ahora = System.currentTimeMillis()
+        val recientes = aprobados.filter {
+            val desde = it.desdeMillis.takeIf { hora -> hora > 0 } ?: vistosDesde[it.id] ?: ahora
+            ahora - desde < AvisoDeCobrosPendientes.VENTANA_AVISO_MS
+        }
+        _loCobrado.value = AvisoDeCobrosPendientes.aprobadosPorSubir(recientes.map { it.totalCentavos })
+
         // ══════════════════════════════════════════════════════════════════════
         // DEVICE HEALTH ALERTS (P1, P3-P6)
         // ══════════════════════════════════════════════════════════════════════
@@ -417,17 +453,25 @@ class DeviceHealthViewModel @Inject constructor(
         // PAYMENT QUEUE ALERTS (P4) - Pending or failed payments
         // ══════════════════════════════════════════════════════════════════════
         val queueState = paymentQueueStateManager.queueState.value
-        // Sin conexión, los cobros que esperan ya los explica su franja: «Lo cobrado se guarda y sube solo».
-        val yaLoDice = queueState.totalCount == queueState.pendingCount && alerts.any { it is DeviceAlert.NoInternet || it is DeviceAlert.ServerDown }
         val payments = DeviceAlert.PendingPayments(
             pendingCount = queueState.pendingCount,
             failedCount = queueState.failedCount,
             pendingRefundCount = queueState.pendingRefundCount,
             failedRefundCount = queueState.failedRefundCount,
+            sonLoCobrado = queueState.hasAnyPayments && queueState.pendingRefundCount == 0 && queueState.failedRefundCount == 0 &&
+                queueState.pendingCount <= recientes.count { it.enLaCola && !it.fallo } && queueState.failedCount <= recientes.count { it.fallo },
         )
+        // Sin conexión, los cobros que esperan ya los explica su franja: «Lo cobrado se guarda y sube solo», o qué tarjeta es.
+        val yaLoDice = (queueState.totalCount == queueState.pendingCount && alerts.any { it is DeviceAlert.NoInternet || it is DeviceAlert.ServerDown }) ||
+            (payments.sonLoCobrado && alerts.any { it.esSinConexion })
         // Cerrar el pendiente sólo oculta ese aviso, nunca una falla posterior.
-        if (payments != dismissedPayments) dismissedPayments = null
-        if (queueState.hasAnyPayments && !yaLoDice && payments != dismissedPayments) alerts.add(payments)
+        if (payments.copy(sonLoCobrado = false) != dismissedPayments) dismissedPayments = null
+        val seVeLaCola = queueState.hasAnyPayments && !yaLoDice && dismissedPayments == null
+        if (seVeLaCola) alerts.add(payments)
+        // hz:15ec4b14:D11: con conexión, si tarda en subir (uno normal tarda 1 a 3 s) y nadie más la está nombrando.
+        if (alerts.none { it.esSinConexion } && !(seVeLaCola && payments.sonLoCobrado) && recientes.any { it.id in tardanEnSubir }) {
+            alerts.add(DeviceAlert.AprobadoPorSubir)
+        }
 
         // ══════════════════════════════════════════════════════════════════════
         // SIMULATED ALERTS (for testing)
@@ -454,8 +498,11 @@ class DeviceHealthViewModel @Inject constructor(
             .distinctBy { it.type } // Remove duplicates (real + simulated)
             .filter { it.type !in dismissedAlerts || it.priority <= 2 } // Critical alerts can't be dismissed
             // Lowest number = highest priority. Sin conexión va antes que «Nueva versión»: sin internet no se puede bajar, y Mesas ya no
-            // repite el aviso (hz:9a3fa1e1:D4).
-            .sortedBy { if (it.esSinConexion || it is DeviceAlert.Conectado) -2 else it.priority }
+            // repite el aviso (hz:9a3fa1e1:D4). El que nombra una tarjeta ya aprobada también va arriba: la franja cerrada sólo enseña el primero.
+            .sortedBy {
+                val nombraLoCobrado = it is DeviceAlert.AprobadoPorSubir || (it is DeviceAlert.PendingPayments && it.sonLoCobrado)
+                if (it.esSinConexion || it is DeviceAlert.Conectado || nombraLoCobrado) -2 else it.priority
+            }
 
         _activeAlerts.value = filteredAlerts
 
@@ -533,6 +580,9 @@ class DeviceHealthViewModel @Inject constructor(
  */
 private const val CONNECTION_RETRY_TIMEOUT_MS = 12_000L
 
+/** Con conexión, a partir de cuándo se avisa que un cobro aprobado no ha subido. */
+internal const val TARDA_EN_SUBIR_MS = 15_000L
+
 /** Lo que dura «Conectado» en la franja al volver la conexión. */
 internal const val CONECTADO_MS = 2_000L
 
@@ -560,6 +610,7 @@ enum class DeviceAlertType {
     BATTERY_CRITICAL,  // P1
     SERVER_DOWN,       // P2
     WIFI_SIN_SALIDA,   // P2 - WiFi enlazado sin pasar datos
+    APROBADO_POR_SUBIR, // P2 - una tarjeta aprobada que tarda en llegar a Avoqado
     SLOW_CONNECTION,   // P3 - Slow internet (latency >5s)
     BATTERY_LOW,       // P3
     STORAGE_LOW,       // P4
@@ -663,6 +714,11 @@ sealed class DeviceAlert(
             if (reiniciando) "Reiniciando el WiFi…" else "Apaga y prende el WiFi de la terminal, o usa el chip"
     }
 
+    /** hz:15ec4b14:D11: ya hay conexión y una tarjeta aprobada todavía no llega a Avoqado. Cuál, lo dice [DeviceHealthViewModel.loCobrado]; se quita al subir. */
+    data object AprobadoPorSubir : DeviceAlert(2, DeviceAlertType.APROBADO_POR_SUBIR) {
+        val message: String get() = "Subiendo lo cobrado"
+    }
+
     /**
      * Battery low (<20%) - Warning state
      * User should charge soon
@@ -690,6 +746,8 @@ sealed class DeviceAlert(
         val failedCount: Int,
         val pendingRefundCount: Int = 0,
         val failedRefundCount: Int = 0,
+        /** hz:15ec4b14:D11: todo lo que cuenta son tarjetas aprobadas que la franja ya nombra. Con algo más en la cola, cada cosa conserva su aviso. */
+        val sonLoCobrado: Boolean = false,
     ) : DeviceAlert(4, DeviceAlertType.PENDING_PAYMENTS) {
         // 💸 Las devoluciones se nombran aparte (auditoría de Codex F10): «3 pagos pendientes» que en
         // realidad son devoluciones sin registrar engañan al cajero sobre qué falta en la caja.
@@ -768,7 +826,7 @@ fun DeviceAlert.getAlertColor(): AlertColor {
     return when {
         priority == -1 -> AlertColor.UPDATE        // Blue - Update available (special)
         this is DeviceAlert.Conectado -> AlertColor.OK
-        esSinConexion -> AlertColor.WARNING        // Naranja: sin red se sigue trabajando, no es una falla
+        esSinConexion || this is DeviceAlert.AprobadoPorSubir -> AlertColor.WARNING        // Naranja: sin red se sigue trabajando, no es una falla
         priority in 0..2 -> AlertColor.CRITICAL    // Red - P1 (Battery critical)
         this is DeviceAlert.SlowConnection -> AlertColor.WARNING  // Orange - Slow connection
         this is DeviceAlert.PendingPayments && (this as DeviceAlert.PendingPayments).failedCount > 0 -> AlertColor.WARNING  // Orange - Failed payments

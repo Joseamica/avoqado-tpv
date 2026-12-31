@@ -106,12 +106,11 @@ private const val PAX_A910S = "spec:width=720px,height=1280px,dpi=320"
 
 // ========== Helper ==========
 
-private fun formatDate(isoDate: String): String {
+private fun formatDate(isoDate: String, zona: ZoneId): String {
     return try {
         val instant = Instant.parse(isoDate)
-        val venueZone = com.jaac.avoqado_tpv.core.util.VenueTimeZone.MEXICO
         val formatter = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Locale("es", "MX"))
-        instant.atZone(venueZone).format(formatter)
+        instant.atZone(zona).format(formatter)
     } catch (_: Exception) {
         isoDate
     }
@@ -122,6 +121,7 @@ private fun formatDate(isoDate: String): String {
 @Composable
 fun PendingVerificationsScreen(
     navController: NavController,
+    zona: ZoneId,
     viewModel: PendingVerificationsViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -296,6 +296,7 @@ fun PendingVerificationsScreen(
                             ) { item ->
                                 PendingVerificationItem(
                                     item = item.toPendingCard(),
+                                    zona = zona,
                                     isUploading = uploadingId == item.paymentId,
                                     isCameraActive = showCamera,
                                     queued = item.queued,
@@ -386,6 +387,7 @@ private fun SavedListBanner(modifier: Modifier = Modifier) {
 @Composable
 fun PendingVerificationItem(
     item: PendingVerificationDto,
+    zona: ZoneId,
     isUploading: Boolean,
     isCameraActive: Boolean = false,
     initiallyExpanded: Boolean = false,
@@ -460,7 +462,7 @@ fun PendingVerificationItem(
                         )
                     }
                     Text(
-                        text = formatDate(item.date),
+                        text = formatDate(item.date, zona),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1015,6 +1017,7 @@ private fun PendingVerificationItemPreview() {
                         photos = listOf("https://example.com/photo1.jpg"),
                         requiredPhotos = 2
                     ),
+                    zona = com.jaac.avoqado_tpv.core.util.VenueTimeZone.MEXICO,
                     isUploading = false,
                     onTakePhoto = { _, _ -> }
                 )
@@ -1031,6 +1034,7 @@ private fun PendingVerificationItemPreview() {
                         photos = emptyList(),
                         requiredPhotos = 1
                     ),
+                    zona = com.jaac.avoqado_tpv.core.util.VenueTimeZone.MEXICO,
                     isUploading = false,
                     onTakePhoto = { _, _ -> }
                 )

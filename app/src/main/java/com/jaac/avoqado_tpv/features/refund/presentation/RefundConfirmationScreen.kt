@@ -56,6 +56,7 @@ import java.util.Locale
  * @param originalTipAmount Original tip amount
  * @param paymentMethod Payment method (CARD, CASH, etc.)
  * @param createdAt Payment timestamp
+ * @param zona La del negocio, la misma con que «Pagos» pinta este cobro
  * @param merchantAccountId Merchant account (CRITICAL for multi-merchant)
  * @param blumonSerialNumber Terminal serial (required for SDK)
  * @param refundedAmount Amount already refunded (for partial refund tracking)
@@ -77,6 +78,7 @@ fun RefundConfirmationScreen(
     originalTipAmount: BigDecimal,
     paymentMethod: String,
     createdAt: Instant,
+    zona: ZoneId,
     merchantAccountId: String,
     blumonSerialNumber: String,
     refundedAmount: BigDecimal = BigDecimal.ZERO,
@@ -134,9 +136,9 @@ fun RefundConfirmationScreen(
     }
 
     // Date formatter
-    val dateFormatter = remember {
+    val dateFormatter = remember(zona) {
         DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm")
-            .withZone(com.jaac.avoqado_tpv.core.util.VenueTimeZone.MEXICO)
+            .withZone(zona)
     }
 
     Scaffold(
@@ -592,6 +594,7 @@ private fun RefundConfirmationScreenPreview() {
             originalTipAmount = BigDecimal("25.00"),
             paymentMethod = "Tarjeta",
             createdAt = Instant.now(),
+            zona = com.jaac.avoqado_tpv.core.util.VenueTimeZone.MEXICO,
             merchantAccountId = "merchant-abc",
             blumonSerialNumber = "PAX123456",
             onNavigateBack = {},
@@ -611,6 +614,7 @@ private fun RefundConfirmationScreenPartialPreview() {
             originalTipAmount = BigDecimal.ZERO,
             paymentMethod = "Tarjeta",
             createdAt = Instant.now(),
+            zona = com.jaac.avoqado_tpv.core.util.VenueTimeZone.MEXICO,
             merchantAccountId = "merchant-xyz",
             blumonSerialNumber = "PAX789012",
             refundedAmount = BigDecimal("50.00"),

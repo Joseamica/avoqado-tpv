@@ -2714,6 +2714,7 @@ fun AppNavigation(
                 originalTipAmount = originalTipAmount,
                 paymentMethod = paymentMethod,
                 createdAt = createdAt,
+                zona = com.jaac.avoqado_tpv.core.util.VenueTimeZone.get(secureStorage),
                 merchantAccountId = merchantAccountId,
                 blumonSerialNumber = blumonSerialNumber,
                 refundedAmount = refundedAmount,
@@ -2946,7 +2947,8 @@ fun AppNavigation(
         // 📸 Pending Verifications - Non-blocking proof-of-sale upload
         composable("pending_verifications") {
             com.jaac.avoqado_tpv.features.payment.presentation.PendingVerificationsScreen(
-                navController = navController
+                navController = navController,
+                zona = com.jaac.avoqado_tpv.core.util.VenueTimeZone.get(secureStorage),
             )
         }
 
@@ -3156,6 +3158,7 @@ fun AppNavigation(
             arguments = listOf(navArgument("verificationId") { type = NavType.StringType }),
         ) {
             com.jaac.avoqado_tpv.features.payment.presentation.SaleCorrectionScreen(
+                zona = com.jaac.avoqado_tpv.core.util.VenueTimeZone.get(secureStorage),
                 onNavigateBack = {
                     navController.safePopBackStack()
                 }

@@ -26,7 +26,7 @@ class LoginEnOtraSucursalTest {
 
     private fun alTeclearElPin(contesta: String): LoginState {
         val auth = mockk<AuthRepository> {
-            coEvery { loginWithPin(any(), any()) } returns Result.Error(ApiException.HttpError(404, "Login failed: HTTP 404", contesta))
+            coEvery { loginWithPin(any(), any(), conMemoria = true) } returns Result.Error(ApiException.HttpError(404, "Login failed: HTTP 404", contesta))
         }
         return LoginViewModel(auth, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true)).run { loginWithPin("1234", "negocio-1"); state.value }
     }

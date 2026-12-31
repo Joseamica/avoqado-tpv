@@ -276,6 +276,7 @@ interface ApiService {
      * @return Auth response with tokens, staff, and venue data
      */
     @POST("tpv/venues/{venueId}/auth")
+    @Headers("${com.jaac.avoqado_tpv.core.data.network.interceptors.PruebaDeOrigenInterceptor.SOLO_RECHAZA_AVOQADO}: 1")
     suspend fun loginWithPin(
         @Path("venueId") venueId: String,
         @Body request: com.jaac.avoqado_tpv.features.authentication.data.dto.PinLoginRequestDto
@@ -331,6 +332,7 @@ interface ApiService {
      * @return New access token with updated expiration
      */
     @POST("tpv/venues/{venueId}/auth/refresh")
+    @Headers("${com.jaac.avoqado_tpv.core.data.network.interceptors.PruebaDeOrigenInterceptor.SOLO_RECHAZA_AVOQADO}: 1")
     suspend fun refreshToken(
         @Path("venueId") venueId: String,
         @Body request: com.jaac.avoqado_tpv.features.authentication.data.dto.RefreshTokenRequestDto
@@ -380,8 +382,12 @@ interface ApiService {
      * @return Staff permissions response with role and permissions list
      */
     @GET("tpv/auth/permissions")
-    suspend fun getStaffPermissions():
-        Response<com.jaac.avoqado_tpv.features.authentication.data.dto.StaffPermissionsResponse>
+    @Headers("${com.jaac.avoqado_tpv.core.data.network.interceptors.PruebaDeOrigenInterceptor.SOLO_RECHAZA_AVOQADO}: 1")
+    suspend fun getStaffPermissions(
+        // hz:5930cb52:D1: la sesión de otra persona guardada en la terminal, y "1" (en segundo plano); sin ellas, la de quien está adentro.
+        @Header("Authorization") deQuien: String? = null,
+        @Header(com.jaac.avoqado_tpv.core.data.network.interceptors.TokenAuthenticator.SEGUNDO_PLANO) segundoPlano: String? = null,
+    ): Response<com.jaac.avoqado_tpv.features.authentication.data.dto.StaffPermissionsResponse>
 
     // ========== Venue Settings ==========
 

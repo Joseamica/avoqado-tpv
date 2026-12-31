@@ -1,6 +1,8 @@
 package com.jaac.avoqado_tpv.features.payment.presentation
 
 import com.google.common.truth.Truth.assertThat
+import com.jaac.avoqado_tpv.features.payment.domain.EFECTIVO_EN_COLA
+import com.jaac.avoqado_tpv.features.payment.domain.VENTA_POR_REVISAR
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt
 import org.junit.Test
 import java.math.BigDecimal
@@ -21,6 +23,14 @@ class TextoBajoElQrTest {
 
     @Test fun `registrado sin liga dice que ya quedo registrado`() {
         assertThat(textoBajoElQr(recibo(""))).isEqualTo("Ya quedó registrado en Avoqado")
+    }
+
+    @Test fun `con la sesion cerrada el cobro guardado dice que espera un PIN`() {
+        assertThat(avisoDelCobroGuardado(EFECTIVO_EN_COLA, sesionCerrada = true))
+            .isEqualTo("El cobro se guardó en la terminal y se sube cuando alguien entre con su PIN: no lo cobres otra vez.")
+        assertThat(avisoDelCobroGuardado(EFECTIVO_EN_COLA, sesionCerrada = false)).isEqualTo(EFECTIVO_EN_COLA)
+        assertThat(avisoDelCobroGuardado(VENTA_POR_REVISAR, sesionCerrada = true)).isEqualTo(VENTA_POR_REVISAR)
+        assertThat(avisoDelCobroGuardado(null, sesionCerrada = true)).isNull()
     }
 
     @Test fun `un pago que el servidor guardo con duda no dice registrado`() {

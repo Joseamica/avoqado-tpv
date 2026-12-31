@@ -87,6 +87,7 @@ import com.jaac.avoqado_tpv.features.cobropropio.sigueConElChip
 import com.jaac.avoqado_tpv.features.cobropropio.textoDeEspera
 import com.jaac.avoqado_tpv.features.cobropropio.tituloDelError
 import com.jaac.avoqado_tpv.features.payment.domain.AuthWatchdogLevel
+import com.jaac.avoqado_tpv.features.payment.domain.EFECTIVO_EN_COLA
 import com.jaac.avoqado_tpv.features.payment.domain.PaymentState
 import com.jaac.avoqado_tpv.features.payment.presentation.components.CryptoPaymentLoadingScreen
 import com.jaac.avoqado_tpv.features.payment.presentation.components.CryptoPaymentQrScreen
@@ -2150,7 +2151,7 @@ private fun PaymentSuccessContent(
             // (this is already working itself out) — same distinction AngelPay's own Queued state
             // draws with its own Icons.Default.Sync, and the same "pending payments" device-alert
             // icon language referenced in PaymentState.Success's kdoc.
-            val bannerMessage = recordingLostMessage ?: pendingSyncMessage
+            val bannerMessage = recordingLostMessage ?: avisoDelCobroGuardado(pendingSyncMessage, sesionCerrada)
             if (bannerMessage != null) {
                 Column(
                     modifier = Modifier
@@ -3882,6 +3883,14 @@ private fun registradoSinTicket(receipt: com.jaac.avoqado_tpv.features.payment.d
 internal fun letraDeLosBotonesDelTicket() = MaterialTheme.typography.labelMedium.let { letra ->
     letra.copy(fontSize = with(LocalDensity.current) { letra.fontSize.value.dp.toSp() })
 }
+
+/** hz:nube0000:nac9e359 (auditoría r1 #3): sin sesión la cola no sube nada hasta que alguien pone su PIN. */
+internal fun avisoDelCobroGuardado(aviso: String?, sesionCerrada: Boolean): String? =
+    if (sesionCerrada && aviso == EFECTIVO_EN_COLA) {
+        "El cobro se guardó en la terminal y se sube cuando alguien entre con su PIN: no lo cobres otra vez."
+    } else {
+        aviso
+    }
 
 /** hz:6e9bf65f:D12: lo que dice bajo el cuadro del QR. */
 internal fun textoBajoElQr(receipt: com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt?): String =

@@ -9,6 +9,7 @@ import com.jaac.avoqado_tpv.core.di.NetworkModule
 import com.jaac.avoqado_tpv.core.session.SessionManager
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.VenueTimeZone
+import com.jaac.avoqado_tpv.features.checkout.sinAutomaticos
 import com.jaac.avoqado_tpv.features.checkout.VentaSinRedEnMemoria
 import com.jaac.avoqado_tpv.features.checkout.data.ActiveCartState
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItem
@@ -126,7 +127,11 @@ class CheckoutAnticipoDelClienteTest {
         ventaSinRed = aparato,
         impresoraDeVentaGuardada = mockk(relaxed = true),
         pendingPaymentDao = pagos,
-        permissionsRepository = mockk(relaxed = true) { coEvery { hasPermission(any()) } returns true },
+        ponAutomaticos = sinAutomaticos(),
+        permissionsRepository = mockk(relaxed = true) {
+            coEvery { hasPermission(any()) } returns true
+            every { ultimaListaGuardada() } returns setOf("orders:create")
+        },
         autorizacionDeGerente = mockk(), // sin respuestas: si el aviso pidiera un PIN, truena
     )
 

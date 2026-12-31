@@ -6,7 +6,6 @@ import com.jaac.avoqado_tpv.core.domain.models.ApiException
 import com.jaac.avoqado_tpv.core.util.VenueTimeZone
 import com.jaac.avoqado_tpv.features.timeclock.data.dto.toDomain
 import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntry
-import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntryStatus
 import com.jaac.avoqado_tpv.features.timeclock.domain.repository.TimeEntryRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -22,11 +21,11 @@ class TimeEntryRepositoryImpl @Inject constructor(
     private val secureStorage: SecureStorage,
 ) : TimeEntryRepository {
 
-    override suspend fun findActiveEntryForStaff(
+    override suspend fun ultimosTurnos(
         venueId: String,
         staffId: String,
         deFondo: Boolean,
-    ): Result<TimeEntry?> = withContext(Dispatchers.IO) {
+    ): Result<List<TimeEntry>> = withContext(Dispatchers.IO) {
         try {
             Timber.d("⏱ Finding active entry for staff: $staffId")
 
@@ -34,15 +33,14 @@ class TimeEntryRepositoryImpl @Inject constructor(
             val response = apiService.getMyTimeEntries(
                 venueId = venueId,
                 staffId = staffId,
-                limit = 10, // Get recent entries to find active one
+                limit = 10,
                 segundoPlano = if (deFondo) "1" else null,
             )
 
             if (response.isSuccessful) {
                 val entries = response.body()?.data?.map { it.toDomain(VenueTimeZone.get(secureStorage)) } ?: emptyList()
-                val activeEntry = entries.firstOrNull { it.status == TimeEntryStatus.CLOCKED_IN || it.status == TimeEntryStatus.ON_BREAK }
-                Timber.i("✅ Active entry for staff: ${activeEntry?.id ?: "none"}")
-                Result.success(activeEntry)
+                Timber.i("✅ Active entry for staff: ${entries.firstOrNull { it.isClockedIn }?.id ?: "none"}")
+                Result.success(entries)
             } else {
                 // En `w`: el Inicio la lee cada 15 s y cada `e` es un reporte de Crashlytics.
                 Timber.w("⚠️ Find active entry failed (${response.code()})")

@@ -14,6 +14,7 @@ import com.jaac.avoqado_tpv.core.data.local.dao.ProductDao
 import com.jaac.avoqado_tpv.core.data.local.entities.CachedShiftEntity
 import com.jaac.avoqado_tpv.core.data.local.mappers.toEntities
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
+import com.jaac.avoqado_tpv.features.checkout.sinAutomaticos
 import com.jaac.avoqado_tpv.features.checkout.data.ActiveCartState
 import com.jaac.avoqado_tpv.features.checkout.data.CarritoEnCurso
 import com.jaac.avoqado_tpv.features.checkout.data.VentaLocalRepository
@@ -123,7 +124,7 @@ class CheckoutLecturasTest {
             mosaico, ActiveCartState(), storage, mockk(relaxed = true), productos, db.productCategoryDao(),
             CatalogoGuardado(red, productos), conexion, ventas, mockk(relaxed = true), db.pendingPaymentDao(), mockk {
                 coEvery { hasPermission(any()) } returns true
-            }, mockk(relaxed = true))
+            }, mockk(relaxed = true), sinAutomaticos())
         modelos += modelo
         withContext(Dispatchers.Default) { withTimeout(10000) { modelo.ventaEnPreparacion.first { !it } } }
         withContext(Dispatchers.Default) { withTimeout(10000) { modelo.isLoading.first { !it } } }

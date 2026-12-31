@@ -142,13 +142,14 @@ internal fun ticketDelEfectivo(receipt: CashReceiptSummary): TicketDeEfectivo {
     )
 }
 
-/** Con la tarjeta del SERVIDOR, lo que cada descuento de verdad rebajó; sin ella, los renglones de siempre. */
+/** Con la tarjeta del SERVIDOR, lo que cada descuento de verdad rebajó; sin ella, los renglones de siempre. Los del mismo nombre, en uno. */
 private fun OrderDetail.descuentosDelPapel(): List<DescuentoConNombre> {
     val delServidor = tarjeta?.renglones?.filter { it.tipo == "DESCUENTO" }?.map { DescuentoConNombre(it.etiqueta, -it.importe) }
-    return delServidor
+    val todos = delServidor
         ?: orderDiscounts.map { DescuentoConNombre(it.name.ifBlank { "Descuento" }, it.amount) }.ifEmpty {
             listOf(DescuentoConNombre("Descuento", discountAmount)).filter { it.monto.signum() > 0 }
         }
+    return todos.groupBy { it.nombre }.map { (nombre, iguales) -> DescuentoConNombre(nombre, iguales.map { it.monto }.reduce(BigDecimal::add)) }
 }
 
 private fun OrderDetail.cargoDelPapel(): BigDecimal =

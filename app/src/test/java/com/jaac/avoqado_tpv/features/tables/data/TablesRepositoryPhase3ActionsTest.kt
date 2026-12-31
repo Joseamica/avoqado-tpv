@@ -57,7 +57,7 @@ class TablesRepositoryPhase3ActionsTest {
         coEvery { outbox.vivasQueMencionan(any(), any()) } returns emptyList()
         // hz:6d7988af:D4: sin identidad del aparato la llave del toque no viaja (como hoy); las pruebas de la llave la ponen.
         every { outbox.identidadUuid } returns null
-        repo = TablesRepository(api, outbox, permissions, mockk(relaxed = true))
+        repo = TablesRepository(api, outbox, permissions, mockk(relaxed = true), mockk(relaxed = true))
     }
 
     // ══════════════════════════════════════════════════════════════════

@@ -20,7 +20,7 @@ class TablesRepositoryCierreEnCeroTest {
 
     private val cierreApi = mockk<CierreEnCeroApi>()
     private val outbox = mockk<com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox>() // estricto: si se usa, truena
-    private val repo = TablesRepository(mockk(), outbox, mockk(relaxed = true), cierreApi)
+    private val repo = TablesRepository(mockk(), outbox, mockk(relaxed = true), cierreApi, mockk(relaxed = true))
 
     private fun error(codigo: Int, cuerpo: String) =
         Response.error<com.google.gson.JsonObject>(codigo, cuerpo.toResponseBody("application/json".toMediaTypeOrNull()))

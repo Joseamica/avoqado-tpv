@@ -6,6 +6,8 @@ import com.google.gson.Gson
 import com.jaac.avoqado_tpv.core.data.local.CatalogoGuardado
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.local.dao.PendingPaymentDao
+import com.jaac.avoqado_tpv.core.domain.automaticos.AutomaticoDelRenglon
+import com.jaac.avoqado_tpv.core.domain.automaticos.PonAutomaticos
 import com.jaac.avoqado_tpv.core.printer.ReportPaymentBlock
 import com.jaac.avoqado_tpv.features.checkout.domain.model.conPreciosDeHoy
 import com.jaac.avoqado_tpv.features.checkout.domain.model.VentaGuardadaVista
@@ -250,6 +252,7 @@ class CheckoutViewModel @Inject constructor(
     private val pendingPaymentDao: PendingPaymentDao,
     private val permissionsRepository: PermissionsRepository,
     private val autorizacionDeGerente: AutorizacionDeGerente,
+    private val ponAutomaticos: PonAutomaticos,
 ) : ViewModel() {
 
     /**
@@ -601,6 +604,7 @@ class CheckoutViewModel @Inject constructor(
         quantity: Int = 1,
         modifiers: List<SelectedModifier> = emptyList(),
         itemNote: String? = null,
+        automatico: AutomaticoDelRenglon? = automaticoPara(product),
     ) {
         // Cubre la cuadrícula, la búsqueda, la talla/familia, el atajo y el escaneo: todos agregan por aquí.
         if (candado.rechaza("agregar un producto")) return
@@ -619,8 +623,26 @@ class CheckoutViewModel @Inject constructor(
             itemNote = itemNote,
             // Se congela al agregar: un refresco posterior del catálogo no mueve lo que el cliente vio.
             catalogAt = product.catalogAt,
+            automatico = automatico,
         )
         _cartState.update { it.copy(items = it.items + item) }
+    }
+
+    /**
+     * hz:2eb4740a:D13: el descuento que se le pone solo AHORA. Se decide una vez, al agregarlo; la ficha lo pide al abrirse y ése es el que
+     * entra, aunque la hora pase antes de «Agregar».
+     */
+    fun automaticoPara(product: Product): AutomaticoDelRenglon? =
+        ponAutomaticos.para(product.id, product.categoryId, product.catalogAt)
+
+    fun quitarAutomatico(itemId: String) = cambiarAutomatico(itemId, quitado = true)
+
+    fun volverAPonerAutomatico(itemId: String) = cambiarAutomatico(itemId, quitado = false)
+
+    /** Sin permiso, motivo ni PIN: sólo cambia si se usa el que ya traía el renglón. */
+    private fun cambiarAutomatico(itemId: String, quitado: Boolean) {
+        if (candado.rechaza("cambiar el descuento del renglón")) return
+        _cartState.update { venta -> venta.copy(items = venta.items.map { if (it.id == itemId) it.copy(automaticoQuitado = quitado) else it }) }
     }
 
     fun removeItem(itemId: String) {
@@ -1433,7 +1455,7 @@ class CheckoutViewModel @Inject constructor(
      * needs to open `PaymentScreen`.
      *
      * Routing ([caminoDelCobro], D3 del spec «Cobrar sin red»):
-     * - Sólo importes con red → [PaymentNavigationPayload.Fast] (no order is created, mirrors today's "Pago Rápido" flow exactly).
+     * - Sólo importes con red y sin cliente → [PaymentNavigationPayload.Fast] (no order is created, mirrors today's "Pago Rápido" flow exactly).
      * - Con productos y red → la orden completa en `/orders/with-items`, como hoy. La llave (`externalId`) y el carrito quedan en el
      *   aparato ANTES del POST ([VentaSinRedRepository.guardarCarrito]); si no se pudieron escribir, no se sale a la red.
      *   Si el servidor no contesta ([pasaALaVentaLocal]) ⇒ venta local con la MISMA llave; otro error (4xx) ⇒ como hoy.
@@ -1466,13 +1488,15 @@ class CheckoutViewModel @Inject constructor(
         val hayServidor = connectionStateManager.isFullyConnected()
         // 🔴 D5: el cupón necesita al SERVIDOR: sin red no se guarda como venta local (se subiría como un descuento libre), se dice. Y un
         // cobro rápido no tiene orden donde ligarlo: con cupón siempre hay orden, aunque sean puros importes. Igual con el descuento del
-        // cliente (D1): se registra como lo que es, en su orden. Y con un referido (hz:0dc01bdd:D17), que sólo cuenta si su venta se paga;
-        // un puesto que cobra pero no crea ventas lo sigue cobrando como cobro rápido, sin registrarlo (Codex r1 #1).
+        // cliente (D1): se registra como lo que es, en su orden. Y con un referido (hz:0dc01bdd:D17), que sólo cuenta si su venta se paga, o
+        // un cliente (hz:20bf198f:D7): el cobro rápido no lo lleva y perdía sus puntos y su historial. En $0 no hace falta: se guarda en la
+        // terminal con su cliente. Un puesto que cobra pero no crea ventas sigue con el cobro rápido, sin registrarlos (Codex r1 #1).
         if (current.couponCode != null && !hayServidor) return Result.failure(IllegalStateException(TEXTO_CUPON_SIN_RED))
         // 4d (ajuste 3): con el PIN del gerente, también «Sólo importes» crea primero la venta autorizada y luego cobra.
         val pinDelDescuento = descuentoAManoSinPermiso(current)
+        val clienteQuePaga = _selectedCustomer.value != null && current.totalCents > 0
         val llevaOrden = current.hasProductItems || current.couponCode != null || current.descuentoEsDelCliente ||
-            pinDelDescuento || (current.referido != null && permissionsRepository.hasPermission("orders:create"))
+            pinDelDescuento || ((current.referido != null || clienteQuePaga) && puedeCrearVentas())
         val hayRed = if (llevaOrden) hayServidor else connectionStateManager.hasInternet()
         return when (caminoDelCobro(llevaOrden, current.totalCents, hayRed)) {
             CaminoDelCobro.RAPIDO -> {
@@ -1494,6 +1518,14 @@ class CheckoutViewModel @Inject constructor(
             }
         }
     }
+
+    /**
+     * hz:20bf198f:D7: si la última lista de esta sesión dice que sí, basta (el SERVIDOR lo vuelve a exigir al crear la cuenta): preguntarle
+     * aquí, con el SERVIDOR colgado, sumaba ~25 s de «Preparando…» (medido en la PAX). Si dice que no, se pregunta aunque sea reciente: se lo
+     * pudieron dar hace un minuto y el cliente se perdía (Codex r2 #1).
+     */
+    private suspend fun puedeCrearVentas(): Boolean = "orders:create" in permissionsRepository.ultimaListaGuardada().orEmpty() ||
+        "orders:create" in permissionsRepository.getPermissions(forceRefresh = true).getOrNull().orEmpty()
 
     private suspend fun cobrarEnLinea(current: CartState, amountPesos: String): Result<PaymentNavigationPayload> {
         val venueId = secureStorage.getVenueId()
@@ -1539,6 +1571,7 @@ class CheckoutViewModel @Inject constructor(
                     amountPesosString = importe,
                     orderId = order.id,
                     orderNumber = order.orderNumber,
+                    esCortesia = !current.enCeroPorAutomatico,
                 )
             } else {
                 PaymentNavigationPayload.Order(
@@ -1756,6 +1789,7 @@ class CheckoutViewModel @Inject constructor(
                 displayedModifierPrices = item.selectedModifiers.associate { it.modifierId to it.priceInCents }
                     .takeIf { it.isNotEmpty() && productId != null && item.catalogAt != null },
                 catalogAt = item.catalogAt.takeIf { productId != null },
+                automatico = item.automaticoVigente,
             )
         }
 

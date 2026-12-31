@@ -135,7 +135,7 @@ fun LocalDateTime.elDiaYLaHora(): String = "${format(DIA)} a ${laHora()}"
 /** Los rechazos que no se arreglan solos, los mismos que el POS. Los demás con código se reintentan: otra checada puede venir en camino. */
 private val DEFINITIVOS = setOf(
     "HORA_FUERA_DE_RANGO", "PERSONA_DADA_DE_BAJA", "FIRMA_INVALIDA", "ATTENDANCE_DISABLED", "SALIDA_ANTES_DE_ENTRADA", "LLAVE_REUSADA",
-    "YA_TIENE_SALIDA", "SALIDA_SE_ENCIMA",
+    "YA_TIENE_SALIDA", "SALIDA_SE_ENCIMA", "ENTRADA_REPETIDA",
 )
 
 /** Contestaron, pero no sobre la checada: hay que actualizar la app, o van muchas peticiones. */
@@ -176,17 +176,22 @@ private fun esperaAntesDeReintentar(intentos: Int): Long = minOf(30_000L shl (in
 
 /** Las que el SERVIDOR ya rechazó y las que hablan de una de ésas: no detienen a las demás. */
 private fun atoradas(filas: List<ChecadaPendienteEntity>): Set<String> = buildSet {
-    for (f in filas) if (f.primerChoqueEn != null || f.llaveEntrada in this) add(f.llave)
+    for (f in filas) if (f.primerChoqueEn != null || f.soloNombraA(this)) add(f.llave)
 }
+
+private val ChecadaPendienteEntity.deQuien get() = "$venueId|$staffId"
+
+/** No sabe de otro turno que del de una de esas entradas: sin ella no hay a quién cerrar. */
+private fun ChecadaPendienteEntity.soloNombraA(entradas: Set<String>) = timeEntryId == null && llaveEntrada in entradas
 
 /**
  * Qué fila sigue de UNA persona, en el orden en que tocó: null si hay que esperar. Una sin respuesta detiene a las suyas (el orden es la
- * historia de su turno); una que ya chocó, sólo a las que la nombran. [ubicando]: todavía se busca dónde está la terminal.
+ * historia de su turno); una que ya chocó, sólo a las que no nombran otro turno. [ubicando]: todavía se busca dónde está la terminal.
  */
 internal fun siguienteEnSubir(filas: List<ChecadaPendienteEntity>, ahora: Long, ubicando: Set<String> = emptySet()): ChecadaPendienteEntity? {
     val atoradas = atoradas(filas)
     for (f in filas) {
-        if (f.llaveEntrada in atoradas) continue
+        if (f.soloNombraA(atoradas)) continue
         // Una espera que apunta más lejos que la máxima se anotó con el reloj adelantado, y ya lo corrigieron.
         if (f.llave !in ubicando && f.proximoIntentoEn !in ahora + 1..ahora + ESPERA_MAXIMA_MS) return f
         if (f.llave !in atoradas) return null
@@ -240,8 +245,8 @@ class ColaDeChecadas @Inject constructor(
     /** Quien está enfrente de cada checada. El que la saca de aquí le contesta, siempre: `null` = todavía no se sabe, sube sola. */
     private val esperando = ConcurrentHashMap<String, CompletableDeferred<Checada?>>()
 
-    /** Las entradas que subieron desde que arrancó la app: su llave y el turno que contestó el SERVIDOR. */
-    private val turnoDe = ConcurrentHashMap<String, String>()
+    /** Lo último que tocó cada quien, si fue una entrada y ya subió: su llave y su turno. Mientras siga por subir, lo dice su fila. */
+    private val ultimaSubida = HashMap<String, Pair<String, String>>()
 
     /** Leer y escribir lo que la terminal recuerda, junto con su fila: de uno en uno. */
     private val memoria = Mutex()
@@ -293,8 +298,12 @@ class ColaDeChecadas @Inject constructor(
             if (ubicacion != null) ubicando += fila.llave
             esperando[fila.llave] = espera // antes que la fila: en cuanto se guarda, el pulso la puede mandar
             try {
-                // Si su entrada subió con «¿Registrar tu salida?» abierta, se guarda ya con su turno, como las salidas que esperaban por ella.
-                memoria.withLock { dao.guardar(fila.copy(timeEntryId = fila.timeEntryId ?: fila.llaveEntrada?.let(turnoDe::get))) }
+                memoria.withLock {
+                    val suya = if (fila.tipo == SALIDA) entradaDeAntes(fila) else null
+                    // Si esa entrada subió con «¿Registrar tu salida?» abierta, se guarda ya con su turno, como las salidas que esperaban por ella.
+                    dao.guardar(fila.copy(llaveEntrada = suya, entradaId = ultimaSubida[fila.deQuien]?.takeIf { it.first == suya }?.second))
+                    ultimaSubida -= fila.deQuien
+                }
             } catch (e: Exception) {
                 esperando -= fila.llave
                 ubicando -= fila.llave
@@ -305,7 +314,7 @@ class ColaDeChecadas @Inject constructor(
                 try {
                     if (ubicacion != null) seguro { ubicar(fila.llave, ubicacion) }
                     ubicando -= fila.llave
-                    seguro { dao.soltarEsperasDe(fila.staffId); subirLoDe(fila.staffId) }
+                    seguro { subirYa(fila.staffId) }
                 } finally {
                     esperando.remove(fila.llave)?.complete(null) // no le tocó: espera detrás de otra suya
                 }
@@ -319,27 +328,55 @@ class ColaDeChecadas @Inject constructor(
         } finally {
             yaLeContestan = esperando.remove(nueva.llave) == null // si no, ya no hay nadie enfrente
         }
-        return quedo ?: (if (yaLeContestan) espera.await() else null) ?: Checada.Guardada(sinRed)
+        return quedo ?: (if (yaLeContestan) espera.await() else null)
+            ?: if (runCatching { dao.porLlave(nueva.llave) == null }.getOrDefault(false)) Checada.Registrada // la encontró la lista ([yaLasTiene])
+            else Checada.Guardada(sinRed)
+    }
+
+    /** Lo último que tocó aquí la persona de [f] y sigue por subir. Lo que le rechazaron no cuenta: es como si no lo hubiera tocado. */
+    private suspend fun ultimaPorSubir(f: ChecadaPendienteEntity) = dao.pendientesDe(f.staffId).lastOrNull { it.venueId == f.venueId }
+
+    /** La entrada que tocó aquí justo antes de esa salida. Si ya subió y la pantalla no enseñaba ningún turno, el suyo ya terminó. */
+    private suspend fun entradaDeAntes(salida: ChecadaPendienteEntity): String? {
+        ultimaSubida[salida.deQuien]?.let { (llave) -> return llave.takeIf { salida.timeEntryId != null || salida.llaveEntrada != null } }
+        return ultimaPorSubir(salida)?.takeIf { it.tipo == ENTRADA && it.entradaId == null }?.llave
+            ?: salida.llaveEntrada?.takeIf { dao.porLlave(it)?.porRevisar != true }
+    }
+
+    /** El SERVIDOR ya tiene esa entrada: su turno es [timeEntryId]. */
+    private suspend fun yaSubio(entrada: ChecadaPendienteEntity, timeEntryId: String) {
+        if (ultimaPorSubir(entrada)?.llave == entrada.llave) ultimaSubida[entrada.deQuien] = entrada.llave to timeEntryId
+        dao.ponerTurno(entrada.llave, timeEntryId)
+        dao.lasDeAntesYaAcabaron(entrada.llave, entrada.venueId, entrada.staffId, timeEntryId)
     }
 
     /**
      * El turno de [staffId]: lo que contesta el SERVIDOR ([leer]) o, si no contestó, lo último que supo esta terminal, más lo que esa persona
      * checó aquí y sigue por subir. Una lectura que se cruzó con una checada recién confirmada es de antes de ella: se repite.
      */
-    suspend fun asistencia(venueId: String, staffId: String, leer: suspend () -> Result<TimeEntry?>): Asistencia {
+    suspend fun asistencia(venueId: String, staffId: String, leer: suspend () -> Result<List<TimeEntry>>): Asistencia {
         while (true) {
             val antes = confirmadas
             val esta = lecturas.incrementAndGet()
-            val pidio = reloj()
             val leido = leer()
             memoria.withLock {
                 if (leido.isFailure || antes == confirmadas) {
                     val error = leido.exceptionOrNull()
                     val sinConexion = error.dejaSinSaberLaAsistencia
                     val base = when {
-                        error == null && esta > (ultimaRecordada["$venueId|$staffId"] ?: 0) -> leido.getOrNull().also {
+                        error == null && esta > (ultimaRecordada["$venueId|$staffId"] ?: 0) -> {
+                            val turnos = leido.getOrThrow()
                             ultimaRecordada["$venueId|$staffId"] = esta
-                            seguro { recordar(venueId, staffId, it, pidio) }
+                            turnos.firstOrNull { it.isClockedIn }.also {
+                                seguro {
+                                    // El turno que recordaba ya acabó (su salida subió desde otro aparato): la entrada que chocaba con él ya cabe,
+                                    // y no espera su reintento con las ventas apagadas. Una sola vez: después de esto ya no recuerda ninguno.
+                                    val acabo = it == null && loRecordado(venueId, staffId) != null
+                                    recordar(venueId, staffId, it)
+                                    yaLasTiene(staffId, turnos)
+                                    if (acabo) alcance.launch { seguro { subirYa(staffId) } }
+                                }
+                            }
                         }
                         error == null -> loRecordado(venueId, staffId)
                         sinConexion -> loRecordado(venueId, staffId)
@@ -355,15 +392,24 @@ class ColaDeChecadas @Inject constructor(
     suspend fun loQueSabe(venueId: String, staffId: String, sinConexion: Boolean): Asistencia =
         memoria.withLock { conLoGuardado(venueId, staffId, loRecordado(venueId, staffId), sinConexion) }
 
+    /** Las entradas que se quedaron sin respuesta pero ya abrieron uno de esos [turnos]: ya subieron, y manda lo que diga el SERVIDOR de ellos. */
+    private suspend fun yaLasTiene(staffId: String, turnos: List<TimeEntry>) {
+        for (f in dao.pendientesDe(staffId)) {
+            val suyo = turnos.firstOrNull { it.llaveEntrada == f.llave } ?: continue
+            yaSubio(f, suyo.id)
+            confirmadas++
+            soltar(f)
+        }
+    }
+
     /** [base] más lo que esa persona checó aquí y sigue por subir. */
     private suspend fun conLoGuardado(venueId: String, staffId: String, base: TimeEntry?, sinConexion: Boolean): Asistencia {
         val filas = dao.pendientesDe(staffId)
         val atoradas = atoradas(filas)
         // Una entrada que chocó puede no existir. Una salida sí cuenta siempre: quien ya la marcó no la marca otra vez, más tarde.
         val suyas = filas.filter { it.venueId == venueId && (it.tipo == SALIDA || it.llave !in atoradas) }
-        // Si el SERVIDOR lo contestó después de esa entrada, es la suya (se perdió la respuesta, y pudo salir a descanso en la tablet) o la va a rechazar.
-        val sabidoEn = if (base == null) 0 else runCatching { recuerdo.leer(venueId, staffId)?.cachedAt }.getOrNull() ?: 0
-        val turno = suyas.fold(base) { t, f -> if (f.tipo == ENTRADA && t != null && t === base && f.ocurrioAt < sabidoEn) t else trasChecar(t, f) }
+        // Manda lo último que tocó: una entrada anterior a su salida ya no se arma.
+        val turno = suyas.filterIndexed { i, f -> f.tipo == SALIDA || i == suyas.lastIndex }.fold(base, ::trasChecar)
         val acabado = turno != null && sinConexion && turnoAcabado(turno.clockInTime, ahoraLocal())
         return Asistencia(
             turno = turno.takeUnless { acabado },
@@ -390,14 +436,21 @@ class ColaDeChecadas @Inject constructor(
         for (staffId in dao.personasConPendientes()) seguro { subirLoDe(staffId) }
     }
 
+    /** Sin esperar su reintento. Si una va en camino, cuando ya se sepa cómo le fue: su rechazo volvía a poner la espera que se soltaba aquí. */
+    private suspend fun subirYa(staffId: String) {
+        candado(staffId).withLock { dao.soltarEsperasDe(staffId) }
+        subirLoDe(staffId)
+    }
+
     private suspend fun subirLoDe(staffId: String) = candado(staffId).withLock {
         while (true) {
             val fila = siguienteEnSubir(dao.pendientesDe(staffId), reloj(), ubicando) ?: break
+            val antes = confirmadas
             val r = enviar(fila)
             val enfrente = esperando.remove(fila.llave) // desde aquí la persona aguarda a que esto quede escrito, aunque venzan sus 12 s
             var quedo: Checada? = null
             try {
-                quedo = anotar(fila, r, conPersona = enfrente != null)
+                quedo = anotar(fila, r, conPersona = enfrente != null, antes)
             } finally {
                 enfrente?.complete(quedo)
             }
@@ -417,6 +470,8 @@ class ColaDeChecadas @Inject constructor(
         val dto = ChecadaDto(
             tipo = f.tipo, llave = f.llave, firma = f.firma, ocurrioAt = Instant.ofEpochMilli(f.ocurrioAt).toString(), edadMs = edad(f),
             timeEntryId = f.timeEntryId, llaveEntrada = f.llaveEntrada.takeIf { f.timeEntryId == null },
+            entradaDeAntes = f.llaveEntrada.takeIf { f.timeEntryId != null },
+            entradasSinConfirmar = if (esEntrada) null else dao.entradasSinConfirmar(f.llave, f.venueId, f.staffId).ifEmpty { null },
             latitude = f.latitude, longitude = f.longitude, accuracy = f.accuracy,
             checkInPhotoUrl = persona.takeIf { esEntrada }, facadePhotoUrl = lugar.takeIf { esEntrada },
             checkOutPhotoUrl = persona.takeUnless { esEntrada }, depositPhotoUrl = lugar.takeUnless { esEntrada },
@@ -440,34 +495,43 @@ class ColaDeChecadas @Inject constructor(
         return subida.getOrElse { if (it is UnreadablePhotoException) null else throw IOException(it) }
     }
 
-    /** Cómo quedó, para quien esté enfrente. `null`: sigue por subir. */
-    private suspend fun anotar(f: ChecadaPendienteEntity, r: RespuestaDeChecada, conPersona: Boolean): Checada? {
+    /** Cómo quedó, para quien esté enfrente. `null`: sigue por subir. [antes]: las [confirmadas] que había al mandarla. */
+    private suspend fun anotar(f: ChecadaPendienteEntity, r: RespuestaDeChecada, conPersona: Boolean, antes: Int): Checada? {
         val ahora = reloj()
         val reintento = ahora + esperaAntesDeReintentar(f.intentos + 1)
         val quedo: Checada? = when (r) {
             is RespuestaDeChecada.Subio -> memoria.withLock {
-                // La fila se suelta al final: si la app muere antes, vuelve a subir con su llave y nada de esto se hace dos veces.
+                // Mientras se mandaba, la lista ya la trajo ([yaLasTiene]). Un turno que alguna de las dos vio terminado, ya no se abre.
+                if (!r.yaTerminada && dao.porLlave(f.llave) == null) return@withLock Checada.Registrada
+                // En este orden, por si la app muere a la mitad: primero el turno que se recuerda (una salida que ya lo nombra no cierra otro) y al final
+                // se suelta la fila, que si no vuelve a subir con su llave.
                 if (f.tipo == ENTRADA) {
-                    turnoDe[f.llave] = r.timeEntryId
-                    dao.ponerTurno(f.llave, r.timeEntryId)
+                    apuntar(f.copy(timeEntryId = r.timeEntryId, ocurrioAt = r.hora?.toEpochMilli() ?: f.ocurrioAt), yaTerminada = r.yaTerminada)
+                    yaSubio(f, r.timeEntryId)
+                } else {
+                    apuntar(f.copy(entradaId = r.timeEntryId)) // el que cerró; y el que nombraba, si no era ése, ya había terminado
+                    dao.lasDeAntesYaAcabaron(f.llave, f.venueId, f.staffId, r.timeEntryId)
                 }
-                apuntar(f.copy(timeEntryId = r.timeEntryId, ocurrioAt = r.hora?.toEpochMilli() ?: f.ocurrioAt), yaTerminada = r.yaTerminada)
                 confirmadas++
                 if (r.salidaNoUsada) aRevision(f, SALIDA_NO_USADA, r.hora.toString()) else Checada.Registrada.also { soltar(f) }
             }
-            is RespuestaDeChecada.Rechazada -> {
+            is RespuestaDeChecada.Rechazada -> memoria.withLock {
+                // Mientras viajaba esa respuesta, otra subió: pudo ser su entrada. Sale otra vez, y las que siguen la esperan.
+                if (r.codigo == "ENTRADA_NO_ENCONTRADA" && antes != confirmadas) return@withLock null.also { dao.aplazar(f.llave, ahora, null, r.codigo, null) }
                 // Ese turno ya acabó: no se sigue recordando abierto. Sin saber cuál es, no se quita ninguno.
-                val turno = f.timeEntryId ?: r.timeEntryId
-                if (r.codigo == "YA_TIENE_SALIDA" && turno != null) memoria.withLock { apuntar(f.copy(timeEntryId = turno)); confirmadas++ }
+                val cerrado = f.copy(entradaId = r.timeEntryId ?: f.entradaId)
+                if (r.codigo == "YA_TIENE_SALIDA" && (cerrado.timeEntryId ?: cerrado.entradaId) != null) { apuntar(cerrado); confirmadas++ }
                 val desde = f.primerChoqueEn?.takeIf { it <= ahora } ?: ahora // en el futuro: la anotó un reloj adelantado
-                // Con la persona enfrente se le dice ahí mismo, y lo que ya se le dijo no se vuelve a mandar. Salvo que su entrada pueda venir en
-                // camino: eso no es un error suyo.
-                val seLeDice = conPersona && !(r.codigo == "ENTRADA_NO_ENCONTRADA" && f.timeEntryId == null)
-                if (r.definitivo || seLeDice || ahora - desde >= PLAZO_DE_UN_CHOQUE_MS) aRevision(f, r.codigo, r.mensaje)
+                // Con la persona enfrente se le dice ahí mismo, y lo que ya se le dijo no se vuelve a mandar. Salvo que su entrada venga en camino
+                // (de aquí o, si no nombra ninguna, de otro aparato): no es un error suyo, y mientras siga por subir aquí no se le acaba el plazo.
+                val faltaSuEntrada = r.codigo == "ENTRADA_NO_ENCONTRADA" && (f.timeEntryId == null || f.llaveEntrada != null)
+                val seLeDice = r.definitivo || conPersona && !faltaSuEntrada
+                val seAcabo = ahora - desde >= PLAZO_DE_UN_CHOQUE_MS && (!faltaSuEntrada || f.llaveEntrada?.let { dao.porLlave(it) }?.porRevisar != false)
+                if (seLeDice || seAcabo) aRevision(f, r.codigo, r.mensaje)
                 else null.also { dao.aplazar(f.llave, reintento, desde, r.codigo, r.mensaje) }
             }
             is RespuestaDeChecada.SinSaber -> {
-                dao.aplazar(f.llave, reintento, f.primerChoqueEn, r.codigo, null)
+                dao.aplazar(f.llave, reintento, null, r.codigo, null)
                 return null
             }
         }
@@ -484,7 +548,7 @@ class ColaDeChecadas @Inject constructor(
     private suspend fun apuntar(f: ChecadaPendienteEntity, yaTerminada: Boolean = false) {
         val antes = loRecordado(f.venueId, f.staffId)
         val despues = trasChecar(antes, f)?.takeUnless { yaTerminada && it.id == f.timeEntryId }
-        if (despues !== antes) recordar(f.venueId, f.staffId, despues, f.ocurrioAt)
+        if (despues !== antes) recordar(f.venueId, f.staffId, despues)
     }
 
     // -- Lo que guarda la terminal --
@@ -528,7 +592,7 @@ class ColaDeChecadas @Inject constructor(
 
     /**
      * El turno que queda después de esa checada. Una entrada no tapa otra que empezó después, ni lo que ya se sabe de ese mismo turno (pudo salir a
-     * descanso en otro aparato); una salida sólo tapa el turno que cierra.
+     * descanso en otro aparato); una salida sólo tapa los turnos que nombra.
      */
     private fun trasChecar(turno: TimeEntry?, f: ChecadaPendienteEntity): TimeEntry? {
         val cuando = local(f.ocurrioAt)
@@ -536,11 +600,9 @@ class ColaDeChecadas @Inject constructor(
             f.tipo == ENTRADA && turno != null && (turno.id == f.timeEntryId || turno.clockInTime.isAfter(cuando)) -> turno
             f.tipo == ENTRADA -> entrada(f.venueId, f.staffId, f.timeEntryId ?: (LOCAL + f.llave), cuando, TimeEntryStatus.CLOCKED_IN)
             turno == null -> null
-            // El que nombra, por su id o por la llave de su entrada (si se apaga a media confirmación, la salida ya trae el id y la entrada sigue
-            // aquí con la suya); y si no nombra ninguno del SERVIDOR, el que ya había empezado.
-            else -> turno.takeUnless {
-                it.id == f.timeEntryId || it.id == LOCAL + f.llaveEntrada || (f.timeEntryId == null && !it.clockInTime.isAfter(cuando))
-            }
+            f.timeEntryId != null || f.entradaId != null -> turno.takeUnless { it.id == f.timeEntryId || it.id == f.entradaId }
+            // No nombra ninguno del SERVIDOR: el que ya había empezado.
+            else -> turno.takeIf { it.clockInTime.isAfter(cuando) }
         }
     }
 
@@ -550,11 +612,10 @@ class ColaDeChecadas @Inject constructor(
         }
     }.onFailure { Timber.w(it, "⚠️ [Attendance] La entrada guardada no se pudo leer") }.getOrNull()
 
-    /** [sabidoEn]: de cuándo es. Lo que se checó después lo cambia; lo de antes, no. */
-    private suspend fun recordar(venueId: String, staffId: String, turno: TimeEntry?, sabidoEn: Long) {
+    private suspend fun recordar(venueId: String, staffId: String, turno: TimeEntry?) {
         if (turno == null) return recuerdo.borrar(venueId, staffId)
         val entro = turno.clockInTime.atZone(VenueTimeZone.get(secureStorage)).toOffsetDateTime().toString()
-        recuerdo.guardar(CachedTimeEntryEntity(venueId, staffId, turno.id, turno.status.name, entro, sabidoEn))
+        recuerdo.guardar(CachedTimeEntryEntity(venueId, staffId, turno.id, turno.status.name, entro, reloj()))
     }
 
     /** Con su desfase. Hasta la 2.25 se guardaba sin él y siempre en hora del centro. */

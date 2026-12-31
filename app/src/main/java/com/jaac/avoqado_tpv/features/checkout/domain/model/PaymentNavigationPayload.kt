@@ -41,7 +41,10 @@ sealed class PaymentNavigationPayload {
         override val amountPesosString: String,
         val orderId: String,
         val orderNumber: String,
+        val esCortesia: Boolean = true,
     ) : PaymentNavigationPayload() {
+        val aviso: String get() = "Venta $orderNumber completada " + if (esCortesia) "como cortesía" else "en $0.00"
+
         override val origin: PaymentFlowOrigin = PaymentFlowOrigin.ORDER
     }
 

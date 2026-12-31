@@ -1,5 +1,7 @@
 package com.jaac.avoqado_tpv.features.checkout.presentation
 
+import kotlinx.coroutines.awaitCancellation
+import io.mockk.every
 import com.jaac.avoqado_tpv.soltarMain
 import androidx.lifecycle.viewModelScope
 import com.jaac.avoqado_tpv.core.data.local.dao.PendingPaymentDao
@@ -15,6 +17,7 @@ import com.jaac.avoqado_tpv.core.data.network.PermisoRequeridoException
 import com.jaac.avoqado_tpv.core.domain.models.ApiException
 import com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
+import com.jaac.avoqado_tpv.features.checkout.sinAutomaticos
 import com.jaac.avoqado_tpv.features.checkout.VentaSinRedEnMemoria
 import com.jaac.avoqado_tpv.features.checkout.data.ActiveCartState
 import com.jaac.avoqado_tpv.features.checkout.data.ImpresoraDeVentaGuardada
@@ -113,6 +116,7 @@ class CheckoutVentaSinRedTest {
         impresora = mockk(relaxed = true)
         aparato = VentaSinRedEnMemoria()
         permissions = mockk()
+        every { permissions.ultimaListaGuardada() } returns setOf("orders:create")
         coEvery { permissions.hasPermission(any()) } returns true
         paymentDao = mockk(relaxed = true)
         autorizacion = mockk { coEvery { paraCortesia(any(), any(), any()) } returns com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizacion.NoHaceFalta }
@@ -162,6 +166,7 @@ class CheckoutVentaSinRedTest {
             impresoraDeVentaGuardada = impresora,
             pendingPaymentDao = paymentDao,
             autorizacionDeGerente = autorizacion,
+            ponAutomaticos = sinAutomaticos(),
             permissionsRepository = permissions,
         )
     }
@@ -1163,6 +1168,7 @@ class CheckoutVentaSinRedTest {
         assertTrue(vm.prepareForPayment().isFailure)
         assertEquals(1, aparato.carritos.size)
         vm.removeItem(delProducto)
+        vm.selectCustomer(null) // hz:20bf198f:D7: con cliente ya no es puro importe: lleva su cuenta
 
         assertTrue(vm.prepareForPayment().getOrThrow() is PaymentNavigationPayload.Fast)
 
@@ -2390,7 +2396,8 @@ class CheckoutVentaSinRedTest {
     }
 
     @Test fun `D17 Codex r1 1 sin permiso de crear ventas, solo importes con referido se cobra como cobro rapido`() = runTest {
-        coEvery { permissions.hasPermission("orders:create") } returns false
+        every { permissions.ultimaListaGuardada() } returns setOf("payments:create")
+        coEvery { permissions.getPermissions(forceRefresh = true) } returns Result.success(setOf("payments:create"))
         val vm = viewModel()
         vm.addCustomAmount("Servicio", 10_000)
         conReferido(vm)
@@ -2472,5 +2479,81 @@ class CheckoutVentaSinRedTest {
             assertEquals(0, enviados.last().discount.signum())
             vm.viewModelScope.cancel()
         }
+    }
+
+    // ─────────────────────────────────────────────────────────────────────
+    // hz:20bf198f:D7 — un importe tecleado con cliente lleva cuenta: el cobro rápido lo perdía (sin puntos ni historial)
+    // ─────────────────────────────────────────────────────────────────────
+
+    @Test fun `D7 solo importes con cliente crea su cuenta con ese cliente`() = runTest {
+        val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
+        coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados)) } returns Result.success(orden())
+        val vm = viewModel()
+        vm.addCustomAmount("Servicio", 5_000)
+        vm.selectCustomer(cliente())
+
+        val payload = vm.prepareForPayment().getOrThrow()
+
+        assertTrue("Se esperaba Order y salió $payload", payload is PaymentNavigationPayload.Order)
+        assertEquals("c-1", enviados.single().customerId)
+        assertEquals("Servicio", enviados.single().items.single().name)
+        assertEquals(false, enviados.single().payLater)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `D7 si el servidor no contesta, el segundo Cobrar sigue con la misma llave y el mismo cliente, nunca un cobro rapido`() = runTest {
+        val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
+        coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados)) } returns Result.failure(error503)
+        val vm = viewModel()
+        vm.addCustomAmount("Servicio", 5_000)
+        vm.selectCustomer(cliente())
+
+        val primera = ventaDe(vm.prepareForPayment().getOrThrow())
+        // La cajera regresa con «Atrás» y la terminal ya sabe que no hay SERVIDOR: la cuenta del primer toque pudo haberse creado.
+        connectionStateManager.setServerConnected(false)
+        val segunda = ventaDe(vm.prepareForPayment().getOrThrow())
+
+        assertEquals(enviados.single().externalId, primera.llave)
+        assertEquals(primera.llave, segunda.llave)
+        assertEquals("c-1", pedido(segunda).get("customerId").asString)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `D7 el permiso de crear ventas sale de la lista guardada, sin esperar al servidor`() = runTest {
+        coEvery { permissions.getPermissions(any()) } coAnswers { awaitCancellation() } // SERVIDOR colgado: nunca contesta
+        coEvery { orderRepository.createOrderWithItems(any(), any()) } returns Result.success(orden())
+        val vm = viewModel()
+        vm.addCustomAmount("Servicio", 5_000)
+        vm.selectCustomer(cliente())
+
+        assertTrue(vm.prepareForPayment().getOrThrow() is PaymentNavigationPayload.Order)
+        coVerify(exactly = 0) { permissions.hasPermission("orders:create") } // también pregunta al servidor si la lista ya caducó
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `D7 si la lista guardada dice que no, se pregunta de nuevo aunque sea reciente - el permiso recien dado no pierde al cliente`() = runTest {
+        every { permissions.ultimaListaGuardada() } returns setOf("payments:create")
+        // `hasPermission` contestaría con esa misma lista durante 5 minutos (Codex r2 #1): sólo la consulta forzada trae el permiso nuevo.
+        coEvery { permissions.hasPermission("orders:create") } returns false
+        coEvery { permissions.getPermissions(forceRefresh = true) } returns Result.success(setOf("payments:create", "orders:create"))
+        coEvery { orderRepository.createOrderWithItems(any(), any()) } returns Result.success(orden())
+        val vm = viewModel()
+        vm.addCustomAmount("Servicio", 5_000)
+        vm.selectCustomer(cliente())
+
+        assertTrue(vm.prepareForPayment().getOrThrow() is PaymentNavigationPayload.Order)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `D7 sin permiso de crear ventas, el importe con cliente se cobra como cobro rapido`() = runTest {
+        every { permissions.ultimaListaGuardada() } returns setOf("payments:create")
+        coEvery { permissions.getPermissions(forceRefresh = true) } returns Result.success(setOf("payments:create"))
+        val vm = viewModel()
+        vm.addCustomAmount("Servicio", 5_000)
+        vm.selectCustomer(cliente())
+
+        assertTrue(vm.prepareForPayment().getOrThrow() is PaymentNavigationPayload.Fast)
+        coVerify(exactly = 0) { orderRepository.createOrderWithItems(any(), any()) }
+        vm.viewModelScope.cancel()
     }
 }

@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.checkout.domain
 
 import com.google.common.truth.Truth.assertThat
+import com.google.gson.Gson
 import com.jaac.avoqado_tpv.features.checkout.domain.model.ExtraDeTicket
 import com.jaac.avoqado_tpv.features.checkout.domain.model.RenglonDeTicket
 import com.jaac.avoqado_tpv.features.checkout.domain.model.VentaLocal
@@ -57,5 +58,42 @@ class RenglonesParaImprimirTest {
         val v = venta(0, RenglonDeTicket("$llave:0", "Café", 1, 5000, 5000, emptyList(), null))
 
         assertThat(descuentoParaImprimir(v)).isEqualTo(BigDecimal("50.00"))
+    }
+
+    /** hz:2eb4740a:D13 */
+    private fun rebajado(i: Int, brutoCents: Int, rebajaCents: Int, nombre: String = "Hora feliz") = RenglonDeTicket(
+        "$llave:$i", "Café", 1, brutoCents - rebajaCents, brutoCents, emptyList(), null,
+        descuentoAutomatico = nombre, descuentoAutomaticoCents = rebajaCents,
+    )
+
+    @Test fun `el que se rebajo solo va a precio completo y su descuento aparte, junto con los del mismo nombre`() {
+        // $50 + $50 + $30 + $20 de otra cosa, menos $10, $10 y $3, y $5 más de toda la cuenta.
+        val v = venta(
+            12200, rebajado(0, 5000, 1000), rebajado(1, 5000, 1000), rebajado(2, 3000, 300, "Martes"),
+            RenglonDeTicket("$llave:3", "Pan", 1, 2000, 2000, emptyList(), null),
+        )
+
+        assertThat(renglonesParaImprimir(v).map { it.totalPrice.toPlainString() }).containsExactly("50.00", "50.00", "30.00", "20.00").inOrder()
+        assertThat(renglonesParaImprimir(v).first().unitPrice).isEqualTo(BigDecimal("50.00"))
+        assertThat(descuentoParaImprimir(v)).isEqualTo(BigDecimal("28.00"))
+        assertThat(descuentosParaImprimir(v)!!.map { it.nombre to it.monto.toPlainString() })
+            .containsExactly("Hora feliz" to "20.00", "Martes" to "3.00", "Descuento" to "5.00").inOrder()
+    }
+
+    @Test fun `el que el automatico dejo en cero no es cortesia`() {
+        val item = renglonesParaImprimir(venta(0, rebajado(0, 5000, 5000))).single()
+
+        assertThat(item.isCortesia).isFalse()
+        assertThat(item.totalPrice).isEqualTo(BigDecimal("50.00"))
+    }
+
+    /** Escrito como lo dejó la 2.25.1: sin los campos nuevos. */
+    @Test fun `una venta guardada por la version anterior se imprime como hoy`() {
+        val viejo = """{"externalId":"$llave:0","nombre":"Galleta","cantidad":1,"totalCents":0,"brutoCents":3000,"extras":[]}"""
+        val v = venta(0, Gson().fromJson(viejo, RenglonDeTicket::class.java))
+
+        assertThat(renglonesParaImprimir(v).single().isCortesia).isTrue()
+        assertThat(renglonesParaImprimir(v).single().totalPrice).isEqualTo(BigDecimal("0.00"))
+        assertThat(descuentosParaImprimir(v)).isNull()
     }
 }

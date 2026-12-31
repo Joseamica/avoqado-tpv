@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.ordering.domain
 
+import com.jaac.avoqado_tpv.core.domain.automaticos.AutomaticoDelRenglon
 import java.math.BigDecimal
 
 /**
@@ -579,4 +580,6 @@ data class TpvCreateOrderWithItemsItem(
     val displayedUnitPrice: Int? = null,
     val displayedModifierPrices: Map<String, Int>? = null,
     val catalogAt: String? = null,
+    /** hz:2eb4740a:D13: el descuento que se puso solo, si rebaja este renglón. El precio y el subtotal van completos: lo calcula el SERVIDOR. */
+    val automatico: AutomaticoDelRenglon? = null,
 )

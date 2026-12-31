@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.checkout.presentation
 
+import io.mockk.every
 import com.jaac.avoqado_tpv.soltarMain
 import androidx.lifecycle.viewModelScope
 import com.jaac.avoqado_tpv.core.data.local.CatalogoGuardado
@@ -8,6 +9,7 @@ import com.jaac.avoqado_tpv.core.data.local.dao.ProductCategoryDao
 import com.jaac.avoqado_tpv.core.data.local.dao.ProductDao
 import com.jaac.avoqado_tpv.core.domain.models.ApiException
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
+import com.jaac.avoqado_tpv.features.checkout.sinAutomaticos
 import com.jaac.avoqado_tpv.features.checkout.VentaSinRedEnMemoria
 import com.jaac.avoqado_tpv.features.checkout.data.ActiveCartState
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItem
@@ -109,7 +111,7 @@ class CheckoutDescuentoDelClienteTest {
         productCategoryDao = mockk(relaxed = true)
         catalogoGuardado = mockk()
         connectionStateManager = ConnectionStateManager() // arranca con red
-        permisos = mockk(relaxed = true) { coEvery { hasPermission(any()) } returns true }
+        permisos = mockk(relaxed = true) { coEvery { hasPermission(any()) } returns true; every { ultimaListaGuardada() } returns setOf("orders:create") }
         autorizacion = mockk()
         coEvery { autorizacion.paraCortesia(any(), any(), any()) } returns Autorizacion.NoHaceFalta
         coEvery { autorizacion.pinPrendido(any()) } returns true
@@ -157,6 +159,7 @@ class CheckoutDescuentoDelClienteTest {
                 io.mockk.every { contarConProblema(any()) } returns MutableStateFlow(0)
             },
             autorizacionDeGerente = autorizacion,
+            ponAutomaticos = sinAutomaticos(),
             permissionsRepository = permisos,
         )
     }
@@ -736,6 +739,22 @@ class CheckoutDescuentoDelClienteTest {
     }
 
     @Test
+    fun `un importe de cortesia con cliente se guarda en la terminal a su nombre, con su ticket`() = runTest {
+        // hz:20bf198f:D7 (Codex r1 #5): ya llevaba al cliente. Mandarlo en línea le quitaba «Imprimir ticket».
+        val vm = createViewModel()
+        vm.selectCustomer(ana)
+        vm.addCustomAmount("Servicio", 5000)
+        vm.applyCortesiaToItem(vm.cartState.value.items.single().id, "Cortesía")
+
+        val payload = vm.prepareForPayment().getOrThrow()
+
+        assertTrue("Salió $payload", payload is PaymentNavigationPayload.VentaEnCeroGuardada)
+        assertTrue((payload as PaymentNavigationPayload.VentaEnCeroGuardada).venta.pedidoJson.contains("\"customerId\":\"${ana.id}\""))
+        coVerify(exactly = 0) { orderRepository.createOrderWithItems(any(), any()) }
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
     fun `sin nombre de pila los textos usan su apellido o El cliente`() = runTest {
         sinPermisoDeDescuento()
         val vm = createViewModel()
@@ -885,7 +904,7 @@ class CheckoutDescuentoDelClienteTest {
     }
 
     // ─────────────────────────────────────────────────────────────────────
-    // 8-9 · importes tecleados crean orden; un cliente sin descuento, como hoy
+    // 8-9 · importes tecleados con cliente crean orden, con o sin descuento
     // ─────────────────────────────────────────────────────────────────────
 
     @Test
@@ -903,7 +922,7 @@ class CheckoutDescuentoDelClienteTest {
     }
 
     @Test
-    fun `9 un cliente sin descuento no cambia nada - importes van por cobro rapido`() = runTest {
+    fun `9 un cliente sin descuento no cambia el total - sus importes tambien llevan cuenta`() = runTest {
         val vm = createViewModel()
         vm.addCustomAmount("Importe", 10000)
 
@@ -914,8 +933,9 @@ class CheckoutDescuentoDelClienteTest {
         assertFalse(vm.cartState.value.descuentoEsDelCliente)
         assertEquals(10000, vm.cartState.value.totalCents)
         assertNull(vm.avisoDescuentoDelCliente.value)
-        assertTrue(vm.prepareForPayment().getOrThrow() is PaymentNavigationPayload.Fast)
-        coVerify(exactly = 0) { orderRepository.createOrderWithItems(any(), any()) }
+        // hz:20bf198f:D7: iba por cobro rápido, que no lleva al cliente: sus puntos y su historial se perdían.
+        assertTrue(vm.prepareForPayment().getOrThrow() is PaymentNavigationPayload.Order)
+        coVerify(exactly = 1) { orderRepository.createOrderWithItems("venue-1", match { it.customerId == ana.id }) }
         vm.viewModelScope.cancel()
     }
 

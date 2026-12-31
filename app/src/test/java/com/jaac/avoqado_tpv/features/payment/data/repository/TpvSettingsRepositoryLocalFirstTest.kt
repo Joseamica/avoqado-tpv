@@ -376,4 +376,22 @@ class TpvSettingsRepositoryLocalFirstTest {
     }
 
     // endregion
+
+    /** hz:ce2d6088:D1, Codex r3 B5: el dueño apagaba «Usar caja» y la respuesta vieja del latido la volvía a prender. */
+    @Test
+    fun `lo que pide el latido no pisa lo que alguien guardo mientras contestaba`() = runTest {
+        var guardados = false
+        every { secureStorage.contains("enable_shifts") } answers { guardados }
+        coEvery { apiService.getTerminalConfig("SN-001") } coAnswers {
+            guardados = true
+            Response.success(terminalConfigResponse(TpvSettings(enableShifts = true)))
+        }
+        repo.refreshFromTerminalConfig("SN-001", soloSiFaltan = true)
+        verify(exactly = 0) { secureStorage.saveTpvSettings(any()) }
+
+        coEvery { apiService.getTerminalConfig("SN-001") } returns Response.success(terminalConfigResponse(TpvSettings(enableShifts = false)))
+        guardados = false
+        repo.refreshFromTerminalConfig("SN-001", soloSiFaltan = true)
+        assertThat(repo.settings.value.enableShifts).isFalse()
+    }
 }

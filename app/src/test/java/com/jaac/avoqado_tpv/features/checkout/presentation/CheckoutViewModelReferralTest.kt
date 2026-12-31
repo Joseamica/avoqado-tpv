@@ -6,6 +6,7 @@ import com.jaac.avoqado_tpv.core.data.local.dao.PendingPaymentDao
 import com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
+import com.jaac.avoqado_tpv.features.checkout.sinAutomaticos
 import com.jaac.avoqado_tpv.features.checkout.data.ActiveCartState
 import com.jaac.avoqado_tpv.features.checkout.domain.model.MosaicShortcut
 import com.jaac.avoqado_tpv.features.checkout.domain.model.SavedCart
@@ -24,7 +25,6 @@ import com.jaac.avoqado_tpv.features.ordering.domain.ProductRepository
 import com.jaac.avoqado_tpv.features.referrals.domain.model.ValidationResult as ReferralValidationResult
 import com.jaac.avoqado_tpv.features.referrals.domain.usecase.ValidateReferralUseCase
 import com.jaac.avoqado_tpv.features.referrals.presentation.ReferralCaptureUiState
-import com.jaac.avoqado_tpv.features.checkout.domain.model.PaymentNavigationPayload
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -133,8 +133,10 @@ class CheckoutViewModelReferralTest {
         autorizacionDeGerente = mockk {
                 coEvery { paraCortesia(any(), any(), any()) } returns com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizacion.NoHaceFalta
             },
+        ponAutomaticos = sinAutomaticos(),
         permissionsRepository = mockk(relaxed = true) {
             io.mockk.coEvery { hasPermission(any()) } returns true
+            io.mockk.every { ultimaListaGuardada() } returns setOf("orders:create")
         },
     )
 
@@ -540,8 +542,12 @@ class CheckoutViewModelReferralTest {
         viewModel.onReferralCodeChange("ANA-2026")
         viewModel.validateReferralCode()
 
-        val payload = viewModel.prepareForPayment().getOrThrow()
-        assertTrue("Se esperaba Fast y salió $payload", payload is PaymentNavigationPayload.Fast)
+        // hz:20bf198f:D7: con cliente, el importe solo también lleva su cuenta. Viaja sin el código que todavía se validaba.
+        coEvery { orderRepository.createOrderWithItems(any(), any(), any()) } returns Result.failure(rechazo422)
+        assertTrue(viewModel.prepareForPayment().isFailure)
+        coVerify(exactly = 1) {
+            orderRepository.createOrderWithItems(any(), match { it.customerId == "c-1" && it.referralCode == null }, any())
+        }
         // El código escrito se queda: si la cajera regresa, lo valida otra vez con un toque.
         assertEquals("ANA-2026", viewModel.referralCode.value)
         assertEquals(ReferralCaptureUiState.Idle, viewModel.referralValidation.value)

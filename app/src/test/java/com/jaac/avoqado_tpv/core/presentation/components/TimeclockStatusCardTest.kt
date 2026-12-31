@@ -145,6 +145,15 @@ class TimeclockStatusCardTest {
         assertThat(tocado).containsExactly("ENTRADA:")
     }
 
+    /** Codex r10 #3: quería regresar de su descanso, y otra entrada no lo termina. Se deja: puede haber salido en otro aparato. */
+    @Test
+    fun `P1 sin conexion y en descanso, la entrada avisa que no termina el descanso`() {
+        pinta(Asistencia(turno(TimeEntryStatus.ON_BREAK), sinConexion = true))
+        compose.onNodeWithText("Marcar entrada").performClick()
+        compose.onNodeWithText("Tu regreso se marca en el reloj checador de la tablet", substring = true).assertIsDisplayed()
+        assertThat(tocado).isEmpty()
+    }
+
     @Test
     fun `lo que se checo aqui y sigue por subir lo dice, y ya no pregunta si no es asi`() {
         pinta(Asistencia(turno(TimeEntryStatus.CLOCKED_IN), sinConexion = true, porEnviar = true))

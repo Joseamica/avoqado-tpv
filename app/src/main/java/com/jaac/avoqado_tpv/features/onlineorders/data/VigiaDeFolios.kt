@@ -771,7 +771,7 @@ class VigiaDeFolios internal constructor(
     /** El de quien usa la terminal, el mismo que enseña el Inicio (con o sin turno); null = no tiene entrada, o no se sabe. */
     private suspend fun estadoDeLaEntrada(venueId: String): String? {
         val staffId = storage.getStaffId() ?: return null
-        return checadas.asistencia(venueId, staffId) { asistencia.findActiveEntryForStaff(venueId, staffId) }.turno?.status?.name
+        return checadas.asistencia(venueId, staffId) { asistencia.ultimosTurnos(venueId, staffId) }.turno?.status?.name
     }
 
     /** Un 4xx es una respuesta del servidor (no hay "sin conexión"); lo demás (red, 5xx, 502-504) sí. */

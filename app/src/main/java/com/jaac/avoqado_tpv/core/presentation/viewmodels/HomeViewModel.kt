@@ -475,7 +475,7 @@ class HomeViewModel @Inject constructor(
                     val puedeEncender = yaSeLeyo && (ultima.error == null || ultima.sinConexion)
                     if (puedeEncender || deAqui.turno == null) publicar(deAqui) else if (!deFondo) _isAttendanceLoading.value = true
                 }
-                val leida = colaDeChecadas.asistencia(venueId, staffId) { timeEntryRepository.findActiveEntryForStaff(venueId, staffId, deFondo) }
+                val leida = colaDeChecadas.asistencia(venueId, staffId) { timeEntryRepository.ultimosTurnos(venueId, staffId, deFondo) }
                 if (!isActive) return@launch
                 // Un «no» del SERVIDOR a una lectura que nadie pidió deja el turno que se veía. Sin conexión sí se publica: la tarjeta lo dice.
                 val noContestoDelTurno = deFondo && leida.error != null && !leida.sinConexion

@@ -58,7 +58,7 @@ import java.time.format.DateTimeFormatter
  * 1. **Online + Shift Open**: Green checkmark, staff name, sales
  * 2. **Online + No Shift**: Red warning, "Sin turno activo", tap to open
  * 3. **Offline + Cache**: Orange cloud-off, "Último estado conocido (hace X min)"
- * 4. **Offline + No Cache**: Orange question, "Estado desconocido"
+ * 4. **Offline + No Cache**: Orange question, "Sin caja abierta en este aparato", tap to open (works offline too)
  *
  * **Usage:**
  * ```kotlin
@@ -75,6 +75,8 @@ import java.time.format.DateTimeFormatter
  * @param cachedInfo Cached shift info for offline display
  * @param onClick Callback when banner is tapped (navigate to Shifts screen)
  * @param modifier Modifier for customization
+ * @param puedeAbrir Si su puesto abre la caja. Sin conexión no hay PIN de gerente que lo supla: se dice quién la abre. null = aquí no se puede
+ *   abrir sin el servidor: ni se invita ni se señala a nadie.
  */
 @Composable
 fun ShiftStatusBanner(
@@ -84,10 +86,11 @@ fun ShiftStatusBanner(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     localCaja: com.jaac.avoqado_tpv.features.shift.presentation.CajaLocalPresentation? = null,
+    puedeAbrir: Boolean? = true,
 ) {
     // Determine which UI to show based on online/offline and cached state
     when {
-        localCaja != null -> LocalCajaBanner(localCaja, isOffline, onClick, modifier)
+        localCaja != null -> LocalCajaBanner(localCaja, isOffline, puedeAbrir, onClick, modifier)
         shift?.financialTotalsKnown == false -> Card(modifier.fillMaxWidth().clickable(onClick = onClick)) {
             Column(Modifier.padding(12.dp)) {
                 Text(if (shift.status != ShiftStatus.OPEN) "Cierre pendiente de confirmar" else
@@ -99,6 +102,7 @@ fun ShiftStatusBanner(
         isOffline && cachedInfo != null -> {
             OfflineCachedBanner(
                 cachedInfo = cachedInfo,
+                puedeAbrir = puedeAbrir,
                 onClick = onClick,
                 modifier = modifier
             )
@@ -106,6 +110,7 @@ fun ShiftStatusBanner(
         // Offline without cached data: Show unknown state
         isOffline -> {
             OfflineUnknownBanner(
+                puedeAbrir = puedeAbrir,
                 onClick = onClick,
                 modifier = modifier
             )
@@ -129,6 +134,7 @@ fun ShiftStatusBanner(
 private fun LocalCajaBanner(
     caja: com.jaac.avoqado_tpv.features.shift.presentation.CajaLocalPresentation,
     isOffline: Boolean,
+    puedeAbrir: Boolean?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -136,7 +142,7 @@ private fun LocalCajaBanner(
     val lines = listOfNotNull(
         "Sin conexión · guardado en este aparato".takeIf { isOffline },
         caja.notice ?: if (caja.tono == com.jaac.avoqado_tpv.features.shift.presentation.TonoDeCaja.CERRADA)
-            "Toca para abrir la caja" else caja.knownLines.firstOrNull(),
+            (if (!isOffline || puedeAbrir == true) "Toca para abrir la caja" else "La abre un cajero o gerente".takeIf { puedeAbrir == false }) else caja.knownLines.firstOrNull(),
     )
     Card(
         modifier = modifier.fillMaxWidth().clickable(onClick = onClick),
@@ -278,11 +284,12 @@ private fun OnlineShiftBanner(
  *
  * Displays cached shift info with "Último estado conocido" when offline — sin red en el aparato O
  * con el servidor sin contestar. Un turno ABIERTO guardado deja vender en efectivo sin conexión
- * (`turnoPermiteVender`); abrir o cerrar la caja sí necesita al servidor.
+ * (`turnoPermiteVender`); con uno cerrado, la caja se puede abrir: se guarda en el aparato y sube sola.
  */
 @Composable
 private fun OfflineCachedBanner(
     cachedInfo: CachedShiftInfo,
+    puedeAbrir: Boolean?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -349,7 +356,7 @@ private fun OfflineCachedBanner(
                     }
 
                     Text(
-                        text = "Sin conexión · último estado conocido ($minutesText)",
+                        text = if (cachedInfo.isOpen) "Sin conexión · último estado conocido ($minutesText)" else abrirSinConexion(puedeAbrir),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.avoqadoColors.offlineOrange // Orange to match icon
                     )
@@ -360,14 +367,19 @@ private fun OfflineCachedBanner(
     }
 }
 
+private fun abrirSinConexion(puedeAbrir: Boolean?) = when (puedeAbrir) {
+    true -> "Sin conexión · toca para abrir la caja"
+    false -> "Sin conexión · la abre un cajero o gerente"
+    null -> "Sin conexión al servidor"
+}
+
 /**
- * Offline Unknown Banner - No cached data available
- *
- * Shows when device is offline and no cached shift data exists.
- * This typically happens on first launch without network.
+ * Sin conexión y sin ninguna caja guardada (terminal nueva, cambiada de sucursal, o el servidor había dicho «sin caja»). Otro aparato
+ * puede tener una abierta: por eso no dice «Caja cerrada». La caja se abre también sin conexión (hz:ce2d6088:D1).
  */
 @Composable
 private fun OfflineUnknownBanner(
+    puedeAbrir: Boolean?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -400,7 +412,7 @@ private fun OfflineUnknownBanner(
                 // Question mark icon (orange)
                 Icon(
                     imageVector = Icons.AutoMirrored.Outlined.HelpOutline,
-                    contentDescription = "Estado desconocido",
+                    contentDescription = null,
                     tint = MaterialTheme.avoqadoColors.offlineOrange, // Darker orange
                     modifier = Modifier.size(24.dp)
                 )
@@ -410,7 +422,7 @@ private fun OfflineUnknownBanner(
                 // Unknown state info
                 Column {
                     Text(
-                        text = "Estado desconocido",
+                        text = "Sin caja abierta en este aparato",
                         style = MaterialTheme.typography.bodyMedium.copy(
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 14.sp
@@ -419,7 +431,7 @@ private fun OfflineUnknownBanner(
                     )
 
                     Text(
-                        text = "Sin conexión al servidor",
+                        text = abrirSinConexion(puedeAbrir),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.avoqadoColors.offlineOrange
                     )

@@ -11,6 +11,7 @@ import com.jaac.avoqado_tpv.core.domain.variantes.AccionAlElegir
 import com.jaac.avoqado_tpv.core.domain.variantes.DatosDeFamilia
 import com.jaac.avoqado_tpv.core.domain.variantes.EntradaDeCatalogo
 import com.jaac.avoqado_tpv.core.domain.variantes.OpcionDeVariante
+import com.jaac.avoqado_tpv.features.checkout.sinAutomaticos
 import com.jaac.avoqado_tpv.features.checkout.data.ActiveCartState
 import com.jaac.avoqado_tpv.features.checkout.domain.repository.MosaicRepository
 import com.jaac.avoqado_tpv.features.checkout.domain.repository.SavedCartsRepository
@@ -289,8 +290,10 @@ class CheckoutFamiliasTest {
             autorizacionDeGerente = mockk {
                 coEvery { paraCortesia(any(), any(), any()) } returns com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizacion.NoHaceFalta
             },
+            ponAutomaticos = sinAutomaticos(),
             permissionsRepository = mockk(relaxed = true) {
                 io.mockk.coEvery { hasPermission(any()) } returns true
+                io.mockk.every { ultimaListaGuardada() } returns setOf("orders:create")
             },
         )
     }

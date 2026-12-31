@@ -30,7 +30,8 @@ data class TimeEntryDto(
     val staff: StaffInfoDto?,
     val breaks: List<TimeEntryBreakDto>?,
     val autoClockOut: Boolean?, // Was this entry auto-closed by the system?
-    val autoClockOutNote: String? // Reason for auto clock-out (e.g., "Hora de cierre: 03:00")
+    val autoClockOutNote: String?, // Reason for auto clock-out (e.g., "Hora de cierre: 03:00")
+    val llaveEntrada: String? = null,
 )
 
 data class StaffInfoDto(
@@ -90,7 +91,8 @@ fun TimeEntryDto.toDomain(zoneId: ZoneId = com.jaac.avoqado_tpv.core.util.VenueT
         depositPhotoUrl = depositPhotoUrl,
         breaks = breaks?.map { it.toDomain(zoneId) } ?: emptyList(),
         autoClockOut = autoClockOut ?: false,
-        autoClockOutNote = autoClockOutNote
+        autoClockOutNote = autoClockOutNote,
+        llaveEntrada = llaveEntrada,
     )
 }
 

@@ -29,9 +29,14 @@ data class ChecadaPendienteEntity(
     /** `elapsedRealtime` y `BOOT_COUNT` del toque: mientras no se reinicie, dicen hace cuánto fue aunque alguien mueva la hora. */
     @ColumnInfo(name = "reloj_monotono") val relojMonotono: Long? = null,
     val arranque: Int? = null,
-    /** El turno que cierra una SALIDA: su id, o la llave de su ENTRADA si aquí todavía no se confirma. */
+    /**
+     * De qué turno puede ser una SALIDA, desde que se toca y sin cambiarlo: el que enseñaba la pantalla ([timeEntryId]) y la ENTRADA que esa persona
+     * tocó aquí justo antes ([llaveEntrada]). Si esa entrada valió o era repetida lo sabe el SERVIDOR, y él elige.
+     */
     @ColumnInfo(name = "time_entry_id") val timeEntryId: String? = null,
     @ColumnInfo(name = "llave_entrada") val llaveEntrada: String? = null,
+    /** El turno que abrió [llaveEntrada], en cuanto el SERVIDOR lo dice. */
+    @ColumnInfo(name = "entrada_id") val entradaId: String? = null,
     /** La selfie de la entrada o de la salida. */
     @ColumnInfo(name = "foto_persona") val fotoPersona: String? = null,
     @ColumnInfo(name = "foto_persona_url") val fotoPersonaUrl: String? = null,
@@ -73,15 +78,40 @@ interface ChecadasPendientesDao {
     @Query("DELETE FROM checadas_pendientes WHERE llave = :llave")
     suspend fun borrar(llave: String)
 
+    /** Sin [choqueEn] no se sabe qué pasó con ella, y la que ya había chocado sigue así. */
     @Query(
-        "UPDATE checadas_pendientes SET intentos = intentos + 1, proximo_intento_en = :proximo, primer_choque_en = :choqueEn, codigo = :codigo, " +
-            "mensaje = :mensaje WHERE llave = :llave",
+        "UPDATE checadas_pendientes SET intentos = intentos + 1, proximo_intento_en = :proximo, " +
+            "primer_choque_en = COALESCE(:choqueEn, primer_choque_en), codigo = :codigo, mensaje = :mensaje WHERE llave = :llave",
     )
     suspend fun aplazar(llave: String, proximo: Long, choqueEn: Long?, codigo: String, mensaje: String?)
 
-    /** El SERVIDOR ya confirmó esa ENTRADA: la SALIDA que la nombraba por su llave la nombra por su id. */
-    @Query("UPDATE checadas_pendientes SET time_entry_id = :timeEntryId WHERE llave_entrada = :llaveEntrada AND time_entry_id IS NULL")
+    /** El SERVIDOR ya tiene esa ENTRADA: la SALIDA que la nombra ya puede cerrarla, y sale ya. */
+    @Query(
+        "UPDATE checadas_pendientes SET entrada_id = :timeEntryId, proximo_intento_en = 0, primer_choque_en = NULL " +
+            "WHERE llave_entrada = :llaveEntrada AND por_revisar = 0",
+    )
     suspend fun ponerTurno(llaveEntrada: String, timeEntryId: String)
+
+    /**
+     * Las ENTRADAS que tocó antes que [llave], que el SERVIDOR acaba de anotar: ya no hay un turno suyo que cerrar, y ninguna salida las nombra.
+     * Salen ya: si eran repetidas, él lo dice.
+     */
+    @Query(
+        "UPDATE checadas_pendientes SET entrada_id = :timeEntryId, proximo_intento_en = 0 WHERE venue_id = :venueId AND staff_id = :staffId AND tipo = 'ENTRADA' " +
+            "AND rowid < (SELECT rowid FROM checadas_pendientes WHERE llave = :llave)",
+    )
+    suspend fun lasDeAntesYaAcabaron(llave: String, venueId: String, staffId: String, timeEntryId: String)
+
+    /**
+     * Las ENTRADAS que tocó antes que la SALIDA [llave] y que el SERVIDOR no ha dado por buenas. De las que ya tienen su aviso, sólo la que chocó con un
+     * turno abierto, y una sola vez: después, [lasDeAntesYaAcabaron] ya le puso el suyo.
+     */
+    @Query(
+        "SELECT llave FROM checadas_pendientes WHERE venue_id = :venueId AND staff_id = :staffId AND tipo = 'ENTRADA' " +
+            "AND rowid < (SELECT rowid FROM checadas_pendientes WHERE llave = :llave) " +
+            "AND (por_revisar = 0 OR (codigo = 'YA_TIENE_ENTRADA' AND entrada_id IS NULL)) ORDER BY rowid DESC LIMIT 50",
+    )
+    suspend fun entradasSinConfirmar(llave: String, venueId: String, staffId: String): List<String>
 
     @Query("UPDATE checadas_pendientes SET por_revisar = 1, codigo = :codigo, mensaje = :mensaje WHERE llave = :llave")
     suspend fun marcarEnRevision(llave: String, codigo: String, mensaje: String)

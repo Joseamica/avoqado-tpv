@@ -207,6 +207,10 @@ fun TimeclockStatusCard(
                     onClick = {
                         val sinSalida = asistencia.sinSalida
                         pregunta = when {
+                            // El descanso sólo lo termina la tablet: otra entrada no.
+                            turno != null && turno.isOnBreak -> PreguntaDeChecada(
+                                ENTRADA, "", "Esta terminal te tiene en descanso, y otra entrada no lo termina. Tu regreso se marca en el reloj checador de la tablet."
+                            )
                             turno != null -> PreguntaDeChecada(ENTRADA, "", "Esta terminal te tiene trabajando desde ${turno.clockInTime.laHora()}")
                             sinSalida != null -> PreguntaDeChecada(SALIDA, sinSalida.id, "Entraste el ${sinSalida.clockInTime.elDiaYLaHora()}")
                             else -> PreguntaDeChecada(SALIDA, "", "Esta terminal no sabe a qué hora entraste.")

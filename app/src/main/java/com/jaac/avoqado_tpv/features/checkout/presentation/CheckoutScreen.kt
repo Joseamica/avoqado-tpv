@@ -398,7 +398,7 @@ fun CheckoutScreen(
                                 viewModel.clearCart()
                                 showCartDetailsSheet = false
                                 snackbarHostState.showSnackbar(
-                                    message = "Venta ${payload.orderNumber} completada como cortesía",
+                                    message = payload.aviso,
                                     duration = SnackbarDuration.Long,
                                 )
                             } else if (payload is PaymentNavigationPayload.VentaEnCeroGuardada) {
@@ -453,6 +453,7 @@ fun CheckoutScreen(
                 onRemoveItem = { viewModel.removeItem(it) },
                 onIncrementQuantity = { viewModel.incrementQuantity(it) },
                 onDecrementQuantity = { viewModel.decrementQuantity(it) },
+                onCambiarAutomatico = { id, quitar -> if (quitar) viewModel.quitarAutomatico(id) else viewModel.volverAPonerAutomatico(id) },
                 onAddNote = { if (!ventaEnPreparacion) showNoteDialog = true },
                 // Tax is intentionally hidden in new Cobrar V1. Backend rejects
                 // non-zero tax until payment math/receipts/dashboard support it.
@@ -655,6 +656,7 @@ fun CheckoutScreen(
         // disponibilidad o ya no está), o si se abrió con una copia más vieja que la del catálogo (Codex r3 #1), se cierra y lo dice:
         // al abrir, cada vez que cambia el catálogo y otra vez al tocar «Agregar al carrito».
         val catalogoAlAbrir = remember(product) { products }
+        val automatico = remember(product) { viewModel.automaticoPara(product) }
         val cerrarPorqueCambio: () -> Unit = {
             productForModifiers = null
             scope.launch { snackbarHostState.showSnackbar("El producto cambió: ábrelo otra vez") }
@@ -676,10 +678,11 @@ fun CheckoutScreen(
                     if (hojaVencida(product, catalogoAlAbrir, viewModel.products.value)) {
                         cerrarPorqueCambio()
                     } else {
-                        viewModel.addProduct(product, modifiers = selectedModifiers)
+                        viewModel.addProduct(product, modifiers = selectedModifiers, automatico = automatico)
                         productForModifiers = null
                     }
                 },
+                automatico = automatico,
             )
         }
     }

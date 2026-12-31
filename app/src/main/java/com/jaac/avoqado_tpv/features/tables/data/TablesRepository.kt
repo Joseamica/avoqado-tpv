@@ -3,6 +3,7 @@ package com.jaac.avoqado_tpv.features.tables.data
 import android.os.SystemClock
 import com.google.gson.Gson
 import com.google.gson.JsonObject
+import com.jaac.avoqado_tpv.core.data.local.ReglasDeCaja
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.core.data.network.parseBackendErrorCode
 import com.jaac.avoqado_tpv.core.data.network.parseBackendErrorMessage
@@ -98,6 +99,8 @@ class TablesRepository @Inject constructor(
     private val permissionsRepository: PermissionsRepository,
     /** hz:f0b1dac7:D1: el cierre en $0.00 en vivo ([cerrarEnCero]). */
     private val cierreEnCeroApi: CierreEnCeroApi,
+    /** hz:2eb4740a:D13: los descuentos que se ponen solos bajan con el menú ([getProducts]). */
+    private val reglasDeCaja: ReglasDeCaja,
 ) {
     private val gson = Gson()
 
@@ -422,13 +425,17 @@ class TablesRepository @Inject constructor(
      * `modifierGroups` para el sheet de modificadores.
      */
     suspend fun getProducts(venueId: String): Result<List<MenuProduct>> = try {
+        val marca = reglasDeCaja.marcaDeSalida()
         val response = api.getProducts(venueId)
         val data = response.body()?.data
         val catalogAt = response.body()?.catalogAt
         if (response.isSuccessful && data != null) {
             // hz:d5513640:D1: lo de una categoría desactivada en el panel no se ofrece, igual que en el menú guardado
             // ([CatalogoGuardado.disponibles]). Sin categoría, se vende.
-            Result.success(data.filter { it.active && it.category?.active != false }.map { it.toMenuProduct(catalogAt) })
+            val productos = data.filter { it.active && it.category?.active != false }.map { it.toMenuProduct(catalogAt) }
+            // Antes de devolverlos: ninguno se puede agregar sin que la terminal ya sepa su descuento.
+            reglasDeCaja.guardar(venueId, response.body()?.automaticos, catalogAt, marca.alSalir(response.raw().sentRequestAtMillis))
+            Result.success(productos)
         } else {
             Result.failure(
                 BackendHttpException(

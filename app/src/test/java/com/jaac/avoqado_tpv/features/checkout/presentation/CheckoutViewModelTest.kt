@@ -13,6 +13,7 @@ import com.jaac.avoqado_tpv.core.data.local.mappers.toCategoryEntities
 import com.jaac.avoqado_tpv.core.data.local.mappers.toEntities
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.domain.variantes.EntradaDeCatalogo
+import com.jaac.avoqado_tpv.features.checkout.sinAutomaticos
 import com.jaac.avoqado_tpv.features.checkout.data.ActiveCartState
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItemType
 import com.jaac.avoqado_tpv.features.checkout.domain.model.MosaicShortcut
@@ -115,7 +116,7 @@ class CheckoutViewModelTest {
         productCategoryDao = mockk(relaxed = true)
         catalogoGuardado = mockk()
         connectionStateManager = ConnectionStateManager() // real: arranca con red
-        permisos = mockk(relaxed = true) { coEvery { hasPermission(any()) } returns true }
+        permisos = mockk(relaxed = true) { coEvery { hasPermission(any()) } returns true; every { ultimaListaGuardada() } returns setOf("orders:create") }
         autorizacion = mockk()
         coEvery { autorizacion.paraCortesia(any(), any(), any()) } returns Autorizacion.NoHaceFalta
 
@@ -164,6 +165,7 @@ class CheckoutViewModelTest {
             io.mockk.every { contarConProblema(any()) } returns kotlinx.coroutines.flow.MutableStateFlow(0)
         },
         autorizacionDeGerente = autorizacion,
+        ponAutomaticos = sinAutomaticos(),
         permissionsRepository = permisos,
     )
 

@@ -8,6 +8,7 @@ import com.google.common.truth.Truth.assertThat
 import com.google.gson.JsonParser
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
+import com.jaac.avoqado_tpv.features.checkout.sinAutomaticos
 import com.jaac.avoqado_tpv.features.checkout.data.ActiveCartState
 import com.jaac.avoqado_tpv.features.checkout.domain.armarPedidoParaMobile
 import com.jaac.avoqado_tpv.features.checkout.domain.model.MosaicShortcut
@@ -97,8 +98,10 @@ class CheckoutCatalogAtTest {
             autorizacionDeGerente = mockk {
                 coEvery { paraCortesia(any(), any(), any()) } returns com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizacion.NoHaceFalta
             },
+            ponAutomaticos = sinAutomaticos(),
             permissionsRepository = mockk(relaxed = true) {
                 io.mockk.coEvery { hasPermission(any()) } returns true
+                io.mockk.every { ultimaListaGuardada() } returns setOf("orders:create")
             },
         )
     }

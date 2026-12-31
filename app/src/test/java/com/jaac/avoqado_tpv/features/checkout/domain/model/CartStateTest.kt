@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.checkout.domain.model
 
+import com.jaac.avoqado_tpv.features.checkout.horaFeliz
 import com.jaac.avoqado_tpv.features.ordering.domain.Discount
 import com.jaac.avoqado_tpv.features.ordering.domain.DiscountScope
 import com.jaac.avoqado_tpv.features.ordering.domain.DiscountType
@@ -192,6 +193,27 @@ class CartStateTest {
 
         assertEquals(100, state.discountCents)
         assertEquals(0, state.totalCents)
+    }
+
+    // hz:2eb4740a:D13 · El descuento de cuenta va sobre lo que quedó después de los que se pusieron solos.
+    @Test
+    fun `un descuento de cuenta se calcula sobre el producto ya rebajado`() {
+        val venta = ventaDe(5000).run { copy(items = items.map { it.copy(automatico = horaFeliz) }) }
+        assertEquals(4000, venta.subtotalCents)
+        assertEquals(listOf(400, 3600), venta.copy(manualDiscountPercent = 10).run { listOf(discountCents, totalCents) })
+        assertEquals(listOf(400, 3600), venta.copy(orderDiscount = percentageDiscount(10)).run { listOf(discountCents, totalCents) })
+    }
+
+    /** Allá el cupón se calcula en punto flotante y el descuento del catálogo en decimal exacto: un centavo de diferencia. */
+    @Test
+    fun `un cupon en porcentaje rebaja lo mismo que en el SERVIDOR y uno del catalogo sigue exacto`() {
+        val catalogo = percentageDiscount(0).copy(value = BigDecimal("19.9"))
+        val cupon = catalogo.copy(couponCode = "PROMO")
+        assertEquals(1095, ventaDe(5500).copy(orderDiscount = catalogo).discountCents)
+        assertEquals(1094, ventaDe(5500).copy(orderDiscount = cupon).discountCents)
+        assertEquals(500, ventaDe(5500).copy(orderDiscount = cupon.copy(maxDiscountAmount = BigDecimal("5.00"))).discountCents)
+        assertEquals(5500, ventaDe(5500).copy(orderDiscount = cupon.copy(value = BigDecimal(150))).discountCents)
+        assertEquals(1000, ventaDe(5500).copy(orderDiscount = cupon.copy(type = DiscountType.FIXED, value = BigDecimal(10))).discountCents)
     }
 
     // hz:717fda70:D1 · Lo que rebaja el descuento a mano se calcula sobre lo que hay ahora en la venta.

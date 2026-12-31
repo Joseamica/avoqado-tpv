@@ -26,8 +26,15 @@ import com.jaac.avoqado_tpv.features.shift.domain.Shift
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import timber.log.Timber
 import java.math.BigDecimal
@@ -114,6 +121,24 @@ class ShiftViewModel @Inject constructor(
     val localHistory = _localHistory.asStateFlow()
     private val _localReview = MutableStateFlow<LocalCajaReview?>(null)
     val localReview = _localReview.asStateFlow()
+
+    /** hz:ce2d6088:D3 · La caja que se volvió a mandar desde «Registros de esta caja». */
+    private val cajaReenviada = MutableStateFlow<String?>(null)
+
+    /**
+     * hz:ce2d6088:D3 · Lo que esa ventana dice de la apertura. Sigue a la caja y no al toque: con la ventana abierta el SERVIDOR la puede aceptar o
+     * volver a rechazar (Codex código r1 #2). Va aparte de [localReview] para no depender de su «Consultando…» ni tapar su error.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val avisoDeLaApertura: StateFlow<String?> = combine(_localReview.map { it?.sessionId }.distinctUntilChanged(), cajaReenviada,
+        shiftRepository.shiftChanges.onStart { emit(Unit) }) { caja, reenviada, _ -> caja to (caja == reenviada) }
+        .mapLatest { (caja, reenviada) ->
+            val venue = secureStorage.getVenueId()
+            if (caja == null || venue == null) null
+            else try { shiftRepository.avisoDeLaApertura(venue, caja, reenviada) }
+                catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (error: Exception) { Timber.w(error, "No se pudo leer cómo va la apertura de esta caja"); null }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), null) // 0: al abrir otra caja no sale el aviso de la anterior
 
     // Pull-to-refresh state
     /** M-4: al cerrar se le pregunta a Avoqado hasta 5 s (D3); mientras tanto la pantalla dice que está cerrando. */
@@ -969,12 +994,17 @@ class ShiftViewModel @Inject constructor(
         fun soltar() { if (_localReview.value === owner) _localReview.value = owner.copy(busy = false, error = TEXTO_SESION_CAMBIO_EN_LA_LISTA) }
         viewModelScope.launch {
             try {
+                suspend fun reenviar() { if (shiftRepository.reenviarCajaRechazada(venue, sessionId)) cajaReenviada.value = sessionId }
+                // El toque primero, con la última lista guardada: preguntar el permiso puede esperar al SERVIDOR, y si mientras cierran la
+                // ventana la caja debe quedar formada igual (Codex código r1 #1).
+                val yaPuede = PermissionsRepository.enLaUltimaListaEfectiva(secureStorage, "shifts:read")
+                if (enviar && yaPuede) reenviar()
                 if (!permissionsRepository.hasPermission("shifts:read")) {
                     if (vigente()) _localReview.value = owner.copy(busy = false, error = TEXTO_SIN_PERMISO_DE_REVISAR) else soltar()
                     return@launch
                 }
                 if (!vigente()) { soltar(); return@launch }
-                val reenvio = if (enviar) shiftRepository.reenviarCajaRechazada(venue, sessionId) else null
+                if (enviar && !yaPuede) reenviar()
                 val page = shiftRepository.obligacionesDelCierreLocal(venue, sessionId, offset)
                 val cash = shiftRepository.efectivoRevisableDelCierre(venue, page)
                 val rechazos = rechazosDeReembolsos(venue, page)
@@ -987,7 +1017,7 @@ class ShiftViewModel @Inject constructor(
                 // Codex r3 #2 (y r4 #1): un permiso recién dado llega con «Actualizar / enviar», que vuelve a pedir la lista de permisos
                 // arriba (shifts:read). Preguntarlo aparte en segundo plano ponía en fila dos esperas al SERVIDOR.
                 if (vigente()) _localReview.value = owner.copy(page = page, cashEligible = cash, refundRejections = rechazos.orEmpty(),
-                    puedeLiberarReembolsos = puedeLiberar, busy = false, error = reenvio ?: aviso)
+                    puedeLiberarReembolsos = puedeLiberar, busy = false, error = aviso)
                 else soltar()
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
               catch (error: Exception) { if (vigente()) _localReview.value = owner.copy(busy = false,

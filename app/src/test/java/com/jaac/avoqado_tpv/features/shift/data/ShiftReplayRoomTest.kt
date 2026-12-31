@@ -20,7 +20,9 @@ import com.jaac.avoqado_tpv.features.payment.domain.sync.SyncOutcome
 import com.jaac.avoqado_tpv.features.payment.domain.usecase.SubirVentaGuardadaUseCase
 import com.jaac.avoqado_tpv.features.shift.data.dto.*
 import com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository
+import com.jaac.avoqado_tpv.features.shift.data.repository.TEXTO_CAJA_ACEPTADA
 import com.jaac.avoqado_tpv.features.shift.data.repository.TEXTO_CAJA_REENVIADA
+import com.jaac.avoqado_tpv.features.shift.data.repository.TEXTO_CAJA_SE_PUEDE_REENVIAR
 import com.jaac.avoqado_tpv.features.shift.data.repository.TEXTO_CAJA_YA_NO_SE_REENVIA
 import com.jaac.avoqado_tpv.features.shift.domain.CashReconciliationAction
 import io.mockk.*
@@ -308,22 +310,26 @@ class ShiftReplayRoomTest {
         // Sin el toque no se manda sola.
         repo.sincronizarAperturasLocales(venue); repo.sincronizarCierresLocales(venue)
         assertThat(events).isEmpty()
+        assertThat(repo.avisoDeLaApertura(venue, a.localSessionId, reenviada = false)).isEqualTo(TEXTO_CAJA_SE_PUEDE_REENVIAR)
         var notices = 0
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { repo.shiftChanges.collect { notices++ } }
 
-        assertThat(repo.reenviarCajaRechazada(venue, a.localSessionId)).isEqualTo(TEXTO_CAJA_REENVIADA)
+        assertThat(repo.reenviarCajaRechazada(venue, a.localSessionId)).isTrue()
         runCurrent()
         assertThat(notices).isEqualTo(1)
         val formada = db.localShiftSessionDao().leer(venue, a.localSessionId)!!
         assertThat(formada.openingStatus).isEqualTo("PENDING")
         assertThat(formada.lastError.orEmpty()).doesNotContain("Apertura HTTP")
         assertThat(formada.openingRequestJson).isEqualTo(a.openingRequestJson)
+        assertThat(repo.avisoDeLaApertura(venue, a.localSessionId, reenviada = true)).isEqualTo(TEXTO_CAJA_REENVIADA)
+        assertThat(repo.avisoDeLaApertura(venue, a.localSessionId, reenviada = false)).isNull() // como cualquier otra por enviar
         // Un segundo toque antes de la pasada no cambia nada.
-        assertThat(repo.reenviarCajaRechazada(venue, a.localSessionId)).isNull()
+        assertThat(repo.reenviarCajaRechazada(venue, a.localSessionId)).isFalse()
 
         repo.sincronizarAperturasLocales(venue)
         repo.sincronizarCierresLocales(venue)
         assertThat(events).containsExactly("open:${a.localSessionId}") // el cierre espera su venta
+        assertThat(repo.avisoDeLaApertura(venue, a.localSessionId, reenviada = true)).isEqualTo(TEXTO_CAJA_ACEPTADA)
         assertThat(subir()(saleA.toQueuedPayment())).isEqualTo(SyncOutcome.Synced)
         db.pendingPaymentDao().markSynced(saleA.id, saleA.claimToken!!)
         repo.sincronizarCierresLocales(venue)
@@ -336,12 +342,13 @@ class ShiftReplayRoomTest {
     @Test fun `D3 si la vuelve a rechazar queda como estaba y se puede intentar otra vez`() = runTest {
         val a = rechazada()
         repeat(2) {
-            assertThat(repo.reenviarCajaRechazada(venue, a.localSessionId)).isEqualTo(TEXTO_CAJA_REENVIADA)
+            assertThat(repo.reenviarCajaRechazada(venue, a.localSessionId)).isTrue()
             repo.sincronizarAperturasLocales(venue)
             val otraVez = db.localShiftSessionDao().leer(venue, a.localSessionId)!!
             assertThat(otraVez.openingStatus).isEqualTo("REVIEW")
             assertThat(otraVez.lastError).startsWith("Apertura HTTP 422")
             assertThat(otraVez.claimToken).isNull()
+            assertThat(repo.avisoDeLaApertura(venue, a.localSessionId, reenviada = true)).isEqualTo(TEXTO_CAJA_SE_PUEDE_REENVIAR)
         }
         coVerify(exactly = 3) { api.openShift(venue, any()) }
     }
@@ -387,20 +394,23 @@ class ShiftReplayRoomTest {
         // El SERVIDOR ya la aceptaría, pero la ligaría a B: su efectivo caería en el corte de B.
         serveOpens(events)
         val antes = db.localShiftSessionDao().leer(venue, a.localSessionId)
-        assertThat(repo.reenviarCajaRechazada(venue, a.localSessionId)).isEqualTo(TEXTO_CAJA_YA_NO_SE_REENVIA)
+        assertThat(repo.reenviarCajaRechazada(venue, a.localSessionId)).isFalse()
+        assertThat(repo.avisoDeLaApertura(venue, a.localSessionId, reenviada = true)).isEqualTo(TEXTO_CAJA_YA_NO_SE_REENVIA)
         assertThat(db.localShiftSessionDao().leer(venue, a.localSessionId)).isEqualTo(antes)
         // Tampoco con B ya cerrada y al abrir una tercera.
         repo.guardarCierreLocal(venue, b.localSessionId, CashReconciliationAction.SKIPPED).getOrThrow()
         repo.sincronizarCierresLocales(venue)
-        assertThat(repo.reenviarCajaRechazada(venue, a.localSessionId)).isEqualTo(TEXTO_CAJA_YA_NO_SE_REENVIA)
+        assertThat(repo.reenviarCajaRechazada(venue, a.localSessionId)).isFalse()
+        assertThat(repo.avisoDeLaApertura(venue, a.localSessionId, reenviada = true)).isEqualTo(TEXTO_CAJA_YA_NO_SE_REENVIA)
         val c = local()
         assertThat(db.localShiftSessionDao().leer(venue, a.localSessionId)).isEqualTo(antes)
         // Con C rechazada también, tocar A no mueve a C; tocar C sí la manda, y A se queda.
         serveOpens(events, rechaza = setOf(c.localSessionId))
         repo.sincronizarAperturasLocales(venue)
-        assertThat(repo.reenviarCajaRechazada(venue, a.localSessionId)).isEqualTo(TEXTO_CAJA_YA_NO_SE_REENVIA)
+        assertThat(repo.reenviarCajaRechazada(venue, a.localSessionId)).isFalse()
+        assertThat(repo.avisoDeLaApertura(venue, a.localSessionId, reenviada = true)).isEqualTo(TEXTO_CAJA_YA_NO_SE_REENVIA)
         assertThat(db.localShiftSessionDao().leer(venue, c.localSessionId)!!.openingStatus).isEqualTo("REVIEW")
-        assertThat(repo.reenviarCajaRechazada(venue, c.localSessionId)).isEqualTo(TEXTO_CAJA_REENVIADA)
+        assertThat(repo.reenviarCajaRechazada(venue, c.localSessionId)).isTrue()
         repo.sincronizarAperturasLocales(venue)
         assertThat(events.count { it == "open:${c.localSessionId}" }).isEqualTo(2)
         assertThat(events.count { it == "open:${a.localSessionId}" }).isEqualTo(1)
@@ -419,7 +429,7 @@ class ShiftReplayRoomTest {
         events.clear()
         serveOpens(events, idDe = mapOf(b.localSessionId to remoteB)); serveCloses(events)
 
-        assertThat(repo.reenviarCajaRechazada(venue, b.localSessionId)).isEqualTo(TEXTO_CAJA_REENVIADA)
+        assertThat(repo.reenviarCajaRechazada(venue, b.localSessionId)).isTrue()
         repeat(2) { repo.sincronizarAperturasLocales(venue); repo.sincronizarCierresLocales(venue) }
         assertThat(events).containsExactly("open:${a.localSessionId}", "close:${a.localSessionId}",
             "open:${b.localSessionId}", "close:${b.localSessionId}").inOrder()
@@ -429,7 +439,7 @@ class ShiftReplayRoomTest {
         val a = rechazada()
         val saleA = sale()
         serveOpens(mutableListOf())
-        assertThat(repo.reenviarCajaRechazada(venue, a.localSessionId)).isEqualTo(TEXTO_CAJA_REENVIADA)
+        assertThat(repo.reenviarCajaRechazada(venue, a.localSessionId)).isTrue()
         repo.sincronizarAperturasLocales(venue)
         assertThat(db.localShiftSessionDao().abierta(venue)!!.serverShiftId).isEqualTo(remote)
         assertThat(subir()(saleA.toQueuedPayment())).isEqualTo(SyncOutcome.Synced)
@@ -437,14 +447,14 @@ class ShiftReplayRoomTest {
 
     @Test fun `D3 volver a mandar no toca una caja confirmada, una por enviar ni la de otra sucursal`() = runTest {
         val a = local()
-        assertThat(repo.reenviarCajaRechazada(venue, a.localSessionId)).isNull() // por enviar
+        assertThat(repo.reenviarCajaRechazada(venue, a.localSessionId)).isFalse() // por enviar
         repo.registrarResultadoAperturaLocal(venue, a.localSessionId, remote(local = a.localSessionId)).getOrThrow()
         val confirmada = db.localShiftSessionDao().leer(venue, a.localSessionId)
-        assertThat(repo.reenviarCajaRechazada(venue, a.localSessionId)).isNull()
+        assertThat(repo.reenviarCajaRechazada(venue, a.localSessionId)).isFalse()
         assertThat(db.localShiftSessionDao().leer(venue, a.localSessionId)).isEqualTo(confirmada)
         val ajena = a.copy(localSessionId = "c00000000000000000000000f", venueId = "v2", openingStatus = "REVIEW", localStatus = "CLOSED", openSlot = null)
         db.localShiftSessionDao().insertar(ajena)
-        assertThat(repo.reenviarCajaRechazada(venue, ajena.localSessionId)).isNull()
+        assertThat(repo.reenviarCajaRechazada(venue, ajena.localSessionId)).isFalse()
         repo.guardarCierreLocal(venue, a.localSessionId, CashReconciliationAction.SKIPPED).getOrThrow()
         local()
         assertThat(db.localShiftSessionDao().leer("v2", ajena.localSessionId)).isEqualTo(ajena)

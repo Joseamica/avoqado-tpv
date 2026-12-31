@@ -13,6 +13,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
+import com.jaac.avoqado_tpv.features.shift.domain.LocalShiftObligation
+import com.jaac.avoqado_tpv.features.shift.domain.LocalShiftObligationPage
 import com.jaac.avoqado_tpv.features.shift.domain.Shift
 import com.jaac.avoqado_tpv.features.shift.domain.ShiftStatus
 import com.jaac.avoqado_tpv.features.tables.presentation.ActividadSinRecursos
@@ -85,6 +87,18 @@ class CerrarCajaRechazadaTest {
     @Test fun `contando el efectivo de una caja normal no sale el aviso`() {
         pintar(false, conConteo = true)
         compose.onNodeWithText("Cuenta todo el efectivo físico antes de cerrar la caja.").assertIsDisplayed()
+    }
+
+    /** hz:ce2d6088:D3 (Codex código r1 #3): el aviso de la apertura tapaba el del reembolso. Y «1 registros» era un error de escritura. */
+    @Test fun `registros de esta caja dice los dos avisos y cuenta en singular`() {
+        val pago = LocalShiftObligation("PAYMENT", "7", 1, "MANAGED", null)
+        compose.setContent { AvoqadoTheme { MaterialTheme(typography = Typography()) {
+            LocalCajaReviewDialog(LocalCajaReview("s", LocalShiftObligationPage(1, listOf(pago), 0), error = "No se pudo leer el motivo de un reembolso."),
+                "El servidor no aceptó la apertura de esta caja.", onDismiss = {}, onPage = {}, onCash = {}, onCrypto = {}, onRetry = {})
+        } } }
+        compose.onNodeWithText("El servidor no aceptó la apertura de esta caja.").assertIsDisplayed()
+        compose.onNodeWithText("No se pudo leer el motivo de un reembolso.").assertIsDisplayed()
+        compose.onNodeWithText("1 registro que el cierre espera").assertIsDisplayed()
     }
 
     @Test fun `las demas cajas dicen lo de siempre`() {

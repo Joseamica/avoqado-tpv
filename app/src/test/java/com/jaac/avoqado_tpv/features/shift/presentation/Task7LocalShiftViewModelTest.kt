@@ -20,6 +20,7 @@ import io.mockk.*
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.*
 import org.junit.After
 import org.junit.Before
@@ -409,23 +410,69 @@ class Task7LocalShiftViewModelTest {
         assertThat(vm.localReview.value?.cashEligible).containsExactly(5L)
     }
 
-    /** hz:ce2d6088:D3 · Abrir la ventana sólo enseña; «Actualizar / enviar» vuelve a mandar la caja rechazada y lo dice ahí mismo. */
-    @Test fun `actualizar enviar vuelve a mandar la caja rechazada y abrir la ventana no`() = runTest {
-        val page = LocalShiftObligationPage(0, emptyList(), 0)
-        coEvery { repo.obligacionesDelCierreLocal("venue", row.localSessionId, 0) } returns page
+    private fun ventanaConRegistros() {
+        coEvery { repo.obligacionesDelCierreLocal("venue", row.localSessionId, 0) } returns LocalShiftObligationPage(0, emptyList(), 0)
         coEvery { repo.efectivoRevisableDelCierre("venue", any()) } returns emptySet()
-        coEvery { repo.reenviarCajaRechazada("venue", row.localSessionId) } returns "Se volvió a mandar"
+        coEvery { repo.reenviarCajaRechazada("venue", row.localSessionId) } returns true
+    }
+
+    /** hz:ce2d6088:D3 · Abrir la ventana sólo enseña; «Actualizar / enviar» vuelve a mandar la caja rechazada. */
+    @Test fun `actualizar enviar vuelve a mandar la caja rechazada y abrir la ventana no`() = runTest {
+        ventanaConRegistros()
         val vm = vm(); runCurrent(); vm.reviewLocalCaja(row.localSessionId); runCurrent()
         coVerify(exactly = 0) { repo.reenviarCajaRechazada(any(), any()) }
-        assertThat(vm.localReview.value?.error).isNull()
         vm.reviewLocalCaja(row.localSessionId, enviar = true); runCurrent()
         coVerify(exactly = 1) { repo.reenviarCajaRechazada("venue", row.localSessionId) }
-        assertThat(vm.localReview.value?.error).isEqualTo("Se volvió a mandar")
         assertThat(vm.localReview.value?.busy).isFalse()
+        // Con la lista de permisos ya guardada tampoco la manda dos veces.
+        every { storage.getString("permissions_cache", null) } returns "venue|staff\nshifts:read"
+        vm.reviewLocalCaja(row.localSessionId, enviar = true); runCurrent()
+        coVerify(exactly = 2) { repo.reenviarCajaRechazada(any(), any()) }
         // Quien no puede ver la caja no la manda.
+        every { storage.getString("permissions_cache", null) } returns "venue|staff\nhome:read"
         coEvery { permissions.hasPermission("shifts:read") } returns false
         vm.reviewLocalCaja(row.localSessionId, enviar = true); runCurrent()
+        coVerify(exactly = 2) { repo.reenviarCajaRechazada(any(), any()) }
+    }
+
+    /** Codex código r1 #1: con los permisos vencidos el toque esperaba al SERVIDOR, y cerrar la ventana en ese rato lo perdía. */
+    @Test fun `cerrar la ventana mientras el servidor no contesta no pierde el toque`() = runTest {
+        ventanaConRegistros()
+        every { storage.getString("permissions_cache", null) } returns "venue|staff\nshifts:read"
+        val servidor = CompletableDeferred<Boolean>()
+        val vm = vm(); runCurrent()
+        coEvery { permissions.hasPermission("shifts:read") } coAnswers { servidor.await() }
+        vm.reviewLocalCaja(row.localSessionId, enviar = true); runCurrent()
+        vm.dismissLocalReview(); runCurrent()
+        coVerify(exactly = 1) { repo.reenviarCajaRechazada("venue", row.localSessionId) }
+        servidor.complete(true); runCurrent()
         coVerify(exactly = 1) { repo.reenviarCajaRechazada(any(), any()) }
+        assertThat(vm.localReview.value).isNull()
+    }
+
+    /** Codex código r1 #2: con la ventana abierta el SERVIDOR la vuelve a rechazar (o la acepta) y el aviso lo dice, también en «Consultando…». */
+    @Test fun `el aviso de la apertura sigue a la caja mientras la ventana esta abierta`() = runTest {
+        ventanaConRegistros()
+        var estado = "rechazada"
+        coEvery { repo.avisoDeLaApertura("venue", row.localSessionId, any()) } answers { "$estado ${thirdArg<Boolean>()}" }
+        val vm = vm(); runCurrent()
+        val oye = launch { vm.avisoDeLaApertura.collect {} }; runCurrent()
+        assertThat(vm.avisoDeLaApertura.value).isNull()
+        vm.reviewLocalCaja(row.localSessionId); runCurrent()
+        assertThat(vm.avisoDeLaApertura.value).isEqualTo("rechazada false")
+        estado = "por enviar"; vm.reviewLocalCaja(row.localSessionId, enviar = true); runCurrent()
+        assertThat(vm.avisoDeLaApertura.value).isEqualTo("por enviar true")
+        val servidor = CompletableDeferred<Boolean>()
+        coEvery { permissions.hasPermission("shifts:read") } coAnswers { servidor.await() }
+        vm.reviewLocalCaja(row.localSessionId); runCurrent()
+        assertThat(vm.localReview.value?.busy).isTrue()
+        estado = "rechazada"; changes.emit(Unit); runCurrent()
+        assertThat(vm.avisoDeLaApertura.value).isEqualTo("rechazada true")
+        servidor.complete(true); runCurrent()
+        assertThat(vm.localReview.value?.busy).isFalse()
+        vm.dismissLocalReview(); runCurrent()
+        assertThat(vm.avisoDeLaApertura.value).isNull()
+        oye.cancel()
     }
 
     private fun reembolso(key: String, permanent: Boolean, lastError: String?) =

@@ -262,7 +262,8 @@ fun ShiftScreen(
         // Dialogs
         localReview?.let { review ->
             val context = LocalContext.current
-            LocalCajaReviewDialog(review, viewModel::dismissLocalReview,
+            val avisoDeLaApertura by viewModel.avisoDeLaApertura.collectAsStateWithLifecycle()
+            LocalCajaReviewDialog(review, avisoDeLaApertura, viewModel::dismissLocalReview,
                 onPage = { viewModel.reviewLocalCaja(review.sessionId, it) },
                 onCash = viewModel::acknowledgeLocalCash, onCrypto = viewModel::queryLocalCrypto,
                 onRefundSeen = viewModel::acknowledgeLocalRefund,

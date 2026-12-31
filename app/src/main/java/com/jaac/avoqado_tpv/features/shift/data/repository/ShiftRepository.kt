@@ -34,9 +34,12 @@ import javax.inject.Singleton
 /** hz:f0b1dac7:D1: la caja se abrió sin red y el SERVIDOR todavía no la confirma. */
 const val CAJA_SE_ESTA_ABRIENDO = "La caja todavía se está abriendo en el servidor. Intenta en unos segundos."
 
-/** hz:ce2d6088:D3 · Lo que contesta «Actualizar / enviar» sobre una caja cuya apertura rechazó el SERVIDOR. */
+/** hz:ce2d6088:D3 · Lo que dice «Registros de esta caja» de una apertura que rechazó el SERVIDOR ([ShiftRepository.avisoDeLaApertura]). */
+internal const val TEXTO_CAJA_SE_PUEDE_REENVIAR =
+    "El servidor no aceptó la apertura de esta caja. Toca «Actualizar / enviar» para volver a mandarla."
 internal const val TEXTO_CAJA_REENVIADA =
     "Esta caja se vuelve a mandar en cuanto haya internet. Si el servidor la acepta, sus cobros en efectivo se registran solos."
+internal const val TEXTO_CAJA_ACEPTADA = "El servidor ya aceptó esta caja. Sus cobros en efectivo se registran solos."
 internal const val TEXTO_CAJA_YA_NO_SE_REENVIA =
     "Después de esta caja ya se abrió otra en esta terminal, así que no se puede volver a mandar desde aquí. Lo cobrado sigue guardado: escribe a soporte de Avoqado."
 
@@ -905,21 +908,37 @@ class ShiftRepository(
         }
     }
 
-    /** hz:ce2d6088:D3 · Una persona pidió volver a mandar esta caja. null: su apertura no estaba rechazada; si no, qué decirle. */
-    suspend fun reenviarCajaRechazada(venueId: String, localSessionId: String): String? {
+    /**
+     * hz:ce2d6088:D3 · Una persona pide volver a mandar una caja cuya apertura rechazó el SERVIDOR. Sólo toca Room: no espera a la red.
+     * `true` si quedó formada otra vez; qué decir en la pantalla lo contesta [avisoDeLaApertura].
+     */
+    suspend fun reenviarCajaRechazada(venueId: String, localSessionId: String): Boolean {
         val dao = database.localShiftSessionDao()
-        val texto = database.withTransaction {
-            val row = dao.leer(venueId, localSessionId)?.takeIf { it.openingStatus == "REVIEW" } ?: return@withTransaction null
+        val reenviada = database.withTransaction {
+            val row = dao.leer(venueId, localSessionId)?.takeIf { it.openingStatus == "REVIEW" } ?: return@withTransaction false
             val ultima = dao.ultimaSinRechazar(venueId)
-            if (row.createdAt <= ultima) return@withTransaction TEXTO_CAJA_YA_NO_SE_REENVIA
-            dao.reenviarAperturasRechazadas(venueId, ultima, System.currentTimeMillis())
-            TEXTO_CAJA_REENVIADA
+            row.createdAt > ultima && dao.reenviarAperturasRechazadas(venueId, ultima, System.currentTimeMillis()) > 0
         }
-        if (texto == TEXTO_CAJA_REENVIADA) {
+        if (reenviada) {
             despertarReplay(venueId, localSessionId, nuevaIntencion = true)
             _shiftChanges.tryEmit(Unit)
         }
-        return texto
+        return reenviada
+    }
+
+    /**
+     * hz:ce2d6088:D3 · Lo que «Registros de esta caja» dice de la apertura, leído de la fila y no de lo que pasó al tocar: con la ventana abierta el
+     * SERVIDOR la puede volver a rechazar (Codex código r1 #2). [reenviada]: desde esta ventana se volvió a mandar.
+     */
+    suspend fun avisoDeLaApertura(venueId: String, localSessionId: String, reenviada: Boolean): String? {
+        val dao = database.localShiftSessionDao()
+        val row = dao.leer(venueId, localSessionId) ?: return null
+        return when {
+            row.openingStatus == "REVIEW" -> if (row.createdAt > dao.ultimaSinRechazar(venueId)) TEXTO_CAJA_SE_PUEDE_REENVIAR else TEXTO_CAJA_YA_NO_SE_REENVIA
+            !reenviada -> null
+            row.openingStatus == "CONFIRMED" -> TEXTO_CAJA_ACEPTADA
+            else -> TEXTO_CAJA_REENVIADA
+        }
     }
 
     suspend fun guardarCierreLocal(

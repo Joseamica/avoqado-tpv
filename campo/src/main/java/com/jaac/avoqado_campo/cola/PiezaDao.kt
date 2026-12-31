@@ -41,7 +41,7 @@ abstract class PiezaDao {
         """SELECT COUNT(*) AS total,
            COALESCE(SUM(tipo = 'VENTA'), 0) AS ventas,
            COALESCE(SUM(tipo = 'EVIDENCIA'), 0) AS fotos,
-           COALESCE(SUM(tipo IN ('ENTRADA','SALIDA')), 0) AS checadas,
+           COALESCE(SUM(tipo IN ('ENTRADA','SALIDA','COMIDA_INICIO','COMIDA_FIN')), 0) AS checadas,
            COALESCE(SUM(tipo IN ('CUSTODIA_ACEPTAR','CUSTODIA_RECHAZAR')), 0) AS custodia
            FROM piezas WHERE estado IN ('PENDIENTE','RETENIDA','RECHAZADA')"""
     )
@@ -83,11 +83,12 @@ abstract class PiezaDao {
     @Query("SELECT * FROM piezas WHERE dependeDe = :llave AND estado IN ('PENDIENTE','RETENIDA','RECHAZADA') ORDER BY id")
     abstract suspend fun hijosPorSubir(llave: String): List<Pieza>
 
-    /** P12 + R2-5: lo terminal viejo, salvo si un hijo vivo depende de él o es la entrada del turno. */
+    /** P12 + R2-5: lo terminal viejo, salvo si un hijo vivo depende de él o es la entrada (o la comida) del turno. */
     @Query(
         """DELETE FROM piezas WHERE estado IN ('HECHA','DESCARTADA') AND creadaAt < :ms
            AND NOT EXISTS (SELECT 1 FROM piezas h WHERE h.dependeDe = piezas.llave AND h.estado NOT IN ('HECHA','DESCARTADA'))
-           AND llave NOT IN (SELECT llaveEntrada FROM turno WHERE llaveEntrada IS NOT NULL)"""
+           AND llave NOT IN (SELECT llaveEntrada FROM turno WHERE llaveEntrada IS NOT NULL)
+           AND llave NOT IN (SELECT comidaLlave FROM turno WHERE comidaLlave IS NOT NULL)"""
     )
     abstract suspend fun purgarTerminalesAntesDe(ms: Long)
 
@@ -120,21 +121,44 @@ abstract class PiezaDao {
         val texto = requireNotNull(TEXTO_DEL_HIJO[motivoHijos]) { "Motivo desconocido: $motivoHijos" }
         val p = porId(id) ?: return
         actualizar(p.copy(estado = EstadoPieza.DESCARTADA))
-        hijosPorSubir(p.llave).forEach {
-            actualizar(it.copy(estado = EstadoPieza.RECHAZADA, rechazoCode = motivoHijos, rechazoMensaje = texto, rechazoDatosJson = null))
+        soltarComida(p)
+        hijosPorSubir(p.llave).forEach { h ->
+            actualizar(h.copy(estado = EstadoPieza.RECHAZADA, rechazoCode = motivoHijos, rechazoMensaje = texto, rechazoDatosJson = null))
+            soltarComida(h)
+            // El fin de la comida cuelga de su inicio: sin esto se quedaría esperando para siempre.
+            hijosPorSubir(h.llave).forEach {
+                val suyo = motivoDeLosHijos(h.tipo)
+                actualizar(it.copy(estado = EstadoPieza.RECHAZADA, rechazoCode = suyo, rechazoMensaje = TEXTO_DEL_HIJO[suyo], rechazoDatosJson = null))
+            }
         }
         val t = turnoAhora()
         if (p.tipo == TipoPieza.ENTRADA && t?.llaveEntrada == p.llave) guardarTurno(t.copy(llaveEntrada = null, timeEntryId = null))
+    }
+
+    /** Un inicio de comida que no se va a registrar deja al turno sin comida: se puede volver a vender. */
+    @Transaction
+    open suspend fun soltarComida(p: Pieza) {
+        if (p.tipo != TipoPieza.COMIDA_INICIO) return
+        val t = turnoAhora() ?: return
+        if (t.comidaLlave == p.llave) guardarTurno(t.copy(comidaLlave = null, comidaInicioAt = null, comidaFinAt = null))
     }
 
     private companion object {
         val TEXTO_DEL_HIJO = mapOf(
             "SU_VENTA_SE_DESCARTO" to "Su venta ya no se va a subir",
             "SU_ENTRADA_SE_DESCARTO" to "Su entrada ya no se va a subir",
+            "SU_COMIDA_SE_DESCARTO" to "Su comida ya no se va a subir",
         )
 
         fun campo(json: String?, nombre: String): String? = runCatching {
             JsonParser.parseString(json).asJsonObject[nombre]?.takeIf { it.isJsonPrimitive }?.asString
         }.getOrNull()
     }
+}
+
+/** Por qué no va a subir lo que dependía de una pieza de este [tipo]. */
+internal fun motivoDeLosHijos(tipo: String): String = when (tipo) {
+    TipoPieza.ENTRADA -> "SU_ENTRADA_SE_DESCARTO"
+    TipoPieza.COMIDA_INICIO -> "SU_COMIDA_SE_DESCARTO"
+    else -> "SU_VENTA_SE_DESCARTO"
 }

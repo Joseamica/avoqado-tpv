@@ -117,6 +117,7 @@ class SubidorTest {
         path.endsWith("/evidencia") -> ok("""{"success":true,"verificationId":"sv1","status":"PENDING","outcome":"APPLIED","photoOutcome":"APPLIED"}""")
         path.endsWith("/checadas/entrada") -> ok("""{"timeEntryId":"te1","repetida":false,"hora":"2026-11-10T18:00:00.000Z"}""", 201)
         path.endsWith("/checadas/salida") -> ok("""{"timeEntryId":"te1","repetida":false,"hora":"2026-11-10T19:00:00.000Z"}""")
+        path.endsWith("/checadas/comida/inicio") || path.endsWith("/checadas/comida/fin") -> ok("""{"timeEntryId":"te1","repetida":false,"hora":"2026-11-10T18:00:00.000Z"}""", 201)
         path.endsWith("/custodia/aceptar") -> ok("""{"summary":{"total":1,"succeeded":1,"failed":0},"results":[]}""")
         else -> ok("""{"custodyState":"PROMOTER_REJECTED","repetida":false}""")
     }
@@ -397,6 +398,13 @@ class SubidorTest {
         assertFalse(File(fotosDe(r.fotosJson).single().archivo).exists())
     }
 
+    @Test fun `subir la entrada refresca la copia y subir la salida no`() = runBlocking {
+        encolador.entrada(quienSoy.generacion, ChecadaNueva("v1", null, null, null, null, null, "Entrada"))
+        assertTrue(subidor().vaciar().copiaPorRefrescar)
+        encolador.salida(quienSoy.generacion, ChecadaNueva("v1", null, null, null, null, null, "Salida"))
+        assertFalse(subidor().vaciar().copiaPorRefrescar)
+    }
+
     @Test fun `aceptar 3 SIMs con una fallida queda AVISO con la fila fallida`() = runBlocking {
         val p = pieza(tipo = TipoPieza.CUSTODIA_ACEPTAR)
         responder = { _, _ ->
@@ -636,5 +644,42 @@ class SubidorTest {
         assertTrue(reciente.exists())
         assertFalse(vieja.exists())
         assertTrue(viva.exists())
+    }
+
+    private suspend fun comida(tipo: String) = dao.porLlave(encolador.completarChecada(quienSoy.generacion, encolador.apartarComida(quienSoy.generacion, tipo, "v1"), null))!!
+
+    @Test fun `la entrada, la comida y la salida suben en su orden y cada una por su ruta`() = runBlocking {
+        encolador.entrada(quienSoy.generacion, ChecadaNueva("v1", null, null, null, null, null, "Entrada"))
+        val i = comida(TipoPieza.COMIDA_INICIO)
+        val f = comida(TipoPieza.COMIDA_FIN)
+        encolador.salida(quienSoy.generacion, ChecadaNueva("v1", null, null, null, null, null, "Salida"))
+        assertEquals(4, subidor().vaciar().subidas)
+        assertEquals(listOf("entrada", "inicio", "fin", "salida"), pedidos.map { it.path.substringAfterLast('/') })
+        assertEquals(i.cuerpoJson, de("/comida/inicio").single().texto)
+        assertEquals(f.cuerpoJson, de("/comida/fin").single().texto)
+    }
+
+    @Test fun `respuesta perdida en la comida - se repite el MISMO cuerpo, y un 2xx sin timeEntryId espera`() = runBlocking {
+        encolador.entrada(quienSoy.generacion, ChecadaNueva("v1", null, null, null, null, null, "Entrada"))
+        val i = comida(TipoPieza.COMIDA_INICIO)
+        responder = { path, _ -> if (path.endsWith("/comida/inicio")) ok("{}") else null }
+        subidor().vaciar()
+        assertEquals("PENDIENTE", dao.porLlave(i.llave)!!.estado)
+        responder = { _, _ -> null }
+        ahora += 16 * 60_000
+        subidor().vaciar()
+        assertEquals("HECHA", dao.porLlave(i.llave)!!.estado)
+        assertEquals(1, de("/comida/inicio").map { it.texto }.toSet().size)
+    }
+
+    @Test fun `el servidor rechaza el inicio - se puede volver a vender y su fin no se manda`() = runBlocking {
+        encolador.entrada(quienSoy.generacion, ChecadaNueva("v1", null, null, null, null, null, "Entrada"))
+        val i = comida(TipoPieza.COMIDA_INICIO)
+        comida(TipoPieza.COMIDA_FIN)
+        responder = { path, _ -> if (path.endsWith("/comida/inicio")) error(409, "YA_TIENE_SALIDA", ""","clockOutTime":"2026-11-10T20:00:00.000Z"""") else null }
+        subidor().vaciar()
+        assertEquals("RECHAZADA", dao.porLlave(i.llave)!!.estado)
+        assertNull(dao.turnoAhora()!!.comidaLlave)
+        assertTrue(de("/comida/fin").isEmpty())
     }
 }

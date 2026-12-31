@@ -110,8 +110,10 @@ data class AsistenciaDto(
 )
 data class ConfigModuloDto(val labels: EtiquetasDto?, val features: FuncionesDto?, val attendance: AsistenciaDto?)
 data class ModuloDto(val code: String?, val config: ConfigModuloDto?)
-/** 0.6.0: la salida olvidada de la sucursal, junto a `modules`; opcional (un SERVIDOR viejo no la manda). */
-data class SalidaOlvidadaDto(val salidaOlvidadaEnabled: Boolean?, val salidaOlvidadaCorte: String?, val timezone: String? = null)
+/** 0.6.0: la salida olvidada de la sucursal, junto a `modules`; 0.7.0: si aquí se registra la comida. Opcionales (un SERVIDOR viejo no los manda). */
+data class SalidaOlvidadaDto(
+    val salidaOlvidadaEnabled: Boolean?, val salidaOlvidadaCorte: String?, val timezone: String? = null, val registrarComida: Boolean? = null,
+)
 data class RespuestaModulos(val modules: List<ModuloDto?>?, val asistencia: SalidaOlvidadaDto? = null) : Validable {
     override fun valida() = modules != null
 }

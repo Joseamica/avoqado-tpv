@@ -49,6 +49,12 @@ interface CampoApi {
     @POST("tpv/campo/venues/{venueId}/checadas/salida")
     suspend fun salida(@Header("Authorization") bearer: String, @Path("venueId") venueId: String, @Body cuerpo: RequestBody): Response<ResponseBody>
 
+    @POST("tpv/campo/venues/{venueId}/checadas/comida/inicio")
+    suspend fun comidaInicio(@Header("Authorization") bearer: String, @Path("venueId") venueId: String, @Body cuerpo: RequestBody): Response<ResponseBody>
+
+    @POST("tpv/campo/venues/{venueId}/checadas/comida/fin")
+    suspend fun comidaFin(@Header("Authorization") bearer: String, @Path("venueId") venueId: String, @Body cuerpo: RequestBody): Response<ResponseBody>
+
     @POST("tpv/campo/venues/{venueId}/evidencia")
     suspend fun evidencia(@Header("Authorization") bearer: String, @Path("venueId") venueId: String, @Body cuerpo: RequestBody): Response<ResponseBody>
 

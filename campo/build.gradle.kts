@@ -25,8 +25,8 @@ android {
         applicationId = "com.jaac.avoqado_tpv.campo"
         minSdk = 27
         targetSdk = 34
-        versionCode = 7
-        versionName = "0.6.1"
+        versionCode = 8
+        versionName = "0.7.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Celulares modernos. :app conserva "armeabi" porque el SDK de Blumon lo exige.
         ndk {

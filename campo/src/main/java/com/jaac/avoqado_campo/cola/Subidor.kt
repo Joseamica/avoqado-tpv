@@ -19,7 +19,7 @@ import java.io.File
 
 /**
  * [cortadoPor]: `SIN_RED` · `REINTENTABLE` (una pieza espera) · `NECESITA_PIN` · `OTRA_SUCURSAL` · `GRACIA` (desvinculado o dado
- * de baja: sigue la Tarea 7) · `DESCONOCIDO` · `null` (se vació todo lo que se podía). [copiaPorRefrescar]: una VENTA o CUSTODIA quedó.
+ * de baja: sigue la Tarea 7) · `DESCONOCIDO` · `null` (se vació todo lo que se podía). [copiaPorRefrescar]: una VENTA, ENTRADA o CUSTODIA quedó.
  */
 data class ResultadoDeVaciado(
     val subidas: Int,
@@ -136,7 +136,8 @@ class Subidor(
                     if (!traeSuResultado(p.tipo, k.cuerpo)) { esperar(p, null); return corte(REINTENTABLE) }
                     hecha(p, k.cuerpo)
                     subidas++
-                    if (p.tipo == TipoPieza.VENTA || p.tipo.startsWith("CUSTODIA_")) copia = true
+                    // La ENTRADA: así los ajustes de la sucursal (la comida, la salida olvidada) son los de hoy al empezar el turno.
+                    if (p.tipo == TipoPieza.VENTA || p.tipo == TipoPieza.ENTRADA || p.tipo.startsWith("CUSTODIA_")) copia = true
                 }
                 // La pieza salió con la sesión de SU sucursal (regla 1 con la instantánea `yo`): «otra sucursal» es la respuesta a eso.
                 is RespuestaDelServidor.Reintentable -> when {
@@ -178,6 +179,8 @@ class Subidor(
             TipoPieza.VENTA -> api.ventas(b, v, rb)
             TipoPieza.ENTRADA -> api.entrada(b, v, rb)
             TipoPieza.SALIDA -> api.salida(b, v, rb)
+            TipoPieza.COMIDA_INICIO -> api.comidaInicio(b, v, rb)
+            TipoPieza.COMIDA_FIN -> api.comidaFin(b, v, rb)
             TipoPieza.CUSTODIA_ACEPTAR -> api.aceptarCustodia(b, v, rb)
             TipoPieza.CUSTODIA_RECHAZAR -> api.rechazarCustodia(b, v, rb)
             TipoPieza.EVIDENCIA -> api.evidencia(b, v, rb)
@@ -220,7 +223,7 @@ class Subidor(
 internal const val ESPERA_MAXIMA = 15 * 60_000L
 internal val TIPOS = setOf(
     TipoPieza.VENTA, TipoPieza.ENTRADA, TipoPieza.SALIDA, TipoPieza.CUSTODIA_ACEPTAR, TipoPieza.CUSTODIA_RECHAZAR, TipoPieza.EVIDENCIA,
-)
+) + TipoPieza.COMIDAS
 
 /** Sube las fotos que faltan y marca cada una en Room en cuanto Storage la confirma. `Subida` = todas arriba. */
 internal suspend fun PiezaDao.subirFotos(pieza: Pieza, fotos: SubidorDeFotos): Pair<Pieza, ResultadoFoto> {
@@ -245,9 +248,10 @@ internal suspend fun PiezaDao.hecha(p: Pieza, cuerpo: String) {
     fotosDe(p.fotosJson).forEach { File(it.archivo).delete() }
 }
 
-internal suspend fun PiezaDao.rechazar(p: Pieza, code: String, mensaje: String, datosJson: String? = null) = actualizar(
-    p.copy(estado = EstadoPieza.RECHAZADA, rechazoCode = code, rechazoMensaje = mensaje, rechazoDatosJson = datosJson),
-)
+internal suspend fun PiezaDao.rechazar(p: Pieza, code: String, mensaje: String, datosJson: String? = null) = enTransaccion {
+    actualizar(p.copy(estado = EstadoPieza.RECHAZADA, rechazoCode = code, rechazoMensaje = mensaje, rechazoDatosJson = datosJson))
+    soltarComida(p)
+}
 
 /** `min(15 min, 5 s · 2^intentos)`, o lo que pidió el servidor (también tope de 15 min). */
 internal suspend fun PiezaDao.esperar(p: Pieza, pedidaMs: Long?, ahora: Long) {

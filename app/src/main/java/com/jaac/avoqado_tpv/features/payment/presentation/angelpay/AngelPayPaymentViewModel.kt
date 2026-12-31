@@ -1659,9 +1659,10 @@ class AngelPayPaymentViewModel @Inject constructor(
                 // hz:734e1db4:D2: con la franja «Sin conexión con Avoqado» puesta, preguntar sólo cuesta ~25 s y termina en la caja
                 // guardada. Se va directo a ella, como la PAX (`resolveCurrentShiftForPayment`); la tarjeta pregunta al tocarla
                 // ([confirmarCajaYCobrarConTarjeta]). Sin caja guardada se pregunta como siempre. No se le pone un tope a la consulta: a
-                // medias deja la caja vieja cerrada y la nueva sin guardar (Codex, 25-nov).
+                // medias deja la caja vieja cerrada y la nueva sin guardar (Codex, 25-nov). La caja abierta en ESTA terminal que el SERVIDOR
+                // todavía no acepta (su id es el local) no pasa por aquí: `getCurrentShift` la contesta sin red y deja la tarjeta encendida.
                 val cajaSinPreguntar = if (!esCobroRemoto && connectionStateManager.servidorMudo()) {
-                    withContext(Dispatchers.IO) { shiftRepository.getCachedOpenShift(venueId) }
+                    withContext(Dispatchers.IO) { shiftRepository.getCachedOpenShift(venueId) }?.takeIf { it.id != it.localShiftSessionId }
                 } else {
                     null
                 }

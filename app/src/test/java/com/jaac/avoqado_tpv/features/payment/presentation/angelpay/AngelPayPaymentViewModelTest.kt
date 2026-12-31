@@ -6993,6 +6993,26 @@ class AngelPayPaymentViewModelTest {
     }
 
     @Test
+    fun `P1 D2 con la caja abierta aqui y sin aceptar por el SERVIDOR la tarjeta sigue encendida`() = runTest(testDispatcher) {
+        every { authRepository.getVenueId() } returns "v1"
+        every { authRepository.getStaffId() } returns "s1"
+        // Auditoría r1 #1: se abrió la caja durante la caída. El repositorio la contesta sin red, así que no hay espera que ahorrar.
+        val caja = turnoGuardado("caja-local").copy(localShiftSessionId = "caja-local")
+        coEvery { shiftRepository.getCurrentShift("v1") } returns com.jaac.avoqado_tpv.core.domain.models.Result.Success(caja)
+        coEvery { shiftRepository.getCachedOpenShift("v1") } returns caja
+        val vm = createViewModel(connectionStateManager = conFranja())
+        try {
+            vm.initPayment(amount = "100.00")
+            esperarQueSalgaDeIdle(vm)
+            vm.skipTip("100.00", null)
+            val metodos = esperarEstado(vm) { it is AngelPayPaymentState.SelectingMerchant } as AngelPayPaymentState.SelectingMerchant
+            assertThat(metodos.motivoSinTarjeta).isNull()
+        } finally {
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    @Test
     fun `P1 D2 un cobro REMOTO del POS sigue preguntando por la caja aunque haya franja`() = runTest(testDispatcher) {
         every { authRepository.getVenueId() } returns "v1"
         every { authRepository.getStaffId() } returns "s1"

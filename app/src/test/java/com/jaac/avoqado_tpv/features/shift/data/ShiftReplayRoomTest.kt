@@ -133,6 +133,20 @@ class ShiftReplayRoomTest {
         coVerify(exactly = 0) { api.closeShift(any(), any(), any()) }
     }
 
+    /** hz:734e1db4:D2: así sabe la Nexgo que una caja abierta aquí todavía no la acepta el SERVIDOR, y que preguntar por ella no usa la red. */
+    @Test fun `la caja abierta aqui y sin aceptar lleva su id local y se contesta sin red, y aceptada lleva el del SERVIDOR`() = runTest {
+        val a = local()
+        val pendiente = repo.getCachedOpenShift(venue)!!
+        assertThat(pendiente.id).isEqualTo(pendiente.localShiftSessionId)
+        assertThat(repo.getCurrentShift(venue).getOrThrow()!!.id).isEqualTo(pendiente.id)
+        coVerify(exactly = 0) { api.getCurrentShift(any()) }
+
+        repo.registrarResultadoAperturaLocal(venue, a.localSessionId, remote(local = a.localSessionId)).getOrThrow()
+        val aceptada = repo.getCachedOpenShift(venue)!!
+        assertThat(aceptada.id).isEqualTo(remote)
+        assertThat(aceptada.id).isNotEqualTo(aceptada.localShiftSessionId)
+    }
+
     @Test fun `ausencia fallo OPEN o identidad ajena nunca acreditan cierre`() = runTest {
         val a = repo.registrarCajaRemotaConocida(venue, remote()).getOrThrow()
         val original = db.localShiftSessionDao().leer(venue, a.localSessionId)!!

@@ -169,6 +169,21 @@ class GrupoEnMesasTest {
     }
 
     @Test
+    fun `abrir otra mesa despues de la de un cliente de grupo no hereda nada`() {
+        laTabletPone("A")
+        entrar()
+        mesa.entrarAlMenu().addSimple(cafe)
+        servidor.cuentas["cuenta-2"] = ServidorDeMesas.Cuenta("A-102", 3, mutableListOf(MesaDePrueba.TACOS))
+        servidor.alLeer = { awaitCancellation() } // la segunda todavía no se lee: tampoco vale lo de la primera
+
+        mesa.tocarEnElPlano("cuenta-2")
+        mesa.entrarAlMenu().addSimple(cafe)
+
+        assertThat(mesa.pendingCart.grupo.value).isNull()
+        assertThat(capturado()).containsExactly("G10" to "45.00")
+    }
+
+    @Test
     fun `lo capturado antes de leer la cuenta se decide al leerla, con la hora en que se agrego`() {
         laTabletPone("A")
         val llega = CompletableDeferred<Unit>()

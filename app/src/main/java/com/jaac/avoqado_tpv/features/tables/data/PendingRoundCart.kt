@@ -302,6 +302,7 @@ class PendingRoundCart @Inject constructor() {
         automatico: AutomaticoDelRenglon? = null,
         categoryId: String? = null,
         agregadoEn: String? = null,
+        grupoId: String? = grupo.value,
     ) {
         if (quantity < 1) return
         val nueva = Line(
@@ -315,7 +316,7 @@ class PendingRoundCart @Inject constructor() {
             automatico = automatico,
             categoryId = categoryId,
             agregadoEn = agregadoEn,
-            grupoId = grupo.value,
+            grupoId = grupoId,
         )
         cambiar { it + nueva }
     }

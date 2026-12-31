@@ -91,6 +91,9 @@ class TableMenuViewModel @Inject constructor(
     /** hz:9a3fa1e1:D4: lo que se agregó viendo el menú guardado; se revisa al llegar el del SERVIDOR ([revisarLoDelGuardado]). */
     private val delGuardado = mutableSetOf<String>()
 
+    /** La cuenta de la que ya se preguntó de quién es ([leerDeQuienEs]). */
+    private var preguntada: String? = null
+
     init {
         tableSession.current()?.let { pendingCart.ensureOrder(it) }
         load()
@@ -123,6 +126,7 @@ class TableMenuViewModel @Inject constructor(
 
             productsResult.fold(
                 onSuccess = { products ->
+                    leerDeQuienEs(vId)
                     // Fuera del `update`: éste puede reintentarse si otro hilo escribe a la vez.
                     val familias = reglasDeMesas.familiasDe(products)
                     val conProductos = products.mapTo(mutableSetOf()) { it.categoryId }
@@ -174,13 +178,17 @@ class TableMenuViewModel @Inject constructor(
 
     /**
      * hz:2eb4740a:D14: «Agregar productos» en el plano entra aquí sin pasar por «Ver cuenta», que al abrirse manda la ronda antes de leer nada:
-     * saldría sin el descuento del cliente que puso la tablet. Si falla, vale el de la última lectura.
+     * saldría sin el descuento del cliente que puso la tablet. Se intenta al entrar y al llegar el menú, que puede traer la primera regla de un
+     * grupo; si falla, vale el de la última lectura.
      */
     private fun leerDeQuienEs(venueId: String) {
         val cuenta = tableSession.current()?.takeUnless { it.isProvisional }?.orderId ?: return
-        if (!ponAutomaticos.hayDeGrupo()) return
+        if (cuenta == preguntada || !ponAutomaticos.hayDeGrupo()) return
+        preguntada = cuenta
         viewModelScope.launch {
-            repository.getOrder(venueId, cuenta).onSuccess { pendingCart.alLeerLaCuenta(cuenta, it, ponAutomaticos) }
+            repository.getOrder(venueId, cuenta)
+                .onSuccess { pendingCart.alLeerLaCuenta(cuenta, it, ponAutomaticos) }
+                .onFailure { preguntada = null }
         }
     }
 
@@ -266,8 +274,8 @@ class TableMenuViewModel @Inject constructor(
     fun productoVigente(id: String): MenuProduct? = _uiState.value.products.firstOrNull { it.id == id }
 
     /** El descuento que se le pone solo a [product] en este momento (hz:2eb4740a:D13). La hoja de extras lo pide UNA vez, al abrirse. */
-    fun automaticoDe(product: MenuProduct): AutomaticoDelRenglon? =
-        ponAutomaticos.para(product.id, product.categoryId, product.price.enCentavosLong(), product.catalogAt, pendingCart.grupo.value)
+    fun automaticoDe(product: MenuProduct, grupoId: String? = pendingCart.grupo.value): AutomaticoDelRenglon? =
+        ponAutomaticos.para(product.id, product.categoryId, product.price.enCentavosLong(), product.catalogAt, grupoId)
 
     /** Tap simple — solo para productos SIN grupos de modificadores. */
     fun addSimple(product: MenuProduct) {
@@ -284,12 +292,16 @@ class TableMenuViewModel @Inject constructor(
         )
     }
 
-    /** Alta desde el sheet de modificadores, con el descuento que esa hoja enseñó ([automatico]) aunque su hora ya haya pasado. */
+    /**
+     * Alta desde el sheet de modificadores, con el descuento que esa hoja enseñó ([automatico]) aunque su hora ya haya pasado, y con el grupo con
+     * que lo decidió ([grupoId]): si la cuenta ya es de otro, la siguiente lectura lo corrige.
+     */
     fun addWithModifiers(
         product: MenuProduct,
         quantity: Int,
         selected: List<PendingRoundCart.Modifier>,
         automatico: AutomaticoDelRenglon? = automaticoDe(product),
+        grupoId: String? = pendingCart.grupo.value,
     ) {
         if (_uiState.value.esElGuardado) delGuardado += product.id
         pendingCart.addWithModifiers(
@@ -302,6 +314,7 @@ class TableMenuViewModel @Inject constructor(
             automatico = automatico,
             categoryId = product.categoryId,
             agregadoEn = horaDe(automatico),
+            grupoId = grupoId,
         )
     }
 

@@ -6,7 +6,9 @@ import androidx.compose.ui.semantics.getOrNull
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.core.domain.automaticos.AutomaticoDelRenglon
 import com.jaac.avoqado_tpv.core.domain.automaticos.PonAutomaticos
+import com.jaac.avoqado_tpv.core.domain.automaticos.ponDeLaTabla
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
+import com.jaac.avoqado_tpv.core.util.VenueTimeZone
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.domain.ExtraElegido
@@ -31,7 +33,10 @@ import java.math.BigDecimal
 class MenuDeMesasTest {
 
     @After
-    fun cerrar() = cerrarPantallas()
+    fun cerrar() {
+        cerrarPantallas()
+        VenueTimeZone.invalidateCache()
+    }
 
     private val verde = MenuModifier(id = "verde", name = "Verde")
     private val roja = MenuModifier(id = "roja", name = "Roja", price = BigDecimal("5.00"))
@@ -279,6 +284,25 @@ class MenuDeMesasTest {
         laVentanaAhora().queSeTocan().single { it.dice("Agregar · $40.00") }.tocar()
 
         assertThat(carrito.lines.value.single().automatico).isEqualTo(feliz)
+    }
+
+    /** Entre que llega la lectura y se pinta el cuadro nuevo cabe un toque: entra lo que la hoja enseñaba, y la siguiente lectura lo corrige. */
+    @Test
+    fun D14_si_tocan_Agregar_antes_de_que_se_pinte_el_grupo_nuevo_la_siguiente_lectura_lo_corrige() {
+        val tacos = MenuProduct(id = "p", name = "Tacos", price = BigDecimal("50.00"), modifierGroups = listOf(salsas()))
+        val pon = ponDeLaTabla()
+        val carrito = PendingRoundCart()
+        val vm = menuDeMesas(carrito, pon) { tacos }
+        nodos { TableMenuScreen(onNavigateBack = {}, onEnviarRonda = {}, viewModel = vm) }
+        laPantallaAhora().queSeTocan().single { it.dice("Tacos") }.tocar()
+        val agregar = laVentanaAhora().queSeTocan().single { it.dice("Agregar · $45.00") }
+
+        carrito.cambiarDeCliente("", "A", pon)
+        agregar.tocar()
+        assertThat(carrito.lines.value.single().automatico?.id).isEqualTo("G10")
+        carrito.cambiarDeCliente("", "A", pon)
+
+        assertThat(carrito.lines.value.single().automatico?.id).isEqualTo("A30")
     }
 
     private fun menuDeMesas(carrito: PendingRoundCart, pon: PonAutomaticos, delServidor: () -> MenuProduct) = TableMenuViewModel(

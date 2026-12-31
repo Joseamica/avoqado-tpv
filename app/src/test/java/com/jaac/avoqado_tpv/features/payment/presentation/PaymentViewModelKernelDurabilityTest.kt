@@ -225,7 +225,7 @@ class PaymentViewModelKernelDurabilityTest {
         // Configure ShiftRepository (uses custom Result, not kotlin.Result)
         mockShiftRepository = mockk(relaxed = true) {
             every { isShiftSystemEnabled() } returns true
-            coEvery { getCurrentShift(any()) } returns AppResult.Success(
+            coEvery { getCurrentShift(any(), any()) } returns AppResult.Success(
                 Shift(
                     id = testShiftId,
                     venueId = testVenueId,

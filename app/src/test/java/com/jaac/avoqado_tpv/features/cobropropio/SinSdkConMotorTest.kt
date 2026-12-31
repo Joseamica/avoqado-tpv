@@ -471,7 +471,7 @@ class SinSdkConMotorTest {
         assumeElMotorSeOfrece()
         val callado = legacyShiftBoundaryFixture().also { repo ->
             every { repo.isShiftSystemEnabled() } returns true
-            coEvery { repo.getCurrentShift(any()) } returns com.jaac.avoqado_tpv.core.domain.models.Result.Error(
+            coEvery { repo.getCurrentShift(any(), any()) } returns com.jaac.avoqado_tpv.core.domain.models.Result.Error(
                 com.jaac.avoqado_tpv.core.domain.models.ApiException.NetworkError(java.net.SocketTimeoutException("timeout")),
             )
             coEvery { repo.getCachedOpenShift(any()) } returns mockk(relaxed = true) {

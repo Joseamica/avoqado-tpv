@@ -1358,6 +1358,12 @@ class AngelPayPaymentViewModel @Inject constructor(
         return BuildConfig.ANGELPAY_SDK_FALLBACK_ENABLED && settings.angelPaySdkFallbackEnabled
     }
 
+    /** El mismo éxito que arma [startCashPayment] cuando el registro entra en vivo. */
+    private fun AngelPayPaymentState.Queued.conSuRecibo(recibo: PaymentReceipt) = AngelPayPaymentState.Success(
+        authCode = authCode, amount = amount, tipAmount = tipAmount?.takeIf { it.toBigDecimal().signum() > 0 }, receipt = recibo,
+        referenceNumber = referenceNumber, orderId = orderId, orderNumber = orderNumber, isCash = true,
+    )
+
     /** D4 + Codex r1: el verde sólo si la fila es ESTA venta y subió sin nada pendiente. Si no, se queda en ámbar como antes. */
     private fun subioLimpia(
         enCola: AngelPayPaymentState.Queued,
@@ -1405,7 +1411,11 @@ class AngelPayPaymentViewModel @Inject constructor(
                 .collect { (ref, fila) ->
                     val enCola = _state.value as? AngelPayPaymentState.Queued ?: return@collect
                     if (enCola.referenceNumber != ref || enCola.registrado || !subioLimpia(enCola, fila)) return@collect
-                    if (_state.compareAndSet(enCola, enCola.copy(registrado = true, message = MENSAJE_REGISTRADO))) {
+                    // hz:cceb81fb:D1: con su recibo a la mano la pantalla pasa al éxito de siempre (QR, papel, correo), como la PAX.
+                    val recibo = enCola.idempotencyKey?.let(paymentQueueRepository::reciboDe)?.takeIf { it.veredictoDelServidor.esVentaNormal }
+                    val yaRegistrada = if (recibo == null) enCola.copy(registrado = true, message = MENSAJE_REGISTRADO)
+                        else enCola.conSuRecibo(recibo)
+                    if (_state.compareAndSet(enCola, yaRegistrada)) {
                         Timber.i("🧾 [AngelPay] La venta en cola ya quedó registrada: ref=%s", ref)
                     }
                 }
@@ -3111,6 +3121,7 @@ class AngelPayPaymentViewModel @Inject constructor(
                         cardDetails = CardDetails.CASH,
                         authorizationNumber = "EFECTIVO",
                         referenceNumber = referencia,
+                        insistir = folioDelIntento != null,
                     )
                 }
 

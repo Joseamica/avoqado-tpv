@@ -546,7 +546,7 @@ class SinFilaDeLaAppTest {
         val real = task5RoomShiftRepository(b.db, storage, mockk<ApiService>(), VENUE, STAFF, enabled = true)
         runBlocking { withContext(Dispatchers.IO) { real.guardarAperturaLocal(VENUE, STAFF, BigDecimal.ZERO) } }
         return spyk(real).also { caja ->
-            coEvery { caja.getCurrentShift(any()) } returns AppResult.Success(
+            coEvery { caja.getCurrentShift(any(), any()) } returns AppResult.Success(
                 Shift(
                     id = "cturnodelaprueba000000001", venueId = VENUE, staffId = STAFF, staffName = "Prueba", startTime = "2026-12-04T17:00:00Z",
                     endTime = null, status = ShiftStatus.OPEN, startingCash = BigDecimal.ZERO, endingCash = null, totalSales = BigDecimal.ZERO,

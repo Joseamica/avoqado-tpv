@@ -2368,6 +2368,32 @@ class AngelPayPaymentViewModelTest {
     }
 
     @Test
+    fun `D1 cuando la cola sube el efectivo sale su recibo completo, como si hubiera entrado en vivo`() = runTest(testDispatcher) {
+        // hz:cceb81fb:D1 (auditoría r1 #1): con un solo plazo, más cobros pasan por la cola; sin esto el cliente se iba sin ticket.
+        val fila = MutableStateFlow<com.jaac.avoqado_tpv.features.payment.domain.repository.EstadoEnCola?>(null)
+        val encolado = preparaEfectivoSinServidor(fila)
+        val vm = createViewModel()
+        try {
+            val enCola = cobroEnEfectivoEnCola(vm, encolado)
+            val recibo = PaymentReceipt("pago-1", "https://x.test/r/1", "llave", BigDecimal("100.00"), BigDecimal.ZERO)
+            every { paymentQueueRepository.reciboDe(encolado.captured.idempotencyKey!!) } returns recibo
+            fila.value = filaDe(encolado.captured)
+            runCurrent()
+
+            val exito = vm.state.value as AngelPayPaymentState.Success
+            assertThat(exito.receipt).isEqualTo(recibo)
+            assertThat(exito.isCash).isTrue()
+            assertThat(exito.pendingSyncMessage).isNull()
+            assertThat(exito.amount).isEqualTo(enCola.amount)
+            assertThat(exito.tipAmount).isNull() // sin propina, como el éxito en vivo
+            assertThat(exito.referenceNumber).isEqualTo(enCola.referenceNumber)
+            assertThat(exito.orderId).isEqualTo(enCola.orderId)
+        } finally {
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    @Test
     fun `D4 el verde no sale si la fila no es limpiamente ESA venta en efectivo`() = runTest(testDispatcher) {
         // Codex r1: SUCCESS de tarjeta puede ser un cobro guardado con duda; una fila vieja con la misma referencia no
         // es esta venta; FAILED o «requiere revisión» no están registrados.
@@ -7762,7 +7788,7 @@ class AngelPayPaymentViewModelTest {
         every { authRepository.getVenueId() } returns "v1"
         every { authRepository.getStaffId() } returns "s1"
         every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(enableShifts = false)
-        coEvery { recordPaymentUseCase(any(), any(), any(), any()) } returns registro
+        coEvery { recordPaymentUseCase(any(), any(), any(), any(), any(), any()) } returns registro
     }
 
     @Test
@@ -7804,6 +7830,8 @@ class AngelPayPaymentViewModelTest {
             val final = esperarFinal(vm)
             assertThat((final as AngelPayPaymentState.Success).receipt?.paymentId).isEqualTo("pay-folio")
             verify(exactly = 1) { despues.alConfirmarse(folioP4) }
+            // hz:cceb81fb:D1: un folio insiste aunque nadie conteste; en la cola perdería esta comanda.
+            coVerify(exactly = 1) { recordPaymentUseCase(any(), any(), any(), any(), alreadyQueued = false, insistir = true) }
             assertThat((estadoAlLlamar as? AngelPayPaymentState.Success)?.receipt).isNull()
         } finally {
             vm.viewModelScope.cancel()
@@ -7823,6 +7851,8 @@ class AngelPayPaymentViewModelTest {
 
             assertThat(esperarFinal(vm)).isInstanceOf(AngelPayPaymentState.Success::class.java)
             verify(exactly = 0) { despues.alConfirmarse(any()) }
+            // hz:cceb81fb:D1: sin folio, la CAJERA espera un solo plazo.
+            coVerify(exactly = 1) { recordPaymentUseCase(any(), any(), any(), any(), alreadyQueued = false, insistir = false) }
         } finally {
             vm.viewModelScope.cancel()
         }

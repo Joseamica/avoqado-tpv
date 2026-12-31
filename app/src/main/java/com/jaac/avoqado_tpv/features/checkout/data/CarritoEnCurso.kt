@@ -11,6 +11,7 @@ import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
 import com.jaac.avoqado_tpv.features.checkout.domain.model.ReferidoDeLaVenta
 import com.jaac.avoqado_tpv.features.checkout.domain.model.SelectedModifier
 import com.jaac.avoqado_tpv.features.ordering.domain.Customer
+import com.jaac.avoqado_tpv.features.ordering.domain.CustomerGroup
 import com.jaac.avoqado_tpv.features.ordering.domain.DescuentoDelCliente
 import com.jaac.avoqado_tpv.features.ordering.domain.Discount
 import com.jaac.avoqado_tpv.features.ordering.domain.DiscountConditions
@@ -225,6 +226,9 @@ data class ItemDto(
     /** hz:2eb4740a:D13. Nulos en lo guardado antes de estos campos. */
     @SerializedName("automatico") val automatico: AutomaticoDto? = null,
     @SerializedName("automaticoQuitado") val automaticoQuitado: Boolean? = null,
+    /** hz:2eb4740a:D14. Nulos en lo guardado antes de estos campos. */
+    @SerializedName("agregadoEn") val agregadoEn: String? = null,
+    @SerializedName("automaticosQuitados") val automaticosQuitados: List<String>? = null,
 ) {
     fun aRenglon() = CartItem(
         id = id,
@@ -233,8 +237,9 @@ data class ItemDto(
         imageUrl = imageUrl, colorHex = colorHex, categoryId = categoryId,
         selectedModifiers = modifiers, itemNote = itemNote, priceAdjustmentCents = priceAdjustmentCents,
         isCortesia = isCortesia, cortesiaReason = cortesiaReason, itemDiscountId = itemDiscountId, catalogAt = catalogAt,
-        automatico = automatico?.run { AutomaticoDelRenglon(id, nombre, porcentaje, firma, agregadoEn, montoCents) },
+        automatico = automatico?.run { AutomaticoDelRenglon(id, nombre, porcentaje, firma, agregadoEn, montoCents, grupoId) },
         automaticoQuitado = automaticoQuitado == true,
+        agregadoEn = agregadoEn, automaticosQuitados = automaticosQuitados.orEmpty().toSet(),
     )
 
     companion object {
@@ -246,8 +251,9 @@ data class ItemDto(
             modifiers = item.selectedModifiers, itemNote = item.itemNote, priceAdjustmentCents = item.priceAdjustmentCents,
             isCortesia = item.isCortesia, cortesiaReason = item.cortesiaReason, itemDiscountId = item.itemDiscountId,
             catalogAt = item.catalogAt,
-            automatico = item.automatico?.run { AutomaticoDto(id, nombre, porcentaje, firma, agregadoEn, montoCents) },
+            automatico = item.automatico?.run { AutomaticoDto(id, nombre, porcentaje, firma, agregadoEn, montoCents, grupoId) },
             automaticoQuitado = item.automaticoQuitado,
+            agregadoEn = item.agregadoEn, automaticosQuitados = item.automaticosQuitados.toList(),
         )
     }
 }
@@ -261,11 +267,13 @@ data class AutomaticoDto(
     @SerializedName("agregadoEn") val agregadoEn: String,
     /** hz:2eb4740a:D14. Nulo en un % y en lo guardado antes de este campo. */
     @SerializedName("montoCents") val montoCents: Int? = null,
+    /** hz:2eb4740a:D14. Nulo en uno general y en lo guardado antes de este campo. */
+    @SerializedName("grupoId") val grupoId: String? = null,
 )
 
 /**
- * El cliente seleccionado, lo mínimo para volver a mostrarlo SIN red (nombre y contacto). Puntos, visitas y grupo vienen del servidor:
- * al restaurar quedan en cero/vacíos hasta que se vuelva a buscar.
+ * El cliente seleccionado, lo mínimo para volver a mostrarlo SIN red (nombre y contacto), y su grupo, con el que se decide el descuento de lo
+ * que se agregue después (hz:2eb4740a:D14). Puntos y visitas vienen del servidor: al restaurar quedan en cero hasta que se vuelva a buscar.
  */
 data class ClienteDto(
     val id: String,
@@ -275,13 +283,17 @@ data class ClienteDto(
     val phone: String?,
     /** Nulo en lo guardado antes de este campo. */
     val descuento: DescuentoDelClienteGuardadoDto? = null,
+    /** hz:2eb4740a:D14. Nulos sin grupo y en lo guardado antes de estos campos. */
+    @SerializedName("grupoId") val grupoId: String? = null,
+    @SerializedName("grupoNombre") val grupoNombre: String? = null,
 ) {
     /** Lo que hace falta para decir de quién es: el teléfono o el correo sólo si no tiene nombre. */
     fun sinContacto() = if (firstName.isNullOrBlank() && lastName.isNullOrBlank()) this else copy(email = null, phone = null)
 
     fun aCliente() = Customer(
         id = id, firstName = firstName, lastName = lastName, email = email, phone = phone,
-        loyaltyPoints = 0, totalVisits = 0, totalSpent = BigDecimal.ZERO, customerGroup = null,
+        loyaltyPoints = 0, totalVisits = 0, totalSpent = BigDecimal.ZERO,
+        customerGroup = grupoId?.let { CustomerGroup(it, grupoNombre.orEmpty(), color = null) },
         descuentoDelCliente = descuento?.let {
             DescuentoDelCliente(it.discountId, it.nombre, DiscountType.fromString(it.tipo), it.valor, it.tope)
         },
@@ -291,6 +303,7 @@ data class ClienteDto(
         fun desde(c: Customer) = ClienteDto(
             c.id, c.firstName, c.lastName, c.email, c.phone,
             c.descuentoDelCliente?.let { DescuentoDelClienteGuardadoDto(it.discountId, it.nombre, it.tipo.name, it.valor, it.tope) },
+            c.customerGroup?.id, c.customerGroup?.name,
         )
     }
 }

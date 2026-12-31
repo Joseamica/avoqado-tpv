@@ -113,6 +113,9 @@ data class CartItem(
 fun CartItem.grossLineCents(): Int =
     (effectiveUnitPriceCents + selectedModifiers.sumOf { it.priceInCents }) * quantity
 
+/** hz:2eb4740a:D14: todos los que se le quitaron, también el que trae: con ellos el SERVIDOR no se los vuelve a poner. */
+val CartItem.quitadas: Set<String> get() = automaticosQuitados + listOfNotNull(automatico?.id?.takeIf { automaticoQuitado })
+
 /**
  * hz:2eb4740a:D14: el renglón cuando el cliente de la venta pasa a ser de [grupoId] (`null` = sin cliente, o sin grupo). También se decide por
  * debajo de una cortesía, otro descuento o un precio a mano, y con el precio del catálogo: es lo que vuelve al deshacerlos.

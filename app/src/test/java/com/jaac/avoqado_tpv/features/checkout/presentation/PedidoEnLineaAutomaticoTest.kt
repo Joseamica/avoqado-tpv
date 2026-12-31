@@ -6,10 +6,10 @@ import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.jaac.avoqado_tpv.core.domain.automaticos.PonAutomaticos
+import com.jaac.avoqado_tpv.features.checkout.HORA_DE_AGREGAR
 import com.jaac.avoqado_tpv.features.checkout.VentaSinRedEnMemoria
 import com.jaac.avoqado_tpv.features.checkout.cafe
 import com.jaac.avoqado_tpv.features.checkout.cobrarDePrueba
-import com.jaac.avoqado_tpv.features.checkout.data.CarritoDto
 import com.jaac.avoqado_tpv.features.checkout.diezMenos
 import com.jaac.avoqado_tpv.features.checkout.domain.descuentosParaImprimir
 import com.jaac.avoqado_tpv.features.checkout.domain.model.PaymentNavigationPayload
@@ -17,13 +17,11 @@ import com.jaac.avoqado_tpv.features.checkout.domain.model.SelectedModifier
 import com.jaac.avoqado_tpv.features.checkout.domain.model.VentaLocal
 import com.jaac.avoqado_tpv.features.checkout.domain.renglonesParaImprimir
 import com.jaac.avoqado_tpv.features.checkout.horaFeliz
-import com.jaac.avoqado_tpv.features.ordering.data.api.OrderApiService
+import com.jaac.avoqado_tpv.features.checkout.ordenesQueAnotan
+import com.jaac.avoqado_tpv.features.checkout.rechazo
 import com.jaac.avoqado_tpv.features.ordering.data.dto.ApiResponse
 import com.jaac.avoqado_tpv.features.ordering.data.dto.OrderDto
-import com.jaac.avoqado_tpv.features.ordering.data.dto.TpvCreateOrderWithItemsRequest
-import com.jaac.avoqado_tpv.features.ordering.data.repository.OrderRepositoryImpl
 import com.jaac.avoqado_tpv.soltarMain
-import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
@@ -32,7 +30,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
-import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -42,20 +39,14 @@ import retrofit2.Response
 @OptIn(ExperimentalCoroutinesApi::class)
 class PedidoEnLineaAutomaticoTest {
 
-    private val pon = mockk<PonAutomaticos> { every { para(any(), any(), any(), any(), any()) } returns horaFeliz }
+    private val pon = mockk<PonAutomaticos> {
+        every { para(any(), any(), any(), any(), any()) } returns horaFeliz
+        every { horaDeAgregar() } returns HORA_DE_AGREGAR
+    }
     private val mandados = mutableListOf<JsonObject>()
     private var contesta: Response<ApiResponse<OrderDto>> = rechazo(503, "")
 
-    /** El repositorio de verdad: lo que se revisa es el cuerpo tal como sale de la terminal. */
-    private val ordenes = OrderRepositoryImpl(
-        mockk<OrderApiService> {
-            coEvery { createOrderWithItems(any(), any(), any()) } coAnswers {
-                mandados += Gson().toJsonTree(secondArg<TpvCreateOrderWithItemsRequest>()).asJsonObject
-                contesta
-            }
-        },
-        mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true),
-    )
+    private val ordenes = ordenesQueAnotan(mandados) { contesta }
     private val aparato = VentaSinRedEnMemoria()
     private val abiertas = mutableListOf<CheckoutViewModel>()
     private val vm by lazy { abrir() }
@@ -77,8 +68,6 @@ class PedidoEnLineaAutomaticoTest {
         soltarMain()
         CheckoutViewModel.despachadorDelCatalogo = Dispatchers.Default
     }
-
-    private fun rechazo(codigo: Int, json: String) = Response.error<ApiResponse<OrderDto>>(codigo, json.toResponseBody())
 
     private suspend fun cobrarSinRespuesta(): VentaLocal = Gson().fromJson(
         (vm.prepareForPayment().getOrThrow() as PaymentNavigationPayload.VentaLocal).ventaLocalJson, VentaLocal::class.java,
@@ -170,10 +159,7 @@ class PedidoEnLineaAutomaticoTest {
         vm.prepareForPayment()
         vm.viewModelScope.cancel()
         every { pon.para(any(), any(), any(), any(), any()) } returns null // ya no es su hora
-        // Lo que de verdad queda en el disco: el JSON de `CarritoEnCurso`.
-        val guardado = aparato.carritos.getValue("venue-1")
-        val disco = Gson().toJson(CarritoDto.desde(guardado.llave, guardado.cart))
-        aparato.carritos["venue-1"] = guardado.copy(cart = Gson().fromJson(disco, CarritoDto::class.java).aCarrito())
+        aparato.pasarPorElDisco()
 
         val reabierta = abrir()
         assertThat(reabierta.cartState.value.items.map { it.totalPriceCents }).containsExactly(4000, 5000).inOrder()
@@ -182,6 +168,33 @@ class PedidoEnLineaAutomaticoTest {
         assertThat(mandados[1]).isEqualTo(mandados[0])
         reabierta.volverAPonerAutomatico(reabierta.cartState.value.items.last().id)
         assertThat(reabierta.cartState.value.totalCents).isEqualTo(8000)
+    }
+
+    /**
+     * hz:2eb4740a:D14 · Con eso el SERVIDOR vuelve a decidir si cambia el cliente. Las dos se anotan al tocar: la hora de la ficha es la de
+     * cuando se abrió, y al mandar nunca se vuelve a mirar el reloj.
+     */
+    @Test
+    fun `cuando se agrego y lo que se quito viajan igual con internet, sin el y al reintentar`() = runTest {
+        vm.addProduct(cafe())
+        every { pon.para(any(), any(), any(), any(), any()) } returns null
+        vm.addProduct(cafe())
+        vm.addCustomAmount("Otro importe", 5000)
+        vm.quitarAutomatico(vm.cartState.value.items.first().id)
+        every { pon.horaDeAgregar() } returns "2026-12-30T00:00:00Z"
+
+        val sinRespuesta = cobrarSinRespuesta()
+        vm.prepareForPayment()
+
+        val alCrear = mandados.first()
+        val alSubir = JsonParser.parseString(sinRespuesta.pedidoJson).asJsonObject
+        for (pedido in listOf(alCrear, alSubir)) {
+            val renglones = pedido.getAsJsonArray("items").map { it.asJsonObject }
+            assertThat(renglones.map { it["addedAt"]?.asString }).containsExactly(horaFeliz.agregadoEn, HORA_DE_AGREGAR, null).inOrder()
+            assertThat(renglones.map { it["removedAutoDiscounts"]?.toString() }).containsExactly("[\"r-1\"]", null, null).inOrder()
+            assertThat(pedido.automaticos()).containsExactly(null, null, null)
+        }
+        assertThat(mandados[1]).isEqualTo(alCrear)
     }
 
     /** hz:2790c379:D3 · El SERVIDOR corrige el precio y la rebaja, que es un %, sale del nuevo. La llave es la misma. */

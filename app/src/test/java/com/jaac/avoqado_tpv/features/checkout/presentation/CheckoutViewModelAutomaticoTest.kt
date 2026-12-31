@@ -3,6 +3,7 @@ package com.jaac.avoqado_tpv.features.checkout.presentation
 import androidx.lifecycle.viewModelScope
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.core.domain.automaticos.PonAutomaticos
+import com.jaac.avoqado_tpv.features.checkout.HORA_DE_AGREGAR
 import com.jaac.avoqado_tpv.features.checkout.cafe
 import com.jaac.avoqado_tpv.features.checkout.cobrarDePrueba
 import com.jaac.avoqado_tpv.features.checkout.diezMenos
@@ -37,7 +38,10 @@ import java.math.BigDecimal
 @OptIn(ExperimentalCoroutinesApi::class)
 class CheckoutViewModelAutomaticoTest {
 
-    private val pon = mockk<PonAutomaticos> { every { para(any(), any(), any(), any(), any()) } returns horaFeliz }
+    private val pon = mockk<PonAutomaticos> {
+        every { para(any(), any(), any(), any(), any()) } returns horaFeliz
+        every { horaDeAgregar() } returns HORA_DE_AGREGAR
+    }
     private val ordenes = mockk<OrderRepository>(relaxed = true)
     private val vm by lazy { cobrarDePrueba(pon, ordenes) }
     private val renglon get() = vm.cartState.value.items.single()

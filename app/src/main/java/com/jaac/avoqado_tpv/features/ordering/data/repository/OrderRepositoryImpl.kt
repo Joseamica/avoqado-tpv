@@ -290,6 +290,8 @@ class OrderRepositoryImpl @Inject constructor(
                         displayedModifierPrices = item.displayedModifierPrices,
                         catalogAt = item.catalogAt,
                         autoDiscount = item.automatico?.let { AutoDiscountRequest(it.firma, it.agregadoEn) },
+                        addedAt = item.agregadoEn,
+                        removedAutoDiscounts = item.quitados,
                     )
                 },
                 staffId = request.staffId,

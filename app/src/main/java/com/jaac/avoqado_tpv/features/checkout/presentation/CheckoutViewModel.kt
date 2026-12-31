@@ -49,7 +49,9 @@ import com.jaac.avoqado_tpv.features.checkout.domain.model.SavedCartItem
 import com.jaac.avoqado_tpv.features.checkout.domain.model.SavedDiscount
 import com.jaac.avoqado_tpv.features.checkout.domain.model.SelectedModifier
 import com.jaac.avoqado_tpv.features.checkout.domain.model.VentaLocal
+import com.jaac.avoqado_tpv.features.checkout.domain.model.alCambiarDeCliente
 import com.jaac.avoqado_tpv.features.checkout.domain.model.hasProductItems
+import com.jaac.avoqado_tpv.features.checkout.domain.model.quitadas
 import com.jaac.avoqado_tpv.features.checkout.domain.repository.MosaicRepository
 import com.jaac.avoqado_tpv.features.checkout.domain.repository.SavedCartsRepository
 import com.jaac.avoqado_tpv.features.checkout.domain.repository.CuentasDelAparato
@@ -625,6 +627,8 @@ class CheckoutViewModel @Inject constructor(
             // Se congela al agregar: un refresco posterior del catálogo no mueve lo que el cliente vio.
             catalogAt = product.catalogAt,
             automatico = automatico,
+            // hz:2eb4740a:D14: con la ficha abierta a las 6:59, la hora es la de su descuento, no la de «Agregar».
+            agregadoEn = automatico?.agregadoEn ?: ponAutomaticos.horaDeAgregar(),
         )
         _cartState.update { it.copy(items = it.items + item) }
     }
@@ -634,7 +638,9 @@ class CheckoutViewModel @Inject constructor(
      * entra, aunque la hora pase antes de «Agregar».
      */
     fun automaticoPara(product: Product): AutomaticoDelRenglon? =
-        ponAutomaticos.para(product.id, product.categoryId, product.price.enCentavosLong(), product.catalogAt, grupoId = null) // D14-T2
+        ponAutomaticos.para(
+            product.id, product.categoryId, product.price.enCentavosLong(), product.catalogAt, _selectedCustomer.value?.customerGroup?.id,
+        )
 
     fun quitarAutomatico(itemId: String) = cambiarAutomatico(itemId, quitado = true)
 
@@ -941,8 +947,10 @@ class CheckoutViewModel @Inject constructor(
     /** El borrado del carrito a medias que lanzó el último «vaciar»: la siguiente venta lo espera antes de escribir el suyo. */
     private var borradoDelCarrito: Job? = null
 
-    fun clearCart() {
+    /** «Vaciar» también quita al cliente (hz:2eb4740a:D14). Una venta [terminada] en $0 lo deja elegido, como siempre. */
+    fun clearCart(terminada: Boolean = false) {
         if (candado.rechaza("vaciar el carrito")) return
+        if (!terminada) _selectedCustomer.value = null
         reiniciarCarrito()
     }
 
@@ -1040,6 +1048,11 @@ class CheckoutViewModel @Inject constructor(
                     autorizacionDelDescuento = null,
                 )
             }
+        }
+        // hz:2eb4740a:D14: sólo si cambió el GRUPO; con otra persona del mismo, nada se mueve. Antes que el suyo, que va sobre lo que quede.
+        val grupoId = customer?.customerGroup?.id
+        if (previous?.customerGroup?.id != grupoId) {
+            _cartState.update { c -> c.copy(items = c.items.map { it.alCambiarDeCliente(ponAutomaticos, grupoId) }) }
         }
         viewModelScope.launch { revisarDescuentoDelCliente() }
     }
@@ -1791,6 +1804,8 @@ class CheckoutViewModel @Inject constructor(
                     .takeIf { it.isNotEmpty() && productId != null && item.catalogAt != null },
                 catalogAt = item.catalogAt.takeIf { productId != null },
                 automatico = item.automaticoVigente,
+                agregadoEn = item.agregadoEn,
+                quitados = item.quitadas.toList().ifEmpty { null },
             )
         }
 

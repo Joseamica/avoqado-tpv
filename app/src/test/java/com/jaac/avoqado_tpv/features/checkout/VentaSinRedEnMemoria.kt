@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.checkout
 
+import com.google.gson.Gson
 import com.jaac.avoqado_tpv.features.checkout.data.CarritoDto
 import com.jaac.avoqado_tpv.features.checkout.data.ClienteDto
 import com.jaac.avoqado_tpv.features.checkout.data.VentaLocalYaGuardadaException
@@ -44,6 +45,13 @@ class VentaSinRedEnMemoria(var ahora: () -> Long = { System.currentTimeMillis() 
         carritos[venueId] = Guardado(llave, cart, cliente, ahora())
         alQuedarElCarrito?.invoke()
         return true
+    }
+
+    /** Lo que de verdad queda en el disco cuando muere la app: el JSON de `CarritoEnCurso`. */
+    fun pasarPorElDisco() = carritos.replaceAll { _, g ->
+        val disco = Gson().toJson(CarritoDto.desde(g.llave, g.cart).copy(cliente = g.cliente?.let(ClienteDto::desde)))
+        val vuelto = Gson().fromJson(disco, CarritoDto::class.java)
+        g.copy(cart = vuelto.aCarrito(), cliente = vuelto.cliente?.aCliente())
     }
 
     override suspend fun borrarCarrito(venueId: String, llave: String?) {

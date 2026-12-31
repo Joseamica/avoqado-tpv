@@ -12,6 +12,7 @@ import com.jaac.avoqado_tpv.features.checkout.domain.model.ReferidoDeLaVenta
 import com.jaac.avoqado_tpv.features.checkout.domain.model.RenglonDeTicket
 import com.jaac.avoqado_tpv.features.checkout.domain.model.SelectedModifier
 import com.jaac.avoqado_tpv.features.checkout.horaFeliz
+import com.jaac.avoqado_tpv.features.ordering.domain.CustomerGroup
 import com.jaac.avoqado_tpv.features.ordering.domain.DescuentoDelCliente
 import com.jaac.avoqado_tpv.features.ordering.domain.Discount
 import com.jaac.avoqado_tpv.features.ordering.domain.comoDescuento
@@ -217,6 +218,7 @@ class CarritoEnCursoTest {
         assertThat(guardado.cart.descuentosDelClienteQuitados).isEmpty()
         assertThat(guardado.cart.autorizacionDelDescuento).isNull()
         assertThat(guardado.cliente?.descuentoDelCliente).isNull()
+        assertThat(guardado.cliente?.customerGroup).isNull()
     }
 
     /** hz:717fda70:D1 */
@@ -300,13 +302,35 @@ class CarritoEnCursoTest {
 
         assertThat(renglon.automatico).isEqualTo(horaFeliz)
         assertThat(renglon.totalPriceCents).isEqualTo(8000)
+        assertThat(renglon.agregadoEn).isNull()
+        assertThat(renglon.automaticosQuitados).isEmpty()
+    }
+
+    /** hz:2eb4740a:D14 · De ahí sale la huella de la venta: si algo se perdiera, el reintento sería otra venta. */
+    @Test fun `el grupo del cliente, la hora de cada producto y lo que se le quito vuelven iguales`() = runTest {
+        val lupita = com.jaac.avoqado_tpv.features.ordering.domain.Customer(
+            id = "c-1", firstName = "Lupita", lastName = null, email = null, phone = null, loyaltyPoints = 0, totalVisits = 0,
+            totalSpent = BigDecimal.ZERO, customerGroup = CustomerGroup("g-1", "Vecinos", null),
+        )
+        val renglon = carritoCompleto().items[0].copy(
+            itemDiscountId = null, automatico = horaFeliz.copy(grupoId = "g-1"), agregadoEn = "2026-12-29T18:00:00Z",
+            automaticosQuitados = setOf("r-9", "r-2"),
+        )
+        val carrito = carritoCompleto().copy(items = listOf(renglon))
+        CarritoEnCurso(contexto).guardar("venue-1", llave, carrito, cliente = lupita)
+
+        val guardado = CarritoEnCurso(contexto).leerGuardado("venue-1")!!
+        assertThat(guardado.cart).isEqualTo(carrito)
+        assertThat(guardado.cart.items.single().automaticosQuitados).containsExactly("r-9", "r-2").inOrder()
+        assertThat(guardado.cliente).isEqualTo(lupita)
     }
 
     /** El APK de producción renombra lo que no lleva su nombre escrito: el carrito de hoy no lo leería la versión de mañana. */
     @Test fun `lo guardado del descuento automatico lleva su nombre escrito`() {
-        for (clase in listOf(AutomaticoDto::class.java, ItemDto::class.java, RenglonDeTicket::class.java)) {
+        for (clase in listOf(AutomaticoDto::class.java, ItemDto::class.java, ClienteDto::class.java, RenglonDeTicket::class.java)) {
             val sinNombre = clase.declaredFields
-                .filter { !Modifier.isStatic(it.modifiers) && (clase == AutomaticoDto::class.java || "utomatico" in it.name) }
+                .filter { !Modifier.isStatic(it.modifiers) }
+                .filter { clase == AutomaticoDto::class.java || "utomatico" in it.name || it.name == "agregadoEn" || "grupo" in it.name }
                 .also { assertThat(it).isNotEmpty() }
                 .filter { it.getAnnotation(SerializedName::class.java) == null }
             assertThat(sinNombre).isEmpty()

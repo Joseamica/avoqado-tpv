@@ -499,6 +499,24 @@ class CuentasPorSubirTest {
         assertThat(cuentas.cuentasPorSubir.value).isEmpty()
     }
 
+    /** hz:2eb4740a:D14 · Lo guardado al tocar es lo que sube: con eso el SERVIDOR decide si después cambia el cliente. */
+    @Test fun `P1 la cuenta sube con la hora de cada producto y lo que se le quito, aunque la app haya muerto`() = runTest {
+        servidor.crear = { orden(total = "100") }
+        val quitado = CartState(
+            items = cart.items.map {
+                it.copy(automatico = horaFeliz, automaticoQuitado = true, agregadoEn = "2026-12-29T18:00:00Z", automaticosQuitados = setOf("r-9"))
+            },
+        )
+        abrir().guardarCuenta("v1", "k1", quitado, ana, subeSola = true)
+
+        abrir().subir() // la app murió y volvió
+
+        val renglon = servidor.subidas.single().getAsJsonArray("items").single().asJsonObject
+        assertThat(renglon["addedAt"]?.asString).isEqualTo("2026-12-29T18:00:00Z")
+        assertThat(renglon["removedAutoDiscounts"]?.toString()).isEqualTo("[\"r-9\",\"r-1\"]")
+        assertThat(renglon.has("autoDiscount")).isFalse()
+    }
+
     /** Codex código r2 #6: al volver a «Cobrar» seguía viviendo sólo aquí, pero ya nadie la contaba. */
     @Test fun `P1 la que regresó a Cobrar sigue contando hasta que se cobre o se vacíe`() = runTest {
         val cuentas = rechazada()

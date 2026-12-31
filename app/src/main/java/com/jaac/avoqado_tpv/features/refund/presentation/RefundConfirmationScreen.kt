@@ -26,7 +26,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
-import com.jaac.avoqado_tpv.features.payment.data.repository.RefundRecorder
 import com.jaac.avoqado_tpv.features.payment.domain.model.RefundReason
 import com.jaac.avoqado_tpv.features.refund.domain.canKeepStaffTip
 import com.jaac.avoqado_tpv.features.refund.domain.resolveRefundTipSelection
@@ -133,9 +132,6 @@ fun RefundConfirmationScreen(
 
     val tope = topeDelReembolso(originalAmount, originalTipAmount, refundedAmount, includeTip, canKeepTip)
     val isValidAmount = refundAmount > BigDecimal.ZERO && refundAmount <= tope
-    // Debajo de otra pantalla pudo quedarse mientras este cobro se reembolsaba por otro lado: su total y su propina ya son otros.
-    val alAbrir = rememberSaveable { RefundRecorder.cuantosDe(paymentId) }
-    val yaHuboOtro = remember { RefundRecorder.cuantosDe(paymentId) != alAbrir }
 
     // Currency formatter
     val currencyFormatter = remember {
@@ -344,14 +340,7 @@ fun RefundConfirmationScreen(
                             )
                         }
                     }
-                    if (yaHuboOtro) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "Este cobro ya se reembolsó desde otra pantalla. Regresa y ábrelo otra vez en «Pagos».",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    } else if (pedido != null) {
+                    if (pedido != null) {
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             // La caja pide comparar esta frase cuando no supo si la terminal abrió: cada reparto de la propina lleva la suya.
@@ -553,7 +542,7 @@ fun RefundConfirmationScreen(
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error
                     ),
-                    enabled = isValidAmount && !yaHuboOtro && !isProcessing
+                    enabled = isValidAmount && !isProcessing
                 ) {
                     if (isProcessing) {
                         CircularProgressIndicator(

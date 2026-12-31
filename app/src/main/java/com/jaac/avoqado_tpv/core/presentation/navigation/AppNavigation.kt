@@ -125,6 +125,7 @@ import com.jaac.avoqado_tpv.features.payment.presentation.split.SplitByProductSc
 import com.jaac.avoqado_tpv.features.payment.presentation.split.SplitByPersonScreen
 import com.jaac.avoqado_tpv.features.payment.domain.model.SplitType
 import com.jaac.avoqado_tpv.features.payment.domain.model.RefundReason
+import com.jaac.avoqado_tpv.features.refund.domain.otroReembolsoDelCobro
 import com.jaac.avoqado_tpv.features.refund.presentation.ImportePedido
 import com.jaac.avoqado_tpv.features.refund.presentation.RefundConfirmationScreen
 import com.jaac.avoqado_tpv.features.payments.domain.models.Payment
@@ -162,6 +163,8 @@ interface AppNavigationEntryPoint {
     fun cuentasPorSubir(): com.jaac.avoqado_tpv.features.cuentas.data.CuentasPorSubir
     fun cobroConSaldo(): com.jaac.avoqado_tpv.features.giftcards.data.CobroConSaldoRepository
     fun recordAngelPayRefundUseCase(): com.jaac.avoqado_tpv.features.payment.domain.usecase.RecordAngelPayRefundUseCase
+    fun refundQueueRepository(): com.jaac.avoqado_tpv.features.payment.domain.repository.RefundQueueRepository
+    fun paymentRepository(): com.jaac.avoqado_tpv.features.payments.domain.repository.PaymentRepository
     fun paymentStateProvider(): com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.PaymentStateProvider
     fun commandExecutor(): com.jaac.avoqado_tpv.features.remote_command.domain.CommandExecutor
     // D661 (ronda 4): el bloqueo y el mantenimiento de la app; bajo sus velos no sale la banda de pagados en línea.
@@ -2736,7 +2739,7 @@ fun AppNavigation(
             // 🏢 CRITICAL: Payment's venueId for refund API call (NOT auth context's venue!)
             val paymentVenueId = paymentHandle?.get<String>("paymentVenueId") ?: ""
             val refundScope = rememberCoroutineScope()
-            var isNexgoRefundProcessing by remember(paymentId) { mutableStateOf(false) }
+            var procesando by remember(paymentId) { mutableStateOf(false) }
             val devuelveUnaParte = BuildConfig.ENABLE_PAX_SDK && !initializationManager.lectorDelMotor()
 
             RefundConfirmationScreen(
@@ -2750,7 +2753,7 @@ fun AppNavigation(
                 merchantAccountId = merchantAccountId,
                 blumonSerialNumber = blumonSerialNumber,
                 refundedAmount = refundedAmount,
-                isProcessing = isNexgoRefundProcessing,
+                isProcessing = procesando,
                 // 🛡️ AngelPay SDK refunds are all-or-nothing (it re-uses the ORIGINAL
                 // sale amount) — hide the partial option on Nexgo builds.
                 // 🧾 Hito 3: el motor propio tampoco: Blumon sólo cancela la venta completa.
@@ -2777,11 +2780,11 @@ fun AppNavigation(
                             ).show()
                             return@RefundConfirmationScreen
                         }
-                        if (isNexgoRefundProcessing) {
+                        if (procesando) {
                             return@RefundConfirmationScreen
                         }
 
-                        isNexgoRefundProcessing = true
+                        procesando = true
                         refundScope.launch {
                             // 🛡️ A5: FAIL-CLOSED — prove the SDK session belongs to the
                             // merchant that owns this payment BEFORE any money moves.
@@ -2791,7 +2794,7 @@ fun AppNavigation(
                                 merchantAccountId = merchantAccountId,
                             )
                             if (accountReady.isFailure) {
-                                isNexgoRefundProcessing = false
+                                procesando = false
                                 Toast.makeText(
                                     context,
                                     accountReady.exceptionOrNull()?.message
@@ -2804,7 +2807,7 @@ fun AppNavigation(
                             // 🛡️ Auditoría de Codex F2: lo que impediría REGISTRAR la devolución se comprueba
                             // ANTES del SDK — después, el dinero ya salió y no hay forma buena de rechazarla.
                             recordAngelPayRefundUseCase.validateBeforeSdk(paymentVenueId, merchantAccountId)?.let { motivo ->
-                                isNexgoRefundProcessing = false
+                                procesando = false
                                 Toast.makeText(context, "$motivo No se reembolsó nada.", Toast.LENGTH_LONG).show()
                                 return@launch
                             }
@@ -2848,7 +2851,7 @@ fun AppNavigation(
                                         refundedAmount = refundedAmount,
                                         idempotencyKey = approval.idempotencyKey,
                                     )
-                                    isNexgoRefundProcessing = false
+                                    procesando = false
 
                                     backendResult.fold(
                                         onSuccess = {
@@ -2893,7 +2896,7 @@ fun AppNavigation(
                                     )
                                 },
                                 onFailure = { error ->
-                                    isNexgoRefundProcessing = false
+                                    procesando = false
                                     val errorMessage = error.message ?: "No se pudo procesar el reembolso AngelPay"
                                     Toast.makeText(context, errorMessage, Toast.LENGTH_LONG).show()
                                 }
@@ -2902,8 +2905,18 @@ fun AppNavigation(
                         return@RefundConfirmationScreen
                     }
 
+                    if (procesando) return@RefundConfirmationScreen
+                    procesando = true
                     refundScope.launch {
-                        if (!awaitPaxPaymentReady(context, initializationManager, "Refund payment")) {
+                        val listo = awaitPaxPaymentReady(context, initializationManager, "Refund payment")
+                        val yaHuboOtro = if (!listo) null else otroReembolsoDelCobro(
+                            paymentId, paymentVenueId, refundedAmount, kioskEntryPoint.refundQueueRepository(), kioskEntryPoint.paymentRepository(),
+                        )
+                        procesando = false
+                        if (!listo) return@launch
+                        if (yaHuboOtro != null) {
+                            Toast.makeText(context, yaHuboOtro, Toast.LENGTH_LONG).show()
+                            navController.salirDeLaDevolucion(backStackEntry, refrescarPagos = true)
                             return@launch
                         }
                         // D661 · Ruling 116: mientras se preparaba el sistema de pagos, «Ver» o un cobro del POS pudieron poner otra

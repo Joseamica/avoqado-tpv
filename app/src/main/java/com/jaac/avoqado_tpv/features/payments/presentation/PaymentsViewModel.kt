@@ -152,11 +152,8 @@ class PaymentsViewModel @Inject constructor(
     /** Sube con cada pago que alguien abre aquí: lo que busca la caja sólo se enseña si nadie abrió otro mientras tanto (hz:15ec4b14:D7). */
     private var aperturas = 0
 
-    /** Lo que pidió la caja del pago que SÍ se abrió aquí, y cuánto se le había reembolsado entonces. */
-    private class Abierto(val pago: Payment, val pedido: ImportePedido) {
-        val registrados = RefundRecorder.cuantosDe(pago.id)
-    }
-    private var abiertoPorLaCaja: Abierto? = null
+    /** El pago que SÍ se abrió aquí, como estaba entonces, y lo que pidió la caja de él. */
+    private var abiertoPorLaCaja: Pair<Payment, ImportePedido>? = null
 
     // Payment selected for refund (to be passed to navigation)
     private val _paymentForRefund = MutableStateFlow<Payment?>(null)
@@ -734,20 +731,19 @@ class PaymentsViewModel @Inject constructor(
             val puede = getRefundAvailability(pago)
             val motivo = if (puede.canRefund) null else puede.reason ?: "Este pago no se puede reembolsar en esta terminal."
             // El importe cambia junto con el detalle. Antes se borraba al empezar a buscar, y el detalle que seguía a la vista abría con el total.
-            if (deLaCaja) abiertoPorLaCaja = pedido?.takeIf { motivo == null }?.let { Abierto(pago, it) }
+            if (deLaCaja) abiertoPorLaCaja = pedido?.takeIf { motivo == null }?.let { pago to it }
             contestar(motivo)
         }
     }
 
     /**
      * Lo que eligió la caja para [payment], si aquí se abrió para eso y desde entonces no se le reembolsó nada más. Sobrevive a cerrar el detalle o a
-     * una tarjeta que no se leyó; se olvida cuando se abre otra solicitud de la caja. Lo registrado en esta terminal se cuenta aparte: la lista puede
-     * no haberse recargado.
+     * una tarjeta que no se leyó; se olvida cuando se abre otra solicitud de la caja. Con la lista sin recargar puede seguir saliendo: al confirmar se le
+     * pregunta al SERVIDOR (`otroReembolsoDelCobro`).
      */
-    fun importeDeLaCaja(payment: Payment): ImportePedido? = abiertoPorLaCaja?.takeIf {
-        it.pago.id == payment.id && it.registrados == RefundRecorder.cuantosDe(payment.id) &&
-            (payment.refundedAmount ?: BigDecimal.ZERO) <= (it.pago.refundedAmount ?: BigDecimal.ZERO)
-    }?.pedido
+    fun importeDeLaCaja(payment: Payment): ImportePedido? = abiertoPorLaCaja?.takeIf { (pago, _) ->
+        pago.id == payment.id && (payment.refundedAmount ?: BigDecimal.ZERO) <= (pago.refundedAmount ?: BigDecimal.ZERO)
+    }?.second
 
     /** ¿Este pago tiene una devolución de AngelPay por confirmar o registrar? Se lee al abrir su detalle (por pago). */
     private suspend fun revisarDevolucionPorConfirmar(paymentId: String) {
@@ -784,12 +780,6 @@ class PaymentsViewModel @Inject constructor(
         // Validate refundability
         if (!availability.canRefund) {
             Timber.w("⚠️ [PaymentsViewModel] Payment not refundable on this device: ${availability.reason}")
-            return
-        }
-
-        // Validate backend permission (matches server check: payments:refund)
-        if (!_canProcessRefund.value) {
-            Timber.w("⚠️ [PaymentsViewModel] User lacks payments:refund permission")
             return
         }
 

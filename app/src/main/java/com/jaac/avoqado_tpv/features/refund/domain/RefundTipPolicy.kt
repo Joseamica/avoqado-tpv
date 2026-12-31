@@ -1,6 +1,11 @@
 package com.jaac.avoqado_tpv.features.refund.domain
 
+import com.jaac.avoqado_tpv.core.domain.models.Result
+import com.jaac.avoqado_tpv.features.payment.domain.repository.RefundQueueRepository
+import com.jaac.avoqado_tpv.features.payment.domain.usecase.RecordAngelPayRefundUseCase
+import com.jaac.avoqado_tpv.features.payments.domain.repository.PaymentRepository
 import java.math.BigDecimal
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** The amount sent to the processor and the optional backend bookkeeping override. */
 internal data class RefundTipSelection(
@@ -64,4 +69,24 @@ internal fun resolveRefundTipSelection(
         amount = requestedAmount.min(saleAmount),
         tipRefundCents = 0,
     )
+}
+
+/**
+ * Justo antes de pasar la tarjeta: por qué ya no vale lo que dice esta confirmación, o null. Mientras estuvo abierta, o debajo de otra pantalla, se pudo
+ * registrar otro reembolso del mismo cobro, y su total y su propina ya son otros (hz:15ec4b14:D7, Codex r3 #2 y #3). La cola va primero: con ella
+ * vacía, el SERVIDOR ya tiene todos los de esta terminal. Si no contesta se sigue como siempre: el registro ajusta lo que haga falta.
+ */
+internal suspend fun otroReembolsoDelCobro(
+    paymentId: String,
+    venueId: String,
+    yaReembolsado: BigDecimal,
+    cola: RefundQueueRepository,
+    pagos: PaymentRepository,
+): String? {
+    runCatching { cola.unresolvedForPayment(paymentId) }.getOrDefault(emptyList()).firstOrNull()
+        ?.let { return RecordAngelPayRefundUseCase.mensajeDelCandado(it) }
+    val ahora = withTimeoutOrNull(5_000) { pagos.getPaymentHistory(venueId, pageSize = 1, paymentId = paymentId) }
+    val cobro = (ahora as? Result.Success)?.data?.payments?.firstOrNull { it.id == paymentId } ?: return null
+    return "A este cobro ya se le hizo otro reembolso. No se hizo éste: revisa cuánto queda y ábrelo otra vez."
+        .takeIf { (cobro.refundedAmount ?: BigDecimal.ZERO) > yaReembolsado }
 }

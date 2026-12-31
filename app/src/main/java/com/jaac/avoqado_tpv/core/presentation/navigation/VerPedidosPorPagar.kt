@@ -29,18 +29,13 @@ internal fun NavController.verPedidosPorPagar(ventaEnCurso: Boolean) {
 }
 
 /**
- * Abre en «Pagos» ([ruta]) el cobro que la caja pide reembolsar. Se quita la confirmación que ya estaba abierta, con su tarjeta si ya había acabado: con
- * «Atrás» regresaba, y se reembolsaba un importe que la caja ya había cambiado (hz:15ec4b14:D7, Codex r2 #2).
+ * Abre en «Pagos» ([ruta]) el cobro que la caja pide reembolsar. Si ya había una confirmación abierta se quita con todo lo que tenga encima, que ya acabó
+ * (con algo en curso la solicitud se rechaza antes): con «Atrás» regresaba ella, o el «Reintentar» de su tarjeta, con un importe que la caja ya había
+ * cambiado (hz:15ec4b14:D7, Codex r2 #2 y r3 #1).
  */
-internal fun NavController.abrirReembolsoDeLaCaja(ruta: String) {
-    val confirmacion = NavRoute.RefundConfirmation.route
-    val abajo = previousBackStackEntry
-    val habia = currentDestination?.route == confirmacion ||
-        abajo?.destination?.route == confirmacion && abajo.savedStateHandle.get<Boolean>("isRefundMode") == true
-    navigate(ruta) {
-        if (habia) popUpTo(confirmacion) { inclusive = true }
-        launchSingleTop = true
-    }
+internal fun NavController.abrirReembolsoDeLaCaja(ruta: String) = navigate(ruta) {
+    popUpTo(NavRoute.RefundConfirmation.route) { inclusive = true }
+    launchSingleTop = true
 }
 
 /**

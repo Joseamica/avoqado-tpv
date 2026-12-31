@@ -77,18 +77,15 @@ class RefundRecorder @Inject constructor(
     private val apiService: PaymentApiService,
 ) {
     companion object {
-        private val _registrados = MutableStateFlow(emptyList<String>())
+        private val _registrados = MutableStateFlow(0)
 
         /**
-         * De qué cobro es cada reembolso que Avoqado confirmó desde que abrió la app, venga de la PAX, de la Nexgo o de la cola sin red. «Pagos» lo
-         * observa para recargar: el registro puede acabar cuando la cajera ya está en otra pantalla (hz:736a17d8:D3).
+         * Sube cada vez que Avoqado confirma un reembolso, venga de la PAX, de la Nexgo o de la cola sin red. «Pagos» lo observa para
+         * recargar: el registro puede acabar cuando la cajera ya está en otra pantalla (hz:736a17d8:D3).
          */
-        val registrados: StateFlow<List<String>> = _registrados.asStateFlow()
+        val registrados: StateFlow<Int> = _registrados.asStateFlow()
 
-        /** Lo que se eligió antes de otro reembolso de ese cobro ya no vale: su total y su propina son otros (hz:15ec4b14:D7). */
-        fun cuantosDe(paymentId: String): Int = registrados.value.count { it == paymentId }
-
-        internal fun avisarRegistrado(paymentId: String) = _registrados.update { it + paymentId }
+        internal fun avisarRegistrado() = _registrados.update { it + 1 }
     }
 
     /**
@@ -173,7 +170,7 @@ class RefundRecorder @Inject constructor(
                         "originalPayment=${receipt.originalPaymentId} | amount=${receipt.amount}"
                     )
 
-                    avisarRegistrado(context.originalPaymentId)
+                    avisarRegistrado()
                     Result.success(receipt)
                 }
 

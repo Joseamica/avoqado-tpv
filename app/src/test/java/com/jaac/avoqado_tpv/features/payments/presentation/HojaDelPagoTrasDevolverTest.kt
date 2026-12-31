@@ -124,7 +124,7 @@ class HojaDelPagoTrasDevolverTest {
     /** El SERVIDOR confirma, y la pantalla de la devolución sale si sigue arriba. */
     private fun seRegistraLaDevolucion() {
         enElServidor = devuelto
-        RefundRecorder.avisarRegistrado("p1")
+        RefundRecorder.avisarRegistrado()
         SafeNavigationHelper.resetForTesting()
         nav.salirDeLaDevolucion(devolucion, refrescarPagos = true)
         esperar()
@@ -353,38 +353,44 @@ class HojaDelPagoTrasDevolverTest {
         assertThat(nav.currentDestination?.route).isEqualTo("inicio")
     }
 
+    /** Codex r3 #1: con la tarjeta que no se leyó encima, «Atrás» regresaba a su «Reintentar», con los $50 de antes. */
     @Test
-    fun `P1 tambien si la tarjeta de la anterior no se leyo y su pantalla sigue arriba, pero no quita la de una venta`() {
+    fun `P1 tambien si encima quedo la tarjeta que no se leyo, o el resultado de una venta`() {
         abrirDesdeVerEnPagos()
         porId = { hay(pago) }
         laCajaPide("p1")
         entrarADevolver()
-        devolucion.savedStateHandle["isRefundMode"] = true
+        nav.navigate("tarjeta")
+        esperar()
         nav.navigate("tarjeta")
         esperar()
         laCajaPide("p1", solicitud = "otra vez")
-        assertThat(nav.previousBackStackEntry?.destination?.route).isEqualTo("inicio")
 
-        nav.navigate("tarjeta") // una venta de la terminal, ya con su resultado
-        esperar()
-        laCajaPide("p1", solicitud = "la tercera")
-        assertThat(nav.previousBackStackEntry?.destination?.route).isEqualTo("tarjeta")
+        assertThat(aLaCaja.last()).isEqualTo("otra vez" to null)
+        assertThat(nav.previousBackStackEntry?.destination?.route).isEqualTo("inicio")
     }
 
     @Test
-    fun `P1 ya reembolsado en esta terminal, el importe de la caja no vuelve aunque la lista no se haya recargado`() {
+    fun `sin una confirmacion abierta, Atras regresa a lo que habia`() {
         abrirDesdeVerEnPagos()
         porId = { hay(pago) }
+        nav.navigate("tarjeta") // una venta de la terminal, ya con su resultado
+        esperar()
         laCajaPide("p1")
-        contesta = { Result.Error(com.jaac.avoqado_tpv.core.domain.models.ApiException.NetworkError(java.io.IOException("sin red"))) }
-        RefundRecorder.avisarRegistrado("otro cobro")
-        esperar()
-        assertThat(pagos.importeDeLaCaja(pago)?.centavos).isEqualTo(500)
+        assertThat(nav.previousBackStackEntry?.destination?.route).isEqualTo("tarjeta")
+    }
 
-        RefundRecorder.avisarRegistrado("p1")
+    /** Codex r3 #2: la cola confirmó tarde un reembolso que ya estaba descontado, y los $50 de la caja se volvían todo lo que quedaba. */
+    @Test
+    fun `P1 que se confirme tarde un reembolso ya descontado no borra lo que pidio la caja`() {
+        abrirDesdeVerEnPagos()
+        val conCuatro = pago.copy(refundedAmount = BigDecimal("4.00"))
+        enElServidor = conCuatro
+        porId = { hay(conCuatro) }
+        laCajaPide("p1")
+        RefundRecorder.avisarRegistrado()
         esperar()
-        assertThat(laLista()).isEqualTo(pago)
-        assertThat(pagos.importeDeLaCaja(pago)).isNull()
+        assertThat(pagos.importeDeLaCaja(laLista())?.centavos).isEqualTo(500)
     }
 
     @Test
@@ -480,7 +486,7 @@ class HojaDelPagoTrasDevolverTest {
     fun `una devolucion registrada tarde recarga la lista y la hoja abierta`() {
         abrirDesdeVerEnPagos()
         enElServidor = devuelto
-        RefundRecorder.avisarRegistrado("p1")
+        RefundRecorder.avisarRegistrado()
         esperar()
         assertThat(laLista().isFullyRefunded).isTrue()
         assertThat(laHoja()?.isFullyRefunded).isTrue()
@@ -496,7 +502,7 @@ class HojaDelPagoTrasDevolverTest {
         assertThat(pagos.state.value).isEqualTo(PaymentsState.Loading)
 
         contesta = { throw java.io.IOException("500") }
-        RefundRecorder.avisarRegistrado("p1")
+        RefundRecorder.avisarRegistrado()
         esperar()
         primera.complete(Result.Success(PaginatedPayments(listOf(pago), 1, 1, 20)))
         esperar()
@@ -508,7 +514,7 @@ class HojaDelPagoTrasDevolverTest {
         abrirDesdeVerEnPagos()
         pagos.togglePrintMode(true)
         enElServidor = devuelto
-        RefundRecorder.avisarRegistrado("p1")
+        RefundRecorder.avisarRegistrado()
         esperar()
         assertThat(laLista().isFullyRefunded).isFalse()
 

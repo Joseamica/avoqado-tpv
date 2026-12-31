@@ -410,4 +410,20 @@ class PendientesViewModelTest {
     private companion object {
         const val SIN_ESPACIO = "No se guardó. El celular no tiene espacio: libera un poco y vuelve a intentar."
     }
+
+    @Test fun `la comida dice a que espera y por que no se guardo`() {
+        val inicio = pieza(TipoPieza.COMIDA_INICIO, EstadoPieza.PENDIENTE).copy(dependeDe = "e")
+        val fin = pieza(TipoPieza.COMIDA_FIN, EstadoPieza.PENDIENTE).copy(dependeDe = "i")
+        assertEquals("Espera a su entrada", filaDe(inicio, yo(), true, setOf("e")).texto)
+        assertEquals("Espera a su inicio de comida", filaDe(fin, yo(), true, setOf("i")).texto)
+
+        fun rechazada(tocoA: String) = filaDe(
+            pieza(TipoPieza.COMIDA_INICIO, EstadoPieza.RECHAZADA, "YA_TIENE_SALIDA", "del servidor", """{"clockOutTime":"2026-11-10T20:00:00.000Z"}""")
+                .copy(creadaAt = java.time.Instant.parse(tocoA).toEpochMilli()),
+            yo(), true, emptySet(),
+        )
+        assertEquals("Tu gerente ya revisó este turno: tu comida no se guardó.", rechazada("2026-11-10T18:00:00Z").texto)
+        assertEquals("Ya habías marcado tu salida: tu comida no se guardó.", rechazada("2026-11-10T20:05:00Z").texto)
+        assertEquals(listOf(Accion.QUITAR), acciones(rechazada("2026-11-10T18:00:00Z")))
+    }
 }

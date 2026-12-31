@@ -585,4 +585,179 @@ class EncoladorTest {
         encolador.venta(quienSoy.generacion, otra)
         Unit
     }
+
+    // ---------- 0.7.0 · la comida ----------
+
+    private suspend fun inicioDeComida() = encolador.apartarComida(quienSoy.generacion, TipoPieza.COMIDA_INICIO, "v1")
+    private suspend fun finDeComida() = encolador.apartarComida(quienSoy.generacion, TipoPieza.COMIDA_FIN, "v1")
+    private suspend fun completar(id: Long, u: ChecadaNueva? = checada()) = dao.porLlave(encolador.completarChecada(quienSoy.generacion, id, u))!!
+    private suspend fun enComidaNoVende() {
+        val antes = dao.pendientesDeVer().first()
+        try { encolador.venta(quienSoy.generacion, ventaNueva(), exigirEntrada = true); fail("debió decir que está en su comida") } catch (_: EnComida) {}
+        assertEquals(antes, dao.pendientesDeVer().first())
+    }
+    private suspend fun siVende() { encolador.venta(quienSoy.generacion, ventaNueva(serie = "8952${System.nanoTime()}"), exigirEntrada = true) }
+    private suspend fun noDeja(bloque: suspend () -> Unit) {
+        val antes = dao.pendientesDeVer().first().size
+        val turno = dao.turnoAhora()
+        try { bloque(); fail("debió negarse") } catch (_: IllegalStateException) {}
+        assertEquals(antes, dao.pendientesDeVer().first().size)
+        assertEquals(turno, dao.turnoAhora())
+    }
+
+    @Test fun `la comida detiene la venta desde el toque, antes del GPS, y terminarla la regresa`() = runBlocking {
+        encolador.entrada(quienSoy.generacion, checada())
+        inicioDeComida()
+        enComidaNoVende()
+        encolador = nuevoEncolador() // al matar y reabrir la app sigue igual
+        enComidaNoVende()
+        ahora += 42 * 60_000
+        finDeComida()
+        siVende()
+    }
+
+    @Test fun `a los 45 minutos se puede vender aunque nadie toque nada`() = runBlocking {
+        encolador.entrada(quienSoy.generacion, checada())
+        inicioDeComida()
+        ahora += 45 * 60_000 - 1
+        enComidaNoVende()
+        ahora += 1
+        siVende()
+    }
+
+    @Test fun `una sola comida por turno, y nada sin turno abierto`() = runBlocking {
+        noDeja { inicioDeComida() }
+        encolador.entrada(quienSoy.generacion, checada())
+        noDeja { finDeComida() }
+        inicioDeComida()
+        noDeja { inicioDeComida() }
+        ahora += 60_000
+        finDeComida()
+        noDeja { finDeComida() }
+        noDeja { inicioDeComida() }
+    }
+
+    @Test fun `el inicio y el fin llevan la hora del toque, su ubicacion y de quien dependen`() = runBlocking {
+        val e = encolador.entrada(quienSoy.generacion, checada())
+        val i = inicioDeComida()
+        ahora += 8_000 // lo que tardó el GPS
+        val inicio = completar(i)
+        assertEquals("COMIDA_INICIO", inicio.tipo); assertEquals("PENDIENTE", inicio.estado); assertEquals(e, inicio.dependeDe)
+        val c = json(inicio.cuerpoJson)
+        assertEquals("2026-11-10T18:00:00Z", c["ocurrioAt"].asString)
+        assertEquals(e, c["llaveEntrada"].asString)
+        assertEquals(19.43, c["latitude"].asDouble, 0.0)
+        assertFalse(c.has("timeEntryId")); assertFalse(c.has("llaveInicio"))
+        val fin = completar(finDeComida(), null)
+        val f = json(fin.cuerpoJson)
+        assertEquals(inicio.llave, f["llaveInicio"].asString); assertEquals(inicio.llave, fin.dependeDe)
+        assertFalse(f.has("latitude")); assertFalse(f.has("llaveEntrada"))
+        assertEquals(PorSubir(total = 3, ventas = 0, fotos = 0, checadas = 3, custodia = 0), dao.cuantasPorSubir().first())
+    }
+
+    @Test fun `con la entrada ya subida el inicio va con su timeEntryId`() = runBlocking {
+        val e = encolador.entrada(quienSoy.generacion, checada())
+        dao.marcarHecha(dao.porLlave(e)!!, "{\"timeEntryId\":\"te1\"}", "HECHA")
+        val inicio = completar(inicioDeComida())
+        assertEquals("te1", json(inicio.cuerpoJson)["timeEntryId"].asString)
+        assertNull(inicio.dependeDe)
+    }
+
+    @Test fun `marca su salida mientras la comida espera el GPS - las dos se guardan`() = runBlocking {
+        val e = encolador.entrada(quienSoy.generacion, checada())
+        val i = inicioDeComida()
+        ahora += 5_000
+        encolador.salida(quienSoy.generacion, checada())
+        assertEquals(e, completar(i, null).dependeDe)
+        assertNull(dao.turnoAhora()!!.llaveEntrada)
+    }
+
+    @Test fun `si la app muere esperando el GPS, al volver se completa sin ubicacion`() = runBlocking {
+        encolador.entrada(quienSoy.generacion, checada())
+        val i = inicioDeComida()
+        encolador = nuevoEncolador()
+        assertEquals(1, encolador.completarApartadas())
+        assertEquals("PENDIENTE", dao.porId(i)!!.estado)
+        enComidaNoVende()
+    }
+
+    @Test fun `una entrada nueva empieza sin comida`() = runBlocking {
+        encolador.entrada(quienSoy.generacion, checada())
+        inicioDeComida()
+        encolador.salida(quienSoy.generacion, checada())
+        ahora += 60_000
+        encolador.entrada(quienSoy.generacion, checada())
+        siVende()
+        inicioDeComida()
+        enComidaNoVende()
+    }
+
+    @Test fun `usarEntrada rehace inicio, fin y salida en ese orden, cada uno con su llave nueva`() = runBlocking {
+        val e = encolador.entrada(quienSoy.generacion, checada())
+        val i = completar(inicioDeComida())
+        val f = completar(finDeComida())
+        encolador.salida(quienSoy.generacion, checada())
+        encolador.usarEntrada(quienSoy.generacion, dao.porLlave(e)!!.id, "te9", "v1")
+        val vivas = dao.pendientesDeVer().first().sortedBy { it.id }
+        assertEquals(listOf("COMIDA_INICIO", "COMIDA_FIN", "SALIDA"), vivas.map { it.tipo })
+        assertTrue(vivas.none { it.llave == i.llave || it.llave == f.llave })
+        assertEquals("te9", json(vivas[0].cuerpoJson)["timeEntryId"].asString); assertNull(vivas[0].dependeDe)
+        assertEquals(vivas[0].llave, json(vivas[1].cuerpoJson)["llaveInicio"].asString); assertEquals(vivas[0].llave, vivas[1].dependeDe)
+        assertEquals("te9", json(vivas[2].cuerpoJson)["timeEntryId"].asString)
+        vivas.forEach { assertEquals(huella(it.tipo, "v1", it.cuerpoJson!!), it.huella) }
+    }
+
+    @Test fun `usarEntrada con la comida en curso - sigue en comida y su fin cuelga del inicio nuevo`() = runBlocking {
+        val e = encolador.entrada(quienSoy.generacion, checada())
+        completar(inicioDeComida())
+        encolador.usarEntrada(quienSoy.generacion, dao.porLlave(e)!!.id, "te9", "v1")
+        enComidaNoVende()
+        val nuevo = dao.pendientesDeVer().first().single()
+        assertEquals(nuevo.llave, completar(finDeComida()).dependeDe)
+    }
+
+    @Test fun `usarEntrada mientras la comida espera el GPS - toma la entrada que quedo en el turno`() = runBlocking {
+        val e = encolador.entrada(quienSoy.generacion, checada())
+        val i = inicioDeComida()
+        encolador.usarEntrada(quienSoy.generacion, dao.porLlave(e)!!.id, "te9", "v1")
+        val inicio = completar(i)
+        assertEquals("te9", json(inicio.cuerpoJson)["timeEntryId"].asString); assertNull(inicio.dependeDe)
+    }
+
+    @Test fun `quitar la entrada mientras la comida espera el GPS - la comida queda RECHAZADA, no colgada`() = runBlocking {
+        val e = encolador.entrada(quienSoy.generacion, checada())
+        val i = inicioDeComida()
+        dao.descartarConHijos(dao.porLlave(e)!!.id, "SU_ENTRADA_SE_DESCARTO")
+        assertEquals(0, encolador.completarApartadas())
+        assertEquals("RECHAZADA", dao.porId(i)!!.estado)
+        assertNull(dao.turnoAhora()!!.comidaLlave)
+    }
+
+    @Test fun `descartar la entrada rechaza la comida y su fin`() = runBlocking {
+        val e = encolador.entrada(quienSoy.generacion, checada())
+        val i = completar(inicioDeComida()); val f = completar(finDeComida())
+        dao.descartarConHijos(dao.porLlave(e)!!.id, "SU_ENTRADA_SE_DESCARTO")
+        assertEquals("SU_ENTRADA_SE_DESCARTO", dao.porLlave(i.llave)!!.rechazoCode)
+        assertEquals("RECHAZADA", dao.porLlave(f.llave)!!.estado)
+        assertEquals("SU_COMIDA_SE_DESCARTO", dao.porLlave(f.llave)!!.rechazoCode)
+        assertNull(dao.turnoAhora()!!.comidaInicioAt)
+    }
+
+    @Test fun `un inicio rechazado por cualquier codigo regresa la venta, y uno viejo no toca la comida de hoy`() = runBlocking {
+        encolador.entrada(quienSoy.generacion, checada())
+        val i = completar(inicioDeComida())
+        dao.rechazar(i, "LLAVE_REUSADA", "m")
+        siVende()
+        inicioDeComida() // se puede volver a marcar
+        dao.rechazar(i, "LLAVE_REUSADA", "m")
+        enComidaNoVende()
+    }
+
+    @Test fun `purgar no borra el inicio de la comida del turno`() = runBlocking {
+        encolador.entrada(quienSoy.generacion, checada())
+        val i = completar(inicioDeComida())
+        dao.marcarHecha(i, "{\"timeEntryId\":\"te1\"}", "HECHA")
+        dao.purgarTerminalesAntesDe(ahora + 1)
+        assertEquals("HECHA", dao.porLlave(i.llave)?.estado)
+    }
 }

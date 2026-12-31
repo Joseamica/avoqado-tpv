@@ -11,6 +11,8 @@ import com.jaac.avoqado_campo.cola.Encolador
 import com.jaac.avoqado_campo.cola.EvidenciaNueva
 import com.jaac.avoqado_campo.cola.PiezaDao
 import com.jaac.avoqado_campo.cola.SimYaEnCola
+import com.jaac.avoqado_campo.cola.EnComida
+import com.jaac.avoqado_campo.cola.NO_DURANTE_LA_COMIDA
 import com.jaac.avoqado_campo.cola.SinEntrada
 import com.jaac.avoqado_campo.cola.VentaNueva
 import com.jaac.avoqado_campo.cola.listaSinGuardar
@@ -220,6 +222,9 @@ class VentaViewModel @Inject constructor(
                 return@launch
             } catch (_: SinEntrada) {
                 _estado.update { it.copy(registrando = false, error = CHECA_TU_ENTRADA) }
+                return@launch
+            } catch (_: EnComida) {
+                _estado.update { it.copy(registrando = false, error = NO_DURANTE_LA_COMIDA) }
                 return@launch
             } catch (_: SimYaEnCola) {
                 _estado.update { it.copy(registrando = false, error = "Esta SIM ya está vendida (o por subir).") }

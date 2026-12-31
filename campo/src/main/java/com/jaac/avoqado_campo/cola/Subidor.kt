@@ -178,6 +178,8 @@ class Subidor(
             TipoPieza.VENTA -> api.ventas(b, v, rb)
             TipoPieza.ENTRADA -> api.entrada(b, v, rb)
             TipoPieza.SALIDA -> api.salida(b, v, rb)
+            TipoPieza.COMIDA_INICIO -> api.comidaInicio(b, v, rb)
+            TipoPieza.COMIDA_FIN -> api.comidaFin(b, v, rb)
             TipoPieza.CUSTODIA_ACEPTAR -> api.aceptarCustodia(b, v, rb)
             TipoPieza.CUSTODIA_RECHAZAR -> api.rechazarCustodia(b, v, rb)
             TipoPieza.EVIDENCIA -> api.evidencia(b, v, rb)
@@ -220,7 +222,7 @@ class Subidor(
 internal const val ESPERA_MAXIMA = 15 * 60_000L
 internal val TIPOS = setOf(
     TipoPieza.VENTA, TipoPieza.ENTRADA, TipoPieza.SALIDA, TipoPieza.CUSTODIA_ACEPTAR, TipoPieza.CUSTODIA_RECHAZAR, TipoPieza.EVIDENCIA,
-)
+) + TipoPieza.COMIDAS
 
 /** Sube las fotos que faltan y marca cada una en Room en cuanto Storage la confirma. `Subida` = todas arriba. */
 internal suspend fun PiezaDao.subirFotos(pieza: Pieza, fotos: SubidorDeFotos): Pair<Pieza, ResultadoFoto> {
@@ -245,9 +247,10 @@ internal suspend fun PiezaDao.hecha(p: Pieza, cuerpo: String) {
     fotosDe(p.fotosJson).forEach { File(it.archivo).delete() }
 }
 
-internal suspend fun PiezaDao.rechazar(p: Pieza, code: String, mensaje: String, datosJson: String? = null) = actualizar(
-    p.copy(estado = EstadoPieza.RECHAZADA, rechazoCode = code, rechazoMensaje = mensaje, rechazoDatosJson = datosJson),
-)
+internal suspend fun PiezaDao.rechazar(p: Pieza, code: String, mensaje: String, datosJson: String? = null) = enTransaccion {
+    actualizar(p.copy(estado = EstadoPieza.RECHAZADA, rechazoCode = code, rechazoMensaje = mensaje, rechazoDatosJson = datosJson))
+    soltarComida(p)
+}
 
 /** `min(15 min, 5 s · 2^intentos)`, o lo que pidió el servidor (también tope de 15 min). */
 internal suspend fun PiezaDao.esperar(p: Pieza, pedidaMs: Long?, ahora: Long) {

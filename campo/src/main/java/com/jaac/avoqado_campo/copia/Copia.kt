@@ -73,6 +73,8 @@ data class ConfigDeSucursal(
     val salidaOlvidadaCorte: String? = null,
     /** La zona de la sucursal («America/Mexico_City»), con la que el SERVIDOR decide el límite (Codex r3 #3). */
     val zonaDeLaSucursal: String? = null,
+    /** 0.7.0: aquí se registra la comida. Sólo `true` la enseña; nulo (copia vieja, SERVIDOR sin el campo) = no. */
+    val registrarComida: Boolean? = null,
 ) {
     fun reglaDeSalida(): ReglaDeSalida = reglaDe(salidaOlvidadaEnabled, salidaOlvidadaCorte, zonaDeLaSucursal)
 }
@@ -95,6 +97,7 @@ fun configDe(r: RespuestaModulos): ConfigDeSucursal {
         salidaOlvidadaEnabled = r.asistencia?.salidaOlvidadaEnabled,
         salidaOlvidadaCorte = r.asistencia?.salidaOlvidadaCorte,
         zonaDeLaSucursal = r.asistencia?.timezone,
+        registrarComida = r.asistencia?.registrarComida,
     )
 }
 

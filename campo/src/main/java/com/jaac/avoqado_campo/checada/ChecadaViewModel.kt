@@ -148,7 +148,7 @@ class ChecadaViewModel @Inject constructor(
         // deja la pantalla ocupada para siempre.
         val l = try { ubicacion.leer() } catch (c: CancellationException) { throw c } catch (x: Exception) { null }
         _estado.update { it.copy(buscandoUbicacion = false, avisoUbicacion = if (l == null) "Se checa sin ubicación" else null) }
-        val fallo = completarAunqueHayaUnBorrado(generacion, apartada, ChecadaNueva(venueId, l?.lat, l?.lon, l?.precision?.toDouble(), l?.falsa, null, ""))
+        val fallo = completarAunqueHayaUnBorrado(encolador, quienSoy, generacion, apartada, ChecadaNueva(venueId, l?.lat, l?.lon, l?.precision?.toDouble(), l?.falsa, null, ""))
         if (fallo != null) {
             var error = porque(fallo, tipo)
             // r6: no se borra (invariante 2 de BorradoDelCelular). r7: un choque con la marca de un borrado nunca la vuelve
@@ -172,30 +172,6 @@ class ChecadaViewModel @Inject constructor(
     // inline: deja llamar `gps.iniciar()`, que lee el turno (suspend). Corre en NonCancellable: no hay cancelación que tragar.
     private inline fun <T> despues(f: () -> T): T? = try { f() } catch (x: Exception) { Log.w("Checada", "checada guardada; falló lo de después", x); null }
 
-    /**
-     * r6/r7: un borrado en su ventana (la marca puesta) hace fallar el completar con `CelularBorrandose`. Se espera a que quite
-     * la marca y se decide por la GENERACIÓN, no por cuántas veces chocó: si sigue siendo la del toque, el borrado se negó
-     * (invariante 1 de `BorradoDelCelular`) y se repite; si cambió, el borrado siguió y ya la borró (invariante 2): no hay
-     * nada que hacer. null = completada. Un `CelularBorrandose` devuelto nunca es definitivo: la APARTADA se queda.
-     * ponytail: tope de [VUELTAS] choques seguidos y [ESPERA_DE_LA_MARCA_MS] por espera (R-A); si se agota, se queda
-     * APARTADA y la completa el arranque.
-     */
-    private suspend fun completarAunqueHayaUnBorrado(generacion: String, id: Long, u: ChecadaNueva): Exception? {
-        var ultimo: Exception? = null
-        repeat(VUELTAS) {
-            val x = try { encolador.completarChecada(generacion, id, u); return null } catch (c: CancellationException) { throw c } catch (e: Exception) { e }
-            if (x !is CelularBorrandose) return x
-            ultimo = x
-            // R-A: ninguna espera es infinita. Con la marca CONFIRMADA ese borrado siguió (ya no hay nada que completar) y
-            // una marca que nadie quita no pasa del tope: en los dos casos se queda APARTADA y la termina el arranque.
-            val quitada = withTimeoutOrNull(ESPERA_DE_LA_MARCA_MS) {
-                while (quienSoy.limpiando && !quienSoy.limpiezaConfirmada) delay(500)
-            } != null
-            if (!quitada || quienSoy.limpiezaConfirmada || quienSoy.generacion != generacion) return x
-        }
-        return ultimo
-    }
-
     private fun porque(x: Exception, tipo: TipoChecada) = when (x) {
         is CelularBorrandose -> "Espera un momento."
         is IllegalStateException -> if (tipo == TipoChecada.ENTRADA) YA_HAY_ENTRADA else SIN_ENTRADA
@@ -204,9 +180,6 @@ class ChecadaViewModel @Inject constructor(
     }
 
     private companion object {
-        const val VUELTAS = 10
-        const val YA_QUEDO = "Tu checada ya quedó en el celular; no la repitas. Libera espacio y reinicia el celular para que suba."
-        const val ESPERA_DE_LA_MARCA_MS = 60_000L
         const val YA_HAY_ENTRADA = "Ya tienes una entrada abierta"
         const val SIN_ENTRADA = "Marca tu salida donde marcaste la entrada"
     }
@@ -214,3 +187,33 @@ class ChecadaViewModel @Inject constructor(
 
 internal const val AVISO_NO_SIGUE = "La checada quedó guardada · no estamos siguiendo tu ubicación"
 private const val ENTRADA_GUARDADA = "Entrada guardada · se sube sola"
+
+/**
+ * r6/r7: un borrado en su ventana (la marca puesta) hace fallar el completar con `CelularBorrandose`. Se espera a que quite
+ * la marca y se decide por la GENERACIÓN, no por cuántas veces chocó: si sigue siendo la del toque, el borrado se negó
+ * (invariante 1 de `BorradoDelCelular`) y se repite; si cambió, el borrado siguió y ya la borró (invariante 2): no hay
+ * nada que hacer. null = completada. Un `CelularBorrandose` devuelto nunca es definitivo: la APARTADA se queda.
+ * ponytail: tope de [VUELTAS] choques seguidos y [ESPERA_DE_LA_MARCA_MS] por espera (R-A); si se agota, se queda
+ * APARTADA y la completa el arranque.
+ */
+internal suspend fun completarAunqueHayaUnBorrado(
+    encolador: Encolador, quienSoy: QuienSoy, generacion: String, id: Long, u: ChecadaNueva,
+): Exception? {
+    var ultimo: Exception? = null
+    repeat(VUELTAS) {
+        val x = try { encolador.completarChecada(generacion, id, u); return null } catch (c: CancellationException) { throw c } catch (e: Exception) { e }
+        if (x !is CelularBorrandose) return x
+        ultimo = x
+        // R-A: ninguna espera es infinita. Con la marca CONFIRMADA ese borrado siguió (ya no hay nada que completar) y
+        // una marca que nadie quita no pasa del tope: en los dos casos se queda APARTADA y la termina el arranque.
+        val quitada = withTimeoutOrNull(ESPERA_DE_LA_MARCA_MS) {
+            while (quienSoy.limpiando && !quienSoy.limpiezaConfirmada) delay(500)
+        } != null
+        if (!quitada || quienSoy.limpiezaConfirmada || quienSoy.generacion != generacion) return x
+    }
+    return ultimo
+}
+
+private const val VUELTAS = 10
+private const val ESPERA_DE_LA_MARCA_MS = 60_000L
+internal const val YA_QUEDO = "Tu checada ya quedó en el celular; no la repitas. Libera espacio y reinicia el celular para que suba."

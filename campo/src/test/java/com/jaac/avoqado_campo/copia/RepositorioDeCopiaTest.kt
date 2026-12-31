@@ -156,6 +156,18 @@ class RepositorioDeCopiaTest {
         assertEquals(com.jaac.avoqado_campo.checada.ReglaDeSalida.DE_HOY, com.jaac.avoqado_campo.checada.reglaDeSalida("v1"))
     }
 
+    @Test fun `registrar la comida - solo lo prende el true del servidor`() = runBlocking {
+        val r = repo()
+        assertTrue(r.actualizar("v1"))
+        assertNull("un servidor viejo no lo manda", r.copia.value!!.config.registrarComida)
+        for (valor in listOf(true, false)) {
+            modulos = MODULOS_CON_TODO.dropLast(1) + ""","asistencia":{"salidaOlvidadaEnabled":false,"registrarComida":$valor}}"""
+            assertTrue(r.actualizar("v1"))
+            assertEquals(valor, r.copia.value!!.config.registrarComida)
+            assertEquals("sin red sale de la copia", valor, repo().copia.value!!.config.registrarComida)
+        }
+    }
+
     // ---------- D1: lo que ya había llegado al SERVIDOR al pedir la lista ----------
 
     @Test fun `la copia guarda lo que ya habia llegado ANTES de pedir la lista y no lo que llega a media descarga`() = runBlocking {

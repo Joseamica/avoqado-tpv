@@ -17,6 +17,7 @@ import com.jaac.avoqado_campo.cola.PiezaDao
 import com.jaac.avoqado_campo.cola.SubidorDeGracia
 import com.jaac.avoqado_campo.cola.TipoPieza
 import com.jaac.avoqado_campo.cola.gsonCola
+import com.jaac.avoqado_campo.cola.motivoDeLosHijos
 import com.jaac.avoqado_campo.cola.porQueNoSeGuardo
 import com.jaac.avoqado_campo.copia.RepositorioDeCopia
 import com.jaac.avoqado_campo.identidad.EstadoDelCelular
@@ -65,10 +66,18 @@ private const val RESPALDO = "No se pudo subir. Pídele a tu supervisor que lo r
 internal const val NO_SE_SUBE = "No se puede subir: este celular ya no está registrado. Avísale a tu supervisor."
 private const val RESPALDO_AVISO = "Ya llegó, pero no se guardó todo. Revísalo con tu supervisor."
 private val CUSTODIA_A_MEDIAS = setOf("CUSTODIA_EN_PARTE", "CUSTODIA_SIN_CONFIRMAR")
-private val DESCARTADOS = setOf("SU_VENTA_SE_DESCARTO", "SU_ENTRADA_SE_DESCARTO")
+private val DESCARTADOS = setOf("SU_VENTA_SE_DESCARTO", "SU_ENTRADA_SE_DESCARTO", "SU_COMIDA_SE_DESCARTO")
 
 private fun dato(p: Pieza, campo: String): String? = objetoJson(p.rechazoDatosJson)?.get(campo)?.takeIf { it.isJsonPrimitive }?.asString
 internal fun precioActual(p: Pieza): BigDecimal? = dato(p, "precioActual")?.toBigDecimalOrNull()?.setScale(2)
+private const val COMIDA_TRAS_LA_SALIDA = "Ya habías marcado tu salida: tu comida no se guardó."
+private const val COMIDA_YA_REVISADA = "Tu gerente ya revisó este turno: tu comida no se guardó."
+
+/** `YA_TIENE_SALIDA` también lo contesta un turno que el gerente ya revisó: ahí la comida es de antes de la salida. */
+private fun yaHabiaSalido(p: Pieza): Boolean {
+    val salida = dato(p, "clockOutTime")?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
+    return salida != null && p.creadaAt >= salida
+}
 private fun String?.siHay() = this?.takeIf { it.isNotBlank() }
 
 /**
@@ -96,6 +105,7 @@ fun filaDe(p: Pieza, yo: Identidad, hayRed: Boolean, llavesVivas: Set<String>, n
                 code == "ASIGNACION_CAMBIO" -> "Te volvieron a asignar esta SIM: vuelve a decidir"
                 code == "YA_TIENE_ENTRADA" && deOtroDia -> "Tu entrada de otro día sigue abierta: pídele a tu supervisor que la cierre"
                 code == "YA_TIENE_ENTRADA" && !entradaDeAqui -> "Tu entrada abierta es de ${nombre(dato(p, "venueId"))}: marca la salida ahí"
+                code == "YA_TIENE_SALIDA" && p.tipo in TipoPieza.COMIDAS -> if (yaHabiaSalido(p)) COMIDA_TRAS_LA_SALIDA else COMIDA_YA_REVISADA
                 code in DESCARTADOS && notaDelSupervisor != null -> "Tu supervisor no la aceptó: $notaDelSupervisor"
                 // Codex r2: una fila guardada por la 0.4.0 trae el texto viejo («Mis SIMs»); se lee el de hoy.
                 code == SubidorDeGracia.CORRECCION_SIN_SESION -> SubidorDeGracia.TEXTO_CORRECCION_SIN_SESION
@@ -117,7 +127,11 @@ fun filaDe(p: Pieza, yo: Identidad, hayRed: Boolean, llavesVivas: Set<String>, n
             !hayRed -> "Espera señal"
             yo.estado == EstadoDelCelular.VINCULADO && p.venueId != yo.venueIdDeLaSesion && yo.sucursales.any { it.venueId == p.venueId } ->
                 "Se sube cuando entres a ${nombre(p.venueId)}"
-            p.dependeDe != null && p.dependeDe in llavesVivas -> if (p.tipo == TipoPieza.SALIDA) "Espera a su entrada" else "Espera a su venta"
+            p.dependeDe != null && p.dependeDe in llavesVivas -> when (p.tipo) {
+                TipoPieza.SALIDA, TipoPieza.COMIDA_INICIO -> "Espera a su entrada"
+                TipoPieza.COMIDA_FIN -> "Espera a su inicio de comida"
+                else -> "Espera a su venta"
+            }
             yo.estado == EstadoDelCelular.VINCULADO && yo.necesitaPin -> "Escribe tu PIN con señal para subirlo"
             yo.estado != EstadoDelCelular.VINCULADO -> "Se sube para que tu supervisor lo revise"
             else -> "Subiendo…"
@@ -169,7 +183,7 @@ class PendientesViewModel @Inject constructor(
 
     private fun descartar(id: Long, debeEstar: String) = correr {
         val p = dao.porId(id)?.takeIf { it.estado == debeEstar } ?: return@correr
-        dao.descartarConHijos(id, if (p.tipo == TipoPieza.ENTRADA) "SU_ENTRADA_SE_DESCARTO" else "SU_VENTA_SE_DESCARTO")
+        dao.descartarConHijos(id, motivoDeLosHijos(p.tipo))
     }
 
     fun corregirPrecio(id: Long) = correr { generacion ->

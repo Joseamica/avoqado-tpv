@@ -34,7 +34,7 @@ object ColaModule {
 
     @Provides @Singleton
     fun proveerBase(@ApplicationContext context: Context): BaseDeCampo =
-        Room.databaseBuilder(context, BaseDeCampo::class.java, "campo.db").addMigrations(MIGRACION_1_2)
+        Room.databaseBuilder(context, BaseDeCampo::class.java, "campo.db").addMigrations(MIGRACION_1_2, MIGRACION_2_3)
             .addCallback(object : RoomDatabase.Callback() {
                 // Cada commit confirmado va al disco: en WAL, Android 9+ usa NORMAL y lo recién guardado se podía perder si el celular se
                 // apagaba de golpe (hz:f04f51bf:D4). Toda escritura va por esta conexión, así que basta pedirlo al abrir.

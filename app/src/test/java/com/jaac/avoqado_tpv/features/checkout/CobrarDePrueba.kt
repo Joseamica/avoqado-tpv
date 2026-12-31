@@ -32,6 +32,7 @@ import java.math.BigDecimal
 internal fun sinAutomaticos(): PonAutomaticos = mockk {
     every { para(any(), any(), any(), any(), any()) } returns null
     every { horaDeAgregar() } returns HORA_DE_AGREGAR
+    every { hayDeGrupo() } returns false
 }
 
 internal const val HORA_DE_AGREGAR = "2026-12-29T19:05:00Z"

@@ -108,6 +108,7 @@ class TableMenuViewModel @Inject constructor(
             _uiState.update { it.copy(isLoading = false, errorMessage = "No hay sucursal configurada en esta terminal.") }
             return
         }
+        leerDeQuienEs(vId)
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = it.products.isEmpty()) }
             // hz:9a3fa1e1:D4: el menú guardado se ve ya, y el del SERVIDOR lo releva al llegar. Antes cada mesa y cada ronda esperaban dos
@@ -168,6 +169,18 @@ class TableMenuViewModel @Inject constructor(
                     }
                 },
             )
+        }
+    }
+
+    /**
+     * hz:2eb4740a:D14: «Agregar productos» en el plano entra aquí sin pasar por «Ver cuenta», que al abrirse manda la ronda antes de leer nada:
+     * saldría sin el descuento del cliente que puso la tablet. Si falla, vale el de la última lectura.
+     */
+    private fun leerDeQuienEs(venueId: String) {
+        val cuenta = tableSession.current()?.takeUnless { it.isProvisional }?.orderId ?: return
+        if (!ponAutomaticos.hayDeGrupo()) return
+        viewModelScope.launch {
+            repository.getOrder(venueId, cuenta).onSuccess { pendingCart.alLeerLaCuenta(cuenta, it, ponAutomaticos) }
         }
     }
 

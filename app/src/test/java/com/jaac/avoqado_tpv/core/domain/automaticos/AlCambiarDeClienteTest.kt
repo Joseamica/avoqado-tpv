@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.core.domain.automaticos
 
+import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -139,6 +140,15 @@ class AlCambiarDeClienteTest {
 
         assertEquals("vieja", dos.alCambiarDeCliente(cafe(catalogAt = DESPUES), trae(null), "A").automatico?.id)
         assertEquals("nueva", dos.alCambiarDeCliente(cafe(catalogAt = null), trae(null), "A").automatico?.id)
+    }
+
+    @Test
+    fun `sabe si el negocio tiene alguno para un grupo`() {
+        val soloGenerales = JsonArray().apply { tabla.getAsJsonArray("reglas").filterNot { it.asJsonObject.has("customerGroupId") }.forEach(::add) }
+
+        assertEquals(true, pon.hayDeGrupo())
+        assertEquals(false, ponCon(bajada(soloGenerales, AHORA)).hayDeGrupo())
+        assertEquals(false, ponCon().hayDeGrupo())
     }
 
     /** Sin con qué decidir, el del grupo se va con su cliente y el general se queda. */

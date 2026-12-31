@@ -2,7 +2,6 @@ package com.jaac.avoqado_tpv.features.tables.presentation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.google.gson.JsonObject
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.core.data.network.PermisoRequeridoException
@@ -407,19 +406,13 @@ class TableOrderViewModel @Inject constructor(
                 _efectivoPorConfirmar.value = porConfirmar
                 selloDeLaPintada = sello
                 pendingCart.yaVienen(leida.id, leida.rondasQueTrae)
-                decidirPorSuCliente(leida.id, leida)
+                pendingCart.alLeerLaCuenta(leida.id, leida, ponAutomaticos)
                 _check.value = leida
                 loadCheck()
             } finally {
                 _abriendoCuentaAparte.value = false
             }
         }
-    }
-
-    /** hz:2eb4740a:D14: el cliente lo pone la tablet; aquí sólo se respeta el de la última lectura que lo dijo. */
-    private fun decidirPorSuCliente(orderId: String, leida: OrderDetail) {
-        val grupo = leida.customerGroup ?: return
-        pendingCart.cambiarDeCliente(orderId, (grupo as? JsonObject)?.get("id")?.asString, ponAutomaticos)
     }
 
     /** D16: revisa en la cola (en disco) si una ronda de [session] cayó en una cuenta aparte. Sin red: no lee nada del SERVIDOR. */
@@ -820,7 +813,7 @@ class TableOrderViewModel @Inject constructor(
                     selloDeLaPintada = sello
                     _efectivoPorConfirmar.value = porConfirmar ?: java.math.BigDecimal.ZERO
                     pendingCart.yaVienen(session.orderId, detail.rondasQueTrae)
-                    decidirPorSuCliente(session.orderId, detail)
+                    pendingCart.alLeerLaCuenta(session.orderId, detail, ponAutomaticos)
                     _check.value = detail
                     if (cambiosAntes == cambiosDeAqui) _porActualizar.value = false
                     _totalPorCambiar.value = totalPorCambiar

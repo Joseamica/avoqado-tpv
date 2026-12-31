@@ -13,6 +13,7 @@ import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes.ADD_ITEMS
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuProduct
 import com.jaac.avoqado_tpv.features.tables.presentation.MesaDePrueba.Companion.ORIGINAL
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -150,15 +151,34 @@ class GrupoEnMesasTest {
         assertThat(capturado()).containsExactly("A30" to "35.00")
     }
 
-    /** Del plano directo al menú todavía no se sabe quién es el cliente. */
+    /** «Agregar productos» en el plano: «Ver cuenta» queda debajo sin abrirse, y al abrirse manda la ronda antes de leer nada. */
+    @Test
+    fun `del plano directo al menu, la ronda sale con el del grupo sin pasar por Ver cuenta`() {
+        laTabletPone("A")
+        mesa.tocarEnElPlano()
+        val menu = mesa.entrarAlMenu()
+        mesa.hasta("se sabe de quién es la cuenta") { mesa.pendingCart.grupo.value == "A" }
+        menu.addSimple(cafe)
+
+        servidor.alLeer = { awaitCancellation() } // con red lenta, la lectura de «Ver cuenta» llega después
+        mesa.entrarAVerCuenta().enviarDesdeElMenu()
+        mesa.hasta("sale la ronda") { servidor.rondas.size == 1 }
+
+        assertThat(servidor.rondas.single().getAsJsonArray("items").single().asJsonObject["autoDiscount"]?.toString())
+            .isEqualTo("""{"firma":"firma-A30","addedAt":"$AHORA"}""")
+    }
+
     @Test
     fun `lo capturado antes de leer la cuenta se decide al leerla, con la hora en que se agrego`() {
         laTabletPone("A")
+        val llega = CompletableDeferred<Unit>()
+        servidor.alLeer = { llega.await() }
         mesa.tocarEnElPlano()
         mesa.entrarAlMenu().addSimple(cafe)
         assertThat(capturado()).containsExactly("G10" to "45.00")
 
         val ver = mesa.entrarAVerCuenta()
+        llega.complete(Unit)
         mesa.hasta("se lee la cuenta") { ver.check.value != null }
 
         assertThat(capturado()).containsExactly("A30" to "35.00")

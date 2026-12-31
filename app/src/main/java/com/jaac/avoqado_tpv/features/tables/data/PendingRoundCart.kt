@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.tables.data
 
+import com.google.gson.JsonObject
 import com.jaac.avoqado_tpv.core.domain.automaticos.Agregado
 import com.jaac.avoqado_tpv.core.domain.automaticos.AutomaticoDelRenglon
 import com.jaac.avoqado_tpv.core.domain.automaticos.Decidido
@@ -11,6 +12,7 @@ import com.jaac.avoqado_tpv.features.tables.domain.enCentavos
 import com.jaac.avoqado_tpv.features.tables.domain.enCentavosLong
 import com.jaac.avoqado_tpv.features.tables.domain.model.CambioDePrecio
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuProduct
+import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.sigueContando
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -339,6 +341,12 @@ class PendingRoundCart @Inject constructor() {
     fun cambiarDeCliente(id: String, grupoId: String?, pon: PonAutomaticos) {
         if (grupoId == null) grupos.remove(id) else grupos[id] = grupoId
         cambiar(id) { lineas -> lineas.map { it.alCambiarDeCliente(pon, grupoId) } }
+    }
+
+    /** Se leyó la cuenta [id]. Si no dice el grupo (la respuesta de «Enviar ronda», un SERVIDOR anterior), se queda el que se sabía. */
+    fun alLeerLaCuenta(id: String, leida: OrderDetail, pon: PonAutomaticos) {
+        val grupo = leida.customerGroup ?: return
+        cambiarDeCliente(id, (grupo as? JsonObject)?.get("id")?.asString, pon)
     }
 
     fun remove(lineId: String) {

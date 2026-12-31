@@ -41,6 +41,9 @@ class PonAutomaticos @Inject constructor(
     /** La hora del SERVIDOR ahora: se guarda en todo renglón que se agrega, lleve o no descuento. Sin ninguna bajada, la del aparato. */
     fun horaDeAgregar(): String = ahora().toString()
 
+    /** hz:2eb4740a:D14: ¿el negocio tiene alguno para un grupo? Casi ninguno: sin él, Mesas no pregunta de quién es la cuenta al abrir el menú. */
+    fun hayDeGrupo(): Boolean = reglasDeCaja.bajadas.any { bajada -> bajada.reglas.any { it.customerGroupId != null } }
+
     /**
      * hz:2eb4740a:D14: lo que le queda a un renglón cuando el cliente pasa a ser de [grupoId] (`null` = sin cliente, o sin grupo). El de OTRO
      * grupo se va con su cliente y entra el que le toca; el de este grupo entra sólo si rebaja MÁS que el que trae; lo demás no se mueve.

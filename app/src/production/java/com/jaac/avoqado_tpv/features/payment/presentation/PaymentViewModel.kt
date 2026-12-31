@@ -2592,9 +2592,10 @@ class PaymentViewModel @Inject constructor(
             return CajaParaCobrar(ultima, sinRespuesta = ultima == null)
         }
         // Normal path: live fetch first, with fallback to the cache only on a network error.
-        // hz:6e9bf65f:D1: la tarjeta que sin servidor no se cobra espera 12 s y no 25. A nadie más se le acorta: ahí la respuesta tardía
-        // cambiaría con qué caja se acepta el cobro (Codex r1 #1 y r2 #2).
-        val result = if (!esTarjeta || permiteUltimoConocido) shiftRepository.getCurrentShift(venueId)
+        // hz:6e9bf65f:D1: la tarjeta que sin servidor no se cobra espera 12 s y no 25.
+        // hz:cceb81fb:D1: el EFECTIVO espera 10 s cada pregunta. El tope es del repositorio: corta sólo la red y se queda con lo que el
+        // SERVIDOR sí contestó (Codex r1 #1 de aquel trabajo). Vencido, vale la última caja abierta guardada, igual que si nunca contesta.
+        val result = if (!esTarjeta || permiteUltimoConocido) shiftRepository.getCurrentShift(venueId, if (esEfectivo) 10_000L else null)
             else withTimeoutOrNull(12_000L) { shiftRepository.getCurrentShift(venueId) } ?: return CajaParaCobrar(null, sinRespuesta = true)
         return when (result) {
             is com.jaac.avoqado_tpv.core.domain.models.Result.Success ->
@@ -6948,7 +6949,8 @@ class PaymentViewModel @Inject constructor(
                         context = context,
                         cardDetails = CardDetails.CASH,
                         authorizationNumber = "EFECTIVO",
-                        referenceNumber = cashReference
+                        referenceNumber = cashReference,
+                        insistir = folioDelIntento != null,
                     )
                 }
 
@@ -7012,8 +7014,10 @@ class PaymentViewModel @Inject constructor(
                         // esta fila lleva el terminalPaymentRequestId del cobro que mandó la tablet.
                         runCatching { PaymentSyncScheduler.runNow(appContext) }
 
-                        // 📴 El efectivo quedó EN COLA: con la franja de «sin servidor», la copia local (97042c, Codex r3 #3).
-                        val orderData = loadOrderData(orderIdForFlow, copiaLocalSiServidorMudo = true)
+                        // 📴 El efectivo quedó EN COLA: con la franja de «sin servidor», o si su envío agotó el plazo (hz:cceb81fb:D1), la copia
+                        // local (97042c, Codex r3 #3). Un folio no tiene copia local.
+                        val sinRespuesta = folioDelIntento == null && error is java.io.InterruptedIOException
+                        val orderData = loadOrderData(orderIdForFlow, copiaLocal = sinRespuesta || connectionStateManager.servidorMudo())
                         _state.value = PaymentState.Success(
                             authCode = "EFECTIVO",
                             amount = currentState.totalAmount,
@@ -9210,8 +9214,8 @@ class PaymentViewModel @Inject constructor(
 
     private suspend fun loadOrderData(
         orderId: String?,
-        /** Sólo el efectivo que quedó EN COLA: con la franja, el GET sólo esperaría su plazo (~25 s) y el servidor aún no tiene ese pago. */
-        copiaLocalSiServidorMudo: Boolean = false,
+        /** Sólo el efectivo que quedó EN COLA y el servidor no contesta: el GET sólo esperaría su plazo (~25 s) y aún no tiene ese pago. */
+        copiaLocal: Boolean = false,
     ): OrderData? {
         if (orderId == null) {
             Timber.d("📦 [Order Data] Skipping load - Fast payment (no order)")
@@ -9221,7 +9225,7 @@ class PaymentViewModel @Inject constructor(
         Timber.d("📦 [Order Data] Loading data for order: $orderId")
         return try {
             val venueId = currentVenueId ?: authRepository.getVenueId()
-            val backendOrder = if (!venueId.isNullOrBlank() && !(copiaLocalSiServidorMudo && connectionStateManager.servidorMudo())) {
+            val backendOrder = if (!venueId.isNullOrBlank() && !copiaLocal) {
                 val result = orderRepository.getOrder(
                     venueId = venueId,
                     orderId = orderId

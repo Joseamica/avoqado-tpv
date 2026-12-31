@@ -192,6 +192,7 @@ fun AngelPayPaymentScreen(
     // 🛑 Lo que el POS hizo con este cobro (canceló, o llegó tarde). Null = no hay nada que decir.
     val mensajeDelPos by viewModel.mensajeDelPos.collectAsStateWithLifecycle()
     val activeMerchantName = cachedMerchants.firstOrNull { it.id == activeAngelPayMerchantId }?.name
+        ?: currentMerchant?.takeIf { m -> runCatching { m.requireAngelpayMerchantId() }.getOrNull() == activeAngelPayMerchantId }?.displayName // sin la lista de AngelPay salía «AngelPay: —»
 
     // 🪑 hz:d9cc7052:D2: por aquí pasa TODO lo que abre el lector. Fuera de Mesas está siempre abierta.
     val puerta = rememberPuertaDelLector(cobroDeMesa, antesDeRegresar = viewModel::resetPayment)
@@ -364,6 +365,8 @@ fun AngelPayPaymentScreen(
 
     // Trigger approved animation when entering Success state
     LaunchedEffect(state) {
+        // hz:cceb81fb:D1: el recibo «EN COLA» ya dijo «Cobro aprobado»; al llegar su recibo pasa directo, sin repetir la animación.
+        if (state is AngelPayPaymentState.Queued) showSuccessContent = true
         if (state is AngelPayPaymentState.Success && !showSuccessContent) {
             showApprovedAnimation = true
         }

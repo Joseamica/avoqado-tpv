@@ -81,7 +81,7 @@ class Task7CajaPrinterTest {
         val adapter = ImpresoraAngelPay { request -> requests += request; Result.success(Unit) }
         mockkObject(ImpresoraAngelPay.Companion)
         try {
-            every { ImpresoraAngelPay.paraEstaTerminal() } returns adapter
+            every { ImpresoraAngelPay.paraEstaTerminal(any()) } returns adapter
             val manager = PrinterManager(mockk(relaxed = true), mockk(relaxed = true), io.mockk.mockk(relaxed = true))
             PrinterManager::class.java.getDeclaredField("esHardwarePax").apply { isAccessible = true }.setBoolean(manager, false)
             val summary = unknownFundSummary("PENDING")

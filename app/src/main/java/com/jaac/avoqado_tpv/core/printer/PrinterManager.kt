@@ -159,7 +159,8 @@ class PrinterManager @Inject constructor(
 
     /** El mismo dictado provisional usa la impresora existente de PAX o de Nexgo. */
     fun printLocalShiftSummary(summary: com.jaac.avoqado_tpv.features.shift.presentation.CajaLocalPresentation): Result<Unit> = synchronized(candado) { try {
-        val device = printer
+        var falloNexgo: Throwable? = null
+        val device = impresoraDePagos { falloNexgo = it }
         if (device == null) Result.failure(Exception(motivoSinImpresora))
         else {
             device.init()
@@ -167,7 +168,7 @@ class PrinterManager @Inject constructor(
             device.printStr("\n\n\n", null)
             val result = device.start()
             if (result == 0) Result.success(Unit)
-            else Result.failure(Exception("No se pudo imprimir el resumen provisional (código: $result). Vuelve a intentar."))
+            else Result.failure(Exception(falloNexgo?.let(::avisoDeLaCopia) ?: "No se pudo imprimir el resumen provisional (código: $result). Vuelve a intentar."))
         }
     } catch (error: Exception) { Result.failure(error) } }
 
@@ -286,7 +287,8 @@ class PrinterManager @Inject constructor(
                 renglones = orderItems.orEmpty().map { it.totalPrice },
                 cargo = cargoValue,
             )
-            val printerInstance = printer ?: return Result.failure(
+            var falloNexgo: Throwable? = null
+            val printerInstance = impresoraDePagos { falloNexgo = it } ?: return Result.failure(
                 Exception(motivoSinImpresora)
             )
 
@@ -471,7 +473,7 @@ class PrinterManager @Inject constructor(
                 Result.success(Unit)
             } else {
                 Timber.w("⚠️ [Printer] Print returned code: $printResult")
-                Result.failure(Exception(textoDeLaImpresora(printResult) ?: "Error al imprimir (código: $printResult)"))  // D19: start() da los mismos códigos
+                Result.failure(Exception(falloNexgo?.let(::avisoDeLaCopia) ?: textoDeLaImpresora(printResult) ?: "Error al imprimir (código: $printResult)"))  // D19: start() da los mismos códigos
             }
         } catch (e: Exception) {
             Timber.e(e, "❌ [Printer] Failed to print receipt")
@@ -1107,7 +1109,8 @@ class PrinterManager @Inject constructor(
      */
     fun printTest(): Result<Unit> {
         return synchronized(candado) { try {
-            val printerInstance = printer ?: return Result.failure(
+            var falloNexgo: Throwable? = null
+            val printerInstance = impresoraDePagos { falloNexgo = it } ?: return Result.failure(
                 Exception(motivoSinImpresora)
             )
 
@@ -1125,7 +1128,7 @@ class PrinterManager @Inject constructor(
                 Timber.i("✅ [Printer] Test print successful")
                 Result.success(Unit)
             } else {
-                Result.failure(Exception("Test print failed with code: $result"))
+                Result.failure(Exception(falloNexgo?.let(::avisoDeLaCopia) ?: "Test print failed with code: $result"))
             }
         } catch (e: Exception) {
             Timber.e(e, "❌ [Printer] Test print failed")
@@ -1377,7 +1380,8 @@ class PrinterManager @Inject constructor(
     }
 
     /**
-     * hz:7a1c7b0b:D1: la impresora del ticket y del resumen de «Pagos», y la de Reportes (hz:3f3a16d1:D5). En la Nexgo espera y revisa el papel
+     * hz:7a1c7b0b:D1: la impresora del ticket y del resumen de «Pagos», la de Reportes (hz:3f3a16d1:D5) y la del ticket del efectivo de Mesas,
+     * el resumen provisional de Caja y la prueba (hz:f423222d:D2: decían «impreso» sin papel). En la Nexgo espera y revisa el papel
      * ([AngelPaySdkGateway.imprimirCopia]); [alFallar] guarda la causa, que `start()` reduce a -1.
      */
     private fun impresoraDePagos(alFallar: (Throwable) -> Unit): ImpresoraTermica? =

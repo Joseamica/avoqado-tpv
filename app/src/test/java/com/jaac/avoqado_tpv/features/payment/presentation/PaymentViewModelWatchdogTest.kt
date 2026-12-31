@@ -638,7 +638,7 @@ class PaymentViewModelWatchdogTest {
         vm.startPayment("100.00")
         scheduler.advanceUntilIdle()
 
-        coVerify(exactly = 0) { mockShiftRepository.getCurrentShift(any()) }
+        coVerify(exactly = 0) { mockShiftRepository.getCurrentShift(any(), any()) }
 
         vm.viewModelScope.cancel()
     }
@@ -955,7 +955,7 @@ class PaymentViewModelWatchdogTest {
     @Test
     fun `turnos activados - el turno se consulta como siempre`() = runTest(scheduler) {
         every { mockShiftRepository.isShiftSystemEnabled() } returns true
-        coEvery { mockShiftRepository.getCurrentShift(any()) } returns
+        coEvery { mockShiftRepository.getCurrentShift(any(), any()) } returns
             com.jaac.avoqado_tpv.core.domain.models.Result.Success(null)
 
         val vm = createViewModel()
@@ -965,7 +965,7 @@ class PaymentViewModelWatchdogTest {
         vm.startPayment("100.00")
         scheduler.advanceUntilIdle()
 
-        coVerify(atLeast = 1) { mockShiftRepository.getCurrentShift(any()) }
+        coVerify(atLeast = 1) { mockShiftRepository.getCurrentShift(any(), any()) }
 
         vm.viewModelScope.cancel()
     }

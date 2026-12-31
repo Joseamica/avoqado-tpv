@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
@@ -92,9 +94,10 @@ fun VoidItemsSubView(
             onDismissRequest = { pending = null },
             title = { Text("Quitar del carrito") },
             text = {
-                Text(
-                    "¿Quitar \"${item.quantity}× ${item.name}\" del carrito? La cuenta aún no se ha creado, así que esta acción solo limpia el carrito local.",
-                )
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    ProductoPorConfirmar(item)
+                    Text("¿Quitar del carrito? La cuenta aún no se ha creado, así que esta acción solo limpia el carrito local.")
+                }
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -136,15 +139,7 @@ private fun VoidRow(item: CartItem, onTap: () -> Unit) {
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            item.modifiersSummary?.let { mods ->
-                Text(
-                    text = mods,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            ExtrasDelRenglon(item)
         }
         Spacer(modifier = Modifier.width(12.dp))
         Text(

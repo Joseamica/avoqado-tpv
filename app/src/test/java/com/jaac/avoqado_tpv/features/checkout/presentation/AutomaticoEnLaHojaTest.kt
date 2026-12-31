@@ -2,6 +2,10 @@ package com.jaac.avoqado_tpv.features.checkout.presentation
 
 import android.app.Application
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.AnnotatedString
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.features.checkout.cafe
 import com.jaac.avoqado_tpv.features.checkout.diezMenos
@@ -13,7 +17,9 @@ import com.jaac.avoqado_tpv.features.checkout.horaFeliz
 import com.jaac.avoqado_tpv.features.checkout.presentation.components.ProductDetailSheet
 import com.jaac.avoqado_tpv.features.checkout.presentation.components.cart.CartDetailsSheet
 import com.jaac.avoqado_tpv.features.checkout.presentation.components.shortcuts.CortesiaSubView
+import com.jaac.avoqado_tpv.features.checkout.presentation.components.shortcuts.VoidItemsSubView
 import com.jaac.avoqado_tpv.features.tables.presentation.TAMANO_DE_LA_TERMINAL
+import com.jaac.avoqado_tpv.features.tables.presentation.apagado
 import com.jaac.avoqado_tpv.features.tables.presentation.cerrarPantallas
 import com.jaac.avoqado_tpv.features.tables.presentation.conLetraGrande
 import com.jaac.avoqado_tpv.features.tables.presentation.dice
@@ -108,16 +114,12 @@ class AutomaticoEnLaHojaTest {
 
         val regalado = CartState(items = listOf(latte.copy(isCortesia = true, cortesiaReason = "VIP")))
         nodos { CortesiaSubView(regalado, onApply = { _, _ -> }, onRemove = {}, onBack = {}, canCompItems = true) }.queSeTocan().single { it.dice("1× Latte") }.tocar()
-        assertThat(laVentanaAhora().textos()).contains("¿Quitar la cortesía de \"Latte\"? El producto se vuelve a cobrar: $40.00.")
+        assertThat(laVentanaAhora().textos()).containsAtLeast("1× Latte", "¿Quitar la cortesía? El producto se vuelve a cobrar: $40.00.")
     }
 
     /** Codex código r1 #2 (hz:2eb4740a:D14): con «$10 menos», dos dulces de $8 decían los dos «$8.00 · −$10.00», y con sus extras cuestan $3 y $8. */
     @Test
     fun `en Cortesia dos iguales con extras distintos se distinguen en la lista y en la pregunta, y el importe es el del renglon`() {
-        fun dulce(extra: String, centavos: Int) = latte.copy(
-            id = extra, name = "Dulce", unitPriceCents = 800, automatico = diezMenos,
-            selectedModifiers = listOf(SelectedModifier("g", "Relleno", extra, extra, centavos)),
-        )
         val regalado = dulce("Coco", 200).copy(isCortesia = true, cortesiaReason = "VIP")
         val venta = CartState(items = listOf(dulce("Fresa", 500), dulce("Nuez", 1000), latte.copy(id = "dos", quantity = 2), regalado))
         val lista = nodos { CortesiaSubView(venta, onApply = { _, _ -> }, onRemove = {}, onBack = {}, canCompItems = true) }
@@ -125,7 +127,72 @@ class AutomaticoEnLaHojaTest {
         assertThat(lista.textos()).doesNotContain("$8.00")
 
         lista.queSeTocan().single { it.dice("Nuez") }.tocar()
-        assertThat(laVentanaAhora().textos()).containsAtLeast("Marcar cortesía", "Dulce", "Nuez")
+        assertThat(laVentanaAhora().textos()).containsAtLeast("Marcar cortesía", "1× Dulce", "Nuez", "Se deja de cobrar: $8.00.").inOrder()
+
+        lista.queSeTocan().single { it.dice("Coco") }.tocar()
+        assertThat(laVentanaAhora().textos())
+            .containsAtLeast("Quitar cortesía", "1× Dulce", "Coco", "¿Quitar la cortesía? El producto se vuelve a cobrar: $0.00.").inOrder()
+    }
+
+    private fun dulce(extra: String, centavos: Int, antes: List<String> = emptyList()) = latte.copy(
+        id = extra, name = "Dulce", unitPriceCents = 800, automatico = diezMenos,
+        selectedModifiers = antes.map { SelectedModifier("g", "Relleno", it, it, 0) } + SelectedModifier("g", "Relleno", extra, extra, centavos),
+    )
+
+    private val quinceExtras = (1..15).map { "Cubierta de temporada sin azúcar añadida número $it" }
+
+    /** Baja hasta el final lo que se desliza de la ventana. */
+    private fun hastaAbajo(): List<SemanticsNode> {
+        laVentanaAhora().mapNotNull { it.config.getOrNull(SemanticsActions.ScrollBy)?.action }.forEach { it(0f, 100_000f) }
+        return laVentanaAhora()
+    }
+
+    private fun SemanticsNode.seVeCompleto() = size.height > 0 && boundsInRoot.height >= size.height - 1
+
+    /** Codex código r2 #1 (hz:2eb4740a:D14): los extras empujaban el motivo fuera de la ventana y «Aplicar» nunca se prendía. */
+    @Test
+    fun `con muchos extras y letra grande se llega al motivo de la cortesia, se escribe y se aplica`() {
+        conLetraGrande()
+        var regalado: Pair<String, String>? = null
+        val venta = CartState(items = listOf(dulce("Fresa", 500, antes = quinceExtras)))
+        nodos { CortesiaSubView(venta, onApply = { id, motivo -> regalado = id to motivo }, onRemove = {}, onBack = {}, canCompItems = true) }
+            .queSeTocan().single { it.dice("1× Dulce") }.tocar()
+
+        val motivo = hastaAbajo().single { it.config.getOrNull(SemanticsActions.SetText) != null }
+        assertThat(motivo.seVeCompleto()).isTrue()
+        motivo.config[SemanticsActions.SetText].action!!(AnnotatedString("Cumpleaños"))
+        laVentanaAhora().queSeTocan().single { it.dice("Aplicar") }.also { assertThat(it.apagado()).isFalse() }.tocar()
+        assertThat(regalado).isEqualTo("Fresa" to "Cumpleaños")
+    }
+
+    @Test
+    fun `con muchos extras se lee completa la pregunta de quitar la cortesia`() {
+        conLetraGrande()
+        val venta = CartState(items = listOf(dulce("Fresa", 500, antes = quinceExtras).copy(isCortesia = true, cortesiaReason = "VIP")))
+        nodos { CortesiaSubView(venta, onApply = { _, _ -> }, onRemove = {}, onBack = {}, canCompItems = true) }
+            .queSeTocan().single { it.dice("1× Dulce") }.tocar()
+        assertThat(hastaAbajo().single { it.dice("¿Quitar la cortesía? El producto se vuelve a cobrar: $3.00.") }.seVeCompleto()).isTrue()
+    }
+
+    /** Codex código r2 #3 (hz:2eb4740a:D14): los extras se cortaban a un renglón y la pregunta no los decía. */
+    @Test
+    fun `en Quitar del carrito dos iguales se distinguen por su ultimo extra en la lista y en la pregunta`() {
+        conLetraGrande()
+        var quitado: String? = null
+        fun abrir(vararg productos: CartItem) = nodos { VoidItemsSubView(CartState(items = productos.toList()), onRemove = { quitado = it }, onBack = {}) }
+        val cuatro = quinceExtras.take(4)
+        val lista = abrir(dulce("Fresa", 500, cuatro), dulce("Nuez", 500, cuatro))
+        assertThat(textosCortados()).isEmpty()
+
+        fun tocarElDeNuez(lista: List<SemanticsNode>) = lista.queSeTocan().single { boton -> listOf(boton).textos().any { it.endsWith("Nuez") } }.tocar()
+        tocarElDeNuez(lista)
+        assertThat(laVentanaAhora().textos().single { "Nuez" in it }).isEqualTo((cuatro + "Nuez").joinToString())
+        assertThat(laVentanaAhora().textos()).contains("1× Dulce")
+        laVentanaAhora().queSeTocan().single { it.dice("Quitar") }.tocar()
+        assertThat(quitado).isEqualTo("Nuez")
+
+        tocarElDeNuez(abrir(dulce("Nuez", 500, quinceExtras)))
+        assertThat(hastaAbajo().single { it.dice(PREGUNTA_DE_QUITAR) }.seVeCompleto()).isTrue()
     }
 
     @Test
@@ -187,3 +254,5 @@ class AutomaticoEnLaHojaTest {
         assertThat(pantalla).contains("message = payload.aviso")
     }
 }
+
+private const val PREGUNTA_DE_QUITAR = "¿Quitar del carrito? La cuenta aún no se ha creado, así que esta acción solo limpia el carrito local."

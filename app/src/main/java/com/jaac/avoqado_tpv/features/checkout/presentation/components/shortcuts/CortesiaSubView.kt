@@ -17,7 +17,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CardGiftcard
@@ -120,7 +122,10 @@ fun CortesiaSubView(
             title = { Text("Quitar cortesía") },
             text = {
                 val cuesta = item.copy(isCortesia = false, cortesiaReason = null).totalPriceCents
-                Text("¿Quitar la cortesía de \"${item.name}\"? El producto se vuelve a cobrar: ${CurrencyFormatter.format(cuesta / 100.0)}.")
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    ProductoPorConfirmar(item)
+                    Text("¿Quitar la cortesía? El producto se vuelve a cobrar: ${CurrencyFormatter.format(cuesta / 100.0)}.")
+                }
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -197,10 +202,18 @@ private fun CortesiaRow(item: CartItem, canCompItems: Boolean, onTap: () -> Unit
 
 /** Sin recortar: es lo que distingue dos productos iguales. */
 @Composable
-private fun ExtrasDelRenglon(item: CartItem) {
+internal fun ExtrasDelRenglon(item: CartItem) {
     item.modifiersSummary?.let {
         Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+}
+
+/** Arriba de cada confirmación: cuál de los renglones se va a cambiar. Con muchos extras es largo: va dentro de algo que se desliza. */
+@Composable
+internal fun ProductoPorConfirmar(item: CartItem) {
+    Text("${item.quantity}× ${item.name}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+    ExtrasDelRenglon(item)
+    Spacer(modifier = Modifier.height(8.dp))
 }
 
 @Composable
@@ -216,14 +229,9 @@ private fun ReasonDialog(
         onDismissRequest = onDismiss,
         title = { Text("Marcar cortesía") },
         text = {
-            Column {
-                Text(
-                    text = item.name,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                ExtrasDelRenglon(item)
-                Spacer(modifier = Modifier.height(8.dp))
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                ProductoPorConfirmar(item)
+                Text("Se deja de cobrar: ${CurrencyFormatter.format(item.totalPriceCents / 100.0)}.")
                 Text(
                     text = "Esta cortesía queda registrada en auditoría con el motivo.",
                     style = MaterialTheme.typography.bodySmall,

@@ -290,7 +290,8 @@ fun CloseShiftDialog(
             staffName = shift.nombreDeQuienAbrio(),
             onDismiss = onDismiss,
             onCounted = onCounted,
-            onSkipped = onSkipped
+            onSkipped = onSkipped,
+            aperturaRechazada = aperturaRechazada,
         )
         return
     }
@@ -442,7 +443,8 @@ private fun CashReconciliationCloseDialog(
     staffName: String?,
     onDismiss: () -> Unit,
     onCounted: (BigDecimal) -> Unit,
-    onSkipped: () -> Unit
+    onSkipped: () -> Unit,
+    aperturaRechazada: Boolean,
 ) {
     var countedCashText by remember { mutableStateOf("") }
     var showSkipConfirmation by remember { mutableStateOf(false) }
@@ -524,7 +526,7 @@ private fun CashReconciliationCloseDialog(
                             )
                         }
                         Text(
-                            text = "Cuenta todo el efectivo físico antes de cerrar la caja.",
+                            text = (if (aperturaRechazada) "$TEXTO_CERRAR_SIN_APERTURA " else "") + "Cuenta todo el efectivo físico antes de cerrar la caja.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center

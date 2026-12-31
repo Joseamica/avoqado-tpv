@@ -433,23 +433,27 @@ class CajaTrabadaSinPermisoRoomTest {
         coVerify(exactly = 0) { api.openShiftConPin(any(), any(), any()) }
     }
 
-    /** hz:ce2d6088:D2 (Codex r1 #3): una caja cuya apertura rechazó el SERVIDOR nunca se envía; esperarla trababa el PIN para siempre. */
-    @Test fun `abrir con PIN no espera el cierre de una caja que el servidor rechazo`() = runTest {
+    /** hz:ce2d6088:D2 (Codex r1 #3): esa caja nunca se envía. Se manda a la salida que sí sirve, y el PIN sigue sin abrir otra (r2 #1). */
+    @Test fun `abrir con PIN tras una caja que el servidor rechazo no promete que se enviara`() = runTest {
         val a = repo.guardarAperturaLocal(venue, "cajera", BigDecimal("500.00")).getOrThrow()
         coEvery { api.openShift(venue, any()) } returns Response.error(422, "{}".toResponseBody())
         repo.sincronizarAperturasLocales(venue)
         repo.guardarCierreLocal(venue, a.localSessionId, null, null).getOrThrow()
         entraCocina()
-        coEvery { api.openShiftConPin(venue, any(), "tok-1") } returns
-            Response.success(ShiftResponse(true, caja(nueva).copy(openingDisposition = "OWN")))
 
-        val abierta = repo.abrirCajaConPin(venue, "cocina", BigDecimal("800.00"), "tok-1")
+        val r = repo.abrirCajaConPin(venue, "cocina", BigDecimal("800.00"), "tok-1")
 
-        assertThat(abierta.getOrThrow().id).isEqualTo(nueva)
-        // La rechazada se queda como estaba, con su cierre guardado.
-        val rechazada = db.localShiftSessionDao().leer(venue, a.localSessionId)!!
-        assertThat(rechazada.openingStatus).isEqualTo("REVIEW")
-        assertThat(rechazada.closeStatus).isEqualTo("PENDING")
+        val texto = (r as Result.Error).exception.userMessage
+        assertThat(texto).doesNotContain("todavía no se envía")
+        assertThat(texto).contains("entre con su usuario")
+        // Codex r2 #1: el SERVIDOR abriría una caja que esta terminal no toma.
+        coVerify(exactly = 0) { api.openShiftConPin(any(), any(), any()) }
+
+        // La salida que dice el aviso sí funciona: entra quien puede y abre.
+        staff = "cajera"; permisos = "tpv-shifts:create,tpv-shifts:close,shifts:read,payments:create"
+        val otra = repo.openShift(venue, "cajera", 800.0).getOrThrow()
+        assertThat(db.localShiftSessionDao().abierta(venue)!!.localSessionId).isEqualTo(otra.id)
+        assertThat(db.localShiftSessionDao().leer(venue, a.localSessionId)!!.closeStatus).isEqualTo("PENDING")
     }
 
     /** Codex r2 #2: el servidor lee la abierta y la conocida por separado; si en medio se cerró la de aquí, no se confirma. */

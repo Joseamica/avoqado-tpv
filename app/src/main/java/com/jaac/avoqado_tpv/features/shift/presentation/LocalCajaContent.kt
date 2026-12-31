@@ -165,7 +165,8 @@ fun LocalCajaContent(
             page.sessions.forEach { row -> item(key = row.localSessionId) {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp)) {
-                        Text("${row.originalOpenedAt} · ${row.localStatus} · envío ${row.closeStatus}")
+                        // hz:ce2d6088:D2: el mismo título que su pantalla; «CLOSED · envío PENDING» prometía mandar también la que el SERVIDOR rechazó.
+                        Text("${row.originalOpenedAt} · ${caja.copy(session = row).title}")
                         Text(row.startingCash?.let { "${if (row.openingKind == "REMOTE") "Fondo de la caja" else "Fondo capturado"}: ${CurrencyFormatter.format(it)}" } ?: "Fondo no disponible")
                         if (row.openingDisposition == "ADOPTED") Text(row.remoteStartingCash?.let {
                             "Fondo de la caja vinculada: ${CurrencyFormatter.format(it)}"

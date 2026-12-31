@@ -178,9 +178,12 @@ class ShiftRepository(
             val authority = autoridadLocal(venueId, *VER_CAJA_DEL_NEGOCIO)
             check(authority.staffId == staffId && authority.shiftsEnabled == true) { "Verifica la sesión y la configuración de Caja." }
             // Codex r2 #5: enviar ese cierre pide permiso de cerrar; esperar con la sesión de Cocina no lo destraba.
-            // hz:ce2d6088:D2: la caja que el SERVIDOR rechazó nunca se envía; esperarla dejaba sin abrir con PIN para siempre.
-            check(database.localShiftSessionDao().porReproducir(venueId).none { it.openingStatus != "REVIEW" }) {
-                "Hay una apertura o un cierre de caja de este aparato que todavía no se envía. Pide a un cajero o gerente que entre para enviarlo y luego abre la caja."
+            val porEnviar = database.localShiftSessionDao().porReproducir(venueId)
+            check(porEnviar.isEmpty()) {
+                // hz:ce2d6088:D2: la que el SERVIDOR rechazó nunca se envía. Con el PIN no se puede: `registrarCaja` no toma otra encima.
+                if (porEnviar.all { it.openingStatus == "REVIEW" })
+                    "El servidor no aceptó la caja anterior de esta terminal. Pide a un cajero o gerente que entre con su usuario y abra la caja."
+                else "Hay una apertura o un cierre de caja de este aparato que todavía no se envía. Pide a un cajero o gerente que entre para enviarlo y luego abre la caja."
             }
             val llave = CuidV1.next()
             val request = OpenShiftRequest(venueId, staffId, cash.toDouble(), null, operationId = llave, localId = llave,

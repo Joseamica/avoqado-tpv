@@ -27,9 +27,6 @@ import com.jaac.avoqado_tpv.features.remote_command.domain.CommandTarget
 import com.jaac.avoqado_tpv.core.data.repository.HeartbeatRepository
 import com.jaac.avoqado_tpv.core.domain.models.Result
 import com.jaac.avoqado_tpv.core.data.local.CatalogoGuardado
-import com.jaac.avoqado_tpv.core.data.local.dao.CachedTimeEntryDao
-import com.jaac.avoqado_tpv.core.data.local.dao.dejaSinSaberLaAsistencia
-import com.jaac.avoqado_tpv.core.data.local.dao.recordar
 import com.jaac.avoqado_tpv.core.data.local.dao.ProductCategoryDao
 import com.jaac.avoqado_tpv.features.ordering.domain.ProductRepository
 import com.jaac.avoqado_tpv.core.data.local.mappers.toCategoryEntities
@@ -50,8 +47,8 @@ import com.jaac.avoqado_tpv.features.modules.domain.model.SalesGoalType
 import com.jaac.avoqado_tpv.features.payment.domain.repository.MerchantRepository
 import com.jaac.avoqado_tpv.features.payment.domain.repository.PaymentQueueRepository
 import com.jaac.avoqado_tpv.features.payment.data.repository.TpvSettingsRepository
-import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntry
-import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntryStatus
+import com.jaac.avoqado_tpv.features.timeclock.data.Asistencia
+import com.jaac.avoqado_tpv.features.timeclock.data.ColaDeChecadas
 import com.jaac.avoqado_tpv.features.timeclock.domain.repository.TimeEntryRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -136,8 +133,8 @@ class HomeViewModel @Inject constructor(
     private val orderSyncCoordinator: OrderSyncCoordinator,
     // ⏱ Attendance state for WelcomeScreen timeclock card
     private val timeEntryRepository: TimeEntryRepository,
-    // ⏱ Sin red la terminal se acuerda de la última entrada de reloj de ESTA persona (igual que el turno guardado)
-    private val cachedTimeEntryDao: CachedTimeEntryDao,
+    // ⏱ Lo que la terminal sabe del turno de ESTA persona, con y sin red, y lo que checó aquí y sigue por subir
+    private val colaDeChecadas: ColaDeChecadas,
     private val tpvSettingsRepository: TpvSettingsRepository,
     // 📸 La tarjeta «Pendientes» de Inicio: la lista guardada en la terminal (también sin señal) y su refresco
     private val actionableSales: com.jaac.avoqado_tpv.features.verification.data.ActionableSalesRepository,
@@ -259,8 +256,8 @@ class HomeViewModel @Inject constructor(
     // ATTENDANCE STATE (for WelcomeScreen timeclock card + button gating)
     // ═══════════════════════════════════════════════════════════════════════════
 
-    private val _currentTimeEntry = MutableStateFlow<TimeEntry?>(null)
-    val currentTimeEntry: StateFlow<TimeEntry?> = _currentTimeEntry.asStateFlow()
+    private val _asistencia = MutableStateFlow(Asistencia(null))
+    val asistencia: StateFlow<Asistencia> = _asistencia.asStateFlow()
 
     private val _requireClockInToLogin = MutableStateFlow(false)
     val requireClockInToLogin: StateFlow<Boolean> = _requireClockInToLogin.asStateFlow()
@@ -268,6 +265,8 @@ class HomeViewModel @Inject constructor(
     private val _isAttendanceLoading = MutableStateFlow(true)
     val isAttendanceLoading: StateFlow<Boolean> = _isAttendanceLoading.asStateFlow()
     private var lecturaDeAsistencia: Job? = null
+    @Volatile private var yaSeLeyo = false
+    @Volatile private var firmaPedida = false
 
     private val initStartTime = System.currentTimeMillis()
 
@@ -294,6 +293,7 @@ class HomeViewModel @Inject constructor(
         // UnconfinedTestDispatcher skips delays automatically in tests.
         // ═══════════════════════════════════════════════════════════════════
         fetchAttendanceState()                // immediate — needed for button gating
+        viewModelScope.launch { colaDeChecadas.cambios.collect { fetchAttendanceState(deFondo = true, primeroLoDeAqui = true) } }
         listenForConnectionRestored()       // delay(1_000)
         if (BuildConfig.ENABLE_PAX_SDK) {
             initializeBlumonSDK()           // delay(2_000) — blocks UI until ready (PAX only)
@@ -456,12 +456,13 @@ class HomeViewModel @Inject constructor(
      * - Gate action buttons when clock-in is required
      *
      * [deFondo] = nadie la pidió ([ponerAlDiaLaAsistencia]): no dice «Cargando…» y, si falla, deja lo que se veía.
+     * [primeroLoDeAqui] = mientras el SERVIDOR contesta, enseña lo que ya sabe la terminal, sin «Cargando…».
      */
-    private fun fetchAttendanceState(deFondo: Boolean = false): Job {
+    private fun fetchAttendanceState(deFondo: Boolean = false, primeroLoDeAqui: Boolean = false): Job {
         lecturaDeAsistencia?.cancel() // si llegara al final, una respuesta vieja taparía la salida que se acaba de registrar
         return viewModelScope.launch(Dispatchers.IO) {
             try {
-                if (!deFondo) _isAttendanceLoading.value = true
+                if (!deFondo && !primeroLoDeAqui) _isAttendanceLoading.value = true
                 val venueId = secureStorage.getVenueId() ?: return@launch
                 val staffId = secureStorage.getStaffId() ?: return@launch
 
@@ -469,33 +470,21 @@ class HomeViewModel @Inject constructor(
                 val settings = tpvSettingsRepository.getCurrentSettings()
                 _requireClockInToLogin.value = settings.requireClockInToLogin
 
-                // Load active time entry
-                val result = timeEntryRepository.findActiveEntryForStaff(venueId, staffId, deFondo)
-                if (!isActive) return@launch
-                result.onSuccess { entry ->
-                    cachedTimeEntryDao.recordar(venueId, staffId, entry)
-                    _currentTimeEntry.value = entry
-                    // Populate clockInTime for backward compat
-                    if (entry != null) {
-                        val formatter = java.time.format.DateTimeFormatter.ofPattern("HH:mm")
-                        _clockInTime.value = "Desde las ${entry.clockInTime.format(formatter)}"
-                    } else {
-                        _clockInTime.value = null
-                    }
-                    Timber.d("⏱ [Attendance] Active entry: ${entry?.status ?: "none"}")
-                }.onFailure { error ->
-                    if (deFondo) return@launch
-                    Timber.w(error, "⚠️ [Attendance] Failed to fetch active entry")
-                    // Sin red (el servidor no contestó, o tronó) vale la última entrada que ESTE aparato confirmó para ESTA persona:
-                    // dejarla en null apagaba Cobrar y todos los botones con «Registra tu entrada». Un 4xx sí es una
-                    // respuesta: no se sustituye. Sin entrada guardada queda como hoy (null).
-                    val entry = if (error.dejaSinSaberLaAsistencia) {
-                        asistenciaGuardada(venueId, staffId)
-                    } else null
-                    _currentTimeEntry.value = entry
-                    _clockInTime.value = entry?.let { "Desde las ${it.clockInTime.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))}" }
-                    if (entry != null) Timber.i("📦 [Attendance] Sin red: usando la entrada guardada ${entry.id} (${entry.status})")
+                if (primeroLoDeAqui) {
+                    val ultima = _asistencia.value
+                    val deAqui = colaDeChecadas.loQueSabe(venueId, staffId, ultima.sinConexion)
+                    // Antes de la primera respuesta, o tras un «no» del SERVIDOR, lo guardado puede apagar los botones (acaba de salir), nunca encenderlos.
+                    val puedeEncender = yaSeLeyo && (ultima.error == null || ultima.sinConexion)
+                    if (puedeEncender || deAqui.turno == null) publicar(deAqui) else if (!deFondo) _isAttendanceLoading.value = true
                 }
+                val leida = colaDeChecadas.asistencia(venueId, staffId) { timeEntryRepository.ultimosTurnos(venueId, staffId, deFondo) }
+                if (!isActive) return@launch
+                // Un «no» del SERVIDOR a una lectura que nadie pidió deja el turno que se veía. Sin conexión sí se publica: la tarjeta lo dice.
+                val noContestoDelTurno = deFondo && leida.error != null && !leida.sinConexion
+                publicar(if (noContestoDelTurno) leida.copy(turno = _asistencia.value.turno) else leida)
+                yaSeLeyo = true
+                if (!leida.sinConexion && (settings.requireClockInToLogin || leida.turno != null)) pedirFirmaDelChecador()
+                Timber.d("⏱ [Attendance] Turno: ${leida.turno?.status ?: "ninguno"} | sin conexión: ${leida.sinConexion} | por enviar: ${leida.porEnviar}")
             } catch (e: CancellationException) {
                 throw e // la cortó una lectura más nueva: no es un error
             } catch (e: Exception) {
@@ -506,43 +495,47 @@ class HomeViewModel @Inject constructor(
         }.also { lecturaDeAsistencia = it }
     }
 
-    /** La entrada guardada de ESTA persona en ESTE negocio (la llave lo garantiza), o null si no hay o no se puede leer. */
-    private suspend fun asistenciaGuardada(venueId: String, staffId: String): TimeEntry? =
-        runCatching {
-            cachedTimeEntryDao.leer(venueId, staffId)?.let { c ->
-                TimeEntry(
-                    id = c.entryId,
-                    staffId = staffId,
-                    staffName = "Empleado",
-                    venueId = venueId,
-                    // Sólo guardamos nosotros y siempre con hora; si faltara, la de cuando se guardó.
-                    clockInTime = c.clockInTime?.let { java.time.LocalDateTime.parse(it) }
-                        ?: java.time.LocalDateTime.ofInstant(Instant.ofEpochMilli(c.cachedAt), com.jaac.avoqado_tpv.core.util.VenueTimeZone.MEXICO),
-                    clockOutTime = null,
-                    jobRole = null,
-                    totalHours = null,
-                    breakMinutes = 0,
-                    status = TimeEntryStatus.valueOf(c.status),
-                    checkInPhotoUrl = null,
-                    breaks = emptyList(),
-                )
-            }
-        }.onFailure { Timber.w(it, "⚠️ [Attendance] La entrada guardada no se pudo leer") }.getOrNull()
+    private fun publicar(asistencia: Asistencia) {
+        _asistencia.value = asistencia
+        _clockInTime.value = asistencia.turno?.let { "Desde las ${it.clockInTime.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))}" }
+    }
+
+    /** La hora de las checadas y el cronómetro de la tarjeta. */
+    val zonaDelNegocio: java.time.ZoneId get() = com.jaac.avoqado_tpv.core.util.VenueTimeZone.get(secureStorage)
+
+    /**
+     * hz:47a60776:D2: sin su firma, lo que checara sin internet no se podría mandar. Le falta a quien ya estaba adentro cuando se actualizó la app:
+     * se pide de fondo, para que no lo descubra el día que se caiga la red. Donde la entrada es opcional, sólo a quien tiene turno abierto. Una vez
+     * por Inicio y por reconexión: la asistencia se lee cada 15 s, y con un PIN que ya cambió serían intentos de entrar.
+     */
+    private fun pedirFirmaDelChecador() {
+        if (firmaPedida || secureStorage.getFirmaChecador() != null) return
+        firmaPedida = true
+        viewModelScope.launch(Dispatchers.IO) { authRepository.comprobarMiPin() }
+    }
+
+    /** Al abrir «¿Registrar tu salida?»: tras un turno largo, la terminal puede no saber que el negocio ya pide foto. Sin red vale lo guardado. */
+    suspend fun ponerAlDiaLasFotos() {
+        secureStorage.getSerialNumber()?.let { tpvSettingsRepository.refreshFromTerminalConfig(it) }
+    }
+
+    /** «Entendido»: su persona ya leyó qué pasó con esa checada. */
+    fun entendido(llave: String) = colaDeChecadas.quitar(llave)
 
     /**
      * 🔄 Refresh Attendance State
      *
      * Public method to re-fetch attendance status after returning
-     * from TimeclockScreen (clock-in/out).
+     * from TimeclockScreen (clock-in/out). Con el SERVIDOR lento, Inicio no deja vender a quien acaba de leer «Salida guardada».
      */
     fun refreshAttendance() {
-        fetchAttendanceState()
+        fetchAttendanceState(primeroLoDeAqui = true)
     }
 
     /**
      * hz:784afc7f:D3: la vuelve a leer con el Inicio a la vista ([com.jaac.avoqado_tpv.core.presentation.screens.AsistenciaAlDia]): la entrada
      * o el descanso se pudo marcar en la tablet. Nunca corta una lectura en curso: con el SERVIDOR lento, ninguna terminaría. Y si la persona
-     * sale del Inicio, la suelta: el checador guarda la misma asistencia, y una respuesta vieja volvería a encender «Cobrar».
+     * sale del Inicio, la suelta: nadie la está viendo.
      */
     suspend fun ponerAlDiaLaAsistencia() {
         val laPide = tpvSettingsRepository.getCurrentSettings().requireClockInToLogin // pudo cambiar en Ajustes sin que el Inicio naciera otra vez
@@ -1048,6 +1041,7 @@ class HomeViewModel @Inject constructor(
                 recuperarAngelPaySiAtorada("RED_RECUPERADA")
 
                 // Re-fetch data that may have failed during init due to no connection
+                firmaPedida = false
                 fetchAttendanceState()
                 fetchSalesGoal(skipDelay = true)
                 warmUpProductCache(skipDelay = true)

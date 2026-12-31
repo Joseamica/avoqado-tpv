@@ -71,7 +71,10 @@ data class AuthResponseDto(
     @SerializedName("roleDisplayName") val roleDisplayName: String? = null,
 
     /** hz:14c40593:D7: quién entró, firmado por el SERVIDOR (`null` con uno anterior o con la entrada de soporte). */
-    @SerializedName("firmaDeAutor") val firmaDeAutor: String? = null
+    @SerializedName("firmaDeAutor") val firmaDeAutor: String? = null,
+
+    /** hz:47a60776:D2: con ella suben las checadas de esta persona, aunque ya haya otra adentro (`null` con un SERVIDOR anterior). */
+    @SerializedName("firmaChecador") val firmaChecador: String? = null
 )
 
 /**
@@ -212,7 +215,8 @@ fun AuthResponseDto.toDomain(): AuthResponse {
         loyaltyActive = loyaltyActive ?: false,
         isMasterLogin = isMasterLogin ?: false,
         roleDisplayName = roleDisplayName,
-        firmaDeAutor = firmaDeAutor
+        firmaDeAutor = firmaDeAutor,
+        firmaChecador = firmaChecador
     )
 }
 

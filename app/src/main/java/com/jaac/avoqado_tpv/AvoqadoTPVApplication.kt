@@ -76,6 +76,10 @@ class AvoqadoTPVApplication : Application(), Configuration.Provider, CameraXConf
     @Inject
     lateinit var controlDeWifi: com.jaac.avoqado_tpv.core.util.ControlDeWifi
 
+    /** hz:47a60776:D2: lo que se checó sin internet sube con cualquiera adentro, o con nadie. */
+    @Inject
+    lateinit var colaDeChecadas: com.jaac.avoqado_tpv.features.timeclock.data.ColaDeChecadas
+
     override fun onCreate() {
         // D74: en release, lo que Blumon y PAX imprimen con System.out (Track2, llaves) no llega a logcat.
         if (!BuildConfig.DEBUG) com.jaac.avoqado_tpv.core.observability.callarSalidaEstandar()
@@ -127,6 +131,8 @@ class AvoqadoTPVApplication : Application(), Configuration.Provider, CameraXConf
 
         // SDK propio: la vuelta del motor (una vez por proceso; la primera vuelta corre al momento, en Dispatchers.IO).
         motorDelProceso.arrancar()
+
+        colaDeChecadas.start()
 
         // Proceso muerto a mitad de un reinicio del WiFi: se prende YA, sin esperar al primer heartbeat de
         // ConnectionViewModel (en la N86 eran ~27 s sin WiFi al volver a abrir la app).

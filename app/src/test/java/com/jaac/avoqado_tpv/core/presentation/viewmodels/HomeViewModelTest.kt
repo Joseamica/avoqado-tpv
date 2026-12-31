@@ -213,7 +213,7 @@ class HomeViewModelTest {
             observabilityManager = observabilityManager,
             orderSyncCoordinator = orderSyncCoordinator,
             timeEntryRepository = timeEntryRepository,
-            cachedTimeEntryDao = mockk(relaxed = true),
+            colaDeChecadas = mockk { every { cambios } returns MutableSharedFlow(); coEvery { asistencia(any(), any(), any()) } returns com.jaac.avoqado_tpv.features.timeclock.data.Asistencia(null) },
             tpvSettingsRepository = tpvSettingsRepository,
             actionableSales = actionableSales,
             modulesRepository = modulesRepository,

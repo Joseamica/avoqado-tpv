@@ -316,6 +316,16 @@ object NetworkModule {
         .build()
         .create(com.jaac.avoqado_tpv.features.calificacion.CalificacionApi::class.java)
 
+    /** Las checadas por subir (`ColaDeChecadas`): su propio carril, y un rechazo nunca intenta renovar la sesión de quien esté adentro. */
+    @Provides
+    @Singleton
+    fun provideChecadorApi(okHttpClient: OkHttpClient, baseUrl: String): com.jaac.avoqado_tpv.features.timeclock.data.remote.ChecadorApi = Retrofit.Builder()
+        .baseUrl(baseUrl)
+        .client(CarrilDeFondo.cliente(okHttpClient).newBuilder().authenticator(okhttp3.Authenticator.NONE).build())
+        .addConverterFactory(GsonConverterFactory.create())
+        .build()
+        .create(com.jaac.avoqado_tpv.features.timeclock.data.remote.ChecadorApi::class.java)
+
     /** hz:0e9fdf20:D11: «Cuentas por cobrar» (`features/cuentas/`). */
     @Provides
     @Singleton

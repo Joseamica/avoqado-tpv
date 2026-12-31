@@ -5,9 +5,13 @@ import android.content.ComponentName
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.features.shift.domain.Shift
@@ -37,7 +41,9 @@ class CerrarCajaRechazadaTest {
         }
     }).around(compose)
 
-    private fun pintar(rechazada: Boolean, conConteo: Boolean = false) = compose.setContent {
+    private var rechazada by mutableStateOf(false)
+
+    private fun pintar(rechazada: Boolean, conConteo: Boolean = false) { this.rechazada = rechazada; compose.setContent {
         val cero = BigDecimal.ZERO
         AvoqadoTheme { MaterialTheme(typography = Typography()) {
             CloseShiftDialog(
@@ -45,10 +51,10 @@ class CerrarCajaRechazadaTest {
                     status = ShiftStatus.OPEN, startingCash = cero, endingCash = null, totalSales = cero, totalTips = cero, totalOrders = 0,
                     totalCashPayments = cero, totalCardPayments = cero, totalVoucherPayments = cero, totalOtherPayments = cero,
                     totalProductsSold = 0, financialTotalsKnown = false),
-                onDismiss = {}, onConfirm = {}, cashReconciliationEnabled = conConteo, aperturaRechazada = rechazada,
+                onDismiss = {}, onConfirm = {}, cashReconciliationEnabled = conConteo, aperturaRechazada = this.rechazada,
             )
         } }
-    }
+    } }
 
     @Test fun `con la apertura rechazada no promete que el cierre se envia`() {
         pintar(true)
@@ -63,6 +69,17 @@ class CerrarCajaRechazadaTest {
         pintar(true, conConteo = true)
         compose.onNodeWithText("Contar efectivo").assertIsDisplayed()
         compose.onNodeWithText("no se va a enviar solo", substring = true).assertIsDisplayed()
+    }
+
+    /** Codex r4 #1: la CAJERA ya está en «¿Cerrar sin conteo?» cuando vuelve la red y el SERVIDOR rechaza la apertura. */
+    @Test fun `cerrar sin conteo avisa aunque el rechazo llegue con la confirmacion abierta`() {
+        pintar(false, conConteo = true)
+        compose.onNodeWithText("Cerrar sin conteo").performClick()
+        compose.onNodeWithText("La caja se cerrará, pero no quedará un conteo para revisar.").assertIsDisplayed()
+        rechazada = true
+        compose.onNodeWithText("no se va a enviar solo", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("No quedará un conteo para revisar", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Sí, cerrar sin conteo").assertIsDisplayed()
     }
 
     @Test fun `contando el efectivo de una caja normal no sale el aviso`() {

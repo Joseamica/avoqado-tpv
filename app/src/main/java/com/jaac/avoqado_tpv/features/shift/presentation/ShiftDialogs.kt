@@ -485,7 +485,9 @@ private fun CashReconciliationCloseDialog(
                             textAlign = TextAlign.Center
                         )
                         Text(
-                            text = "La caja se cerrará, pero no quedará un conteo para revisar.",
+                            // El rechazo puede llegar con esta confirmación ya abierta (hz:ce2d6088:D2, Codex r4 #1).
+                            text = if (aperturaRechazada) "$TEXTO_CERRAR_SIN_APERTURA No quedará un conteo para revisar."
+                                else "La caja se cerrará, pero no quedará un conteo para revisar.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center

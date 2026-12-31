@@ -50,6 +50,10 @@ class PendingRoundCart @Inject constructor() {
         val automatico: AutomaticoDelRenglon? = null,
         /** Se le dio «Quitar»: deja de rebajar hasta «Volver a poner». */
         val automaticoQuitado: Boolean = false,
+        /** hz:2eb4740a:D14: la hora del SERVIDOR al agregarlo, lleve o no descuento. */
+        val agregadoEn: String? = null,
+        /** Los que se le quitaron y ya no trae: no le vuelven solos. */
+        val automaticosQuitados: Set<String> = emptySet(),
     ) {
         /**
          * Este renglón con el menú [ahora] (hz:nube0000:na9926fa): si algo bajó, el efectivo que se cobre sin red tiene que ser el nuevo; si

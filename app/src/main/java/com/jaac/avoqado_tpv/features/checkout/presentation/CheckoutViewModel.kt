@@ -634,7 +634,7 @@ class CheckoutViewModel @Inject constructor(
      * entra, aunque la hora pase antes de «Agregar».
      */
     fun automaticoPara(product: Product): AutomaticoDelRenglon? =
-        ponAutomaticos.para(product.id, product.categoryId, product.price.enCentavosLong(), product.catalogAt)
+        ponAutomaticos.para(product.id, product.categoryId, product.price.enCentavosLong(), product.catalogAt, grupoId = null) // D14-T2
 
     fun quitarAutomatico(itemId: String) = cambiarAutomatico(itemId, quitado = true)
 

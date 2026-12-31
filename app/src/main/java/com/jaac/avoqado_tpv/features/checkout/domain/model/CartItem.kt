@@ -1,7 +1,10 @@
 package com.jaac.avoqado_tpv.features.checkout.domain.model
 
 import androidx.compose.runtime.Immutable
+import com.jaac.avoqado_tpv.core.domain.automaticos.Agregado
 import com.jaac.avoqado_tpv.core.domain.automaticos.AutomaticoDelRenglon
+import com.jaac.avoqado_tpv.core.domain.automaticos.Decidido
+import com.jaac.avoqado_tpv.core.domain.automaticos.PonAutomaticos
 import com.jaac.avoqado_tpv.features.checkout.domain.juntarExtrasRepetidos
 import java.util.UUID
 
@@ -39,9 +42,16 @@ data class CartItem(
      */
     val catalogAt: String? = null,
 
-    /** hz:2eb4740a:D13: el descuento que se puso solo al agregarlo. Se queda aquí aunque se quite o algo lo tape: así puede volver. */
+    /**
+     * hz:2eb4740a:D13: el descuento que se puso solo al agregarlo, o al cambiar de cliente ([alCambiarDeCliente]). Se queda aquí aunque se
+     * quite o algo lo tape: así puede volver.
+     */
     val automatico: AutomaticoDelRenglon? = null,
     val automaticoQuitado: Boolean = false,
+    /** hz:2eb4740a:D14: la hora del SERVIDOR al agregarlo, lleve o no descuento. */
+    val agregadoEn: String? = null,
+    /** Los que se le quitaron y ya no trae: no le vuelven solos. */
+    val automaticosQuitados: Set<String> = emptySet(),
 ) {
     init {
         // Cortesía already wipes the line to $0; layering a per-item discount
@@ -102,3 +112,18 @@ data class CartItem(
  */
 fun CartItem.grossLineCents(): Int =
     (effectiveUnitPriceCents + selectedModifiers.sumOf { it.priceInCents }) * quantity
+
+/**
+ * hz:2eb4740a:D14: el renglón cuando el cliente de la venta pasa a ser de [grupoId] (`null` = sin cliente, o sin grupo). También se decide por
+ * debajo de una cortesía, otro descuento o un precio a mano, y con el precio del catálogo: es lo que vuelve al deshacerlos.
+ */
+fun CartItem.alCambiarDeCliente(pon: PonAutomaticos, grupoId: String?): CartItem {
+    val producto = type as? CartItemType.ProductItem ?: return this
+    val baseCents = copy(priceAdjustmentCents = null).grossLineCents().toLong()
+    val queda = pon.alCambiarDeCliente(
+        Agregado(producto.productId, categoryId, unitPriceCents.toLong(), catalogAt, agregadoEn, baseCents, quantity),
+        Decidido(automatico, automaticoQuitado, automaticosQuitados),
+        grupoId,
+    )
+    return copy(automatico = queda.automatico, automaticoQuitado = queda.quitado, automaticosQuitados = queda.quitadas)
+}

@@ -42,7 +42,7 @@ import retrofit2.Response
 @OptIn(ExperimentalCoroutinesApi::class)
 class PedidoEnLineaAutomaticoTest {
 
-    private val pon = mockk<PonAutomaticos> { every { para(any(), any(), any(), any()) } returns horaFeliz }
+    private val pon = mockk<PonAutomaticos> { every { para(any(), any(), any(), any(), any()) } returns horaFeliz }
     private val mandados = mutableListOf<JsonObject>()
     private var contesta: Response<ApiResponse<OrderDto>> = rechazo(503, "")
 
@@ -108,7 +108,7 @@ class PedidoEnLineaAutomaticoTest {
     /** hz:2eb4740a:D14 · El monto no viaja: el SERVIDOR lo saca de la firma. Los totales sí tienen que ser los suyos. */
     @Test
     fun `con pesos por pieza viaja la misma firma y el total ya rebajado, y uno de cero centavos no viaja`() = runTest {
-        every { pon.para(any(), any(), any(), any()) } returns diezMenos
+        every { pon.para(any(), any(), any(), any(), any()) } returns diezMenos
         vm.addProduct(cafe(), quantity = 3)
         vm.addProduct(cafe(centavos = 0))
 
@@ -150,7 +150,7 @@ class PedidoEnLineaAutomaticoTest {
         contesta = rechazo(422, "{}")
         vm.addProduct(cafe())
         vm.prepareForPayment()
-        every { pon.para(any(), any(), any(), any()) } returns null
+        every { pon.para(any(), any(), any(), any(), any()) } returns null
         vm.prepareForPayment()
         vm.quitarAutomatico(vm.cartState.value.items.single().id)
         vm.prepareForPayment()
@@ -169,7 +169,7 @@ class PedidoEnLineaAutomaticoTest {
         vm.quitarAutomatico(vm.cartState.value.items.last().id)
         vm.prepareForPayment()
         vm.viewModelScope.cancel()
-        every { pon.para(any(), any(), any(), any()) } returns null // ya no es su hora
+        every { pon.para(any(), any(), any(), any(), any()) } returns null // ya no es su hora
         // Lo que de verdad queda en el disco: el JSON de `CarritoEnCurso`.
         val guardado = aparato.carritos.getValue("venue-1")
         val disco = Gson().toJson(CarritoDto.desde(guardado.llave, guardado.cart))

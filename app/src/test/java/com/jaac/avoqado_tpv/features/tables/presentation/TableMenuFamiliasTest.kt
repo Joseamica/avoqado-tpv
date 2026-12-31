@@ -277,7 +277,7 @@ class TableMenuFamiliasTest {
         deviceInfoManager = deviceInfoManager,
         catalogoGuardado = io.mockk.mockk<com.jaac.avoqado_tpv.core.data.local.CatalogoGuardado>().also { io.mockk.coEvery { it.disponibles(any()) } returns emptyList() },
         conexion = com.jaac.avoqado_tpv.core.util.ConnectionStateManager(),
-        ponAutomaticos = io.mockk.mockk { io.mockk.every { para(any(), any(), any(), any()) } returns null },
+        ponAutomaticos = io.mockk.mockk { io.mockk.every { para(any(), any(), any(), any(), any()) } returns null },
     )
 
     private fun servidorResponde(vararg productos: MenuProduct) {

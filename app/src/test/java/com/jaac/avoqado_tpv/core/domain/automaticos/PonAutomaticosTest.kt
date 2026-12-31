@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
+import com.google.common.collect.Range
 import com.google.common.truth.Truth.assertThat
 import com.google.gson.JsonParser
 import com.jaac.avoqado_tpv.core.data.local.ReglasDeCaja
@@ -22,6 +23,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowSystemClock
 import java.time.Duration
+import java.time.Instant
 
 /** hz:2eb4740a:D13: cada producto usa las reglas de SU bajada; la hora sale de la más nueva. */
 @RunWith(RobolectricTestRunner::class)
@@ -51,7 +53,7 @@ class PonAutomaticosTest {
     private suspend fun bajar(catalogAt: String, vararg reglas: String) =
         guardadas.guardar("v1", JsonParser.parseString(reglas.joinToString(",", "[", "]")), catalogAt, guardadas.marcaDeSalida())
 
-    private fun idPara(catalogAt: String?) = pon.para("cafe", "bebidas", 5000, catalogAt)?.id
+    private fun idPara(catalogAt: String?) = pon.para("cafe", "bebidas", 5000, catalogAt, null)?.id
 
     @Test fun `cada producto usa las reglas de su misma bajada, lleguen en el orden que lleguen`() = runTest {
         bajar(nueva, regla("nueva"))
@@ -84,24 +86,24 @@ class PonAutomaticosTest {
         bajar(nueva)
         ShadowSystemClock.advanceBy(Duration.ofMinutes(5))
 
-        assertThat(pon.para("cafe", "bebidas", 5000, vieja))
+        assertThat(pon.para("cafe", "bebidas", 5000, vieja, null))
             .isEqualTo(AutomaticoDelRenglon("feliz", "Regla feliz", 20.0, "f-feliz", "2026-12-29T22:05:00Z"))
     }
 
     @Test fun `pasa el producto y su categoria a la regla`() = runTest {
         bajar(nueva, regla("solo-te", ""","productIds":["te"]"""), """{"id":"cat","name":"x","value":5,"scope":"CATEGORY","categoryIds":["panes"],"firma":"f"}""")
 
-        assertThat(pon.para("te", "bebidas", 5000, nueva)?.id).isEqualTo("solo-te")
-        assertThat(pon.para("concha", "panes", 5000, nueva)?.id).isEqualTo("cat")
-        assertThat(pon.para("cafe", "bebidas", 5000, nueva)).isNull()
-        assertThat(pon.para("cafe", null, 5000, nueva)).isNull()
+        assertThat(pon.para("te", "bebidas", 5000, nueva, null)?.id).isEqualTo("solo-te")
+        assertThat(pon.para("concha", "panes", 5000, nueva, null)?.id).isEqualTo("cat")
+        assertThat(pon.para("cafe", "bebidas", 5000, nueva, null)).isNull()
+        assertThat(pon.para("cafe", null, 5000, nueva, null)).isNull()
     }
 
     @Test fun `el precio decide entre un porcentaje y un monto, y el renglon se lleva el monto`() = runTest {
         bajar(nueva, regla("veinte"), """{"id":"cinco","name":"Cinco pesos menos","montoCents":500,"scope":"ITEM","firma":"f-cinco"}""")
 
-        assertThat(pon.para("crema", "piel", 5000, nueva)?.id).isEqualTo("veinte") // $10 contra $5
-        assertThat(pon.para("crema", "piel", 1000, nueva)) // $2 contra $5
+        assertThat(pon.para("crema", "piel", 5000, nueva, null)?.id).isEqualTo("veinte") // $10 contra $5
+        assertThat(pon.para("crema", "piel", 1000, nueva, null)) // $2 contra $5
             .isEqualTo(AutomaticoDelRenglon("cinco", "Cinco pesos menos", 0.0, "f-cinco", "2026-12-29T22:00:00Z", montoCents = 500))
     }
 
@@ -114,10 +116,34 @@ class PonAutomaticosTest {
                 """"validFrom":null,"validUntil":null,"daysOfWeek":[],"timeFrom":null,"timeUntil":null,"requiere":[],"firma":"f-m"}]}""",
         ).commit()
 
-        val puesto = pon.para("fleco", "cortes", 8000, nueva)
+        val puesto = pon.para("fleco", "cortes", 8000, nueva, null)
 
         assertThat(puesto?.montoCents).isEqualTo(1000)
         assertThat(puesto?.firma).isEqualTo("f-m")
+    }
+
+    /** hz:2eb4740a:D14 */
+    @Test fun `la de un grupo entra solo con alguien de ese grupo, y dice de quien es`() = runTest {
+        bajar(
+            nueva,
+            """{"id":"g30","name":"Empleados","customerGroupId":"g1","porcentaje":30,"requiere":["GRUPO"],"scope":"ITEM","firma":"f-g30"}""",
+            regla("general"),
+        )
+
+        assertThat(pon.para("cafe", "bebidas", 5000, nueva, "g1"))
+            .isEqualTo(AutomaticoDelRenglon("g30", "Empleados", 30.0, "f-g30", "2026-12-29T22:00:00Z", grupoId = "g1"))
+        assertThat(pon.para("cafe", "bebidas", 5000, nueva, "g2")?.id).isEqualTo("general")
+        assertThat(pon.para("cafe", "bebidas", 5000, nueva, null))
+            .isEqualTo(AutomaticoDelRenglon("general", "Regla general", 20.0, "f-general", "2026-12-29T22:00:00Z"))
+    }
+
+    @Test fun `la hora de agregar es la del SERVIDOR, haya reglas o no, y sin ninguna bajada la del aparato`() = runTest {
+        val antes = System.currentTimeMillis()
+        assertThat(Instant.parse(pon.horaDeAgregar()).toEpochMilli()).isIn(Range.closed(antes, System.currentTimeMillis()))
+
+        bajar(nueva)
+        ShadowSystemClock.advanceBy(Duration.ofMinutes(5))
+        assertThat(pon.horaDeAgregar()).isEqualTo("2026-12-29T22:05:00Z")
     }
 
     @Test fun `las reglas de otro negocio no salen de esta terminal`() = runTest {

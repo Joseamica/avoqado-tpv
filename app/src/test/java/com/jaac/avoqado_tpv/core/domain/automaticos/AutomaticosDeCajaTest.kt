@@ -30,14 +30,18 @@ class AutomaticosDeCajaTest {
         daysOfWeek: List<Int> = emptyList(),
         timeFrom: String? = null,
         timeUntil: String? = null,
+        grupo: String? = null,
+        porcentaje: Double? = null,
     ) = ReglaAutomatica(
         id = id, name = "Regla $id", value = value, montoCents = montoCents, priority = priority, scope = scope,
         productIds = productIds, categoryIds = categoryIds, validFrom = validFrom, validUntil = validUntil,
         daysOfWeek = daysOfWeek, timeFrom = timeFrom, timeUntil = timeUntil, firma = "firma-$id",
+        customerGroupId = grupo, porcentaje = porcentaje,
     )
 
-    private fun elegida(vararg reglas: ReglaAutomatica, producto: String = "p1", categoria: String? = "c1", precioCents: Long = 5000) =
-        AutomaticosDeCaja.elegir(reglas.toList(), producto, categoria, precioCents, ahora, zona)?.id
+    private fun elegida(
+        vararg reglas: ReglaAutomatica, producto: String = "p1", categoria: String? = "c1", precioCents: Long = 5000, grupo: String? = null,
+    ) = AutomaticosDeCaja.elegir(reglas.toList(), producto, categoria, precioCents, ahora, zona, grupo)?.id
 
     @Test
     fun `la ventana de dias y horas contesta igual que el SERVIDOR`() {
@@ -151,6 +155,22 @@ class AutomaticosDeCajaTest {
     @Test
     fun `dos porcentajes que se firman igual empatan y gana el id menor`() {
         assertEquals("a", elegida(regla(id = "a", value = 10.001), regla(id = "b", value = 10.004)))
+    }
+
+    /** hz:2eb4740a:D14 */
+    @Test
+    fun `la de un grupo solo cuenta para ese grupo, y ahi compite como cualquiera`() {
+        fun deEmpleados(id: String, porciento: Double, priority: Int = 0) =
+            regla(id = id, value = null, porcentaje = porciento, grupo = "empleados", priority = priority)
+        val general = regla(id = "general", value = 20.0)
+        val treinta = deEmpleados("treinta", 30.0)
+
+        assertEquals("general", elegida(treinta, general))
+        assertEquals("general", elegida(treinta, general, grupo = "socios"))
+        assertNull(elegida(treinta))
+        assertEquals("treinta", elegida(general, treinta, grupo = "empleados"))
+        assertEquals("general", elegida(general, deEmpleados("quince", 15.0), grupo = "empleados"))
+        assertEquals("quince", elegida(general, deEmpleados("quince", 15.0, priority = 1), grupo = "empleados"))
     }
 
     @Test

@@ -254,7 +254,7 @@ class TableMenuViewModel @Inject constructor(
 
     /** El descuento que se le pone solo a [product] en este momento (hz:2eb4740a:D13). La hoja de extras lo pide UNA vez, al abrirse. */
     fun automaticoDe(product: MenuProduct): AutomaticoDelRenglon? =
-        ponAutomaticos.para(product.id, product.categoryId, product.price.enCentavosLong(), product.catalogAt)
+        ponAutomaticos.para(product.id, product.categoryId, product.price.enCentavosLong(), product.catalogAt, grupoId = null) // D14-T3
 
     /** Tap simple — solo para productos SIN grupos de modificadores. */
     fun addSimple(product: MenuProduct) {

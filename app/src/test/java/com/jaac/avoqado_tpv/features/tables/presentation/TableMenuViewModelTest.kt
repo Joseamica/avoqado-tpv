@@ -65,7 +65,7 @@ class TableMenuViewModelTest {
         ponAutomaticos = ponAutomaticos,
     )
 
-    private val ponAutomaticos = mockk<PonAutomaticos> { every { para(any(), any(), any(), any()) } returns null }
+    private val ponAutomaticos = mockk<PonAutomaticos> { every { para(any(), any(), any(), any(), any()) } returns null }
 
     private val conexion = ConnectionStateManager()
 
@@ -399,7 +399,7 @@ class TableMenuViewModelTest {
     @Test
     fun D13_el_producto_entra_con_el_descuento_de_su_menu_y_la_cuadricula_sigue_con_su_precio() = runTest {
         val hora = "2026-12-29T18:00:00.000Z"
-        every { ponAutomaticos.para("Agua", "cat-1", 4500, hora) } returns feliz
+        every { ponAutomaticos.para("Agua", "cat-1", 4500, hora, null) } returns feliz
         coEvery { repository.getProducts(venueId) } returns Result.success(listOf(producto("Agua", "cat-1").copy(catalogAt = hora), producto("Pan", "cat-1")))
         coEvery { repository.getCategories(venueId) } returns Result.success(emptyList())
         val vm = createViewModel()
@@ -420,7 +420,7 @@ class TableMenuViewModelTest {
         val agua = vm.productoVigente("Agua")!!
 
         vm.addWithModifiers(agua, 1, emptyList(), automatico = feliz)
-        every { ponAutomaticos.para(any(), any(), any(), any()) } returns feliz
+        every { ponAutomaticos.para(any(), any(), any(), any(), any()) } returns feliz
         vm.addWithModifiers(agua, 1, emptyList(), automatico = null)
 
         assertThat(pendingCart.lines.value.map { it.automatico }).containsExactly(feliz, null).inOrder()

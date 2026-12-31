@@ -20,7 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import java.math.BigDecimal
 
 /** Un negocio sin descuentos que se ponen solos. Un mock relajado devolvería uno falso en cada producto. */
-internal fun sinAutomaticos(): PonAutomaticos = mockk { every { para(any(), any(), any(), any()) } returns null }
+internal fun sinAutomaticos(): PonAutomaticos = mockk { every { para(any(), any(), any(), any(), any()) } returns null }
 
 /** Codex código r1 #1 (hz:2eb4740a:D14): recortados a 32 bits, el primero se comparaba como $7.04 y el segundo como negativo, y ganaban los $10. */
 internal val preciosQueNoCabenEnUnInt = listOf(BigDecimal("42949680.00"), BigDecimal("21474836.48"))

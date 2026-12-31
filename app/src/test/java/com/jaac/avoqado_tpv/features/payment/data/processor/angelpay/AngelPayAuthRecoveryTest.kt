@@ -615,13 +615,10 @@ class AngelPayAuthRecoveryTest {
         val reporte = CompletableDeferred<Result<Unit>>()
         coEvery { reportApi.reportValidation(any(), any(), any(), any(), any(), any()) } coAnswers { reporte.await() }
 
-        val corrida = async { recovery.recoverIfStuck(DisparadorRecuperacion.MANUAL) }
-        advanceUntilIdle()
-        assertTrue("falta mandar el reporte", corrida.isActive)
+        // hz:f423222d:D3: el reporte ya no lo espera nadie: la recuperación termina con él todavía en camino.
+        assertEquals(ResultadoRecuperacion.FALLIDA, recovery.recoverIfStuck(DisparadorRecuperacion.MANUAL))
         assertTrue(repo.state.value is AngelPayAuthState.AuthError)
         assertFalse(repo.cuentaEnTrabajo.value)
-
         reporte.complete(Result.success(Unit))
-        assertEquals(ResultadoRecuperacion.FALLIDA, corrida.await())
     }
 }

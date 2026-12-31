@@ -1787,7 +1787,7 @@ class HomeViewModel @Inject constructor(
                 // cobro remoto que llegó durante el arranque), el cobro autentica la cuenta que
                 // eligió; el arranque NO se le encima con la primaria (incidente de Amaena).
                 val corrio = authRepo.siLaSesionEstaLibre {
-                    authRepo.ensureAuthenticated()
+                    authRepo.ensureAuthenticated(esperaCorta = true)
                         .onSuccess { Timber.i("🔶 [HomeViewModel] AngelPay startup auth success") }
                         .onFailure { Timber.w(it, "🔶 [HomeViewModel] AngelPay startup auth failed — banner will surface state") }
                 }

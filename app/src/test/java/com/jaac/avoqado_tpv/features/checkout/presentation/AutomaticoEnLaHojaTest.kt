@@ -8,6 +8,7 @@ import com.jaac.avoqado_tpv.features.checkout.diezMenos
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItem
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItemType
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
+import com.jaac.avoqado_tpv.features.checkout.domain.model.SelectedModifier
 import com.jaac.avoqado_tpv.features.checkout.horaFeliz
 import com.jaac.avoqado_tpv.features.checkout.presentation.components.ProductDetailSheet
 import com.jaac.avoqado_tpv.features.checkout.presentation.components.cart.CartDetailsSheet
@@ -108,6 +109,23 @@ class AutomaticoEnLaHojaTest {
         val regalado = CartState(items = listOf(latte.copy(isCortesia = true, cortesiaReason = "VIP")))
         nodos { CortesiaSubView(regalado, onApply = { _, _ -> }, onRemove = {}, onBack = {}, canCompItems = true) }.queSeTocan().single { it.dice("1× Latte") }.tocar()
         assertThat(laVentanaAhora().textos()).contains("¿Quitar la cortesía de \"Latte\"? El producto se vuelve a cobrar: $40.00.")
+    }
+
+    /** Codex código r1 #2 (hz:2eb4740a:D14): con «$10 menos», dos dulces de $8 decían los dos «$8.00 · −$10.00», y con sus extras cuestan $3 y $8. */
+    @Test
+    fun `en Cortesia dos iguales con extras distintos se distinguen en la lista y en la pregunta, y el importe es el del renglon`() {
+        fun dulce(extra: String, centavos: Int) = latte.copy(
+            id = extra, name = "Dulce", unitPriceCents = 800, automatico = diezMenos,
+            selectedModifiers = listOf(SelectedModifier("g", "Relleno", extra, extra, centavos)),
+        )
+        val regalado = dulce("Coco", 200).copy(isCortesia = true, cortesiaReason = "VIP")
+        val venta = CartState(items = listOf(dulce("Fresa", 500), dulce("Nuez", 1000), latte.copy(id = "dos", quantity = 2), regalado))
+        val lista = nodos { CortesiaSubView(venta, onApply = { _, _ -> }, onRemove = {}, onBack = {}, canCompItems = true) }
+        assertThat(lista.textos()).containsAtLeast("Fresa", "−$10.00", "$13.00", "Nuez", "−$10.00", "$18.00", "2× Latte", "$100.00", "Coco", "$10.00").inOrder()
+        assertThat(lista.textos()).doesNotContain("$8.00")
+
+        lista.queSeTocan().single { it.dice("Nuez") }.tocar()
+        assertThat(laVentanaAhora().textos()).containsAtLeast("Marcar cortesía", "Dulce", "Nuez")
     }
 
     @Test

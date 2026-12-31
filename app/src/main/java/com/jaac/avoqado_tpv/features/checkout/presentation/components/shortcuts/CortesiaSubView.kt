@@ -47,6 +47,7 @@ import com.jaac.avoqado_tpv.core.presentation.components.LineaDeRebaja
 import com.jaac.avoqado_tpv.core.util.CurrencyFormatter
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItem
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
+import com.jaac.avoqado_tpv.features.checkout.domain.model.grossLineCents
 
 /**
  * Lists every cart item. Tap an unmarked item → reason dialog → applies
@@ -167,6 +168,7 @@ private fun CortesiaRow(item: CartItem, canCompItems: Boolean, onTap: () -> Unit
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+            ExtrasDelRenglon(item)
             when {
                 !canCompItems -> Text("Sin permiso", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 item.isCortesia -> Text(
@@ -184,11 +186,20 @@ private fun CortesiaRow(item: CartItem, canCompItems: Boolean, onTap: () -> Unit
         }
         Spacer(modifier = Modifier.width(12.dp))
         Text(
-            text = "$${String.format(java.util.Locale.US, "%,.2f", item.unitPriceCents / 100.0)}",
+            // Completo, con sus extras y piezas: el descuento que se puso solo va en su propia línea, como en el carrito.
+            text = "$${String.format(java.util.Locale.US, "%,.2f", item.grossLineCents() / 100.0)}",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textDecoration = if (item.isCortesia) TextDecoration.LineThrough else TextDecoration.None,
         )
+    }
+}
+
+/** Sin recortar: es lo que distingue dos productos iguales. */
+@Composable
+private fun ExtrasDelRenglon(item: CartItem) {
+    item.modifiersSummary?.let {
+        Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -211,6 +222,7 @@ private fun ReasonDialog(
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
+                ExtrasDelRenglon(item)
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = "Esta cortesía queda registrada en auditoría con el motivo.",

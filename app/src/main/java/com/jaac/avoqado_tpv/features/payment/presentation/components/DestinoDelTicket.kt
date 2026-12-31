@@ -19,6 +19,9 @@ internal fun notaDelDestino(cliente: Customer?, dato: String, oculto: Boolean, e
     else -> null
 }
 
+/** Sin buscador, de quién es el correo o el teléfono que ya viene puesto. */
+internal fun deQuienEsLaVenta(cliente: Customer): String = "Cliente de la venta: ${cliente.displayName}"
+
 @Composable
 internal fun NotaDelDestino(nota: String?) {
     if (nota == null) return

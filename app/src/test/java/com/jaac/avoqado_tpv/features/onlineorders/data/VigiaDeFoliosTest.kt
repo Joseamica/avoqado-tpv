@@ -34,6 +34,7 @@ import com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizac
 import com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository
 import com.jaac.avoqado_tpv.features.shift.domain.Shift
 import com.jaac.avoqado_tpv.features.shift.domain.ShiftStatus
+import com.jaac.avoqado_tpv.features.timeclock.data.colaSinPendientes
 import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntry
 import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntryStatus
 import com.jaac.avoqado_tpv.features.timeclock.domain.repository.TimeEntryRepository
@@ -146,8 +147,8 @@ class VigiaDeFoliosTest {
             AppResult.Success(if (turnoAbierto) shift(ShiftStatus.OPEN) else null)
         }
         coEvery { shifts.getCachedOpenShift("v1") } returns null
-        coEvery { asistencia.findActiveEntryForStaff("v1", "st1") } answers {
-            kotlin.Result.success(if (entradaRegistrada) entrada() else null)
+        coEvery { asistencia.ultimosTurnos("v1", "st1") } answers {
+            kotlin.Result.success(listOfNotNull(entrada().takeIf { entradaRegistrada }))
         }
         coEvery { folios.listar("v1", any(), any()) } coAnswers {
             cabeceras += secondArg<Boolean>()
@@ -160,11 +161,11 @@ class VigiaDeFoliosTest {
         folios, shifts, asistencia, ajustes, storage, { hora }, { timbres++ }, { ponerAlarma(it) }, anuncia,
         ComandaDeApoyo(folios, impresora, EmptyCoroutineContext) { monotonico },
         cola = mockk(), // sin `prepararA` ni se consulta (ver CobradoSinRedAvisaRoomTest)
-        checadas = mockk {
-            coEvery { leer("v1", "st1") } answers { checadaGuardada?.let { CachedTimeEntryEntity("v1", "st1", "t1", it, null, 0L) } }
+        checadas = colaSinPendientes(mockk {
+            coEvery { leer("v1", "st1") } answers { checadaGuardada?.let { CachedTimeEntryEntity("v1", "st1", "t1", it, null, hora) } }
             coEvery { guardar(any()) } answers { checadaGuardada = firstArg<CachedTimeEntryEntity>().status }
             coEvery { borrar("v1", "st1") } answers { checadaGuardada = null }
-        },
+        }) { hora },
     )
 
     private var checadaGuardada: String? = null
@@ -249,7 +250,7 @@ class VigiaDeFoliosTest {
         conVigia {
             assertThat(cabeceras.last()).isTrue()
             // ni siquiera pregunta por la entrada si no es obligatoria
-            coVerify(exactly = 0) { asistencia.findActiveEntryForStaff(any(), any()) }
+            coVerify(exactly = 0) { asistencia.ultimosTurnos(any(), any()) }
         }
     }
 
@@ -1326,7 +1327,7 @@ class VigiaDeFoliosTest {
         conVigia { vigia ->
             assertThat(vigia.estado.value.sinEntrada).isFalse()
             for (falla in listOf(ApiException.HttpError(500, "tronó"), ApiException.NetworkError(IOException("sin red")))) {
-                coEvery { asistencia.findActiveEntryForStaff("v1", "st1") } returns kotlin.Result.failure(falla)
+                coEvery { asistencia.ultimosTurnos("v1", "st1") } returns kotlin.Result.failure(falla)
                 checadaGuardada = "CLOCKED_IN"
                 vigia.sondearYa()
                 assertThat(vigia.estado.value.sinEntrada).isFalse()
@@ -1343,9 +1344,9 @@ class VigiaDeFoliosTest {
     fun `en descanso la banda pide terminarlo, también si el SERVIDOR ya no contesta, y al terminarlo se quita`() = runTest {
         checadaObligatoria = true
         respuesta = { Result.success(pagina(porPagar = emptyList(), tarjetas = listOf(tarjeta("t1")))) }
-        var asiste: kotlin.Result<TimeEntry?> = kotlin.Result.success(entrada(TimeEntryStatus.ON_BREAK))
+        var asiste: kotlin.Result<List<TimeEntry>> = kotlin.Result.success(listOf(entrada(TimeEntryStatus.ON_BREAK)))
         conVigia { vigia ->
-            coEvery { asistencia.findActiveEntryForStaff("v1", "st1") } answers { asiste } // aquí dentro: conVigia pone el suyo al empezar
+            coEvery { asistencia.ultimosTurnos("v1", "st1") } answers { asiste } // aquí dentro: conVigia pone el suyo al empezar
             fun banda() = avisoDePagadosEnLinea(vigia.estado.value, hora, aLaVista = true)!!.texto
             for (respuestaDeAsistencia in listOf(asiste, kotlin.Result.failure(ApiException.HttpError(503, "Servicio no disponible")))) {
                 asiste = respuestaDeAsistencia
@@ -1354,7 +1355,7 @@ class VigiaDeFoliosTest {
                 assertThat(cabeceras.last()).isFalse()
                 assertThat(banda()).isEqualTo("Termina tu descanso para abrir el pedido pagado")
             }
-            asiste = kotlin.Result.success(entrada())
+            asiste = kotlin.Result.success(listOf(entrada()))
             vigia.sondearYa()
             assertThat(vigia.estado.value.sinEntrada || vigia.estado.value.enDescanso).isFalse()
             assertThat(cabeceras.last()).isTrue()
@@ -1372,8 +1373,8 @@ class VigiaDeFoliosTest {
         respuesta = { Result.success(pagina(porPagar = emptyList(), tarjetas = listOf(tarjeta("t1")))) }
         conVigia { vigia ->
             every { storage.getStaffId() } answers { persona }
-            coEvery { asistencia.findActiveEntryForStaff("v1", "st1") } returns kotlin.Result.success(entrada(TimeEntryStatus.ON_BREAK))
-            coEvery { asistencia.findActiveEntryForStaff("v1", "st2") } returns kotlin.Result.success(null)
+            coEvery { asistencia.ultimosTurnos("v1", "st1") } returns kotlin.Result.success(listOf(entrada(TimeEntryStatus.ON_BREAK)))
+            coEvery { asistencia.ultimosTurnos("v1", "st2") } returns kotlin.Result.success(emptyList())
             coEvery { folios.listar("v1", any(), any()) } coAnswers { compuerta?.await(); respuesta() }
             fun banda() = avisoDePagadosEnLinea(vigia.estado.value, hora, aLaVista = true)?.texto
             vigia.sondearYa()
@@ -1407,8 +1408,8 @@ class VigiaDeFoliosTest {
         checadaGuardada = "CLOCKED_IN" // la entrada que guardó Inicio
         entradaRegistrada = true
         conVigia { vigia ->
-            coEvery { asistencia.findActiveEntryForStaff("v1", "st1") } answers { // aquí dentro: conVigia pone el suyo al empezar
-                if (contesta) kotlin.Result.success(if (entradaRegistrada) entrada() else null)
+            coEvery { asistencia.ultimosTurnos("v1", "st1") } answers { // aquí dentro: conVigia pone el suyo al empezar
+                if (contesta) kotlin.Result.success(listOfNotNull(entrada().takeIf { entradaRegistrada }))
                 else kotlin.Result.failure(ApiException.HttpError(503, "Servicio no disponible"))
             }
             for (tieneEntrada in listOf(false, true)) {

@@ -43,6 +43,7 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import retrofit2.Response
+import java.io.IOException
 
 /**
  * Unit tests for AuthRepository
@@ -724,6 +725,67 @@ class AuthRepositoryTest {
         assertEquals("refresh-B", guardado["refresh"])
         assertFalse((sinRefresh as Result.Error).exception.sesionMuertaAlRenovar)
         assertFalse((sinVenue as Result.Error).exception.sesionMuertaAlRenovar)
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════
+    // hz:47a60776:D2 — la firma del checador se pide otra vez con el PIN de quien está adentro
+    // ═════════════════════════════════════════════════════════════════════════
+
+    private fun conSesionYPin(staffId: String = testStaffId) = conSesionDeA().also {
+        every { secureStorage.getStaffPin() } returns testPin
+        every { secureStorage.getStaffId() } returns staffId
+    }
+
+    @Test
+    fun `comprobarMiPin guarda la sesion y la firma de quien ya esta adentro`() = runTest {
+        conSesionYPin()
+        coEvery { apiService.loginWithPin(testVenueId, any()) } returns Response.success(createAuthResponseDto().copy(firmaChecador = "firma-1"))
+
+        assertTrue(authRepository.comprobarMiPin().isSuccess)
+
+        coVerify { apiService.loginWithPin(testVenueId, match { it.pin == testPin }) }
+        verify { secureStorage.saveSessionTokens(testAccessToken, testRefreshToken, null, testStaffId to "firma-1") }
+    }
+
+    @Test
+    fun `P1 comprobarMiPin nunca cambia de persona aunque ese PIN ya sea de alguien mas`() = runTest {
+        val guardado = conSesionYPin(staffId = "staff-de-antes")
+
+        val falla = authRepository.comprobarMiPin().exceptionOrNull()
+
+        assertEquals("Tu PIN ya cambió. Sal y vuelve a entrar con el nuevo.", falla?.message)
+        assertEquals("sigue quien estaba", "token-A", guardado["token"])
+        verify(exactly = 0) { secureStorage.saveStaffId(any()) }
+    }
+
+    @Test
+    fun `P1 si sale mientras se comprueba su PIN, la respuesta no la vuelve a meter`() = runTest {
+        val guardado = conSesionYPin()
+        coEvery { apiService.loginWithPin(testVenueId, any()) } coAnswers { authRepository.logout(); Response.success(createAuthResponseDto()) }
+
+        assertTrue(authRepository.comprobarMiPin().isFailure)
+        assertNull(guardado["token"])
+    }
+
+    /** «No se supo» (se queda por enviar) no es lo mismo que «el SERVIDOR dijo que no» (se le dice a la persona). */
+    @Test
+    fun `P1 comprobarMiPin distingue no se supo de el SERVIDOR dijo que no`() = runTest {
+        conSesionYPin()
+        fun contesta(codigo: Int, cuerpo: String = "") =
+            coEvery { apiService.loginWithPin(testVenueId, any()) } returns Response.error(codigo, cuerpo.toResponseBody("application/json".toMediaTypeOrNull()))
+
+        for (codigo in listOf(429, 500, 502, 503)) {
+            contesta(codigo)
+            assertTrue("$codigo", authRepository.comprobarMiPin().exceptionOrNull() is ApiException.HttpError)
+        }
+        coEvery { apiService.loginWithPin(testVenueId, any()) } throws IOException("sin red")
+        assertTrue(authRepository.comprobarMiPin().exceptionOrNull() is ApiException.NetworkError)
+
+        contesta(404, """{"message":"Pin Incorrecto"}""")
+        assertEquals("Tu PIN ya cambió. Sal y vuelve a entrar con el nuevo.", authRepository.comprobarMiPin().exceptionOrNull()?.message)
+        contesta(403, """{"message":"Tu acceso a esta sucursal está suspendido."}""")
+        assertEquals("Tu acceso a esta sucursal está suspendido.", authRepository.comprobarMiPin().exceptionOrNull()?.message)
+        verify(exactly = 0) { secureStorage.clearSession() }
     }
 
     // ═════════════════════════════════════════════════════════════════════════

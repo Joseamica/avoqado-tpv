@@ -1,6 +1,5 @@
 package com.jaac.avoqado_tpv.features.timeclock.data.dto
 
-import com.google.gson.annotations.SerializedName
 import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntry
 import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntryBreak
 import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntryStatus
@@ -31,7 +30,8 @@ data class TimeEntryDto(
     val staff: StaffInfoDto?,
     val breaks: List<TimeEntryBreakDto>?,
     val autoClockOut: Boolean?, // Was this entry auto-closed by the system?
-    val autoClockOutNote: String? // Reason for auto clock-out (e.g., "Hora de cierre: 03:00")
+    val autoClockOutNote: String?, // Reason for auto clock-out (e.g., "Hora de cierre: 03:00")
+    val llaveEntrada: String? = null,
 )
 
 data class StaffInfoDto(
@@ -44,11 +44,6 @@ data class TimeEntryBreakDto(
     val id: String,
     val startTime: String,
     val endTime: String?
-)
-
-data class TimeEntryResponseDto(
-    val success: Boolean,
-    val data: TimeEntryDto?
 )
 
 data class TimeEntriesListResponseDto(
@@ -64,38 +59,6 @@ data class PaginationMetaDto(
 )
 
 // ========== Request DTOs ==========
-
-data class ClockInRequestDto(
-    val staffId: String,
-    val pin: String,
-    val jobRole: String? = null,
-    val checkInPhotoUrl: String? = null, // Firebase Storage URL of clock-in photo (anti-fraud)
-    val facadePhotoUrl: String? = null, // Firebase URL: store front photo at clock-in
-    // GPS location verification fields
-    // Backend expects: latitude, longitude, accuracy (not clockInLatitude, etc.)
-    @SerializedName("latitude")
-    val clockInLatitude: Double? = null,
-    @SerializedName("longitude")
-    val clockInLongitude: Double? = null,
-    @SerializedName("accuracy")
-    val clockInAccuracy: Float? = null
-)
-
-data class ClockOutRequestDto(
-    val staffId: String,
-    val pin: String,
-    val checkOutPhotoUrl: String? = null, // Firebase Storage URL of clock-out photo (anti-fraud)
-    val depositPhotoUrl: String? = null, // Firebase URL: bank deposit voucher at clock-out
-    // GPS location verification fields
-    // Backend expects: latitude, longitude, accuracy (not clockOutLatitude, etc.)
-    @SerializedName("latitude")
-    val clockOutLatitude: Double? = null,
-    @SerializedName("longitude")
-    val clockOutLongitude: Double? = null,
-    @SerializedName("accuracy")
-    val clockOutAccuracy: Float? = null,
-    val skipReason: String? = null
-)
 
 data class PinVerificationRequestDto(
     val pin: String
@@ -128,7 +91,8 @@ fun TimeEntryDto.toDomain(zoneId: ZoneId = com.jaac.avoqado_tpv.core.util.VenueT
         depositPhotoUrl = depositPhotoUrl,
         breaks = breaks?.map { it.toDomain(zoneId) } ?: emptyList(),
         autoClockOut = autoClockOut ?: false,
-        autoClockOutNote = autoClockOutNote
+        autoClockOutNote = autoClockOutNote,
+        llaveEntrada = llaveEntrada,
     )
 }
 

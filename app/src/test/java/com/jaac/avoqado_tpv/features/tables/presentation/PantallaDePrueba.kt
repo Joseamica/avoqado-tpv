@@ -105,6 +105,14 @@ internal fun laVentanaAhora(espera: Boolean = true): List<SemanticsNode> {
     return leer(ShadowDialog.getLatestDialog().window!!.decorView)
 }
 
+/** La lista que se acaba de desplegar: no es una ventana de diálogo, sino la última vista que se puso encima. */
+internal fun laListaDesplegada(): List<SemanticsNode> {
+    esperar()
+    val encima = Class.forName("android.view.WindowManagerGlobal")
+    val vistas = encima.getDeclaredField("mViews").apply { isAccessible = true }.get(encima.getMethod("getInstance").invoke(null)) as List<*>
+    return leer(vistas.last() as View)
+}
+
 /** Aquí una ventana no se dibuja, y sin esto se queda donde salió: abajo, fuera de la pantalla, y con lo que cambió después sin medir. */
 @OptIn(ExperimentalComposeUiApi::class)
 private fun acomodarLaVentana() = (vistaDeCompose(ShadowDialog.getLatestDialog().window!!.decorView) as RootForTest).measureAndLayoutForTest()

@@ -145,7 +145,8 @@ object DatabaseModule {
                 AvoqadoDatabase.MIGRATION_48_49,  // ⏰ cada venta de la cola guarda cuándo vuelve a subir (aditiva, default 0)
                 AvoqadoDatabase.MIGRATION_49_50,  // 💳 motor propio: por dónde entró la tarjeta y cómo cerró el chip (aditiva)
                 AvoqadoDatabase.MIGRATION_50_51,   // 💳 motor propio: el plazo a meses de la venta (aditiva)
-                AvoqadoDatabase.MIGRATION_51_52   // 💳 motor propio: si la tarjeta fue débito o crédito (aditiva)
+                AvoqadoDatabase.MIGRATION_51_52,   // 💳 motor propio: si la tarjeta fue débito o crédito (aditiva)
+                AvoqadoDatabase.MIGRATION_52_53   // ⏱ checadas por subir (tabla nueva)
             )
 
             .addCallback(object : RoomDatabase.Callback() {
@@ -388,6 +389,11 @@ object DatabaseModule {
     /** El checador guardado (v43). Un DAO nuevo sin su `@Provides` compila, pero Hilt truena al inyectarlo. */
     @Provides
     fun provideCachedTimeEntryDao(database: AvoqadoDatabase): CachedTimeEntryDao = database.cachedTimeEntryDao()
+
+    /** Las checadas por subir (v53). */
+    @Provides
+    fun provideChecadasPendientesDao(database: AvoqadoDatabase): com.jaac.avoqado_tpv.features.timeclock.data.local.ChecadasPendientesDao =
+        database.checadasPendientesDao()
 
     /** Cola de fotos/números de vinculación (v46). Un DAO nuevo sin su `@Provides` compila, pero Hilt truena al inyectarlo. */
     @Provides

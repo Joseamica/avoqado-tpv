@@ -40,7 +40,7 @@ class MigracionV47RoomTest {
 
         val db = DatabaseModule.provideDatabase(context)
         try {
-            assertThat(db.openHelper.readableDatabase.version).isEqualTo(52) // la cadena sigue hasta la v52 (motor propio, la cita de cada venta)
+            assertThat(db.openHelper.readableDatabase.version).isEqualTo(53) // la cadena sigue hasta la v53 (motor propio, la cita de cada venta)
             val queue = PaymentQueueRepositoryImpl(db.pendingPaymentDao())
             val vieja = queue.getAllPending().single { it.referenceNumber == "REF-V46" }
             assertThat(vieja.idempotencyKey).isEqualTo("k-v46")

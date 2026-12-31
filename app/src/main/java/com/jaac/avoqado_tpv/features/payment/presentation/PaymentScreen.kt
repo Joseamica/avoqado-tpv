@@ -662,6 +662,7 @@ fun PaymentScreen(
 
                 // LEGACY: Old idle state (redirect to new flow)
                 is PaymentState.Idle -> {
+                    var noSeReembolso by remember { mutableStateOf<String?>(null) }
                     LaunchedEffect(initialAmount, skipReview, orderId, orderNumber, splitType, isRefundMode, externalTipCents, externalRating, externalSkipReview, propinaYaElegidaCents, ventaLocalJson) {
                         // 🧾 hz:nube0000:nac244bc: con un cobro ya hecho en esta pantalla, Idle es la salida: no se vuelve a arrancar.
                         if (huboCobroEnEstaPantalla) return@LaunchedEffect
@@ -674,8 +675,7 @@ fun PaymentScreen(
 
                             // También tras «Reintentar», que vuelve aquí: mientras tanto se pudo registrar otro reembolso de ese cobro.
                             antesDeReembolsar()?.let { motivo ->
-                                android.widget.Toast.makeText(context, motivo, android.widget.Toast.LENGTH_LONG).show()
-                                onRefundComplete()
+                                noSeReembolso = motivo // a pantalla completa: un Toast corta la frase a dos renglones
                                 return@LaunchedEffect
                             }
 
@@ -779,7 +779,10 @@ fun PaymentScreen(
                     }
 
                     // Show loading while processing
-                    if (huboCobroEnEstaPantalla || initialAmount != null || isRefundMode) {
+                    val motivo = noSeReembolso
+                    if (motivo != null) {
+                        PaymentErrorContent(message = motivo, canRetry = false, isRefund = true, cancelText = "Entendido", onRetry = {}, onCancel = onRefundComplete)
+                    } else if (huboCobroEnEstaPantalla || initialAmount != null || isRefundMode) {
                         AvoqadoLoadingOverlay(
                             message = when {
                                 huboCobroEnEstaPantalla -> "Un momento..."

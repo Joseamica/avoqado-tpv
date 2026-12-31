@@ -52,6 +52,7 @@ class NuevaOrdenNoReabreElCobroTest {
         assertThat(pregunta).isAtLeast(0)
         assertThat(salida).isGreaterThan(pregunta)
         assertThat(salida).isLessThan(idle.indexOf("viewModel.startRefund("))
+        assertThat(idle).contains("PaymentErrorContent(message = motivo, canRetry = false") // el motivo se lee entero, no en un Toast
         val navegacion = File("src/main/java/com/jaac/avoqado_tpv/core/presentation/navigation/AppNavigation.kt").readText()
         assertThat(navegacion.substringAfter("antesDeReembolsar = {").substringBefore("},")).contains("otroReembolsoDelCobro(")
     }

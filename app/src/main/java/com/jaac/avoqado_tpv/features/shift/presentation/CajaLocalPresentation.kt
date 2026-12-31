@@ -13,18 +13,23 @@ import java.math.RoundingMode
 /** ABIERTA = verde; CERRADA = gris (toca abrirla); ATENCION = naranja (algo espera: cierre por confirmar, revisión, otra caja). */
 enum class TonoDeCaja { ABIERTA, CERRADA, ATENCION }
 
+/** Cómo se llama el estado de una caja guardada en este aparato: lo mismo en el Inicio, en Caja y en el historial (hz:ce2d6088:D4). */
+fun LocalShiftSessionEntity.tituloDeCaja(): String = when {
+    // Alguien aceptó usar la caja a la que se ligó: ésta deja de operar, pero nadie la cerró.
+    adoptionAcceptedAt != null && closeOperationId == null -> "Apertura vinculada a otra caja"
+    closeOperationId == null && localStatus == "CLOSED" -> "Caja cerrada o cerrándose en otro aparato"
+    closeStatus == "REVIEW" || openingStatus == "REVIEW" -> "Caja pendiente de revisión"
+    closeStatus == "CONFIRMED" -> "Caja cerrada"
+    closeOperationId != null -> "Cierre pendiente"
+    openingDisposition == "ADOPTED" -> "Apertura vinculada a otra caja"
+    else -> "Caja abierta"
+}
+
 /** Sólo presenta hechos existentes. Nunca calcula ventas, esperado ni diferencia. */
 data class CajaLocalPresentation(val session: LocalShiftSessionEntity, val summary: LocalShiftSummary) {
     val hasLocalClose get() = session.closeOperationId != null
     val canAdopt get() = session.openingDisposition == "ADOPTED" && session.adoptionAcceptedAt == null
-    val title: String get() = when {
-        !hasLocalClose && session.localStatus == "CLOSED" -> "Caja cerrada o cerrándose en otro aparato"
-        session.closeStatus == "REVIEW" || session.openingStatus == "REVIEW" -> "Caja pendiente de revisión"
-        session.closeStatus == "CONFIRMED" -> "Caja cerrada"
-        hasLocalClose -> "Cierre pendiente"
-        canAdopt -> "Apertura vinculada a otra caja"
-        else -> "Caja abierta"
-    }
+    val title: String get() = session.tituloDeCaja()
     /** El color y el ícono del título (franja del inicio y pantalla Caja). Sigue las mismas ramas que [title]. */
     val tono: TonoDeCaja get() = when {
         !hasLocalClose && session.localStatus == "CLOSED" -> TonoDeCaja.ATENCION

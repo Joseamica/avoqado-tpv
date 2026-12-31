@@ -40,6 +40,7 @@ import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.ZoneId
 
 @EntryPoint @InstallIn(SingletonComponent::class)
 interface CajaPrinterEntryPoint { fun printerManager(): PrinterManager }
@@ -59,6 +60,7 @@ fun LocalCajaContent(
     onReview: (String, Int) -> Unit,
     onHistory: (Int) -> Unit,
     history: LocalShiftPage?,
+    zona: ZoneId,
     modifier: Modifier = Modifier,
     financialShift: com.jaac.avoqado_tpv.features.shift.domain.Shift? = null,
 ) {
@@ -165,7 +167,7 @@ fun LocalCajaContent(
             page.sessions.forEach { row -> item(key = row.localSessionId) {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp)) {
-                        Text("${row.originalOpenedAt} · ${row.localStatus} · envío ${row.closeStatus}")
+                        Text("${formatDate(row.originalOpenedAt, zona)} · ${row.tituloDeCaja()}")
                         Text(row.startingCash?.let { "${if (row.openingKind == "REMOTE") "Fondo de la caja" else "Fondo capturado"}: ${CurrencyFormatter.format(it)}" } ?: "Fondo no disponible")
                         if (row.openingDisposition == "ADOPTED") Text(row.remoteStartingCash?.let {
                             "Fondo de la caja vinculada: ${CurrencyFormatter.format(it)}"
@@ -286,7 +288,7 @@ private fun LocalCajaPendingWithBannerPreview() {
     AvoqadoTheme {
         Column {
             com.jaac.avoqado_tpv.core.presentation.components.ShiftStatusBanner(null, true, onClick = {}, localCaja = caja)
-            LocalCajaContent(caja, true, true, true, true, {}, {}, {}, {}, { _, _ -> }, {}, null)
+            LocalCajaContent(caja, true, true, true, true, {}, {}, {}, {}, { _, _ -> }, {}, null, com.jaac.avoqado_tpv.core.util.VenueTimeZone.MEXICO)
         }
     }
 }

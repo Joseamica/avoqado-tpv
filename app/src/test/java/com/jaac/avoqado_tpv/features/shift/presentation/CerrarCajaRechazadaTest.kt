@@ -9,12 +9,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
+import com.jaac.avoqado_tpv.core.data.local.entity.LocalShiftSessionEntity
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
+import com.jaac.avoqado_tpv.core.util.VenueTimeZone
+import com.jaac.avoqado_tpv.features.shift.data.repository.LocalShiftPage
 import com.jaac.avoqado_tpv.features.shift.domain.LocalShiftObligation
 import com.jaac.avoqado_tpv.features.shift.domain.LocalShiftObligationPage
+import com.jaac.avoqado_tpv.features.shift.domain.LocalShiftSummary
 import com.jaac.avoqado_tpv.features.shift.domain.Shift
 import com.jaac.avoqado_tpv.features.shift.domain.ShiftStatus
 import com.jaac.avoqado_tpv.features.tables.presentation.ActividadSinRecursos
@@ -99,6 +106,19 @@ class CerrarCajaRechazadaTest {
         compose.onNodeWithText("El servidor no aceptó la apertura de esta caja.").assertIsDisplayed()
         compose.onNodeWithText("No se pudo leer el motivo de un reembolso.").assertIsDisplayed()
         compose.onNodeWithText("1 registro que el cierre espera").assertIsDisplayed()
+    }
+
+    /** hz:ce2d6088:D4 · Decía «2026-12-30T23:45:43Z · CLOSED · envío PENDING»: la hora es la del negocio (aquí Cancún, −5). */
+    @Test fun `el historial del aparato dice la hora del negocio y el estado en llano`() {
+        val caja = LocalShiftSessionEntity("c1", "v", "LOCAL", openingStatus = "CONFIRMED", originalOpenedAt = "2026-12-30T23:45:43Z", startingCash = "50.00",
+            openedByStaffId = "p", localStatus = "CLOSED", closeOperationId = "x", closeStatus = "PENDING", createdAt = 1, updatedAt = 1)
+        compose.setContent { AvoqadoTheme { MaterialTheme(typography = Typography()) {
+            LocalCajaContent(CajaLocalPresentation(caja, LocalShiftSummary(BigDecimal("50.00"), null, "CLOSED", "CONFIRMED", "PENDING", null)), false, true, true, false,
+                {}, {}, {}, {}, { _, _ -> }, {}, LocalShiftPage(1, listOf(caja), 0), zona = VenueTimeZone.zona("America/Cancun"))
+        } } }
+        compose.onNodeWithText("Ver detalles").performClick()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("18:45 · Cierre pendiente", substring = true))
+        compose.onNodeWithText("18:45 · Cierre pendiente", substring = true).assertIsDisplayed()
     }
 
     /** Opus código r2 #2: le pedía el toque a quien no la puede mandar. */

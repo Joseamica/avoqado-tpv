@@ -66,6 +66,19 @@ class Task7CajaPresentationTest {
         assertThat(ui(rechazada.copy(lastError = null)).description).isEqualTo("Lo cobrado en efectivo sigue guardado en esta terminal. Si la vuelve a rechazar, pide a un gerente que la revise.")
     }
 
+    /** hz:ce2d6088:D4 · El historial decía «CLOSED · envío PENDING». A la ligada que alguien aceptó usar nadie la cerró (Codex D2 r3 #1). */
+    @Test fun `cada estado guardado tiene su nombre en llano`() {
+        val abierta = row.copy(openingStatus = "CONFIRMED")
+        val cerrada = abierta.copy(localStatus = "CLOSED", closeOperationId = "closeA")
+        val ligada = abierta.copy(openingDisposition = "ADOPTED")
+        assertThat(listOf(row, abierta, cerrada.copy(closeStatus = "PENDING"), cerrada.copy(closeStatus = "SYNCING"), cerrada.copy(closeStatus = "CONFIRMED"),
+            cerrada.copy(closeStatus = "REVIEW"), row.copy(openingStatus = "REVIEW"), cerrada.copy(openingStatus = "REVIEW", closeStatus = "PENDING"),
+            abierta.copy(localStatus = "CLOSED", closeStatus = "REVIEW"), ligada, ligada.copy(localStatus = "CLOSED", adoptionAcceptedAt = 5)).map { it.tituloDeCaja() })
+            .containsExactly("Caja abierta", "Caja abierta", "Cierre pendiente", "Cierre pendiente", "Caja cerrada",
+                "Caja pendiente de revisión", "Caja pendiente de revisión", "Caja pendiente de revisión",
+                "Caja cerrada o cerrándose en otro aparato", "Apertura vinculada a otra caja", "Apertura vinculada a otra caja").inOrder()
+    }
+
     /** hz:ce2d6088:D3 (Opus código r2 #3): con 403 la conexión no basta. */
     @Test fun `una apertura que espera a quien pueda abrir caja no promete salir con la conexion`() {
         assertThat(ui(row.copy(openingStatus = "PENDING", lastError = "Apertura HTTP 403: consulta o reintenta con la misma llave.")).description)

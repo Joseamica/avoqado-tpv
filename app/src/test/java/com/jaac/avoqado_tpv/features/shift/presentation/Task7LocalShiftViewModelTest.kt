@@ -410,6 +410,26 @@ class Task7LocalShiftViewModelTest {
         assertThat(vm.localReview.value?.cashEligible).containsExactly(5L)
     }
 
+    /** hz:ce2d6088:D4 · El historial abierto era una foto; y al refrescarse solo no regresa a la página que ya dejaron. */
+    @Test fun `el historial abierto se pone al dia cuando cambia una caja y respeta la pagina`() = runTest {
+        fun pagina(offset: Int, estado: String) = com.jaac.avoqado_tpv.features.shift.data.repository.LocalShiftPage(40, listOf(row.copy(closeStatus = estado)), offset)
+        val vm = vm(); runCurrent()
+        changes.emit(Unit); runCurrent()
+        coVerify(exactly = 0) { repo.sesionesLocales(any(), any()) } // cerrado: no lee de más
+        coEvery { repo.sesionesLocales("venue", 0) } returns pagina(0, "PENDING")
+        vm.loadLocalHistory(0); runCurrent()
+        coEvery { repo.sesionesLocales("venue", 0) } returns pagina(0, "CONFIRMED")
+        changes.emit(Unit); runCurrent()
+        assertThat(vm.localHistory.value!!.sessions.single().closeStatus).isEqualTo("CONFIRMED")
+        val lenta = CompletableDeferred<Unit>()
+        coEvery { repo.sesionesLocales("venue", 0) } coAnswers { lenta.await(); pagina(0, "REVIEW") }
+        coEvery { repo.sesionesLocales("venue", 20) } returns pagina(20, "NONE")
+        changes.emit(Unit); runCurrent()
+        vm.loadLocalHistory(20); runCurrent()
+        lenta.complete(Unit); runCurrent()
+        assertThat(vm.localHistory.value!!.offset).isEqualTo(20)
+    }
+
     private fun ventanaConRegistros() {
         coEvery { repo.obligacionesDelCierreLocal("venue", row.localSessionId, 0) } returns LocalShiftObligationPage(0, emptyList(), 0)
         coEvery { repo.efectivoRevisableDelCierre("venue", any()) } returns emptySet()

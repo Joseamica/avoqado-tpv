@@ -119,6 +119,7 @@ class ShiftViewModel @Inject constructor(
     private var acknowledgedLocalSessionId: String? = null
     private val _localHistory = MutableStateFlow<com.jaac.avoqado_tpv.features.shift.data.repository.LocalShiftPage?>(null)
     val localHistory = _localHistory.asStateFlow()
+    val zonaDelNegocio: java.time.ZoneId get() = com.jaac.avoqado_tpv.core.util.VenueTimeZone.get(secureStorage)
     private val _localReview = MutableStateFlow<LocalCajaReview?>(null)
     val localReview = _localReview.asStateFlow()
 
@@ -350,6 +351,8 @@ class ShiftViewModel @Inject constructor(
             shiftRepository.shiftChanges.collect {
                 Timber.i("🔄 [ShiftViewModel] El turno cambió desde otra pantalla — recargando")
                 loadCurrentShift()
+                // El historial abierto era una foto: seguía diciendo «Cierre pendiente» de una caja ya cerrada (hz:ce2d6088:D4).
+                _localHistory.value?.let { loadLocalHistory(it.offset, refresco = true) }
             }
         }
     }
@@ -965,7 +968,8 @@ class ShiftViewModel @Inject constructor(
         }
     }
 
-    fun loadLocalHistory(offset: Int = 0) {
+    /** [refresco]: nadie lo pidió; si mientras cambiaron de página o cerraron el historial, no lo toca. */
+    fun loadLocalHistory(offset: Int = 0, refresco: Boolean = false) {
         val venue = secureStorage.getVenueId() ?: return
         val staff = secureStorage.getStaffId(); val token = secureStorage.getToken(); val epoch = gestosDePantalla.get()
         fun vigente() = gestosDePantalla.get() == epoch && secureStorage.getVenueId() == venue &&
@@ -974,7 +978,7 @@ class ShiftViewModel @Inject constructor(
             try {
                 if (!permissionsRepository.hasPermission("shifts:read") || !vigente()) return@launch
                 val page = shiftRepository.sesionesLocales(venue, offset)
-                if (vigente()) _localHistory.value = page
+                if (vigente() && (!refresco || _localHistory.value?.offset == offset)) _localHistory.value = page
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
               catch (error: Exception) { Timber.w(error, "No se pudo leer el historial local de Caja") }
         }

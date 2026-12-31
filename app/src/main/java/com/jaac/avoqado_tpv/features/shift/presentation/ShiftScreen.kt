@@ -160,7 +160,7 @@ fun ShiftScreen(
                     LocalCajaContent(caja, offline, canCloseShift, canOpenShift, requiresReconciliationAcknowledgement,
                         onClose = { viewModel.pedirCerrarCaja { showCloseDialog = true } }, onOpen = { showOpenDialog = true },
                         onDone = viewModel::acknowledgeClosedShift, onAdopt = viewModel::adoptRemoteCaja,
-                        onReview = viewModel::reviewLocalCaja, onHistory = viewModel::loadLocalHistory, history = localHistory,
+                        onReview = viewModel::reviewLocalCaja, onHistory = viewModel::loadLocalHistory, history = localHistory, zona = viewModel.zonaDelNegocio,
                         financialShift = (state as? ShiftState.ShiftActive)?.shift?.takeIf { it.hasKnownFinancialTotals() })
                 } else when (val currentState = state) {
                 is ShiftState.Loading -> {
@@ -1085,7 +1085,7 @@ private fun formatDurationForHistory(minutes: Int?): String {
 /**
  * Format date from ISO 8601 to "dd MMM, HH:mm"
  */
-private fun formatDate(isoTime: String, zoneId: ZoneId = com.jaac.avoqado_tpv.core.util.VenueTimeZone.MEXICO): String {
+internal fun formatDate(isoTime: String, zoneId: ZoneId = com.jaac.avoqado_tpv.core.util.VenueTimeZone.MEXICO): String {
     return try {
         val instant = Instant.parse(isoTime)
         val dateTime = instant.atZone(zoneId)

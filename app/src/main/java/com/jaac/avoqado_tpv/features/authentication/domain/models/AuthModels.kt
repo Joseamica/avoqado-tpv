@@ -59,7 +59,10 @@ data class AuthResponse(
     val roleDisplayName: String? = null,
 
     /** hz:14c40593:D7: ver `SecureStorage.getFirmaDeAutor`. */
-    val firmaDeAutor: String? = null
+    val firmaDeAutor: String? = null,
+
+    /** hz:47a60776:D2: ver `SecureStorage.getFirmaChecador`. */
+    val firmaChecador: String? = null
 )
 
 /**

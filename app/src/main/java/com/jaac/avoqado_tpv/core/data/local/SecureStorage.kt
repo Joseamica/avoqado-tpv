@@ -96,6 +96,7 @@ class SecureStorage @Inject constructor(
         private const val KEY_VENUE_SLUG = "venue_slug"  // 📸 For Firebase Storage path: venues/{venueSlug}/verifications/
         private const val KEY_STAFF_ID = "staff_id"
         private const val KEY_FIRMA_DE_AUTOR = "firma_de_autor"
+        private const val KEY_FIRMA_CHECADOR = "firma_checador"
         private const val KEY_STAFF_NAME = "staff_name"
         private const val KEY_STAFF_ROLE = "staff_role"  // 🔐 Staff role for refund authorization
         private const val KEY_PERMISSIONS = "permissions"
@@ -111,7 +112,7 @@ class SecureStorage @Inject constructor(
         private const val KEY_VENUE_STATUS = "venue_status"
         private const val KEY_LOYALTY_ACTIVE = "loyalty_active"  // Toast/Square pattern
         private const val KEY_MASTER_LOGIN = "is_master_login"  // 🔐 Master TOTP bypass flag
-        private const val KEY_STAFF_PIN = "staff_pin"  // 🔐 Staff PIN for WelcomeScreen → Timeclock navigation
+        private const val KEY_STAFF_PIN = "staff_pin"  // 🔐 Staff PIN para volver a pedir su sesión en el reloj checador (`AuthRepository.comprobarMiPin`)
 
         // Blumon keys
         private const val KEY_BLUMON_MERCHANT_ID = "blumon_merchant_id"
@@ -394,11 +395,15 @@ class SecureStorage @Inject constructor(
      * Guarda el token y el refresh token de una sesión nueva en UNA escritura: quien lea los dos (la marca de cada petición,
      * D19) ve la sesión vieja o la nueva, nunca el refresh de una con el token de la otra (Codex r2 #1, «Cambiar Empleado»).
      * hz:14c40593:D7: con ellos va [firmaDeAutor] (de quién es y la firma); sin ella (SERVIDOR anterior) se borra la de la sesión pasada.
+     * hz:47a60776:D2: igual [firmaChecador].
      */
     @Synchronized // con [marcarRetirada]: o la ve aquí, o la marca se escribe después
-    fun saveSessionTokens(accessToken: String, refreshToken: String, firmaDeAutor: Pair<String, String>? = null) {
+    fun saveSessionTokens(
+        accessToken: String, refreshToken: String, firmaDeAutor: Pair<String, String>? = null, firmaChecador: Pair<String, String>? = null,
+    ) {
         encryptedPrefs.edit().putString(KEY_SESSION_TOKEN, accessToken).putString(KEY_REFRESH_TOKEN, refreshToken)
             .putString(KEY_FIRMA_DE_AUTOR, firmaDeAutor?.let { (staffId, firma) -> "$staffId|$firma" })
+            .putString(KEY_FIRMA_CHECADOR, firmaChecador?.let { (staffId, firma) -> "$staffId|$firma" })
             .apply { if (!estaRetirada()) remove(KEY_PIDE_PIN) }.apply() // hz:44e1b3e6:D1: un PIN que contestó después del retiro no vale como entrada
         Timber.d("Session tokens saved securely")
     }
@@ -409,8 +414,16 @@ class SecureStorage @Inject constructor(
      * `null` si no es de quien está adentro: una app anterior no la conoce, así que si se regresa de versión y entra otra persona, aquí
      * sigue la de la primera al volver a actualizar.
      */
-    fun getFirmaDeAutor(): String? =
-        encryptedPrefs.getString(KEY_FIRMA_DE_AUTOR, null)?.split('|')?.takeIf { it.size == 2 && it[0] == getStaffId() }?.get(1)
+    fun getFirmaDeAutor(): String? = firmaDeQuienEstaAdentro(KEY_FIRMA_DE_AUTOR)
+
+    /**
+     * hz:47a60776:D2: la que el SERVIDOR dio al entrar con su PIN para registrar SUS checadas. Viaja con cada una y por eso suben días después,
+     * sin sesión y sin guardar el PIN. No sirve para entrar. `null` igual que [getFirmaDeAutor].
+     */
+    fun getFirmaChecador(): String? = firmaDeQuienEstaAdentro(KEY_FIRMA_CHECADOR)
+
+    private fun firmaDeQuienEstaAdentro(llave: String): String? =
+        encryptedPrefs.getString(llave, null)?.split('|')?.takeIf { it.size == 2 && it[0] == getStaffId() }?.get(1)
 
     /**
      * Get refresh token
@@ -447,6 +460,7 @@ class SecureStorage @Inject constructor(
             remove(KEY_SESSION_TOKEN)
             remove(KEY_REFRESH_TOKEN)
             remove(KEY_FIRMA_DE_AUTOR)
+            remove(KEY_FIRMA_CHECADOR)
             // DO NOT remove KEY_VENUE_ID, KEY_VENUE_SLUG, or KEY_VENUE_STATUS - device activation persists across logout!
             remove(KEY_STAFF_ID)
             remove(KEY_STAFF_NAME)
@@ -826,7 +840,7 @@ class SecureStorage @Inject constructor(
         return encryptedPrefs.getBoolean(KEY_MASTER_LOGIN, false)
     }
 
-    // ========== Staff PIN (for WelcomeScreen → Timeclock navigation) ==========
+    // ========== Staff PIN (para volver a pedir su sesión en el reloj checador (`AuthRepository.comprobarMiPin`)) ==========
 
     /**
      * Save staff PIN for timeclock access from WelcomeScreen

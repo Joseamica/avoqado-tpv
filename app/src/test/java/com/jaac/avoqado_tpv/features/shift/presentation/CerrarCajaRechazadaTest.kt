@@ -50,7 +50,7 @@ class CerrarCajaRechazadaTest {
                 Shift(id = "s", venueId = "v", staffId = "p", staffName = "", startTime = "2026-12-30T10:00:00Z", endTime = null,
                     status = ShiftStatus.OPEN, startingCash = cero, endingCash = null, totalSales = cero, totalTips = cero, totalOrders = 0,
                     totalCashPayments = cero, totalCardPayments = cero, totalVoucherPayments = cero, totalOtherPayments = cero,
-                    totalProductsSold = 0, financialTotalsKnown = false),
+                    totalProductsSold = 0, durationMinutes = 0, financialTotalsKnown = false),
                 onDismiss = {}, onConfirm = {}, cashReconciliationEnabled = conConteo, aperturaRechazada = this.rechazada,
             )
         } }

@@ -6948,7 +6948,10 @@ class AngelPayPaymentViewModelTest {
         every { authRepository.getVenueId() } returns "v1"
         every { authRepository.getStaffId() } returns "s1"
         // Mientras tanto otro aparato cerró la caja: la guardada ya no vale para una tarjeta.
-        coEvery { shiftRepository.getCurrentShift("v1") } returns com.jaac.avoqado_tpv.core.domain.models.Result.Success(null)
+        coEvery { shiftRepository.getCurrentShift("v1") } coAnswers {
+            Thread.sleep(50) // va por Dispatchers.IO, en tiempo real
+            com.jaac.avoqado_tpv.core.domain.models.Result.Success(null)
+        }
         coEvery { shiftRepository.getCachedOpenShift("v1") } returns turnoGuardado("shift-guardado")
         val conexion = conFranja()
         val vm = createViewModel(connectionStateManager = conexion)
@@ -6964,8 +6967,13 @@ class AngelPayPaymentViewModelTest {
             conexion.setServerConnected(true)
             esperarEstado(vm) { (it as? AngelPayPaymentState.SelectingMerchant)?.motivoSinTarjeta == null }
             vm.startCardPayment()
-            runCurrent()
-            val estado = esperarEstado(vm) { it is AngelPayPaymentState.Error } as AngelPayPaymentState.Error
+            // Sin suspender: si el cuerpo suelta el reloj virtual, vence el tope de 12 s antes de que conteste el hilo de IO.
+            for (vuelta in 1..(TOPE_DE_ESPERA_MS / 10).toInt()) {
+                runCurrent()
+                if (vm.state.value != AngelPayPaymentState.ConectandoAngelPay) break
+                Thread.sleep(10)
+            }
+            val estado = vm.state.value as AngelPayPaymentState.Error
             assertThat(estado.message).contains("abrir la caja")
             coVerify(exactly = 1) { shiftRepository.getCurrentShift("v1", any()) }
             coVerify(exactly = 0) { paymentAttemptLedger.openAttempt(any(), any(), any(), any(), any(), any(), any(), any()) }

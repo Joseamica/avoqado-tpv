@@ -550,23 +550,25 @@ class ShiftRepository(
      * Used to display shift status banner on main screen.
      *
      * @param venueId Venue identifier for tenant isolation
+     * @param topeMs Cuánto se espera cada pregunta al servidor; null = el tiempo límite normal de la red. Al vencer es como no tener
+     *   red y cada paso resuelve con lo que ya sabía: un 403 recibido se queda (hz:ce2d6088:D1).
      * @return Result with current shift (or null if no shift open) or error
      */
-    suspend fun getCurrentShift(venueId: String): Result<Shift?> {
+    suspend fun getCurrentShift(venueId: String, topeMs: Long? = null): Result<Shift?> {
         val local = proyeccionLocalDeCaja(venueId)
         if (local != null && (local.openingStatus != "CONFIRMED" ||
                 (local.localStatus != "OPEN" && local.closeStatus != "CONFIRMED"))) {
             // D65: un cierre que sólo se OBSERVÓ (lo hizo otro aparato) no deja gesto de este aparato pendiente: se vuelve a
             // preguntar, para ver la caja que el negocio abrió después. Lo demás conserva su proyección sin tocar la red.
             if (!esCierreRemotoObservado(local)) return Result.Success(proyectar(local))
-            return cajaDelNegocioTrasCierreRemoto(venueId, local)
+            return cajaDelNegocioTrasCierreRemoto(venueId, local, topeMs)
         }
         return try {
             Timber.d("🔍 Fetching current shift for venue: $venueId")
 
-            val response = apiService.getCurrentShift(venueId)
+            val response = conTope(topeMs) { apiService.getCurrentShift(venueId) }
             // D24: sin `shifts:read` (Cocina) el servidor no enseña la caja con cifras; la terminal igual se pasa a la abierta.
-            if (response.code() == 403) cajaDelNegocioSinVerTurnos(venueId, local)?.let { return it }
+            if (response.code() == 403) cajaDelNegocioSinVerTurnos(venueId, local, topeMs)?.let { return it }
 
             if (response.isSuccessful) {
                 // Extract shift from wrapper response
@@ -585,7 +587,7 @@ class ShiftRepository(
                     local.closeOperationId == null && local.serverShiftId != null && shiftDto?.id != local.serverShiftId) {
                     val authority = autoridadLocal(venueId, "shifts:read")
                     val stateResponse = try {
-                        apiService.getKnownShiftState(venueId, local.serverShiftId).also(::siContesto)
+                        conTope(topeMs) { apiService.getKnownShiftState(venueId, local.serverShiftId) }.also(::siContesto)
                     } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                       catch (error: Exception) {
                         Timber.w(error, "No se pudo confirmar el estado de la caja identificada; se conserva la captura local.")
@@ -648,9 +650,9 @@ class ShiftRepository(
      * caja abierta que contesta el servidor, como hacía ese paso manual (sin crear otra caja ni tocar la cerrada).
      * Sin red, o si el servidor no tiene otra caja abierta, se sigue viendo la cerrada, igual que antes.
      */
-    private suspend fun cajaDelNegocioTrasCierreRemoto(venueId: String, local: LocalShiftSessionEntity): Result<Shift?> {
+    private suspend fun cajaDelNegocioTrasCierreRemoto(venueId: String, local: LocalShiftSessionEntity, topeMs: Long?): Result<Shift?> {
         val caja = try {
-            preguntarCajaDelNegocio(venueId, conocida = null)
+            conTope(topeMs) { preguntarCajaDelNegocio(venueId, conocida = null) }
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
           catch (error: Exception) {
             Timber.w(error, "D65: no se pudo preguntar por la caja del negocio; se conserva la caja cerrada.")
@@ -693,6 +695,11 @@ class ShiftRepository(
     private fun siContesto(respuesta: retrofit2.Response<*>) {
         if (ApiException.HttpError(respuesta.code(), "").servidorNoContesto) throw java.io.IOException("HTTP ${respuesta.code()}")
     }
+
+    /** Sólo corta la pregunta a la red, nunca una escritura de Room; vencido el tope, cada quien lo trata como la falla de red que ya sabía tratar. */
+    private suspend fun <T> conTope(topeMs: Long?, pregunta: suspend () -> T): T =
+        if (topeMs == null) pregunta()
+        else (kotlinx.coroutines.withTimeoutOrNull(topeMs) { listOf(pregunta()) } ?: throw java.io.IOException("Sin respuesta en $topeMs ms")).single()
 
     private fun cajaApagada() = secureStorage.contains("enable_shifts") && !secureStorage.getBoolean("enable_shifts", true)
 
@@ -738,14 +745,14 @@ class ShiftRepository(
      * cifras dice cuál caja está abierta y la terminal se pasa a ella igual que con el permiso: si la de aquí está abierta, sólo
      * cuando el servidor la da por CERRADA; si no hay una abierta aquí, usa la del negocio. null = no se supo (el 403 de siempre).
      */
-    private suspend fun cajaDelNegocioSinVerTurnos(venueId: String, local: LocalShiftSessionEntity?): Result<Shift?>? = try {
+    private suspend fun cajaDelNegocioSinVerTurnos(venueId: String, local: LocalShiftSessionEntity?, topeMs: Long?): Result<Shift?>? = try {
         val abiertaAqui = local?.takeIf { it.localStatus == "OPEN" }
         val vieja = abiertaAqui?.serverShiftId
         when {
             // Codex r1 #9: con Caja apagada no se guarda ninguna caja.
             cajaApagada() -> null
             abiertaAqui != null && vieja == null -> null
-            else -> cajaSinCifras(venueId, vieja)?.let { usarCajaSinCifras(venueId, abiertaAqui, vieja, it) }
+            else -> conTope(topeMs) { cajaSinCifras(venueId, vieja) }?.let { usarCajaSinCifras(venueId, abiertaAqui, vieja, it) }
         }
     } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
       catch (error: Exception) {

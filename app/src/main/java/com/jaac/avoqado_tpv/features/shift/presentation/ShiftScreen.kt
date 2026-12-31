@@ -242,7 +242,7 @@ fun ShiftScreen(
                 }
 
                 is ShiftState.Error -> {
-                    if (currentState.canOpenLocally) NoActiveShiftContent(
+                    if (currentState.sePuedeAbrirAqui(offline)) NoActiveShiftContent(
                         onOpenShift = { showOpenDialog = true },
                         canOpenShift = canOpenShift,
                         unknownRemoteState = true

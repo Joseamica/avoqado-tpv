@@ -146,10 +146,6 @@ class ShiftViewModel @Inject constructor(
     private val _cachedShiftInfo = MutableStateFlow<CachedShiftInfo?>(null)
     val cachedShiftInfo: StateFlow<CachedShiftInfo?> = _cachedShiftInfo.asStateFlow()
 
-    // Shift system enabled state (Settings)
-    private val _isShiftSystemEnabled = MutableStateFlow(true)
-    val isShiftSystemEnabled: StateFlow<Boolean> = _isShiftSystemEnabled.asStateFlow()
-
     // Effective server-owned capability (PRO entitlement AND explicit venue opt-in).
     private val _isCashReconciliationEnabled = MutableStateFlow(false)
     val isCashReconciliationEnabled: StateFlow<Boolean> = _isCashReconciliationEnabled.asStateFlow()
@@ -169,10 +165,10 @@ class ShiftViewModel @Inject constructor(
         timber.log.Timber.d("[PERF] ShiftVM.init START at ${System.currentTimeMillis()}ms")
         refreshSettings()
         refreshShiftPermissions()
+        observeConnectivity() // antes que la caja: de ahí sale cuánto se espera su respuesta
         loadCurrentShift()
         listenToConnectionRestored()
         observeShiftChanges()
-        observeConnectivity()
         timber.log.Timber.d("[PERF] ShiftVM.init ALL LAUNCHED")
     }
 
@@ -180,7 +176,6 @@ class ShiftViewModel @Inject constructor(
      * Refresh settings from SecureStorage
      */
     fun refreshSettings() {
-        _isShiftSystemEnabled.value = secureStorage.isShiftSystemEnabled()
         _isCashReconciliationEnabled.value = secureStorage.isCashReconciliationEnabled()
     }
 
@@ -421,7 +416,8 @@ class ShiftViewModel @Inject constructor(
                 _localCaja.value = local?.let { CajaLocalPresentation(it.row, it.summary) }
                 if (local != null) publishShift(local.shift, priorHistory)
                 else if (legacyFallback != null) publishShift(legacyFallback, priorHistory)
-                val result = shiftRepository.getCurrentShift(venueId)
+                // Con el servidor colgado, Caja se quedaba 31 s en «Cargando» antes de ofrecer «Abrir caja» (PAX, hz:ce2d6088:D1).
+                val result = shiftRepository.getCurrentShift(venueId, if (sinRed) TOPE_SIN_CONEXION_MS else TOPE_CON_CONEXION_MS)
                 if (!vigente()) return@launch
                 when (result) {
                     is Result.Success -> {
@@ -451,7 +447,8 @@ class ShiftViewModel @Inject constructor(
                         alNoContestarElServidor(venueId, result.exception)
                         if (!vigente()) return@launch
                         if (local == null && legacyFallback == null) _state.value = ShiftState.Error(
-                            translateError(result.exception), canOpenLocally = result.exception.servidorNoContesto)
+                            translateError(result.exception), canOpenLocally = result.exception.servidorNoContesto,
+                            errorDelServidor = (result.exception as? ApiException.HttpError)?.code in 500..599)
                         _isInitialLoading.value = false
                     }
                 }
@@ -1272,6 +1269,12 @@ private const val MOTIVO_PIN_ABRIR = "Tu puesto no puede abrir la caja. Un cajer
 internal const val TEXTO_SIN_PERMISO_DE_USAR = "Tu puesto no puede cambiar de caja. Pide a un cajero, gerente o al dueño que entre y la use."
 /** D24: el negocio tiene el PIN de gerente apagado: se dice a quién pedírselo, en vez de dejar el botón en gris. */
 internal const val TEXTO_SIN_PERMISO_DE_ABRIR = "Tu puesto no puede abrir la caja. Pide a un cajero, gerente o al dueño que entre y la abra."
+/** El mismo tope con que ya se pregunta por la caja antes de un cobro (`consultarCajaDelNegocio`). */
+private const val TOPE_SIN_CONEXION_MS = 5_000L
+
+/** Si el latido todavía contesta puede ser sólo una red lenta: se espera el doble. */
+private const val TOPE_CON_CONEXION_MS = 10_000L
+
 /** D24: lo que dice la pantalla bajo «Abrir caja» cuando el puesto no puede abrirla. */
 internal const val TEXTO_PIN_PARA_ABRIR = "Tu puesto no puede abrir la caja: un cajero, gerente o el dueño pondrá su PIN."
 internal const val TEXTO_SESION_CAMBIO_EN_LA_LISTA = "La sesión cambió mientras se leía la lista. Toca «Actualizar / enviar»."
@@ -1356,7 +1359,10 @@ sealed class ShiftState {
      *
      * @param message Translated error message for user display
      */
-    data class Error(val message: String, val canOpenLocally: Boolean = false) : ShiftState()
+    data class Error(val message: String, val canOpenLocally: Boolean = false, val errorDelServidor: Boolean = false) : ShiftState() {
+        /** Sin conexión, un error 5xx no es una negativa: el Inicio ya invita a abrir (hz:ce2d6088:D1). Un 4xx sí lo es, y se queda. */
+        fun sePuedeAbrirAqui(sinConexion: Boolean) = canOpenLocally || (errorDelServidor && sinConexion)
+    }
 }
 
 // ══════════════════════════════════════════════════════════════════════

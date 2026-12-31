@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.payment.data.api
 
 import com.jaac.avoqado_tpv.core.data.network.interceptors.PruebaDeOrigenInterceptor
+import com.jaac.avoqado_tpv.features.payment.data.dto.ClienteDelCobroResponse
 import com.jaac.avoqado_tpv.features.payment.data.dto.FastPaymentRequest
 import com.jaac.avoqado_tpv.features.payment.data.dto.OrderPaymentRequest
 import com.jaac.avoqado_tpv.features.payment.data.dto.PaymentResponse
@@ -11,6 +12,7 @@ import com.jaac.avoqado_tpv.features.payment.data.dto.SendReceiptResponse
 import com.jaac.avoqado_tpv.features.payment.data.dto.SendWhatsAppReceiptRequest
 import retrofit2.Response
 import retrofit2.http.Body
+import retrofit2.http.GET
 import retrofit2.http.Header
 import retrofit2.http.Headers
 import retrofit2.http.POST
@@ -296,5 +298,10 @@ interface PaymentApiService {
         @Path("paymentId") paymentId: String,
         @Body request: SendWhatsAppReceiptRequest,
     ): Response<SendReceiptResponse>
+
+    /** hz:20bf198f:D8: de quién es este cobro. `customer` null = la venta no tiene cliente o la pagaron entre varios. Un SERVIDOR anterior contesta 404. */
+    @GET("tpv/venues/{venueId}/payments/{paymentId}/customer")
+    suspend fun getPaymentCustomer(@Path("venueId") venueId: String, @Path("paymentId") paymentId: String): Response<ClienteDelCobroResponse>
+
     // La foto de comprobante ya no se sube desde aquí: la sube la cola durable por ApiService (ProofOfSaleRemote).
 }

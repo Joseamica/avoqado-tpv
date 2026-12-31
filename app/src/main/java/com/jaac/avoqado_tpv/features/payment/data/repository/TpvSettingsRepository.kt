@@ -56,6 +56,9 @@ class TpvSettingsRepository @Inject constructor(
     private val _settings = MutableStateFlow(secureStorage.getTpvSettings())
     val settings: StateFlow<TpvSettings> = _settings.asStateFlow()
 
+    /** Nunca han bajado en esta sucursal: «usa caja» no se sabe, y la apertura sin internet no lo supone (`ShiftRepository.autoridadDeLaSesion`). */
+    fun faltanLosAjustes(): Boolean = !secureStorage.contains("enable_shifts")
+
     /**
      * Refresh settings from terminal config endpoint.
      *
@@ -63,9 +66,10 @@ class TpvSettingsRepository @Inject constructor(
      * On network error, returns cached settings (offline-first).
      *
      * @param serialNumber Terminal serial number
+     * @param soloSiFaltan El latido los pide sólo si nunca bajaron: si alguien los guardó mientras contestaba, no se pisan.
      * @return Result with settings (success) or cached settings (on error)
      */
-    suspend fun refreshFromTerminalConfig(serialNumber: String): Result<TpvSettings> {
+    suspend fun refreshFromTerminalConfig(serialNumber: String, soloSiFaltan: Boolean = false): Result<TpvSettings> {
         return try {
             Timber.d("🔄 Fetching TPV settings for terminal: $serialNumber")
             val requestedVenueId = secureStorage.getVenueId()
@@ -77,6 +81,7 @@ class TpvSettingsRepository @Inject constructor(
                     Timber.w("🔐 [TpvSettings] Settings of another venue: ignored")
                     return Result.failure(Exception(TERMINAL_DE_OTRA_SUCURSAL))
                 }
+                if (soloSiFaltan && !faltanLosAjustes()) return Result.success(_settings.value)
                 val tpvSettingsDto = configData?.tpvSettings
 
                 // Retain the last complete snapshot and ignore responses for a previous venue.

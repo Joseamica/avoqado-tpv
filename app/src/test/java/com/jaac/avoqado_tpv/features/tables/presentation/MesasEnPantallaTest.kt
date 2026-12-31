@@ -58,6 +58,7 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.MenuProduct
 import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
+import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailModifier
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDiscountLine
 import com.jaac.avoqado_tpv.features.tables.domain.model.RenglonDeLaTarjeta
 import com.jaac.avoqado_tpv.features.tables.domain.model.SIN_MESA
@@ -744,6 +745,50 @@ class MesasEnPantallaTest {
 
         assertThat(pregunta("cafe")).isEqualTo("Hora feliz · Café · -$10.00")
         assertThat(pregunta(null)).isEqualTo("Hora feliz · -$10.00")
+    }
+
+    /** Codex código r2 #2 (hz:2eb4740a:D14): dos «Promo · Dulce −$10.00» iguales, y quitar uno u otro no le cobra lo mismo a cada persona. */
+    @Test
+    fun D14_al_quitar_el_descuento_dos_productos_iguales_se_distinguen_por_sus_extras() {
+        fun dulce(extra: String, precio: String) =
+            OrderDetailItem(extra, productName = "Dulce", total = BigDecimal(precio), modifiers = listOf(OrderDetailModifier(id = extra, name = extra)))
+        val deDos = deTres.copy(
+            items = listOf(dulce("Fresa", "13.00"), dulce("Nuez", "18.00")),
+            subtotal = BigDecimal("31.00"), discountAmount = BigDecimal("20.00"), total = BigDecimal("11.00"),
+            orderDiscounts = listOf("Fresa", "Nuez").map { OrderDiscountLine("promo-$it", "Promo", BigDecimal("10.00"), itemId = it) },
+        )
+        for (forma in listOf<(OrderDetail) -> OrderDetail>({ it }, ::conTarjeta)) {
+            var cuenta by mutableStateOf(deDos)
+            val quitados = mutableListOf<String>()
+            val resumen = nodos {
+                CheckSummaryCard(forma(cuenta), cuenta.total, onRemoveDiscount = { id ->
+                    quitados += id
+                    cuenta = cuenta.copy(orderDiscounts = cuenta.orderDiscounts.filter { it.id != id })
+                })
+            }
+            assertThat(resumen.textos().filter { "Dulce" in it }).containsExactly("Promo · Dulce (Fresa)", "Promo · Dulce (Nuez)").inOrder()
+
+            val deFresa = resumen.single { it.dice("Promo · Dulce (Fresa)") }.boundsInRoot.center.y
+            resumen.queSeTocan().filter { it.dice("Quitar") }.minBy { kotlin.math.abs(it.boundsInRoot.center.y - deFresa) }.tocar()
+            assertThat(laVentanaAhora().textos()).contains("Promo · Dulce (Fresa) · -$10.00")
+            laVentanaAhora().queSeTocan().single { it.dice("Quitar") }.tocar()
+
+            assertThat(quitados).containsExactly("promo-Fresa")
+            assertThat(laPantallaAhora().textos().filter { "Dulce" in it }).containsExactly("Promo · Dulce (Nuez)")
+        }
+    }
+
+    /** Con muchos extras, el importe va al final de la pregunta: se baja hasta él. */
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun D14_con_muchos_extras_la_pregunta_de_quitar_se_desliza() {
+        conLetraGrande()
+        val extras = (1..25).map { OrderDetailModifier(id = "e$it", name = "Cubierta de temporada sin azúcar añadida número $it") }
+        val cuenta = conHoraFeliz(itemId = "cafe").let { it.copy(items = it.items.map { item -> item.copy(modifiers = extras) }) }
+        nodos { CheckSummaryCard(cuenta, cuenta.total) }.queSeTocan().first { it.dice("Quitar") }.tocar()
+
+        val sePuedeBajar = laVentanaAhora().mapNotNull { it.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange) }.map { it.maxValue() }
+        assertThat(sePuedeBajar.singleOrNull() ?: 0f).isGreaterThan(0f)
     }
 
     /** hz:14c40593:D17: el pie ya dice que falta subir el cobro; un cambio de la cuenta le ganaría. */

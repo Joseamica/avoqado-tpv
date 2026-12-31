@@ -133,6 +133,7 @@ fun etiquetaDeExtras(extras: List<Pair<String, String>>): String? {
 /**
  * Los extras de un renglón YA enviado, como los contesta el SERVIDOR (Codex r1 #2): se juntan por la opción del menú (`modifierId` sin
  * aplanar, o `id` aplanado), nunca por nombre: un «Verde» de Salsas y otro de Guarniciones son dos opciones y salen «Verde, Verde».
+ * `null` también si la respuesta no los trae: Gson deja la lista en `null` aunque el modelo diga que no.
  */
-fun etiquetaDeExtrasEnviados(extras: List<OrderDetailModifier>): String? =
-    etiquetaDeExtras(extras.map { (it.modifierId ?: it.id.ifBlank { it.name }) to it.name })
+fun etiquetaDeExtrasEnviados(extras: List<OrderDetailModifier>?): String? =
+    etiquetaDeExtras(extras.orEmpty().map { (it.modifierId ?: it.id.ifBlank { it.name }) to it.name })

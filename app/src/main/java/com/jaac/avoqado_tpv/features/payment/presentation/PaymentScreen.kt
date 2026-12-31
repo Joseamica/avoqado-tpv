@@ -3880,6 +3880,11 @@ internal fun letraDeLosBotonesDelTicket() = MaterialTheme.typography.labelMedium
     letra.copy(fontSize = with(LocalDensity.current) { letra.fontSize.value.dp.toSp() })
 }
 
+/** hz:6e9bf65f:D12: lo que dice bajo el cuadro del QR. */
+internal fun textoBajoElQr(receipt: com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt?): String =
+    if (registradoSinTicket(receipt)) "Ya quedó registrado en Avoqado"
+    else "Escanea el código QR para descargar el ticket y dejar una calificación"
+
 /**
  * hz:nube0000:na3cbfc9: «Monto» y «Propina» bajo el total. Sin el recibo del SERVIDOR (sin red, o mientras contesta) salen de lo que cobró la
  * terminal. `null` en un reembolso: casi siempre su parte de propina la reparte el SERVIDOR y no la regresa, así que sólo se enseña el total.
@@ -3895,11 +3900,6 @@ internal fun montoYPropina(
     val propina = propinaDeLaTerminal?.toBigDecimalOrNull() ?: java.math.BigDecimal.ZERO
     return (total.toBigDecimalOrNull() ?: java.math.BigDecimal.ZERO) - propina to propina
 }
-
-/** hz:6e9bf65f:D12: lo que dice bajo el cuadro del QR. */
-internal fun textoBajoElQr(receipt: com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt?): String =
-    if (registradoSinTicket(receipt)) "Ya quedó registrado en Avoqado"
-    else "Escanea el código QR para descargar el ticket y dejar una calificación"
 
 /**
  * D34: el botón de un cobro que dejó saldo. En la terminal dice «Continuar pagando $X» y abre la cuenta; en un abono que mandó

@@ -5,6 +5,7 @@ import android.os.Bundle
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.lifecycle.SavedStateHandle
 import com.google.common.truth.Truth.assertThat
+import com.jaac.avoqado_tpv.core.util.VenueTimeZone
 import com.jaac.avoqado_tpv.features.tables.presentation.TAMANO_DE_LA_TERMINAL
 import com.jaac.avoqado_tpv.features.tables.presentation.apagado
 import com.jaac.avoqado_tpv.features.tables.presentation.cerrarPantallas
@@ -37,7 +38,8 @@ class ImportePedidoEnLaCajaTest {
     private fun abrir(pedido: ImportePedido?, reembolsado: String = "0.00", propina: String = "20.00") = nodos {
         RefundConfirmationScreen(
             paymentId = "p1", orderNumber = "120", originalAmount = BigDecimal("120.00"), originalTipAmount = BigDecimal(propina),
-            paymentMethod = "Tarjeta", createdAt = Instant.parse("2026-12-30T16:00:00Z"), merchantAccountId = "m1", blumonSerialNumber = "",
+            paymentMethod = "Tarjeta", createdAt = Instant.parse("2026-12-30T16:00:00Z"), zona = VenueTimeZone.MEXICO,
+            merchantAccountId = "m1", blumonSerialNumber = "",
             refundedAmount = BigDecimal(reembolsado), pedidoDeLaCaja = pedido, onNavigateBack = {},
             onConfirmRefund = { importe, _, propinaCents -> confirmados += importe to propinaCents },
         )

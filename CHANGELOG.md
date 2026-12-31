@@ -68,6 +68,7 @@
 
 ### **Fixed**
 - **PAX: al reembolsar sin la propina, el botón ya no decía más de lo que se devolvía (hz:15ec4b14:D7)**: con «Incluir propina en el reembolso» apagado, la pantalla ofrecía el cobro completo y se devolvía sólo la venta. Ahora «Máximo», el botón y lo que se reembolsa son el mismo importe.
+- **La hora que se ve es la del negocio, también en Cancún y Tijuana (hz:ce2d6088:D5)**: «Confirmar reembolso», las ventas en revisión y «Corregir venta» ponían siempre la hora del centro: una hora menos en Cancún y dos de más en Tijuana, y cerca de medianoche hasta otro día. Sólo cambia lo que se lee, con internet y sin él; en el centro sale igual. La franja de la caja en Inicio también queda lista, aunque hoy enseña el fondo y no la hora.
 - **Ticket por correo o WhatsApp: ya no se va al cliente anterior (hz:e255fb63:D1)**: si la cajera elegía a una persona con correo y después a otra sin correo guardado, el campo se quedaba con el de la primera y el ticket le llegaba a ella. Ahora se vacía y dice «Beto no tiene correo guardado. Escríbelo aquí.». Igual con el teléfono.
   - La lista de clientes de esa ventana se recorre: desde el cuarto salían aplastados.
 - **WhatsApp: un teléfono de CDMX que empieza en 56 ya no sale con la lada de Chile (hz:20bf198f:D3)**: al elegir a ese cliente se queda en +52 con sus diez dígitos; antes «Enviar ticket» salía apagado.

@@ -87,6 +87,7 @@ private fun VerificationDetailDto.toPendingDto(): PendingVerificationDto = Pendi
  */
 @Composable
 fun SaleCorrectionScreen(
+    zona: java.time.ZoneId,
     onNavigateBack: () -> Unit = {},
     viewModel: SaleCorrectionViewModel = hiltViewModel(),
 ) {
@@ -239,6 +240,7 @@ fun SaleCorrectionScreen(
                         // Reuse the photo-slot card from "Pendientes Verificación".
                         PendingVerificationItem(
                             item = detail.toPendingDto(),
+                            zona = zona,
                             isUploading = isUploading,
                             isCameraActive = showCamera,
                             initiallyExpanded = true,

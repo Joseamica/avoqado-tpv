@@ -73,7 +73,8 @@ data class OrderItemDetailDto(
     @SerializedName("createdAt") val createdAt: String,
     @SerializedName("sentToKitchenAt") val sentToKitchenAt: String?,
     @SerializedName("externalId") val externalId: String? = null,  // D23: llave con que la TPV dio de alta el renglón
-    @SerializedName("creditPackId") val creditPackId: String? = null  // hz:3a184f5b:D7: con valor, es un paquete de clases
+    @SerializedName("creditPackId") val creditPackId: String? = null,  // hz:3a184f5b:D7: con valor, es un paquete de clases
+    @SerializedName("weightQuantity") val weightQuantity: Double? = null  // hz:2d85d6fc:D1: los kilos; null en lo que no se pesa
 )
 
 /**

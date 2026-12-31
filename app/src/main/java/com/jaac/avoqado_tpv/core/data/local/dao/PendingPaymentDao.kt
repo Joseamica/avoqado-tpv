@@ -269,6 +269,27 @@ interface PendingPaymentDao {
     """)
     suspend fun contarPorSubir(venueId: String? = null): Int
 
+    /**
+     * hz:15ec4b14:D11: las tarjetas que el banco YA aprobó y siguen sólo aquí, de la más nueva a la más vieja. Hay tres libretas: esta cola (sin el
+     * efectivo), los intentos del SDK que todavía no llegan a ella y los del motor propio de la PAX, que nunca pasan por ella. El `id` es la llave
+     * del cobro: el mismo cuando pasa de los intentos a la cola, para que la espera del aviso no vuelva a empezar (Codex código r2 #2).
+     */
+    @Query("""
+        SELECT COALESCE(NULLIF(idempotency_key, ''), 'cola-' || id) AS id, CAST(ROUND((CAST(amount AS REAL) + CAST(tip AS REAL)) * 100) AS INTEGER) AS totalCentavos, created_at AS desdeMillis, 1 AS enLaCola,
+            sync_status = 'FAILED' AS fallo
+        FROM pending_payments
+        WHERE (sync_status IN ('PENDING', 'SYNCING') OR (sync_status = 'FAILED' AND permanent = 0))
+          AND NOT (UPPER(reference_number) LIKE 'CASH-%' OR UPPER(COALESCE(authorization_number, '')) LIKE 'EFECTIVO%')
+        UNION ALL
+        SELECT attempt_id, amount_cents + tip_cents, created_at, 0, 0 FROM payment_attempts
+        WHERE """ + com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity.SQL_APROBADO_SIN_SUBIR + """
+        UNION ALL
+        SELECT attemptId, importeCentavos, COALESCE(creadoEnParedMs, 0), 0, 0 FROM intentos
+        WHERE operacion = 'VENTA' AND estado = 'APROBADO' AND registro = 'PENDIENTE'
+        ORDER BY desdeMillis DESC
+    """)
+    fun observarAprobadosPorSubir(): kotlinx.coroutines.flow.Flow<List<AprobadoPorSubir>>
+
     /** hz:4c6cc82a:D18: los que el SERVIDOR rechazó para siempre, o registró por otro importe, y nadie ha revisado; null = de cualquier sucursal. Los demás ya los cuenta [contarPorSubir]. */
     @Query("""
         SELECT COUNT(*) FROM pending_payments WHERE (:venueId IS NULL OR venue_id = :venueId) AND acknowledged = 0
@@ -662,3 +683,9 @@ interface PendingPaymentDao {
     @Query("SELECT EXISTS(SELECT 1 FROM pending_payments WHERE idempotency_key = :idempotencyKey)")
     suspend fun existeFilaConLlave(idempotencyKey: String): Boolean
 }
+
+/**
+ * Un cobro con tarjeta aprobado que esta terminal no ha subido ([PendingPaymentDao.observarAprobadosPorSubir]). [desdeMillis] = cuándo EMPEZÓ el cobro, no
+ * cuándo se aprobó (0 = la libreta del motor no lo anotó). [enLaCola] = lo cuenta la cola: «N pagos pendientes», o «N pagos fallidos» si [fallo] al subir.
+ */
+data class AprobadoPorSubir(val id: String, val totalCentavos: Long, val desdeMillis: Long, val enLaCola: Boolean, val fallo: Boolean = false)

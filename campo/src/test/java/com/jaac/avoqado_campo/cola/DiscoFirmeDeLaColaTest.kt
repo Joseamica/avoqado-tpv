@@ -48,7 +48,7 @@ class DiscoFirmeDeLaColaTest {
         helper.createDatabase(NOMBRE, 1).close()
         conLaBase {
             assertEquals(FULL, synchronous(it))
-            assertEquals(2, it.openHelper.writableDatabase.version)
+            assertEquals(3, it.openHelper.writableDatabase.version)
         }
     }
 

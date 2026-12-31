@@ -176,6 +176,8 @@ class HomeViewModel @Inject constructor(
 
         /** Lo más que un recibo pedido desde un POS espera para ARRANCAR. A los 30 s el SERVIDOR deja de esperar: quedan 8 s para el papel. */
         const val TOPE_PARA_ARRANCAR_EL_RECIBO_MS = 22_000L
+        const val SOLO_REEMBOLSA_COMPLETO = "Esta terminal sólo reembolsa el cobro completo y no se abrió. Devuelve ese importe de otra forma, " +
+            "o reembolsa todo y vuelve a cobrar la diferencia."
 
         /** Lo más que ese recibo espera a que un cobro suelte el lector: poco, para que la cajera lea la respuesta antes de pasar a otra venta. */
         const val ESPERA_DEL_LECTOR_MS = 5_000L
@@ -1248,9 +1250,8 @@ class HomeViewModel @Inject constructor(
     /**
      * Un POS pidió abrir aquí la devolución de un cobro.
      *
-     * Se contesta el ACK de inmediato —"abrí la pantalla"— y se publica en el
-     * bus para que la navegación lleve al operador al pago. El ACK NO afirma
-     * que se haya devuelto nada: eso lo confirma una persona en el aparato.
+     * Se publica en el bus para que la navegación lleve al operador al pago. «La abrí» lo contesta `AppNavigation`, cuando el pago ya quedó
+     * enfrente (hz:15ec4b14:D7); aquí sólo se contesta lo que no se va a abrir. Ese «la abrí» NO afirma que se haya devuelto nada.
      */
     private fun openRemoteRefund(event: SocketEvent.TerminalRefundRequest) {
         // D669 (Codex r2 #2): el último evento del socket se reentrega a cada HomeViewModel nuevo; lo ya contestado no se repite.
@@ -1269,16 +1270,27 @@ class HomeViewModel @Inject constructor(
             socketManager.emitTerminalRefundResult(requestId = event.requestId, status = "rejected", errorMessage = motivo)
             return
         }
+        // hz:15ec4b14:D7: abrir con el total cuando la caja pidió una parte es regalar la diferencia: aquí no se abre y la caja dice por qué.
+        if (event.amountCents != null && !devuelveUnaParte()) {
+            Timber.w("↩️ [Refund] No se abre el pago ${event.paymentId}: esta terminal sólo devuelve completo")
+            socketManager.emitTerminalRefundResult(requestId = event.requestId, status = "rejected", errorMessage = SOLO_REEMBOLSA_COMPLETO)
+            return
+        }
         remotePaymentCoordinator.submitSocketRefundRequest(
             com.jaac.avoqado_tpv.core.remotepayment.RemoteRefundRequest(
                 socketRequestId = event.requestId,
                 paymentId = event.paymentId,
                 maxRefundableCents = event.maxRefundableCents,
-                reason = event.reason
+                reason = event.reason,
+                amountCents = event.amountCents,
+                tipRefundCents = event.tipRefundCents,
             )
         )
-        socketManager.emitTerminalRefundResult(requestId = event.requestId, status = "opened")
     }
+
+    /** La misma regla que `RefundConfirmation` en `AppNavigation`: ni AngelPay ni el motor propio devuelven una parte. */
+    @VisibleForTesting
+    internal var devuelveUnaParte: () -> Boolean = { BuildConfig.ENABLE_PAX_SDK && !initializationManager.lectorDelMotor() }
 
     // Default de producción por flavor; sólo permite ejercitar ambos receivers en pruebas JVM.
     @VisibleForTesting

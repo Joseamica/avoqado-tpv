@@ -1121,6 +1121,7 @@ internal fun WelcomeScreenContent(
                             puedeAbrirCaja = abrirAqui,
                             showShiftBanner = shouldShowShiftBanner,
                             onShiftClick = onNavigateToShifts,
+                            zona = zonaDelNegocio,
                             modifier = Modifier.fillMaxWidth()
                         )
 

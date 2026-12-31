@@ -14,6 +14,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.jaac.avoqado_campo.ayuda.AyudaScreen
 import com.jaac.avoqado_campo.checada.ChecadaScreen
+import com.jaac.avoqado_campo.checada.ComidaViewModel
 import com.jaac.avoqado_campo.checada.puedeVender
 import com.jaac.avoqado_campo.checada.tieneTurno
 import com.jaac.avoqado_campo.cola.EstadoPieza
@@ -106,6 +107,8 @@ fun Navegacion(
                     )
                 }
                 composable("inicio") {
+                    val comida: ComidaViewModel = hiltViewModel()
+                    val comidaS by comida.estado.collectAsStateWithLifecycle()
                     val yo = identidadS.value
                     val t = turnoS.value
                     val c = copiaS.value
@@ -133,11 +136,13 @@ fun Navegacion(
                             porRevisar = cuantasPorRevisar(c, yo.venueIdDeLaSesion),
                             puedeVender = puedeVender(t, yo.staffId, yo.venueIdDeLaSesion, ahora, suEntrada?.estado),
                             entradaRechazada = rechazada?.let { motivoDeEntradaRechazada(it.rechazoCode, it.rechazoMensaje) },
+                            comida = comidaS,
                         ),
                         AccionesDeInicio(
                             vender = { nav.navigate("venta") }, sims = { nav.navigate("sims") }, checar = { nav.navigate("checada") },
                             pendientes = { nav.navigate("pendientes") }, ayuda = { nav.navigate("ayuda") }, entrar = { nav.navigate("pin") },
                             actualizar = actualizador::empezar, ventas = { nav.navigate("ventas") },
+                            iniciarComida = comida::iniciar, terminarComida = comida::terminar,
                         ),
                     )
                 }

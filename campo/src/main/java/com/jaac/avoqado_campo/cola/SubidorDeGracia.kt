@@ -95,9 +95,7 @@ class SubidorDeGracia(
                         )
                         o.txt("resuelto") == "DESCARTADO" -> dao.enTransaccion {
                             dao.actualizar(p.copy(rechazoCode = null, rechazoMensaje = o.txt("nota"), rechazoDatosJson = null))
-                            dao.descartarConHijos(
-                                p.id, if (p.tipo == TipoPieza.ENTRADA) "SU_ENTRADA_SE_DESCARTO" else "SU_VENTA_SE_DESCARTO",
-                            )
+                            dao.descartarConHijos(p.id, motivoDeLosHijos(p.tipo))
                         }
                         // H4: ni `aplicadoEnGracia` ni `resuelto: APLICADO` sin su resultado cuentan: espera, como sin red.
                         !traeSuResultado(p.tipo, k.cuerpo) -> { dao.esperar(p, null, ahora()); return corte(REINTENTABLE) }

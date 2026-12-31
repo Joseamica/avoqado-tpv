@@ -179,6 +179,7 @@ class PaymentSyncWorker @AssistedInject constructor(
         Timber.d("💾 [Payment Sync] Pasada sólo de caja tras un corte")
         var progreso = shiftRepository?.sincronizarAperturasLocales() ?: 0
         val mesas = tableSyncCoordinator.replayCurrentVenueBatch()
+        if (mesas.resolved > 0) shiftRepository?.avisarCobrosSubidos()
         progreso += shiftRepository?.sincronizarCierresLocales() ?: 0
         cuentasPorSubir?.subir()
         // Codex r8 #2: si avanzó y quedan (la apertura B esperaba el cierre A, o Mesas llenó su lote), otra pasada sólo de caja,
@@ -314,6 +315,8 @@ class PaymentSyncWorker @AssistedInject constructor(
                             "success=$successCount | failed=$failedCount | batch=${batch.size}"
                 )
             }
+
+            if (paymentProgress > 0 || (tableProgress != null && tableProgress.resolved > 0)) shiftRepository?.avisarCobrosSubidos()
 
             // 💸 Los reembolsos van DESPUÉS de los cobros: un reembolso apunta al pago original
             // por su id de servidor, así que primero tiene que existir el pago allá.

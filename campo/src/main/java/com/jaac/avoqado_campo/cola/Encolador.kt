@@ -2,6 +2,7 @@ package com.jaac.avoqado_campo.cola
 
 import android.database.sqlite.SQLiteFullException
 import com.jaac.avoqado_campo.BuildConfig
+import com.jaac.avoqado_campo.checada.enComida
 import com.jaac.avoqado_campo.checada.puedeVender
 import com.jaac.avoqado_campo.checada.turnoVigente
 import com.jaac.avoqado_campo.identidad.HoraDeCampo
@@ -24,6 +25,11 @@ class SimYaEnCola : Exception("Esta SIM ya está vendida (o por subir)")
 
 /** 0.6.0: sin entrada vigente en el celular (o con la que el SERVIDOR rechazó) no se vende. No se escribió nada. */
 class SinEntrada : Exception("Checa tu entrada para vender")
+
+/** 0.7.0: está en su comida; hasta que la termine o pasen 45 minutos no se vende. No se escribió nada. */
+class EnComida : Exception(NO_DURANTE_LA_COMIDA)
+
+const val NO_DURANTE_LA_COMIDA = "No disponible durante la comida"
 
 const val SIN_ESPACIO = "El celular no tiene espacio: libera un poco y vuelve a intentar."
 
@@ -72,13 +78,19 @@ private data class CuerpoChecada(
     val llave: String, val ocurrioAt: String, val origenHora: String,
     val latitude: Double? = null, val longitude: Double? = null, val accuracy: Double? = null, val ubicacionFalsa: Boolean? = null,
     val checkInPhotoUrl: String? = null, val timeEntryId: String? = null, val llaveEntrada: String? = null,
-    val checkOutPhotoUrl: String? = null,
+    val checkOutPhotoUrl: String? = null, val llaveInicio: String? = null,
 )
 
 private data class CuerpoAceptar(val sims: List<SimConVersion>)
 
-/** Lo que guarda la checada APARTADA (r5) hasta completarse: de quién (generación) y la hora del toque. */
-private data class Apartada(val generacion: String, val ocurrioAt: String, val origenHora: String)
+/**
+ * Lo que guarda la checada APARTADA (r5) hasta completarse: de quién (generación) y la hora del toque. La comida guarda además de
+ * qué entrada (o de qué inicio) es: su turno puede cerrarse mientras espera el GPS.
+ */
+private data class Apartada(
+    val generacion: String, val ocurrioAt: String, val origenHora: String,
+    val timeEntryId: String? = null, val llaveEntrada: String? = null, val llaveInicio: String? = null,
+)
 
 /**
  * Guarda cada acción del promotor ANTES de cualquier red: una transacción de Room por llamada (también el turno y el
@@ -108,6 +120,7 @@ class Encolador(
                 val t = dao.turnoAhora()
                 val suEntrada = t?.llaveEntrada?.takeIf { t.timeEntryId == null }?.let { dao.porLlave(it)?.estado }
                 if (!puedeVender(t, staffId, v.venueId, hora.epochMs, suEntrada)) throw SinEntrada()
+                if (enComida(t, hora.epochMs)) throw EnComida()
             }
             val cuerpo = CuerpoVenta(llave, normalizarSerie(v.serialNumber), v.precio.setScale(2), hora.iso, hora.origen, v.isPortabilidad)
             dao.insertar(pieza(TipoPieza.VENTA, llave, staffId, v.venueId, cuerpo, hora, v.resumen))
@@ -178,7 +191,36 @@ class Encolador(
     }
 
     /**
-     * La APARTADA [id] se vuelve la ENTRADA/SALIDA de siempre, en su misma fila y en UNA transacción: el cuerpo se serializa
+     * El toque de «Iniciar comida» o «Terminar comida» ([tipo]). El turno lo dice en la MISMA transacción: la venta se detiene desde
+     * aquí, no cuando llegue el GPS. Sin turno abierto, una segunda comida o un fin de más → `IllegalStateException` y nada escrito.
+     */
+    suspend fun apartarComida(generacion: String, tipo: String, venueId: String): Long {
+        require(tipo in TipoPieza.COMIDAS) { "No es una comida: $tipo" }
+        val esInicio = tipo == TipoPieza.COMIDA_INICIO
+        var id = 0L
+        enTransaccion(generacion) {
+            val hora = reloj.ahora()
+            val t = turnoPara(TipoPieza.SALIDA, staffId, venueId, aLaHora = hora.epochMs)!!
+            if (esInicio) check(t.comidaInicioAt == null) { "Ya registraste tu comida de este turno" }
+            else check(t.comidaLlave != null && t.comidaFinAt == null) { "No hay comida por terminar" }
+            val llave = llaveNueva()
+            val suya = Apartada(
+                generacion, hora.iso, hora.origen, t.timeEntryId.takeIf { esInicio },
+                t.llaveEntrada.takeIf { esInicio && t.timeEntryId == null }, t.comidaLlave.takeIf { !esInicio },
+            )
+            id = dao.insertar(
+                Pieza(
+                    tipo = tipo, llave = llave, staffId = staffId, venueId = venueId, cuerpoJson = gsonCola.toJson(suya),
+                    estado = EstadoPieza.APARTADA, creadaAt = hora.epochMs, resumen = if (esInicio) "Inicio de comida" else "Fin de comida",
+                ),
+            )
+            dao.guardarTurno(if (esInicio) t.copy(comidaLlave = llave, comidaInicioAt = hora.epochMs) else t.copy(comidaFinAt = hora.epochMs))
+        }
+        return id
+    }
+
+    /**
+     * La APARTADA [id] se vuelve la ENTRADA/SALIDA (o la comida) de siempre, en su misma fila y en UNA transacción: el cuerpo se serializa
      * una vez, con la hora del toque y la ubicación de [u] (sus `lat`/`lon`/`accuracy`/`ubicacionFalsa`; null = sin ubicación).
      */
     suspend fun completarChecada(generacion: String, id: Long, u: ChecadaNueva?): String {
@@ -208,6 +250,7 @@ class Encolador(
         val a = checkNotNull(dao.porId(id)?.takeIf { it.estado == EstadoPieza.APARTADA }) { "La checada ya no está apartada" }
         val d = gsonCola.fromJson(a.cuerpoJson, Apartada::class.java)
         val hora = HoraDeCampo(d.ocurrioAt, d.origenHora, a.creadaAt)
+        if (a.tipo in TipoPieza.COMIDAS) return completarComida(a, d, hora, u)
         val foto = fotosDe(a.fotosJson).singleOrNull()
         // Codex r1 #4: se decide con la hora del TOQUE (guardada al apartar), no con la de ahora: una salida apartada antes del
         // corte que se completa después (Android mató la app esperando el GPS) sigue siendo la salida de ese turno.
@@ -222,6 +265,31 @@ class Encolador(
         dao.actualizar(pieza(a.tipo, a.llave, staffId, a.venueId, cuerpo, hora, a.resumen, llaveEntrada, listOfNotNull(foto)).copy(id = a.id))
         if (entrada) dao.guardarTurno(TurnoLocal(staffId = staffId, llaveEntrada = a.llave, timeEntryId = null, venueId = a.venueId, abiertoAt = hora.epochMs))
         else dao.guardarTurno(t!!.copy(llaveEntrada = null, timeEntryId = null))
+        return a.llave
+    }
+
+    /**
+     * No vuelve a mirar si el turno sigue abierto: pudo marcar su salida mientras esperaba el GPS. Sólo si la pieza de la que depende
+     * se descartó en ese rato (tocó «Usar esa entrada» o «Quitar») toma la que dejó en el turno; sin ella no se completa.
+     */
+    private suspend fun Transaccion.completarComida(a: Pieza, d: Apartada, hora: HoraDeCampo, u: ChecadaNueva?): String {
+        var (timeEntryId, llaveEntrada, llaveInicio) = Triple(d.timeEntryId, d.llaveEntrada, d.llaveInicio)
+        val padre = llaveEntrada ?: llaveInicio
+        if (padre != null && dao.porLlave(padre)?.estado == EstadoPieza.DESCARTADA) {
+            val t = dao.turnoAhora()?.takeIf { it.abierto && it.staffId == staffId && it.venueId == a.venueId }
+            if (a.tipo == TipoPieza.COMIDA_INICIO) {
+                checkNotNull(t?.takeIf { it.comidaLlave == a.llave }) { "Su entrada ya no está" }
+                timeEntryId = t!!.timeEntryId
+                llaveEntrada = t.llaveEntrada.takeIf { timeEntryId == null }
+            } else {
+                llaveInicio = checkNotNull(t?.comidaLlave) { "Su comida ya no está" }
+            }
+        }
+        val cuerpo = CuerpoChecada(
+            a.llave, hora.iso, hora.origen, u?.lat, u?.lon, u?.accuracy, u?.ubicacionFalsa,
+            timeEntryId = timeEntryId, llaveEntrada = llaveEntrada, llaveInicio = llaveInicio,
+        )
+        dao.actualizar(pieza(a.tipo, a.llave, staffId, a.venueId, cuerpo, hora, a.resumen, llaveEntrada ?: llaveInicio).copy(id = a.id))
         return a.llave
     }
 
@@ -327,8 +395,8 @@ class Encolador(
     }
 
     /**
-     * P4 + R2-4: la ENTRADA rechazada `YA_TIENE_ENTRADA` queda DESCARTADA y cada salida viva que dependía de ella se rehace
-     * con llave nueva y `timeEntryId` (misma hora, ubicación y foto). Otra sucursal → `IllegalArgumentException`, sin cambios.
+     * P4 + R2-4: la ENTRADA rechazada `YA_TIENE_ENTRADA` queda DESCARTADA y la comida y la salida vivas que dependían de ella se
+     * rehacen con llave nueva y `timeEntryId` (misma hora, ubicación y foto), en su orden: la cola sube por id. Otra sucursal → `IllegalArgumentException`, sin cambios.
      */
     suspend fun usarEntrada(generacion: String, piezaEntradaId: Long, timeEntryId: String, venueIdDeLaEntrada: String) {
         enTransaccion(generacion) {
@@ -337,14 +405,23 @@ class Encolador(
             require(e.venueId == venueIdDeLaEntrada) { "La entrada abierta es de otra sucursal" }
             val hora = reloj.ahora()
             dao.actualizar(e.copy(estado = EstadoPieza.DESCARTADA))
-            dao.hijosPorSubir(e.llave).filter { it.tipo == TipoPieza.SALIDA }.forEach { s ->
+            suspend fun rehacer(p: Pieza, padre: String?, cambio: (CuerpoChecada) -> CuerpoChecada): String {
                 val llave = llaveNueva()
-                val c = gsonCola.fromJson(s.cuerpoJson, CuerpoChecada::class.java)
-                val texto = gsonCola.toJson(c.copy(llave = llave, llaveEntrada = null, timeEntryId = timeEntryId))
-                dao.actualizar(s.copy(estado = EstadoPieza.DESCARTADA))
-                dao.insertar(s.renacida(llave, hora).copy(cuerpoJson = texto, huella = huella(s.tipo, s.venueId, texto), dependeDe = null))
+                val texto = gsonCola.toJson(cambio(gsonCola.fromJson(p.cuerpoJson, CuerpoChecada::class.java)).copy(llave = llave))
+                dao.actualizar(p.copy(estado = EstadoPieza.DESCARTADA))
+                dao.insertar(p.renacida(llave, hora).copy(cuerpoJson = texto, huella = huella(p.tipo, p.venueId, texto), dependeDe = padre))
+                return llave
             }
-            val t = dao.turnoAhora()
+            val hijos = dao.hijosPorSubir(e.llave)
+            val comidas = hijos.filter { it.tipo == TipoPieza.COMIDA_INICIO }.associate { i ->
+                val nueva = rehacer(i, null) { it.copy(llaveEntrada = null, timeEntryId = timeEntryId) }
+                dao.hijosPorSubir(i.llave).forEach { f -> rehacer(f, nueva) { it.copy(llaveInicio = nueva) } }
+                i.llave to nueva
+            }
+            hijos.filter { it.tipo == TipoPieza.SALIDA }.forEach { s ->
+                rehacer(s, null) { it.copy(llaveEntrada = null, timeEntryId = timeEntryId) }
+            }
+            val t = dao.turnoAhora()?.let { it.copy(comidaLlave = comidas[it.comidaLlave] ?: it.comidaLlave) }
             // Codex r4 #2: la hora del turno es la de la entrada que ya tenía el SERVIDOR (`clockInTime` del detalle del 409),
             // no la del intento rechazado; sin ella, la de antes.
             val delServidor = objetoJson(e.rechazoDatosJson)?.get("clockInTime")?.takeIf { it.isJsonPrimitive }

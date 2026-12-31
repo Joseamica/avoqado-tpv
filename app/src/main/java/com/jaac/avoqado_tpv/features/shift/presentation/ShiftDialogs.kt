@@ -282,14 +282,16 @@ fun CloseShiftDialog(
     onConfirm: () -> Unit,
     cashReconciliationEnabled: Boolean = false,
     onCounted: (BigDecimal) -> Unit = {},
-    onSkipped: () -> Unit = {}
+    onSkipped: () -> Unit = {},
+    aperturaRechazada: Boolean = false,
 ) {
     if (cashReconciliationEnabled) {
         CashReconciliationCloseDialog(
             staffName = shift.nombreDeQuienAbrio(),
             onDismiss = onDismiss,
             onCounted = onCounted,
-            onSkipped = onSkipped
+            onSkipped = onSkipped,
+            aperturaRechazada = aperturaRechazada,
         )
         return
     }
@@ -332,7 +334,7 @@ fun CloseShiftDialog(
 
                 if (!shift.hasKnownFinancialTotals()) {
                     // hz:e3330e43:D24: no promete el guardado: con un cobro por resolver el cierre se frena al confirmar, con su propio aviso.
-                    Text("Los totales todavía no están confirmados. Si no queda ningún cobro por resolver, el cierre se guarda en este aparato y se envía después de las ventas pendientes.", textAlign = TextAlign.Center)
+                    Text(if (aperturaRechazada) TEXTO_CERRAR_SIN_APERTURA else "Los totales todavía no están confirmados. Si no queda ningún cobro por resolver, el cierre se guarda en este aparato y se envía después de las ventas pendientes.", textAlign = TextAlign.Center)
                 } else {
                 // Shift summary
                 Column(
@@ -441,7 +443,8 @@ private fun CashReconciliationCloseDialog(
     staffName: String?,
     onDismiss: () -> Unit,
     onCounted: (BigDecimal) -> Unit,
-    onSkipped: () -> Unit
+    onSkipped: () -> Unit,
+    aperturaRechazada: Boolean,
 ) {
     var countedCashText by remember { mutableStateOf("") }
     var showSkipConfirmation by remember { mutableStateOf(false) }
@@ -482,7 +485,9 @@ private fun CashReconciliationCloseDialog(
                             textAlign = TextAlign.Center
                         )
                         Text(
-                            text = "La caja se cerrará, pero no quedará un conteo para revisar.",
+                            // El rechazo puede llegar con esta confirmación ya abierta (hz:ce2d6088:D2, Codex r4 #1).
+                            text = if (aperturaRechazada) "$TEXTO_CERRAR_SIN_APERTURA No quedará un conteo para revisar."
+                                else "La caja se cerrará, pero no quedará un conteo para revisar.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
@@ -523,7 +528,7 @@ private fun CashReconciliationCloseDialog(
                             )
                         }
                         Text(
-                            text = "Cuenta todo el efectivo físico antes de cerrar la caja.",
+                            text = (if (aperturaRechazada) "$TEXTO_CERRAR_SIN_APERTURA " else "") + "Cuenta todo el efectivo físico antes de cerrar la caja.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center

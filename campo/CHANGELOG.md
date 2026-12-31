@@ -4,6 +4,12 @@ Esta app tiene su propia versión y su propio release firmado (`.github/workflow
 las terminales: por eso sus cambios van aquí y no en el `CHANGELOG.md` de la raíz, que es el de las notas de versión de la
 TPV (`/avoqado:release-production`).
 
+## 0.7.0 (código 8) — registro de comida
+- **Registro de comida, si la sucursal lo tiene prendido**: en el Inicio, con el turno abierto, sale «Iniciar comida». Mientras come se ve «EN COMIDA» con
+  su reloj y no se puede vender; termina con «Terminar comida» o sola a los 45 minutos, aunque la app esté cerrada. Es una por turno, guarda la hora y la
+  ubicación del toque (sin foto) y funciona sin señal. Si marca su salida en plena comida, la comida acaba a esa hora.
+- La configuración de la sucursal también se refresca al abrir la app, si la guardada tiene más de una hora.
+
 ## 0.6.1 (código 7) — lo guardado sin señal
 - **Si la versión nueva no cabe, «Actualizar» lo dice (hz:ae1ef5f1:D2)**: con el celular lleno salía «No se pudo bajar la versión nueva. Intenta
   otra vez con señal.» (o el texto de Android en inglés al instalar). Ahora dice «El celular no tiene espacio: libera un poco y vuelve a

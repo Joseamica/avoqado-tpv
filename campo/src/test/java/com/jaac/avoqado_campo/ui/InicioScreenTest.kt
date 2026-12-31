@@ -17,6 +17,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performClick
 import com.jaac.avoqado_campo.checada.ChecadaContenido
+import com.jaac.avoqado_campo.checada.Comida
+import com.jaac.avoqado_campo.checada.EstadoComida
 import com.jaac.avoqado_campo.checada.EstadoChecada
 import com.jaac.avoqado_campo.checada.RefEntrada
 import com.jaac.avoqado_campo.copia.SimEnCopia
@@ -64,7 +66,7 @@ class InicioScreenTest {
                 AccionesDeInicio(
                     vender = { toques += "vender" }, sims = { toques += "sims" }, checar = { toques += "checar" },
                     pendientes = { toques += "pendientes" }, ayuda = { toques += "ayuda" }, entrar = {}, actualizar = { toques += "actualizar" },
-                    ventas = { toques += "ventas" },
+                    ventas = { toques += "ventas" }, iniciarComida = { toques += "iniciar" }, terminarComida = { toques += "terminar" },
                 ),
             )
         }
@@ -464,5 +466,54 @@ class InicioScreenTest {
         }
         // Sin precio elegido el detalle es sólo la SIM; con la hora sería «SIM …0201 · HH:MM».
         compose.onNodeWithText("SIM …0201").assertExists()
+    }
+
+    // ---------- 0.7.0 · la comida ----------
+
+    private val a1405 = ZonedDateTime.of(2026, 11, 10, 14, 5, 0, 0, ZoneId.of("America/Mexico_City")).toInstant().toEpochMilli()
+    private val conTurno = base.copy(turnoAbierto = true, puedeVender = true)
+
+    @Test fun `sin el ajuste el Inicio no dice nada de la comida`() {
+        inicio(conTurno)
+        compose.onAllNodesWithText("comida", substring = true, ignoreCase = true).assertCountEquals(0)
+        compose.onNodeWithText("Vender SIM").performClick()
+        assertEquals(listOf("vender"), toques)
+    }
+
+    @Test fun `comida pendiente ofrece iniciarla, y Vender sigue`() {
+        inicio(conTurno.copy(comida = EstadoComida(Comida.Pendiente)))
+        compose.onNodeWithText("Comida: pendiente (máx. 45 min)").assertExists()
+        compose.onNodeWithText("Iniciar comida").performClick()
+        compose.onNodeWithText("Vender SIM").performClick()
+        assertEquals(listOf("iniciar", "vender"), toques)
+    }
+
+    @Test fun `en comida corre el reloj, Vender en gris y se puede terminar o checar salida`() {
+        inicio(conTurno.copy(comida = EstadoComida(Comida.EnCurso(a1405), a1405 + 754_000)))
+        compose.onNodeWithText("EN COMIDA 12:34").assertExists()
+        compose.onNodeWithText("de 45:00 · inició 14:05").assertExists()
+        compose.onNodeWithText("Se cierra sola a las 14:50").assertExists()
+        compose.onNodeWithText("No disponible durante la comida").assertExists()
+        compose.onNodeWithText("Vender SIM").performClick()
+        compose.onNodeWithText("Terminar comida").performClick()
+        compose.onNodeWithText("Checar salida").performClick()
+        assertEquals(listOf("terminar", "checar"), toques)
+    }
+
+    @Test fun `comida registrada dice sus horas y ya no ofrece otra`() {
+        inicio(conTurno.copy(comida = EstadoComida(Comida.Registrada(a1405, a1405 + 42 * 60_000))))
+        compose.onNodeWithText("Comida 14:05 – 14:47 (42 min)").assertExists()
+        compose.onNodeWithText("Iniciar comida").assertDoesNotExist()
+        compose.onNodeWithText("Vender SIM").performClick()
+        assertEquals(listOf("vender"), toques)
+    }
+
+    @Test fun `con la entrada rechazada no se inicia, pero la que corre se termina`() {
+        var d by androidx.compose.runtime.mutableStateOf(base.copy(entradaRechazada = "x", comida = EstadoComida(Comida.Pendiente)))
+        compose.setContent { TemaCampo { InicioScreen(d, AccionesDeInicio({}, {}, {}, {}, {}, {}, terminarComida = { toques += "terminar" })) } }
+        compose.onNodeWithText("Iniciar comida").assertDoesNotExist()
+        d = d.copy(comida = EstadoComida(Comida.EnCurso(a1405), a1405))
+        compose.onNodeWithText("Terminar comida").performClick()
+        assertEquals(listOf("terminar"), toques)
     }
 }

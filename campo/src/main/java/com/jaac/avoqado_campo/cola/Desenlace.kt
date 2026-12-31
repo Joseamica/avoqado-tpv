@@ -57,7 +57,7 @@ fun traeSuResultado(tipo: String, cuerpo: String): Boolean {
     val conSuSummary = summary != null && listOf("total", "succeeded", "failed").all { summary.numero(it) }
     return when (tipo) {
         TipoPieza.VENTA -> texto("paymentId")
-        TipoPieza.ENTRADA, TipoPieza.SALIDA -> texto("timeEntryId")
+        TipoPieza.ENTRADA, TipoPieza.SALIDA, in TipoPieza.COMIDAS -> texto("timeEntryId")
         TipoPieza.EVIDENCIA -> texto("verificationId")
         TipoPieza.CUSTODIA_ACEPTAR -> conSuSummary || deLaBitacora
         TipoPieza.CUSTODIA_RECHAZAR -> texto("custodyState") || deLaBitacora

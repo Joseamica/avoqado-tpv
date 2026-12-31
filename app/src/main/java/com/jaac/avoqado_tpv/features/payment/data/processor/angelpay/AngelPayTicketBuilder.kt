@@ -214,6 +214,7 @@ class AngelPayTicketBuilder @Inject constructor() {
             // Sólo el remoto aporta artículos; los callers locales conservan los defaults.
             orderItems.orEmpty().forEach { item ->
                 dosColumnas("${item.quantity} x ${item.productName}", "${formatMoney(item.totalPrice)} MXN", normal)
+                item.kilosDelPapel?.let { add(PrintTicketItemRequest(type = PrintTicketItemType.TEXT, text = "  $it", style = normal)) }
                 item.modifiers.forEach { modifier ->
                     add(PrintTicketItemRequest(type = PrintTicketItemType.TEXT, text = "  ${modifier.name}", style = normal))
                 }

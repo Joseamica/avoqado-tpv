@@ -535,4 +535,14 @@ class VentaViewModelTest {
         assertFalse(v.estado.value.guardada)
         coVerify(exactly = 0) { copia.marcar(any(), any(), any()) }
     }
+
+    @Test fun `en plena comida la venta no se registra, lo dice y conserva la foto`() {
+        coEvery { encolador.venta(any(), any(), true) } throws com.jaac.avoqado_campo.cola.EnComida()
+        val v = vm(copiaCon(sim()))
+        v.alEscanear(serie)
+        v.listaParaRegistrar().registrar()
+        assertEquals("No disponible durante la comida", v.estado.value.error)
+        assertFalse(v.estado.value.guardada); assertFalse(v.estado.value.registrando)
+        assertEquals("/tmp/v.jpg", v.estado.value.fotos[Slot.VINCULACION])
+    }
 }

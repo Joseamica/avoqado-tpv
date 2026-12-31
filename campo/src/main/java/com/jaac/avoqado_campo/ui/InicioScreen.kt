@@ -33,6 +33,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.jaac.avoqado_campo.checada.Comida
+import com.jaac.avoqado_campo.checada.EstadoComida
+import com.jaac.avoqado_campo.checada.TOPE_DE_COMIDA_MS
+import com.jaac.avoqado_campo.cola.NO_DURANTE_LA_COMIDA
 import com.jaac.avoqado_campo.cola.SubidorDeGracia
 import com.jaac.avoqado_campo.cola.TurnoLocal
 import com.jaac.avoqado_campo.cola.Pieza
@@ -66,11 +70,14 @@ data class DatosDeInicio(
     val puedeVender: Boolean = false,
     /** H-1: el motivo de la entrada de este celular que el SERVIDOR rechazó; Checar y Vender llevan a «Ventas pendientes». */
     val entradaRechazada: String? = null,
+    /** 0.7.0: la comida del turno; sin comida en ella no se enseña nada. */
+    val comida: EstadoComida = EstadoComida(),
 )
 
 class AccionesDeInicio(
     val vender: () -> Unit, val sims: () -> Unit, val checar: () -> Unit, val pendientes: () -> Unit, val ayuda: () -> Unit,
     val entrar: () -> Unit, val actualizar: () -> Unit = {}, val ventas: () -> Unit = {},
+    val iniciarComida: () -> Unit = {}, val terminarComida: () -> Unit = {},
 )
 
 /** El GPS del turno corre o debería correr: sólo entonces el Inicio avisa de él y de la batería (H-A1). */
@@ -112,6 +119,7 @@ fun InicioScreen(d: DatosDeInicio, a: AccionesDeInicio) {
     PantallaCampo("Avoqado Campo", subtitulo = saludo, derecha = { if (d.nombre != null) Iniciales(d.nombre) }) {
         if (d.entradaRechazada != null) Recuadro("Tu entrada no se aceptó: ${d.entradaRechazada}", Tono.AVISO)
         else if (d.turnoAbierto) Recuadro(d.entradaAt?.let { "Turno abierto · entraste a las ${horaCorta(it)}" } ?: "Turno abierto", Tono.OK)
+        LaComida(d.comida, puedeIniciar = d.turnoAbierto, a.iniciarComida, a.terminarComida)
         AvisoDeVersion(d.version, d.obligatoria, d.paso, a.actualizar)
         if (d.necesitaPin) Recuadro("Escribe tu PIN con señal para subir lo pendiente", Tono.AVISO, boton = "Escribir mi PIN", onBoton = a.entrar)
         d.esperanSucursal.forEach { Recuadro("Tienes cosas por subir de $it", Tono.AVISO, boton = "Entrar a $it", onBoton = a.entrar) }
@@ -126,7 +134,8 @@ fun InicioScreen(d: DatosDeInicio, a: AccionesDeInicio) {
         ParDeMosaicos(
             {
                 // 0.6.0: sin entrada no se vende; el mosaico lo dice y lleva a «Checar entrada».
-                if (d.puedeVender) Mosaico("Vender ${d.articulo}", null, a.vender, it, enabled = !d.obligatoria, principal = true)
+                if (d.comida.comida is Comida.EnCurso) Mosaico("Vender ${d.articulo}", NO_DURANTE_LA_COMIDA, {}, it, enabled = false)
+                else if (d.puedeVender) Mosaico("Vender ${d.articulo}", null, a.vender, it, enabled = !d.obligatoria, principal = true)
                 else if (d.entradaRechazada != null) Mosaico("Vender ${d.articulo}", NO_SE_ACEPTO, a.pendientes, it, enabled = !d.obligatoria)
                 else Mosaico("Vender ${d.articulo}", CHECA_TU_ENTRADA, a.checar, it, enabled = !d.obligatoria)
             },
@@ -147,6 +156,36 @@ fun InicioScreen(d: DatosDeInicio, a: AccionesDeInicio) {
         }
     }
 }
+
+/**
+ * 0.7.0 · la comida del turno: pendiente, corriendo (con su reloj) o registrada. Sólo «Iniciar comida» pide el turno abierto: una que
+ * ya corre siempre se puede terminar.
+ */
+@Composable
+private fun LaComida(e: EstadoComida, puedeIniciar: Boolean, iniciar: () -> Unit, terminar: () -> Unit) {
+    when (val c = e.comida) {
+        null -> Unit
+        Comida.Pendiente -> if (puedeIniciar) Tarjeta {
+            Text("Comida: pendiente (máx. $MINUTOS_DE_COMIDA min)", style = MaterialTheme.typography.bodyMedium)
+            BotonSecundario("Iniciar comida", iniciar, enabled = !e.ocupado)
+            Tenue("Se guarda tu ubicación al tocar. Mientras comes no puedes vender.")
+        }
+        is Comida.EnCurso -> Caja(Tono.SIN_RED) {
+            Text("EN COMIDA ${minutosYSegundos(e.ahoraMs - c.inicioAt)}", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            Text("de $MINUTOS_DE_COMIDA:00 · inició ${horaCorta(c.inicioAt)}", style = MaterialTheme.typography.bodyMedium)
+            Text("Se cierra sola a las ${horaCorta(c.cierraAt)}", style = MaterialTheme.typography.bodyMedium)
+            BotonPrincipal("Terminar comida", terminar, enabled = !e.ocupado)
+        }
+        is Comida.Registrada ->
+            Recuadro("Comida ${horaCorta(c.inicioAt)} – ${horaCorta(c.finAt)} (${(c.finAt - c.inicioAt) / 60_000} min)", Tono.OK)
+    }
+    if (e.comida != null) e.aviso?.let { Recuadro(it, Tono.AVISO) }
+    e.error?.let { Recuadro(it, Tono.ERROR) }
+}
+
+private const val MINUTOS_DE_COMIDA = TOPE_DE_COMIDA_MS / 60_000
+
+private fun minutosYSegundos(ms: Long): String = "%d:%02d".format(ms / 60_000, ms / 1_000 % 60)
 
 /** Dos mosaicos de la misma altura, uno junto al otro. */
 @Composable

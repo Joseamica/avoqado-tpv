@@ -42,7 +42,9 @@ interface PaymentRepository {
         pageSize: Int = 20,
         fromDate: Instant? = null,
         toDate: Instant? = null,
-        staffId: String? = null
+        staffId: String? = null,
+        /** Sólo ese pago, tenga la fecha que tenga. Un SERVIDOR anterior lo ignora y contesta los últimos. */
+        paymentId: String? = null,
     ): Result<PaginatedPayments>
 
     /**

@@ -108,6 +108,7 @@ fun ConnectionBannerHost(
     cachedShiftInfo: CachedShiftInfo?,
     showShiftBanner: Boolean,
     onShiftClick: () -> Unit,
+    zona: java.time.ZoneId,
     modifier: Modifier = Modifier,
     localCaja: com.jaac.avoqado_tpv.features.shift.presentation.CajaLocalPresentation? = null,
     puedeAbrirCaja: Boolean? = true,
@@ -132,6 +133,7 @@ fun ConnectionBannerHost(
 
         showShiftBanner -> ShiftStatusBanner(
             shift = shift,
+            zona = zona,
             isOffline = offline,
             cachedInfo = cachedShiftInfo,
             localCaja = localCaja,

@@ -34,6 +34,18 @@ import javax.inject.Singleton
 /** hz:f0b1dac7:D1: la caja se abrió sin red y el SERVIDOR todavía no la confirma. */
 const val CAJA_SE_ESTA_ABRIENDO = "La caja todavía se está abriendo en el servidor. Intenta en unos segundos."
 
+/** hz:ce2d6088:D3 · Lo que dice «Registros de esta caja» de una apertura que rechazó el SERVIDOR ([ShiftRepository.avisoDeLaApertura]). */
+internal const val TEXTO_CAJA_SE_PUEDE_REENVIAR =
+    "El servidor no aceptó la apertura de esta caja. Toca «Actualizar / enviar» para volver a mandarla."
+internal const val TEXTO_CAJA_REENVIADA =
+    "Esta caja se vuelve a mandar en cuanto haya internet. Si el servidor la acepta, sus cobros en efectivo se registran solos."
+/** El motivo guardado cuando ni quien la abrió ni quien está adentro pueden abrir caja: espera a alguien que pueda, no a la conexión. */
+internal const val APERTURA_SIN_PERMISO = "Apertura HTTP 403"
+internal const val TEXTO_CAJA_ESPERA_A_QUIEN_PUEDA = "Se manda sola en cuanto un cajero o gerente entre con su usuario en esta terminal."
+internal const val TEXTO_CAJA_ACEPTADA = "El servidor ya aceptó esta caja. Sus cobros en efectivo se registran solos."
+internal const val TEXTO_CAJA_YA_NO_SE_REENVIA =
+    "Después de esta caja ya se abrió otra en esta terminal, así que no se puede volver a mandar desde aquí. Lo cobrado sigue guardado: escribe a soporte de Avoqado."
+
 /**
  * Shift Repository
  *
@@ -118,6 +130,12 @@ class ShiftRepository(
      */
     val shiftChanges: kotlinx.coroutines.flow.SharedFlow<Unit> = _shiftChanges.asSharedFlow()
 
+    private val _cobrosSubidos = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /** hz:ce2d6088:D3 · Subieron cobros guardados: los totales que el servidor dio antes ya no son los de hoy. Aparte de [shiftChanges]: la caja no cambió. */
+    val cobrosSubidos: kotlinx.coroutines.flow.SharedFlow<Unit> = _cobrosSubidos.asSharedFlow()
+    fun avisarCobrosSubidos() { _cobrosSubidos.tryEmit(Unit) }
+
     /**
      * Check if Shift System is enabled
      * Used by UI and Logic to bypass shift requirements
@@ -178,8 +196,13 @@ class ShiftRepository(
             val authority = autoridadLocal(venueId, *VER_CAJA_DEL_NEGOCIO)
             check(authority.staffId == staffId && authority.shiftsEnabled == true) { "Verifica la sesión y la configuración de Caja." }
             // Codex r2 #5: enviar ese cierre pide permiso de cerrar; esperar con la sesión de Cocina no lo destraba.
-            check(database.localShiftSessionDao().porReproducir(venueId).isEmpty()) {
-                "Hay una apertura o un cierre de caja de este aparato que todavía no se envía. Pide a un cajero o gerente que entre para enviarlo y luego abre la caja."
+            val porEnviar = database.localShiftSessionDao().porReproducir(venueId)
+            check(porEnviar.isEmpty()) {
+                // hz:ce2d6088:D2: la que el SERVIDOR rechazó no se envía sola. Con el PIN no se puede: `registrarCaja` no toma otra encima.
+                // Con una basta, aunque haya otras por enviar o ya no sea la última (Codex r3 #2): ésa es la que no se destraba.
+                if (porEnviar.any { it.openingStatus == "REVIEW" })
+                    "El servidor no aceptó una caja de esta terminal y por eso el PIN no alcanza. Pide a un cajero o gerente que entre con su usuario y abra la caja."
+                else "Hay una apertura o un cierre de caja de este aparato que todavía no se envía. Pide a un cajero o gerente que entre para enviarlo y luego abre la caja."
             }
             val llave = CuidV1.next()
             val request = OpenShiftRequest(venueId, staffId, cash.toDouble(), null, operationId = llave, localId = llave,
@@ -876,6 +899,8 @@ class ShiftRepository(
             }
             val id = CuidV1.next()
             val now = System.currentTimeMillis()
+            // hz:ce2d6088:D3: una rechazada va antes que ésta; cuando ésta avance ya no se podrá mandar. Si la rechaza otra vez, no la detiene.
+            dao.reenviarAperturasRechazadas(venueId, dao.ultimaSinRechazar(venueId), now)
             val createdAt = maxOf(now, (dao.ultima(venueId)?.createdAt ?: 0L) + 1)
             val openedAt = java.time.Instant.ofEpochMilli(now).toString()
             val row = LocalShiftSessionEntity(
@@ -889,6 +914,41 @@ class ShiftRepository(
             dao.insertar(row)
             verificarAutoridad(authority, "tpv-shifts:create")
             row
+        }
+    }
+
+    /**
+     * hz:ce2d6088:D3 · Una persona pide volver a mandar una caja cuya apertura rechazó el SERVIDOR. Sólo toca Room: no espera a la red.
+     * `true` si quedó formada otra vez; qué decir en la pantalla lo contesta [avisoDeLaApertura].
+     */
+    suspend fun reenviarCajaRechazada(venueId: String, localSessionId: String): Boolean {
+        val dao = database.localShiftSessionDao()
+        val reenviada = database.withTransaction {
+            val row = dao.leer(venueId, localSessionId)?.takeIf { it.openingStatus == "REVIEW" } ?: return@withTransaction false
+            val ultima = dao.ultimaSinRechazar(venueId)
+            row.createdAt > ultima && dao.reenviarAperturasRechazadas(venueId, ultima, System.currentTimeMillis()) > 0
+        }
+        if (reenviada) {
+            despertarReplay(venueId, localSessionId, nuevaIntencion = true)
+            _shiftChanges.tryEmit(Unit)
+        }
+        return reenviada
+    }
+
+    /**
+     * hz:ce2d6088:D3 · Lo que «Registros de esta caja» dice de la apertura, leído de la fila y no de lo que pasó al tocar: con la ventana abierta el
+     * SERVIDOR la puede volver a rechazar (Codex código r1 #2). [reenviada]: desde esta ventana se volvió a mandar.
+     */
+    suspend fun avisoDeLaApertura(venueId: String, localSessionId: String, reenviada: Boolean): String? {
+        val dao = database.localShiftSessionDao()
+        val row = dao.leer(venueId, localSessionId) ?: return null
+        return when {
+            row.openingStatus == "REVIEW" -> if (row.createdAt > dao.ultimaSinRechazar(venueId)) TEXTO_CAJA_SE_PUEDE_REENVIAR else TEXTO_CAJA_YA_NO_SE_REENVIA
+            !reenviada -> null
+            row.openingDisposition == "ADOPTED" -> row.adoptionNotice // «Ya había una caja abierta con fondo…»: la ligó a la de otro aparato
+            row.openingStatus == "CONFIRMED" -> TEXTO_CAJA_ACEPTADA
+            row.lastError?.startsWith(APERTURA_SIN_PERMISO) == true -> TEXTO_CAJA_ESPERA_A_QUIEN_PUEDA
+            else -> TEXTO_CAJA_REENVIADA
         }
     }
 
@@ -1385,7 +1445,7 @@ class ShiftRepository(
             if (candidate.openingStatus !in listOf("PENDING", "SYNCING")) continue
             // El SERVIDOR ya dijo que ni quien la abrió ni quien está adentro pueden abrir caja: espera a alguien que pueda, sin insistir en
             // cada pasada (cada 403 es una nota en la bitácora del dueño).
-            if (candidate.lastError?.startsWith("Apertura HTTP 403") == true && runCatching { autoridadLocal(venueId, "tpv-shifts:create") }.isFailure) continue
+            if (candidate.lastError?.startsWith(APERTURA_SIN_PERMISO) == true && runCatching { autoridadLocal(venueId, "tpv-shifts:create") }.isFailure) continue
             val row = reclamarSesion(candidate, opening = true) ?: continue
             val token = requireNotNull(row.claimToken)
             try {
@@ -1528,7 +1588,9 @@ class ShiftRepository(
      */
     private suspend fun soltarSesion(row: LocalShiftSessionEntity, status: String, error: String?) = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
         val changed = database.localShiftSessionDao().liberar(row.venueId, row.localSessionId, requireNotNull(row.claimToken), status, error, System.currentTimeMillis())
-        if (changed == 1 && status == "REVIEW") _shiftChanges.tryEmit(Unit)
+        // «Sin permiso» también cambia lo que se lee en pantalla; sólo la primera vez, para no recargar Caja en cada pasada.
+        val sinPermiso = error != row.lastError && error?.startsWith(APERTURA_SIN_PERMISO) == true
+        if (changed == 1 && (status == "REVIEW" || sinPermiso)) _shiftChanges.tryEmit(Unit)
     }
 
     private suspend fun guardarCierreAcreditado(row: LocalShiftSessionEntity, operation: com.jaac.avoqado_tpv.features.shift.data.dto.ShiftOperationDto?, shiftId: String?, shiftStatus: String?, evidence: String): Boolean {

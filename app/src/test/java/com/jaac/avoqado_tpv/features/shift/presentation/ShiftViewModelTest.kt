@@ -75,6 +75,7 @@ class ShiftViewModelTest {
     private val fakeConnectionRestoredEvents = MutableSharedFlow<ConnectionRestoredEvent>()
     private val fakeNetworkStatus = MutableSharedFlow<NetworkStatus>()
     private val fakeShiftChanges = MutableSharedFlow<Unit>()
+    private val cobrosSubidos = MutableSharedFlow<Unit>()
 
     private val testShift = Shift(
         id = "shift-123",
@@ -122,6 +123,7 @@ class ShiftViewModelTest {
         every { connectivityObserver.observe() } returns fakeNetworkStatus
         every { connectivityObserver.getCurrentNetworkStatus() } returns NetworkStatus.Available
         every { shiftRepository.shiftChanges } returns fakeShiftChanges
+        every { shiftRepository.cobrosSubidos } returns cobrosSubidos
 
         // Default permissions: all allowed.
         // 🔴 Nombres EXACTOS del server (`tpv-shifts:*` = operar el turno de ESTA caja).
@@ -751,6 +753,40 @@ class ShiftViewModelTest {
 
         assertThat(viewModel.cerrandoCaja.value).isFalse()
         coVerify(exactly = 1) { shiftRepository.getCurrentShift(any(), any()) }
+    }
+
+    /** hz:ce2d6088:D3 · Los totales se pedían 0.1 s antes de que subiera el cobro y se quedaban en $0.00. */
+    @Test
+    fun `al subir los cobros guardados la caja abierta enseña los totales de hoy`() = runTest {
+        val antes = testShift.copy(totalSales = BigDecimal.ZERO)
+        coEvery { shiftRepository.getCurrentShift("venue-123", any()) } returnsMany listOf(
+            Result.Success(antes), Result.Success(antes.copy(totalSales = BigDecimal("61.00"))))
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+        assertThat((viewModel.state.value as ShiftState.ShiftActive).shift.totalSales).isEqualToIgnoringScale("0")
+
+        cobrosSubidos.emit(Unit)
+        advanceUntilIdle()
+
+        assertThat((viewModel.state.value as ShiftState.ShiftActive).shift.totalSales).isEqualToIgnoringScale("61")
+    }
+
+    @Test
+    fun `M-4 un cobro que sube a medio cierre no se come el mensaje de bloqueo`() = runTest {
+        val respuesta = CompletableDeferred<Result<Shift>>()
+        val viewModel = cierreEsperando(respuesta)
+        clearMocks(shiftRepository, answers = false, recordedCalls = true)
+
+        cobrosSubidos.emit(Unit)
+        advanceUntilIdle()
+        assertThat(viewModel.state.value).isEqualTo(ShiftState.Loading) // sigue diciendo que está cerrando
+        respuesta.complete(motivoDelBloqueo)
+        advanceUntilIdle()
+        cobrosSubidos.emit(Unit) // y ya con el aviso a la vista
+        advanceUntilIdle()
+
+        assertThat((viewModel.state.value as ShiftState.Error).message).contains("No se puede cerrar la caja")
+        coVerify(exactly = 0) { shiftRepository.getCurrentShift(any(), any()) }
     }
 
     @Test

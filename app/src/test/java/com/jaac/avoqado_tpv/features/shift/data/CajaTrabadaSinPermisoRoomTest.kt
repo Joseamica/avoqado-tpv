@@ -433,6 +433,46 @@ class CajaTrabadaSinPermisoRoomTest {
         coVerify(exactly = 0) { api.openShiftConPin(any(), any(), any()) }
     }
 
+    /** hz:ce2d6088:D2 (Codex r1 #3): esa caja nunca se envía. Se manda a la salida que sí sirve, y el PIN sigue sin abrir otra (r2 #1). */
+    @Test fun `abrir con PIN tras una caja que el servidor rechazo no promete que se enviara`() = runTest {
+        val a = repo.guardarAperturaLocal(venue, "cajera", BigDecimal("500.00")).getOrThrow()
+        coEvery { api.openShift(venue, any()) } returns Response.error(422, "{}".toResponseBody())
+        repo.sincronizarAperturasLocales(venue)
+        repo.guardarCierreLocal(venue, a.localSessionId, null, null).getOrThrow()
+        entraCocina()
+
+        val r = repo.abrirCajaConPin(venue, "cocina", BigDecimal("800.00"), "tok-1")
+
+        val texto = (r as Result.Error).exception.userMessage
+        assertThat(texto).doesNotContain("todavía no se envía")
+        assertThat(texto).contains("entre con su usuario")
+        // Codex r2 #1: el SERVIDOR abriría una caja que esta terminal no toma.
+        coVerify(exactly = 0) { api.openShiftConPin(any(), any(), any()) }
+
+        // La salida que dice el aviso sí funciona: entra quien puede y abre.
+        staff = "cajera"; permisos = "tpv-shifts:create,tpv-shifts:close,shifts:read,payments:create"
+        val b = repo.guardarAperturaLocal(venue, "cajera", BigDecimal("800.00")).getOrThrow()
+        assertThat(db.localShiftSessionDao().abierta(venue)!!.localSessionId).isEqualTo(b.localSessionId)
+        assertThat(db.localShiftSessionDao().leer(venue, a.localSessionId)!!.closeStatus).isEqualTo("PENDING")
+
+        // hz:ce2d6088:D3: abrir la siguiente volvió a mandar la rechazada; ahora sí está por enviarse.
+        repo.guardarCierreLocal(venue, b.localSessionId, null, null).getOrThrow()
+        entraCocina()
+        val otraVez = repo.abrirCajaConPin(venue, "cocina", BigDecimal("800.00"), "tok-1")
+        assertThat((otraVez as Result.Error).exception.userMessage).contains("todavía no se envía")
+
+        // Codex r3 #2: la vuelve a rechazar y la otra sigue por enviar; la que no se destraba sigue siendo la rechazada.
+        staff = "cajera"; permisos = "tpv-shifts:create,tpv-shifts:close,shifts:read,payments:create"
+        coEvery { api.openShift(venue, any()) } returns Response.error(422, "{}".toResponseBody()) andThenThrows java.io.IOException("sin red")
+        repo.sincronizarAperturasLocales(venue)
+        assertThat(db.localShiftSessionDao().leer(venue, a.localSessionId)!!.openingStatus).isEqualTo("REVIEW")
+        assertThat(db.localShiftSessionDao().leer(venue, b.localSessionId)!!.openingStatus).isEqualTo("PENDING")
+        entraCocina()
+        val mezcla = repo.abrirCajaConPin(venue, "cocina", BigDecimal("800.00"), "tok-1")
+        assertThat((mezcla as Result.Error).exception.userMessage).contains("entre con su usuario")
+        coVerify(exactly = 0) { api.openShiftConPin(any(), any(), any()) }
+    }
+
     /** Codex r2 #2: el servidor lee la abierta y la conocida por separado; si en medio se cerró la de aquí, no se confirma. */
     @Test fun `si el servidor ve abierta la de aqui pero ya la vio cerrar no se confirma`() = runTest {
         val a = repo.registrarCajaRemotaConocida(venue, caja(vieja, drawer = "c00000000000000000000000a")).getOrThrow()

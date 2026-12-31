@@ -14,13 +14,13 @@ import com.google.gson.reflect.TypeToken
 @Entity(tableName = "piezas", indices = [Index(value = ["llave"], unique = true)])
 data class Pieza(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val tipo: String, /* VENTA|ENTRADA|SALIDA|CUSTODIA_ACEPTAR|CUSTODIA_RECHAZAR|EVIDENCIA */
+    val tipo: String, /* VENTA|ENTRADA|SALIDA|COMIDA_INICIO|COMIDA_FIN|CUSTODIA_ACEPTAR|CUSTODIA_RECHAZAR|EVIDENCIA */
     val llave: String,
     val staffId: String,
     val venueId: String,
     val cuerpoJson: String?, /* null sólo en EVIDENCIA */
     val huella: String? = null,
-    val dependeDe: String? = null, /* llave de su venta o de su entrada */
+    val dependeDe: String? = null, /* llave de su venta, de su entrada o del inicio de su comida */
     val evidenciaJson: String? = null, /* EVIDENCIA: EvidenciaPendiente */
     val fotosJson: String = "[]", /* List<FotoPorSubir> */
     val estado: String = EstadoPieza.PENDIENTE,
@@ -38,6 +38,9 @@ object TipoPieza {
     const val VENTA = "VENTA"
     const val ENTRADA = "ENTRADA"
     const val SALIDA = "SALIDA"
+    const val COMIDA_INICIO = "COMIDA_INICIO"
+    const val COMIDA_FIN = "COMIDA_FIN"
+    val COMIDAS = setOf(COMIDA_INICIO, COMIDA_FIN)
     const val CUSTODIA_ACEPTAR = "CUSTODIA_ACEPTAR"
     const val CUSTODIA_RECHAZAR = "CUSTODIA_RECHAZAR"
     const val EVIDENCIA = "EVIDENCIA"
@@ -79,7 +82,7 @@ data class EvidenciaPendiente(
     val verificationId: String? = null,
 )
 
-/** Una sola fila (P3). La escriben sólo el `Encolador` (entrada, salida, usarEntrada) y el `PiezaDao`, en transacción. */
+/** Una sola fila (P3). La escriben sólo el `Encolador` (entrada, comida, salida, usarEntrada) y el `PiezaDao`, en transacción. */
 @Entity(tableName = "turno")
 data class TurnoLocal(
     @PrimaryKey val id: Int = 1,
@@ -88,6 +91,10 @@ data class TurnoLocal(
     val timeEntryId: String?,
     val venueId: String?,
     val abiertoAt: Long?,
+    /** 0.7.0 · la comida de ESTE turno: la llave de su inicio y la hora de cada toque. Una entrada nueva empieza sin ella. */
+    val comidaLlave: String? = null,
+    val comidaInicioAt: Long? = null,
+    val comidaFinAt: Long? = null,
 ) {
     val abierto: Boolean get() = llaveEntrada != null || timeEntryId != null
 }

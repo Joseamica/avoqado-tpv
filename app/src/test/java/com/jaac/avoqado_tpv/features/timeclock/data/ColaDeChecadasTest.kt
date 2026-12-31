@@ -437,6 +437,23 @@ class ColaDeChecadasTest {
         assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno?.id).isEqualTo("turno-k1")
     }
 
+    /** Codex r11 #1: el rechazo que ya venía en camino volvía a poner la espera que la lectura acababa de soltar. */
+    @Test fun `P1 aunque el rechazo anterior llegue despues de esa lectura, sale otra vez enseguida`() = prueba {
+        val cola = conLaEntradaChocada()
+        val vieneTarde = CompletableDeferred<Unit>()
+        contesta = { vieneTarde.await(); no(409, """{"code":"YA_TIENE_ENTRADA","message":"Ya tienes una entrada abierta."}""") }
+        hay.value = NetworkStatus.Available
+        runCurrent()
+        contesta = { si(it) } // la tablet mandó su salida mientras tanto
+        cola.asistencia("v1", "ana") { SIN_TURNO }
+        runCurrent()
+        val antes = llegaron.size
+        vieneTarde.complete(Unit)
+        runCurrent()
+        assertThat(llegaron).hasSize(antes + 1)
+        assertThat(cola.asistencia("v1", "ana") { SIN_RED }.turno?.id).isEqualTo("turno-k1")
+    }
+
     @Test fun `si aun asi vuelve a chocar, espera su reintento, no insiste en cada lectura`() = prueba {
         val cola = conLaEntradaChocada()
         hay.value = NetworkStatus.Available

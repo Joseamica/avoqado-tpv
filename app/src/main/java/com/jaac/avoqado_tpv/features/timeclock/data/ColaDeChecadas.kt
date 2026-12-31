@@ -314,7 +314,7 @@ class ColaDeChecadas @Inject constructor(
                 try {
                     if (ubicacion != null) seguro { ubicar(fila.llave, ubicacion) }
                     ubicando -= fila.llave
-                    seguro { dao.soltarEsperasDe(fila.staffId); subirLoDe(fila.staffId) }
+                    seguro { subirYa(fila.staffId) }
                 } finally {
                     esperando.remove(fila.llave)?.complete(null) // no le tocó: espera detrás de otra suya
                 }
@@ -374,10 +374,7 @@ class ColaDeChecadas @Inject constructor(
                                     val acabo = it == null && loRecordado(venueId, staffId) != null
                                     recordar(venueId, staffId, it)
                                     yaLasTiene(staffId, turnos)
-                                    if (acabo) {
-                                        dao.soltarEsperasDe(staffId)
-                                        alcance.launch { seguro { subirLoDe(staffId) } }
-                                    }
+                                    if (acabo) alcance.launch { seguro { subirYa(staffId) } }
                                 }
                             }
                         }
@@ -437,6 +434,12 @@ class ColaDeChecadas @Inject constructor(
 
     private suspend fun subirTodo() {
         for (staffId in dao.personasConPendientes()) seguro { subirLoDe(staffId) }
+    }
+
+    /** Sin esperar su reintento. Si una va en camino, cuando ya se sepa cómo le fue: su rechazo volvía a poner la espera que se soltaba aquí. */
+    private suspend fun subirYa(staffId: String) {
+        candado(staffId).withLock { dao.soltarEsperasDe(staffId) }
+        subirLoDe(staffId)
     }
 
     private suspend fun subirLoDe(staffId: String) = candado(staffId).withLock {

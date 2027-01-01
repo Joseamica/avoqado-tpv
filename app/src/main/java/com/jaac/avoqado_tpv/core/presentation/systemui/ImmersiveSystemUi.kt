@@ -3,6 +3,7 @@ package com.jaac.avoqado_tpv.core.presentation.systemui
 import android.app.Activity
 import android.os.Build
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.Window
 import android.view.WindowManager
@@ -15,6 +16,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.children
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import timber.log.Timber
 
@@ -58,17 +60,36 @@ fun TecladoSinEmpujarEffect() {
 
 /**
  * Hasta Android 10, si el teclado se guarda mientras es Android el que empuja la pantalla (`adjustPan`), nadie le avisa a Compose:
- * `imePadding()` se queda con el alto del teclado y media pantalla en blanco, también al volver a entrar (N86, 23-dic). Una vez por ventana.
+ * `imePadding()` se queda con el alto del teclado y media pantalla en blanco, también al volver a entrar (N86, 23-dic). Una vez por ventana: la de
+ * la app, desde `MainActivity`; la de cada hoja o diálogo, desde [ImmersiveSystemUiEffect] (hz:2d85d6fc:D10).
  */
 fun avisarCuandoSeGuardeElTeclado(ventana: Window) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) return
     val vista = ventana.decorView
-    var puesto = false
-    vista.viewTreeObserver.addOnGlobalLayoutListener {
-        val ahora = ViewCompat.getRootWindowInsets(vista)?.isVisible(WindowInsetsCompat.Type.ime()) == true
-        if (puesto && !ahora) vista.requestApplyInsets()
-        puesto = ahora
+    fun tecladoPuesto() = ViewCompat.getRootWindowInsets(vista)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+    // Lo último que se le repartió a la pantalla, contra lo que Android dice al dibujar: en un mismo pase reparte las medidas ANTES de anotar que el
+    // teclado ya no tapa, a veces varias seguidas, y nadie lo corregía: la hoja se quedaba a la mitad hasta el siguiente toque (N86, 1-ene).
+    var repartidoConTeclado = false
+    vista.viewTreeObserver.addOnPreDrawListener {
+        if (repartidoConTeclado && !tecladoPuesto()) {
+            repartidoConTeclado = false // el siguiente reparto dice cómo quedó: si vuelve a traer el teclado, se pide otra vez
+            vista.requestApplyInsets()
+        }
+        true
     }
+    // Ahí mismo, la librería anima cada cambio de medidas desde la que recuerda, y cada vista recuerda la suya: la de Compose se quedaba con el
+    // teclado puesto y, al moverse las barras, la pantalla se encogía otra vez, a veces para siempre. Sin esa animación, a Compose le llega la medida
+    // de ahora y ya. Se quita antes de cada reparto, que baja de aquí hacia Compose, porque él la vuelve a poner cuando la necesita.
+    ventana.findViewById<View>(android.R.id.content).setOnApplyWindowInsetsListener { v, medidas ->
+        repartidoConTeclado = tecladoPuesto()
+        v.sinAnimarMedidas()
+        v.onApplyWindowInsets(medidas)
+    }
+}
+
+private fun View.sinAnimarMedidas() {
+    if (getTag(androidx.core.R.id.tag_window_insets_animation_callback) != null) ViewCompat.setWindowInsetsAnimationCallback(this, null)
+    (this as? ViewGroup)?.children?.forEach { it.sinAnimarMedidas() }
 }
 
 @Composable
@@ -92,6 +113,7 @@ fun ImmersiveSystemUiEffect() {
             }
 
             applyTpvImmersiveMode(dialogWindow)
+            avisarCuandoSeGuardeElTeclado(dialogWindow)
             dialogWindow.decorView.viewTreeObserver
                 .addOnWindowFocusChangeListener(focusListener)
 

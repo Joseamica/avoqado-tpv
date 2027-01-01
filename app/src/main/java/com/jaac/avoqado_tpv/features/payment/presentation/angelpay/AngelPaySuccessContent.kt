@@ -123,7 +123,7 @@ fun AngelPaySuccessContent(
      * Antes estaba FIJO en "Nuevo Cobro": al cobrar una mesa decia eso y te mandaba al
      * plano de mesas. El texto mentia sobre lo que iba a hacer.
      */
-    newPaymentLabel: String = "Nuevo Pago",
+    newPaymentLabel: String = "Nuevo pago",
     // 📸 Serialized (SIM) sale — post-payment proof-of-sale, mirrors Blumon's own
     // "Vinculación" flow exactly. Default off/false for a normal AngelPay payment, so
     // the success screen stays byte-identical (QR always shown) unless this is a SIM sale.
@@ -228,7 +228,7 @@ fun AngelPaySuccessContent(
 
             // Boton principal (centro) — mismo tratamiento que el riel Blumon
             // (PaymentScreen, el boton de successRouting): `surface` como fondo, sin icono,
-            // y el texto "Nuevo Pago". Sin `colors` caia al `primary` del tema y salia una
+            // y el texto "Nuevo pago". Sin `colors` caia al `primary` del tema y salia una
             // pastilla clara donde en la PAX es negra; y el icono de tienda no existe alla.
             // Los dos rieles deben verse igual: el cajero no deberia notar en cual terminal
             // esta parado.
@@ -672,14 +672,14 @@ fun AngelPaySuccessContent(
                             } else {
                                 Icon(
                                     imageVector = Icons.Default.Email,
-                                    contentDescription = "Email",
+                                    contentDescription = "Correo",
                                     tint = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(18.dp),
                                 )
                             }
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = if (enviando) "Enviando…" else "Email",
+                                text = if (enviando) "Enviando…" else "Correo",
                                 style = letraDeLosBotonesDelTicket(),
                                 color = MaterialTheme.colorScheme.onSurface,
                             )

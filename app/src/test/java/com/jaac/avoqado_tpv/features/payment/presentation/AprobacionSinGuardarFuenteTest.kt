@@ -141,7 +141,7 @@ class AprobacionSinGuardarFuenteTest {
         for (texto in listOf(
             "if (isRefund) \"Reembolso aprobado\" else \"Cobro aprobado\"",
             "if (isRefund) \"El ticket estará disponible en cuanto Avoqado registre el reembolso\"",
-            "isRefund -> \"Email y WhatsApp estarán disponibles en cuanto Avoqado registre el reembolso\"",
+            "isRefund -> \"Correo y WhatsApp estarán disponibles en cuanto Avoqado registre el reembolso\"",
         )) assertTrue("falta: $texto", pantalla.contains(texto))
     }
 

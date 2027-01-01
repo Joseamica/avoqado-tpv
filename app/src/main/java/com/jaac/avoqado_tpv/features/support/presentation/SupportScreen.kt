@@ -362,7 +362,7 @@ fun SupportScreen(
     // Contact Info Dialogs
     if (showEmailDialog) {
         ContactInfoDialog(
-            title = "Contacto por Email",
+            title = "Contacto por correo",
             icon = Icons.Default.Email,
             message = "Escríbenos a: hola@avoqado.io",
             onDismiss = { showEmailDialog = false }
@@ -489,7 +489,7 @@ private fun ContactOptions(
     ) {
         ContactCard(
             icon = Icons.Default.Email,
-            title = "Email",
+            title = "Correo",
             subtitle = "hola@avoqado.io",
             onClick = onEmailClick
         )

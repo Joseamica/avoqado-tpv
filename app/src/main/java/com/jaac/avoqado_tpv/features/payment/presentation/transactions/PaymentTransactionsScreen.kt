@@ -178,7 +178,7 @@ fun PaymentTransactionsScreen(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text("Enviar Ticket por Email", fontWeight = FontWeight.Bold)
+                    Text("Enviar ticket por correo", fontWeight = FontWeight.Bold)
                     OutlinedTextField(
                         value = emailInput,
                         onValueChange = { emailInput = it },
@@ -253,7 +253,7 @@ private fun TransactionCard(
                     enabled = canPrint,
                 ) { Text(printLabel) }
                 OutlinedButton(onClick = onGetTicketUrl) { Text("URL") }
-                OutlinedButton(onClick = onSendEmail) { Text("Email") }
+                OutlinedButton(onClick = onSendEmail) { Text("Correo") }
             }
         }
     }

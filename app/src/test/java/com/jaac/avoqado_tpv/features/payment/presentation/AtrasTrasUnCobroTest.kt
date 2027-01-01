@@ -159,7 +159,7 @@ class AtrasTrasUnCobroTest {
             cuerpoDe(pantallaPax, "fun PaymentScreen(", "Scaffold(").contains("var porWhatsApp by remember { mutableStateOf(false) }"),
         )
         listOf(cuerpoDe(pantallaPax, "private fun PaymentSuccessContent(", "\n@Composable"), exitoNexgo).forEach { exito ->
-            assertTrue("Email dice «Enviando…» mientras se manda.", exito.contains("text = if (enviando) \"Enviando…\" else \"Email\""))
+            assertTrue("Correo dice «Enviando…» mientras se manda.", exito.contains("text = if (enviando) \"Enviando…\" else \"Correo\""))
             assertTrue("WhatsApp dice «Enviando…» mientras se manda.", exito.contains("text = if (enviando) \"Enviando…\" else \"WhatsApp\""))
         }
     }

@@ -1,10 +1,15 @@
 package com.jaac.avoqado_tpv.features.payment.presentation.components
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
+import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.features.ordering.domain.AVISO_NOMBRE_REPETIDO
 import com.jaac.avoqado_tpv.features.ordering.domain.Customer
 
@@ -39,3 +44,25 @@ internal fun AvisoDeNombreRepetido() = Text(
     style = MaterialTheme.typography.bodySmall,
     color = MaterialTheme.colorScheme.onSurfaceVariant,
 )
+
+internal const val NO_SE_PUDO_BUSCAR_CLIENTE = "No se pudo buscar. Revisa la conexión y vuelve a intentar."
+
+internal const val SIN_PERMISO_DE_VER_CLIENTES = "No tienes permiso para ver clientes. Pídeselo a tu gerente."
+
+internal fun porQueNoSeBusco(e: Throwable): String =
+    if ((e as? BackendHttpException)?.statusCode == 403) SIN_PERMISO_DE_VER_CLIENTES else NO_SE_PUDO_BUSCAR_CLIENTE
+
+/** La búsqueda falló: una lista vacía no quiere decir que el cliente no exista (hz:2d85d6fc:D13). */
+@Composable
+internal fun FalloAlBuscarCliente(texto: String, onReintentar: () -> Unit, modifier: Modifier = Modifier) = Column(
+    modifier = modifier.fillMaxWidth(),
+    horizontalAlignment = Alignment.CenterHorizontally,
+) {
+    Text(
+        text = texto,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+    )
+    TextButton(onClick = onReintentar) { Text("Reintentar") }
+}

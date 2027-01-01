@@ -89,6 +89,7 @@ import com.jaac.avoqado_tpv.features.cobropropio.tituloDelError
 import com.jaac.avoqado_tpv.features.payment.domain.AuthWatchdogLevel
 import com.jaac.avoqado_tpv.features.payment.domain.EFECTIVO_EN_COLA
 import com.jaac.avoqado_tpv.features.payment.domain.PaymentState
+import com.jaac.avoqado_tpv.features.payment.presentation.components.FalloAlBuscarCliente
 import com.jaac.avoqado_tpv.features.payment.presentation.components.CryptoPaymentLoadingScreen
 import com.jaac.avoqado_tpv.features.payment.presentation.components.CryptoPaymentQrScreen
 import com.jaac.avoqado_tpv.features.payment.presentation.components.KioskCashConfirmationContent
@@ -1497,9 +1498,9 @@ private fun resolveSuccessRouting(
     return when (flowOrigin) {
         PaymentFlowOrigin.SERIALIZED -> SuccessRouting(text = "Nueva Venta", onClick = onNavigateToSerializedSale)
         PaymentFlowOrigin.ORDER -> SuccessRouting(text = newOrderLabel ?: "Nueva venta", onClick = onNewOrder)
-        PaymentFlowOrigin.FAST -> SuccessRouting(text = "Nuevo Pago", onClick = onNewFastPayment)
-        PaymentFlowOrigin.REFUND -> SuccessRouting(text = "Nuevo Pago", onClick = onNewFastPayment)
-        PaymentFlowOrigin.KIOSK -> SuccessRouting(text = "Nuevo Pago", onClick = onNewFastPayment)
+        PaymentFlowOrigin.FAST -> SuccessRouting(text = "Nuevo pago", onClick = onNewFastPayment)
+        PaymentFlowOrigin.REFUND -> SuccessRouting(text = "Nuevo pago", onClick = onNewFastPayment)
+        PaymentFlowOrigin.KIOSK -> SuccessRouting(text = "Nuevo pago", onClick = onNewFastPayment)
     }
 }
 
@@ -2047,7 +2048,7 @@ private fun PaymentSuccessContent(
                         Spacer(modifier = Modifier.size(48.dp))
                     }
 
-                    // Center button - "Listo" (refund), "Continuar pagando" (remaining balance), or "Nueva Orden"/"Nuevo Pago"
+                    // Center button - "Listo" (refund), "Continuar pagando" (remaining balance), or "Nueva venta"/"Nuevo pago"
                     // ✅ Centered using Box alignment
                     Box(
                         modifier = Modifier.weight(1f),
@@ -2075,7 +2076,7 @@ private fun PaymentSuccessContent(
                                     onClick = { yaSalioPorAtras = true; onContinuePayment() }
                                 )
                             }
-                            // Normal flow: "Pagar cuenta (X)", "Nueva Orden", or "Nuevo Pago"
+                            // Normal flow: "Pagar cuenta (X)", "Nueva venta", or "Nuevo pago"
                             else -> {
                                 val buttonText = successRouting.text
 
@@ -2594,14 +2595,14 @@ private fun PaymentSuccessContent(
                         } else {
                             Icon(
                                 imageVector = Icons.Default.Email,
-                                contentDescription = "Email",
+                                contentDescription = "Correo",
                                 tint = if (receiptActionsAwaitingSync) disabledActionColor else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = if (enviando) "Enviando…" else "Email",
+                            text = if (enviando) "Enviando…" else "Correo",
                             style = letraDeLosBotonesDelTicket(),
                             color = if (receiptActionsAwaitingSync) disabledActionColor else MaterialTheme.colorScheme.onSurface
                         )
@@ -2661,10 +2662,10 @@ private fun PaymentSuccessContent(
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = when {
-                        sesionCerrada -> "Para enviarlo por Email o WhatsApp, entra con tu PIN"
-                        pendingSyncMessage == null -> "Esta terminal no recibió el ticket para enviarlo por Email o WhatsApp"
-                        isRefund -> "Email y WhatsApp estarán disponibles en cuanto Avoqado registre el reembolso"
-                        else -> "Email y WhatsApp estarán disponibles en cuanto Avoqado registre el pago"
+                        sesionCerrada -> "Para enviarlo por correo o WhatsApp, entra con tu PIN"
+                        pendingSyncMessage == null -> "Esta terminal no recibió el ticket para enviarlo por correo o WhatsApp"
+                        isRefund -> "Correo y WhatsApp estarán disponibles en cuanto Avoqado registre el reembolso"
+                        else -> "Correo y WhatsApp estarán disponibles en cuanto Avoqado registre el pago"
                     },
                     textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.bodySmall,
@@ -3353,6 +3354,8 @@ internal fun EmailReceiptDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 8.dp)
                     )
+                } else if (searchQuery.length >= 2 && customerSearchState is CustomerSearchState.Error) {
+                    FalloAlBuscarCliente(customerSearchState.message, onReintentar = { onSearchCustomer(searchQuery) })
                 }
                 } // end showCustomerSearch
 
@@ -3507,7 +3510,7 @@ private fun CustomerListItem(
             if (customer.correoVisible != null) {
                 Icon(
                     imageVector = Icons.Default.Email,
-                    contentDescription = "Tiene email",
+                    contentDescription = "Tiene correo",
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(18.dp)
                 )

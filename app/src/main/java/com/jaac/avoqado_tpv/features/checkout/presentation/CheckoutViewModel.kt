@@ -947,10 +947,10 @@ class CheckoutViewModel @Inject constructor(
     /** El borrado del carrito a medias que lanzó el último «vaciar»: la siguiente venta lo espera antes de escribir el suyo. */
     private var borradoDelCarrito: Job? = null
 
-    /** «Vaciar» también quita al cliente (hz:2eb4740a:D14). Una venta [terminada] en $0 lo deja elegido, como siempre. */
-    fun clearCart(terminada: Boolean = false) {
+    /** También quita al cliente: si no, la venta de la persona que sigue nace con el descuento de su grupo (hz:2eb4740a:D14). */
+    fun clearCart() {
         if (candado.rechaza("vaciar el carrito")) return
-        if (!terminada) _selectedCustomer.value = null
+        _selectedCustomer.value = null
         reiniciarCarrito()
     }
 
@@ -968,8 +968,8 @@ class CheckoutViewModel @Inject constructor(
         // ActiveCartState is updated by the collector in init.
         // Venta nueva = llave nueva (la huella ya lo garantizaría; esto es higiene).
         olvidarLlave()
-        // D1: el cliente sigue elegido; la venta que sigue trae su descuento (o su aviso), como al elegirlo. Sólo con red, como al
-        // elegirlo. La venta en $0 reinicia con el candado puesto: se espera a que se suelte.
+        // D1: al borrar el último producto el cliente sigue elegido, y lo que se agregue trae su descuento (o su aviso), como al elegirlo.
+        // Sólo con red, como al elegirlo. Quien vacía o termina la venta lo quita antes de llegar aquí.
         if (_selectedCustomer.value?.descuentoDelCliente != null && connectionStateManager.hasInternet()) {
             viewModelScope.launch {
                 candado.activo.first { !it }
@@ -1641,6 +1641,7 @@ class CheckoutViewModel @Inject constructor(
                 onSuccess = {
                     // El carrito ya terminó: una recreación de la pantalla conserva SU ticket, nunca permite cobrarlo otra vez.
                     _ventaEnCeroGuardada.value = venta
+                    _selectedCustomer.value = null // [venta] ya lleva el suyo
                     reiniciarCarrito()
                     Result.success(PaymentNavigationPayload.VentaEnCeroGuardada(amountPesos, venta))
                 },

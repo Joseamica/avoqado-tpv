@@ -724,7 +724,7 @@ class CheckoutDescuentoDelClienteTest {
     }
 
     @Test
-    fun `tras guardar una venta en 0 pesos con Cecilia elegida su descuento vuelve al soltarse la venta`() = runTest {
+    fun `tras guardar una venta en 0 pesos Cecilia ya no esta elegida y su descuento no pasa a la que sigue`() = runTest {
         val vm = createViewModel()
         vm.selectCustomer(cecilia)
         vm.quitarDescuentoDelCliente()
@@ -735,8 +735,9 @@ class CheckoutDescuentoDelClienteTest {
 
         assertTrue("Salió $payload", payload is PaymentNavigationPayload.VentaEnCeroGuardada)
         assertTrue(vm.cartState.value.isEmpty)
-        assertEquals(diez.comoDescuento(), vm.cartState.value.orderDiscount)
-        assertTrue(vm.cartState.value.descuentoEsDelCliente)
+        assertNull(vm.selectedCustomer.value)
+        assertNull(vm.cartState.value.orderDiscount)
+        assertFalse(vm.cartState.value.descuentoEsDelCliente)
         vm.viewModelScope.cancel()
     }
 

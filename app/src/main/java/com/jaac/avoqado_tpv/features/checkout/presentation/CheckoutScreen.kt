@@ -395,7 +395,7 @@ fun CheckoutScreen(
                     resultado.fold(
                         onSuccess = { payload ->
                             if (payload is PaymentNavigationPayload.CompletedFreeCart) {
-                                viewModel.clearCart(terminada = true)
+                                viewModel.clearCart()
                                 showCartDetailsSheet = false
                                 snackbarHostState.showSnackbar(
                                     message = payload.aviso,

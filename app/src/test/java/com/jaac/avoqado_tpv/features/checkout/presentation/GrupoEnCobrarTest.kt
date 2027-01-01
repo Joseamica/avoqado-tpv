@@ -14,6 +14,8 @@ import com.jaac.avoqado_tpv.features.checkout.VentaSinRedEnMemoria
 import com.jaac.avoqado_tpv.features.checkout.cafe
 import com.jaac.avoqado_tpv.features.checkout.cobrarDePrueba
 import com.jaac.avoqado_tpv.features.checkout.domain.armarPedidoParaMobile
+import com.jaac.avoqado_tpv.features.checkout.domain.model.PaymentNavigationPayload
+import com.jaac.avoqado_tpv.features.checkout.ordenCreada
 import com.jaac.avoqado_tpv.features.checkout.ordenesQueAnotan
 import com.jaac.avoqado_tpv.features.checkout.rechazo
 import com.jaac.avoqado_tpv.features.ordering.data.dto.ApiResponse
@@ -239,16 +241,44 @@ class GrupoEnCobrarTest {
         assertThat(vm.precios()).containsExactly(5000)
     }
 
-    /** La pantalla la termina con `clearCart(terminada = true)`: no es «Vaciar». */
+    /** El café de Lupita, de cortesía y ya sin hora feliz. */
+    private fun CheckoutViewModel.cortesiaDeLupita() {
+        ahora = DESPUES
+        selectCustomer(lupita)
+        addProduct(cafe())
+        applyCortesiaToItem(cartState.value.items.single().id, "Cortesía")
+    }
+
+    /** La siguiente en la fila no es Lupita: ni a su nombre ni con su descuento. */
+    private fun CheckoutViewModel.laQueSigueNaceLimpia() {
+        addProduct(cafe())
+        assertThat(selectedCustomer.value).isNull()
+        assertThat(precios()).containsExactly(5000)
+    }
+
     @Test
-    fun `terminar una venta en 0 pesos deja elegida a Lupita, como antes`() {
-        vm.selectCustomer(lupita)
-        vm.addProduct(cafe())
+    fun `terminar una venta en 0 pesos suelta a Lupita, y la que sigue nace sin su descuento`() = runTest {
+        ordenes = mockk(relaxed = true) { coEvery { createOrderWithItems(any(), any(), any()) } returns Result.success(ordenCreada("0.00")) }
+        vm.cortesiaDeLupita()
 
-        vm.clearCart(terminada = true)
+        assertThat(vm.prepareForPayment().getOrThrow()).isInstanceOf(PaymentNavigationPayload.CompletedFreeCart::class.java)
+        vm.clearCart() // lo que hace la pantalla
 
-        assertThat(vm.cartState.value.items).isEmpty()
-        assertThat(vm.selectedCustomer.value).isEqualTo(lupita)
+        vm.laQueSigueNaceLimpia()
+    }
+
+    /** Sin internet era peor: la hoja de clientes no abre, así que no había cómo quitarla. */
+    @Test
+    fun `sin internet tambien la suelta, y la venta guardada y su ticket siguen siendo de Lupita`() = runTest {
+        vm.cortesiaDeLupita()
+        conexion.setInternetConnected(false)
+
+        val venta = (vm.prepareForPayment().getOrThrow() as PaymentNavigationPayload.VentaEnCeroGuardada).venta
+
+        vm.laQueSigueNaceLimpia()
+        assertThat(aparato.filas).containsExactly(venta)
+        assertThat(JsonParser.parseString(venta.pedidoJson).asJsonObject["customerId"].asString).isEqualTo("c-lupita")
+        assertThat(vm.ventaEnCeroGuardada.value).isEqualTo(venta) // de aquí sale el ticket
     }
 
     @Test

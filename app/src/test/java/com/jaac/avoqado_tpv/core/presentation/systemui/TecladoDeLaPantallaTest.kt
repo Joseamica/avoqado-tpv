@@ -101,7 +101,7 @@ class TecladoDeLaPantallaTest {
 
     @Test
     fun `cuando el teclado se guarda se le vuelve a preguntar a Android cuanto mide`() {
-        val ventana = Robolectric.buildActivity(ComponentActivity::class.java).setup().get().window.also(::avisarCuandoSeGuardeElTeclado)
+        val ventana = comoLaDeLaApp().setup().get().window.also(::applyTpvImmersiveMode).also(::avisarCuandoSeGuardeElTeclado)
 
         alGuardarElTecladoPregunta(ventana)
     }
@@ -179,8 +179,7 @@ class TecladoDeLaPantallaTest {
     @Test
     fun `una pantalla tambien se entera`() {
         lateinit var teclado: WindowInsets
-        val cobrar = Robolectric.buildActivity(ComponentActivity::class.java)
-        cobrar.get().setTheme(android.R.style.Theme_Material_Light_NoActionBar) // como la app: con barra de título, Android no reparte este cambio
+        val cobrar = comoLaDeLaApp()
         cobrar.setup().get().setContent {
             teclado = WindowInsets.ime
             Text("Cobrar")
@@ -193,6 +192,10 @@ class TecladoDeLaPantallaTest {
         elTecladoSeVaSinReacomodar(ventana, teclado)
         cobrar.pause().stop().destroy()
     }
+
+    /** Sin barra de título: con ella, Android se queda con el reparto cuando lo único que cambia es lo que tapa. */
+    private fun comoLaDeLaApp() =
+        Robolectric.buildActivity(ComponentActivity::class.java).apply { get().setTheme(android.R.style.Theme_Material_Light_NoActionBar) }
 
     private fun elTecladoSeVaSinReacomodar(ventana: Window, teclado: WindowInsets) {
         val vista = ventana.decorView
@@ -217,6 +220,19 @@ class TecladoDeLaPantallaTest {
         ReflectionHelpers.setField(raiz, "mForceNextWindowRelayout", true)
         ReflectionHelpers.callInstanceMethod<Unit>(raiz, "scheduleTraversals")
         esperar()
+
+        assertThat(teclado.getBottom(Density(1f))).isEqualTo(0)
+
+        // Lo que dejó el registro de la N86 en una vuelta mala: ya guardado, llega tarde una medida vieja, se reparte, y en ese mismo pase Android la
+        // corrige. Quien sólo mira antes de dibujar lee «guardado» las dos veces y no se entera de lo que se repartió en medio.
+        var tarde = true
+        vista.setOnApplyWindowInsetsListener { v, medidas -> v.onApplyWindowInsets(medidas).also { if (tarde) contesta(barra = 0, teclado = 0) } }
+        contesta(barra = 0, teclado = 446)
+        ReflectionHelpers.setField(raiz, "mForceNextWindowRelayout", true)
+        vista.requestLayout()
+        vista.requestApplyInsets()
+        esperar()
+        tarde = false
 
         assertThat(teclado.getBottom(Density(1f))).isEqualTo(0)
     }
@@ -268,17 +284,25 @@ class TecladoDeLaPantallaTest {
         val vista = ventana.decorView
         var preguntas = 0
         vista.setOnApplyWindowInsetsListener { v, margenes -> v.onApplyWindowInsets(margenes).also { preguntas++ } }
-        val tapado = ReflectionHelpers.getField<Rect>(ReflectionHelpers.getField(vista, "mAttachInfo"), "mVisibleInsets")
+        val adjunto = ReflectionHelpers.getField<Any>(vista, "mAttachInfo")
+        val loQueTapa = listOf(
+            ReflectionHelpers.getField<Rect>(adjunto, "mVisibleInsets"),
+            ReflectionHelpers.getField<Rect>(ReflectionHelpers.getField(adjunto, "mViewRootImpl"), "mPendingVisibleInsets"),
+        )
         fun teclado(alto: Int): Int {
+            loQueTapa.forEach { it.bottom = alto }
+            if (alto > 0) {
+                vista.requestApplyInsets() // al salir, Android se lo reparte a la pantalla
+                esperar()
+            }
             preguntas = 0
-            tapado.bottom = alto
             vista.viewTreeObserver.dispatchOnPreDraw()
             esperar()
             return preguntas
         }
         esperar()
 
-        assertThat(teclado(446)).isEqualTo(0) // al salir, Android ya avisa cuando le toca
+        assertThat(teclado(446)).isEqualTo(0) // puesto: no hay nada que corregir
         assertThat(teclado(0)).isAtLeast(1)
         assertThat(teclado(0)).isEqualTo(0) // nada cambió: no se pregunta en cada cuadro
     }

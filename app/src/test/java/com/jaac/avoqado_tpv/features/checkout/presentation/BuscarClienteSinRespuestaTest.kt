@@ -69,6 +69,17 @@ class BuscarClienteSinRespuestaTest {
         assertThat(vista).doesNotContain(NO_SE_PUDO_BUSCAR_CLIENTE)
     }
 
+    @Test fun `Cobrar - mientras busca, la lista anterior lleva su barra de espera`() {
+        val vm = mockk<CheckoutViewModel>(relaxed = true) {
+            every { customerSearchQuery } returns MutableStateFlow("Lupita")
+            every { customerResults } returns MutableStateFlow(listOf(Customer("c-1", "Nadia", null, null, null, 0, 0, java.math.BigDecimal.ZERO, null)))
+            every { isSearchingCustomers } returns MutableStateFlow(true)
+            every { falloBusquedaDeClientes } returns MutableStateFlow(null)
+        }
+        val vista = nodos { CustomerSelectorSheet(vm, onPick = {}, onClear = {}, onDismiss = {}, hasSelectedCustomer = false) }
+        assertThat(vista.any { it.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo) != null }).isTrue()
+    }
+
     private fun enElTicket(ventana: @Composable (buscar: (String) -> Unit) -> Unit) {
         val buscadas = mutableListOf<String>()
         nodos(enVentana = true) { ventana { buscadas += it } }

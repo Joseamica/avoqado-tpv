@@ -1226,8 +1226,9 @@ class CheckoutViewModel @Inject constructor(
             currentCoroutineContext().ensureActive() // otra búsqueda la reemplazó, o se cerró la hoja
             result.fold(
                 onSuccess = {
-                    if (connectionStateManager.hasInternet()) _customerResults.value = it
-                    else _falloBusquedaDeClientes.value = NO_SE_PUDO_BUSCAR_CLIENTE
+                    val hayRed = connectionStateManager.hasInternet()
+                    _customerResults.value = if (hayRed) it else emptyList()
+                    if (!hayRed) _falloBusquedaDeClientes.value = NO_SE_PUDO_BUSCAR_CLIENTE
                 },
                 onFailure = { e ->
                     Timber.e(e, "🛒 Customer search failed")

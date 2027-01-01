@@ -10867,6 +10867,7 @@ class PaymentViewModel @Inject constructor(
      * Reset customer search state when dialog closes or user clears search.
      */
     fun resetCustomerSearch() {
+        busquedaDelTicket?.cancel()
         _customerSearchState.value = CustomerSearchState.Idle
     }
 

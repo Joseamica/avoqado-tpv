@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -135,6 +136,9 @@ fun CustomerSelectorSheet(
                 NoMatchesState(query = query, ayuda = ayudaParaBuscar(query, seOcultanContactos))
             }
             else -> {
+                // Lo de abajo todavía es la búsqueda anterior: sin esto parecía la respuesta de lo que se acaba de escribir.
+                // Su lugar es fijo: si la lista se moviera al aparecer, se tocaría a otra persona.
+                Box(Modifier.fillMaxWidth().height(8.dp)) { if (isSearching) LinearProgressIndicator(Modifier.fillMaxWidth()) }
                 if (query.isBlank()) {
                     Text(
                         text = "Recientes",

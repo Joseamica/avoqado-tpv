@@ -698,14 +698,19 @@ class CheckoutViewModelTest {
 
     @Test
     fun `si la red se cae a media busqueda tampoco dice que no existe`() = runTest {
+        coEvery { customerRepository.getRecentCustomers("venue-1", any()) } returns
+            Result.success(listOf(fakeCustomer(id = "c-1", firstName = "Nadia", phone = "555")))
         val respuesta = CompletableDeferred<Result<List<Customer>>>()
         coEvery { customerRepository.searchCustomers("venue-1", "Lupita", any()) } coAnswers { respuesta.await() }
         val viewModel = createViewModel()
 
+        viewModel.loadRecentCustomers()
+        assertEquals("Nadia", viewModel.customerResults.value.single().firstName)
         viewModel.updateCustomerSearchQuery("Lupita")
         connectionStateManager.setInternetConnected(false)
         respuesta.complete(Result.success(emptyList()))
         assertEquals(NO_SE_PUDO_BUSCAR_CLIENTE, viewModel.falloBusquedaDeClientes.value)
+        assertTrue("los recientes no son la respuesta de «Lupita»", viewModel.customerResults.value.isEmpty())
 
         viewModel.viewModelScope.cancel()
     }

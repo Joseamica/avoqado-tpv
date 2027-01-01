@@ -123,9 +123,8 @@ class TecladoDeLaPantallaTest {
     }
 
     /**
-     * hz:2d85d6fc:D10 (N86, 1-ene): hasta Android 10 cada cambio de medidas corre su propia animación. Si las barras empiezan a esconderse con el
-     * teclado puesto (250 ms) y el teclado se guarda en ese rato (160 ms), la de las barras acababa después y regresaba la medida CON teclado:
-     * la hoja crecía y se volvía a encoger.
+     * hz:2d85d6fc:D10 (N86, 1-ene): hasta Android 10 cada cambio de medidas corre su propia animación, desde la que recuerda cada vista. Con las
+     * barras escondiéndose (250 ms) y el teclado guardándose (160 ms) a la vez, la hoja crecía y se volvía a encoger; y ya sin teclado, brincaba.
      */
     @Test
     @OptIn(ExperimentalMaterial3Api::class)
@@ -161,10 +160,12 @@ class TecladoDeLaPantallaTest {
         val vista = ventana.decorView
         val adjunto = ReflectionHelpers.getField<Any>(vista, "mAttachInfo")
         val raiz = ReflectionHelpers.getField<Any>(adjunto, "mViewRootImpl")
-        fun llegan(barra: Int, alto: Int) {
-            // Lo que el sistema le dice a la ventana: de ahí sale lo que se reparte a cada vista.
+        fun llegan(barra: Int, alto: Int, encima: Int = 0) {
+            // Lo que el sistema le dice a la ventana: de ahí sale lo que se reparte a cada vista. [encima] sólo tapa: no cambia ninguna medida.
             ReflectionHelpers.getField<Rect>(adjunto, "mContentInsets").set(0, barra, 0, alto)
             ReflectionHelpers.getField<Rect>(raiz, "mPendingContentInsets").set(0, barra, 0, alto)
+            ReflectionHelpers.getField<Rect>(adjunto, "mVisibleInsets").set(0, encima, 0, 0)
+            ReflectionHelpers.getField<Rect>(raiz, "mPendingVisibleInsets").set(0, encima, 0, 0)
             vista.requestApplyInsets()
             vista.post { vista.viewTreeObserver.dispatchOnPreDraw() } // aquí una hoja no se dibuja, y las animaciones arrancan al dibujar
         }
@@ -174,11 +175,25 @@ class TecladoDeLaPantallaTest {
         try {
             llegan(barra = 48, alto = 446)
             esperar()
+            llegan(barra = 48, alto = 446, encima = 48) // algo asoma encima mientras se escribe
+            esperar()
             assertThat(teclado.getBottom(Density(1f))).isEqualTo(446)
+            val medidas = mutableListOf<Int>()
+            vista.post(object : Runnable {
+                override fun run() {
+                    medidas += teclado.getBottom(Density(1f))
+                    if (medidas.size < 250) vista.postDelayed(this, 8)
+                }
+            })
             llegan(barra = 0, alto = 446)
             vista.postDelayed({ llegan(barra = 0, alto = 0) }, 50) // a media animación de las barras
-            esperar()
+            vista.postDelayed({ llegan(barra = 0, alto = 0, encima = 48) }, 600) // ya sin teclado, las barras asoman encima y se van
+            vista.postDelayed({ llegan(barra = 0, alto = 0) }, 1_000)
+            esperar(segundos = 3)
             assertThat(teclado.getBottom(Density(1f))).isEqualTo(0)
+            assertThat(medidas).hasSize(250)
+            // Una vez guardado, la medida del teclado no vuelve ni un cuadro: el carrito brincaba, y 1 de 18 veces se quedaba así (N86, 1-ene).
+            assertThat(medidas.dropWhile { it > 0 }.filter { it > 0 }).isEmpty()
         } finally {
             ShadowChoreographer.setFrameDelay(Duration.ofMillis(1))
         }

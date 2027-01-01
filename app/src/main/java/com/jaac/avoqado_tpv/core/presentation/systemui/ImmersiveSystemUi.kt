@@ -3,6 +3,7 @@ package com.jaac.avoqado_tpv.core.presentation.systemui
 import android.app.Activity
 import android.os.Build
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.Window
 import android.view.WindowManager
@@ -13,9 +14,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.children
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import timber.log.Timber
 
@@ -71,14 +72,18 @@ fun avisarCuandoSeGuardeElTeclado(ventana: Window) {
         if (puesto && !ahora) vista.requestApplyInsets()
         puesto = ahora
     }
-    // Ahí mismo, cada cambio de medidas corre su propia animación: la de esconder las barras, empezada con el teclado puesto, acababa después que la
-    // del teclado y regresaba la medida CON teclado. Quien va arriba de Compose se queda las animaciones y a él le llega sólo la medida final.
-    ViewCompat.setWindowInsetsAnimationCallback(
-        ventana.findViewById(android.R.id.content),
-        object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_STOP) {
-            override fun onProgress(insets: WindowInsetsCompat, runningAnimations: List<WindowInsetsAnimationCompat>) = insets
-        },
-    )
+    // Ahí mismo, la librería anima cada cambio de medidas desde la que recuerda, y cada vista recuerda la suya: la de Compose se quedaba con el
+    // teclado puesto y, al moverse las barras, la pantalla se encogía otra vez, a veces para siempre. Sin esa animación, a Compose le llega la medida
+    // de ahora y ya. Se quita antes de cada reparto, que baja de aquí hacia Compose, porque él la vuelve a poner cuando la necesita.
+    ventana.findViewById<View>(android.R.id.content).setOnApplyWindowInsetsListener { v, medidas ->
+        v.sinAnimarMedidas()
+        v.onApplyWindowInsets(medidas)
+    }
+}
+
+private fun View.sinAnimarMedidas() {
+    if (getTag(androidx.core.R.id.tag_window_insets_animation_callback) != null) ViewCompat.setWindowInsetsAnimationCallback(this, null)
+    (this as? ViewGroup)?.children?.forEach { it.sinAnimarMedidas() }
 }
 
 @Composable

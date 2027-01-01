@@ -10,6 +10,7 @@ import com.jaac.avoqado_tpv.features.tables.data.api.dto.ApplyDiscountRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.ApplyDiscountResponse
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.AvailableDiscountDto
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.AvailableDiscountsResponse
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.CompOrderRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.CompOrderResponse
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.CompOrderResult
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.DiscountApplyResult
@@ -121,6 +122,37 @@ class TablesRepositoryPhase1ActionsTest {
     @Test
     fun applyDiscount_sin_identidad_el_cuerpo_queda_como_antes() {
         assertThat(com.google.gson.Gson().toJson(ApplyDiscountRequest(discountId = "d1"))).isEqualTo("{\"discountId\":\"d1\"}")
+    }
+
+    // hz:552def0b:D1: igual la cortesía de toda la cuenta. Con otro id en la cola, el SERVIDOR volvía a dar la que un gerente ya había quitado.
+    @Test
+    fun compOrder_de_toda_la_cuenta_lleva_la_llave_del_toque_y_la_cola_usa_ESE_id() = runTest {
+        val identidad = "0a1b2c3d-4e5f-3a6b-8c7d-9e0f1a2b3c4d"
+        every { outbox.identidadUuid } returns identidad
+        val cuerpos = mutableListOf<CompOrderRequest>()
+        coEvery { api.compOrder(venueId, orderId, capture(cuerpos), any()) } throws IOException("sin respuesta")
+        val ids = mutableListOf<String>()
+        coEvery { outbox.enqueue(venueId, SyncIntentTypes.COMP_ORDER, any(), capture(ids)) } returns "intent-id"
+
+        repeat(2) { assertThat(repo.compOrder(venueId, orderId, emptyList(), "Reclamo", "staff-1").getOrThrow().queued).isTrue() }
+
+        assertThat(cuerpos.map { it.httpOperation!!.deviceId }).containsExactly(identidad, identidad)
+        assertThat(ids).isEqualTo(cuerpos.map { it.httpOperation!!.id })
+        assertThat(ids.toSet()).hasSize(2) // otro toque, otra llave
+    }
+
+    /** Un producto suelto o el PIN del gerente nunca van a la cola: su cuerpo queda como antes. */
+    @Test
+    fun compOrder_de_un_producto_o_con_PIN_no_lleva_llave() = runTest {
+        every { outbox.identidadUuid } returns "0a1b2c3d-4e5f-3a6b-8c7d-9e0f1a2b3c4d"
+        val cuerpos = mutableListOf<CompOrderRequest>()
+        coEvery { api.compOrder(venueId, orderId, capture(cuerpos), any()) } throws IOException("sin respuesta")
+
+        repo.compOrder(venueId, orderId, listOf("i1"), "Reclamo", "staff-1")
+        repo.compOrder(venueId, orderId, emptyList(), "Reclamo", "staff-1", "tok")
+
+        assertThat(cuerpos.map { it.httpOperation }).containsExactly(null, null)
+        assertThat(com.google.gson.Gson().toJson(cuerpos[1])).isEqualTo("{\"itemIds\":[],\"reason\":\"Reclamo\",\"staffId\":\"staff-1\"}")
     }
 
     /** Sin poder leer la cola no se sabe si ya espera uno: no se manda el segundo. */

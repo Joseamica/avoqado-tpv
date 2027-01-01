@@ -25,6 +25,8 @@ data class CompOrderRequest(
     val reason: String,
     val staffId: String,
     val notes: String? = null,
+    /** hz:552def0b:D1: la llave del toque; la cola usa el mismo id. Sin ella (Gson omite null), como antes. */
+    val httpOperation: HttpOperationToken? = null,
 )
 
 /**

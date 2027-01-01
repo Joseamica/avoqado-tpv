@@ -1325,7 +1325,11 @@ class TablesRepository @Inject constructor(
         ) {
             return Result.success(CompOutcome(queued = true, total = null, version = null))
         }
-        val onlineResult = if (detras) detrasDeSuSeparacion() else callCompOrder(venueId, orderId, itemIds, reason, staffId, overrideToken)
+        // hz:552def0b:D1: la misma llave en el POST y en la cola, como [applyDiscount]: si el POST entró y se perdió la respuesta, el reenvío no
+        // vuelve a dar la cortesía que un gerente quitó. Sólo la que puede ir a la cola: un producto suelto o con PIN no lleva.
+        val toque = UUID.randomUUID().toString()
+        val llave = if (itemIds.isEmpty() && overrideToken == null) syncOutbox.identidadUuid?.let { HttpOperationToken(id = toque, deviceId = it) } else null
+        val onlineResult = if (detras) detrasDeSuSeparacion() else callCompOrder(venueId, orderId, CompOrderRequest(itemIds, reason, staffId, httpOperation = llave), overrideToken)
         onlineResult.onSuccess { result ->
             return Result.success(CompOutcome(queued = false, total = result.total, version = result.version))
         }
@@ -1353,7 +1357,7 @@ class TablesRepository @Inject constructor(
                     addProperty("orderId", orderId)
                     addProperty("reason", reason)
                 }
-                syncOutbox.enqueue(venueId, SyncIntentTypes.COMP_ORDER, payload)
+                syncOutbox.enqueue(venueId, SyncIntentTypes.COMP_ORDER, payload, id = toque)
                 Timber.i("📤 [Tables] Sin conexión — COMP_ORDER (toda la cuenta) encolado (venue=%s, order=%s)", venueId, orderId)
                 Result.success(CompOutcome(queued = true, total = null, version = null))
             }
@@ -1365,12 +1369,10 @@ class TablesRepository @Inject constructor(
     private suspend fun callCompOrder(
         venueId: String,
         orderId: String,
-        itemIds: List<String>,
-        reason: String,
-        staffId: String,
+        cuerpo: CompOrderRequest,
         overrideToken: String?,
     ): Result<com.jaac.avoqado_tpv.features.tables.data.api.dto.CompOrderResult> = try {
-        val response = api.compOrder(venueId, orderId, CompOrderRequest(itemIds = itemIds, reason = reason, staffId = staffId), overrideToken)
+        val response = api.compOrder(venueId, orderId, cuerpo, overrideToken)
         val data = response.body()?.data
         if (response.isSuccessful && data != null) {
             Result.success(data)

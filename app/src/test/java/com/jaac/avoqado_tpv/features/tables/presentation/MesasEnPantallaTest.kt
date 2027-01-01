@@ -847,6 +847,24 @@ class MesasEnPantallaTest {
         assertThat(regalados).containsExactly("cafe")
     }
 
+    /** hz:nube0000:na12cf2a: lo «Por sincronizar» se ve en la cuenta y también se regala: la hoja lo cuenta. */
+    @Test
+    fun la_cortesia_de_toda_la_cuenta_cuenta_tambien_lo_que_esta_por_sincronizar() {
+        val deUno = OrderDetail(id = "orden-1", items = listOf(OrderDetailItem(id = "cafe", productName = "Café", total = BigDecimal("45.00"))))
+        val conInternet = mutableStateOf(false)
+        val hoja = nodos(enVentana = true) {
+            CompOrderSheet(
+                deUno, isComping = false, isOnline = conInternet.value, onDismiss = {}, onConfirmWhole = {}, onConfirmItems = { _, _ -> },
+                porLlegar = listOf(PendingRoundCart.Line(productId = "te", name = "Té", unitPrice = BigDecimal("25.00"), quantity = 2)),
+            )
+        }
+        assertThat(hoja.textos()).contains("Todo lo de esta cuenta (3 productos) queda en $0.00.")
+
+        // Con internet la cortesía sale sin esperar a la cola: lo que no ha subido no se promete.
+        conInternet.value = true
+        assertThat(laVentanaAhora().textos()).contains("Todo lo de esta cuenta (1 producto) queda en $0.00.")
+    }
+
     /** hz:2eb4740a:D13: se regala lo que el cliente iba a pagar, no el precio de lista. */
     @Test
     fun D13_la_cortesia_dice_lo_que_se_cobraba_por_cada_producto() {

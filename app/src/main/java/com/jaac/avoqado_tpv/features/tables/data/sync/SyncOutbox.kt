@@ -135,6 +135,7 @@ class SyncOutbox @Inject constructor(
             id = id,
             venueId = venueId,
             seq = 0, // reemplazado dentro de insertWithSeq, dentro de la misma transacción
+            createdAt = reloj.ahora(),
             type = type,
             payloadJson = gson.toJson(
                 payload.deepCopy().apply {
@@ -341,8 +342,9 @@ class SyncOutbox @Inject constructor(
      * `CancellationException` se repropaga sin tocar nada — el batch se queda
      * como estaba, listo para el próximo trigger.
      *
-     * D6 (14-nov): tras reinstalar la app (o borrar sus datos, o regresar a una versión anterior, que borra la base), la
-     * cola vuelve a contar desde 1 y el server rechaza por número (`STALE_DEVICE_SEQUENCE`, con `details.latestSeq`,
+     * D6 (14-nov): RESPALDO desde hz:72be07e6:D7, que numera por reloj ([SyncIntentDao.insertWithSeq]) y ya no choca al reinstalar; esto
+     * queda para un reloj atrasado o adelantado y para lo encolado antes de D7. Tras reinstalar la app (o borrar sus datos, o regresar a una
+     * versión anterior, que borra la base), la cola volvía a contar desde 1 y el server rechaza por número (`STALE_DEVICE_SEQUENCE`, con `details.latestSeq`,
      * antes de aplicar nada). Si `latestSeq` es MAYOR que cualquier número de esta base, ese número es de otra base (la
      * instalación vieja): todo lo que esta base mandó se rechazó sin aplicarse ni apartarse. Sólo entonces, y sólo si
      * el envío llevó toda la cola en espera y nada de esta respuesta entró antes del rechazo, la cola en espera se

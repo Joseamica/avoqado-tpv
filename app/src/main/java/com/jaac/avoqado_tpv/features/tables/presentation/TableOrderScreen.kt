@@ -407,6 +407,7 @@ fun TableOrderScreen(
                 compTriggered = true
                 viewModel.compItems(itemIds, reason)
             },
+            porLlegar = queuedLines + recienEnviadas,
         )
     }
 

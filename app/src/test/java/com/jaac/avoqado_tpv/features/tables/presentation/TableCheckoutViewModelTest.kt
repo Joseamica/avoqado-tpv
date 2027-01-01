@@ -1796,7 +1796,7 @@ class TableCheckoutViewModelTest {
         tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal("100.00")))
         coEvery { repository.getOrder(venueId, "orden-1") } returns
             Result.success(OrderDetail(id = "orden-1", total = BigDecimal("100.00"), amountLeft = BigDecimal("100.00")))
-        coEvery { repository.applyDiscount(venueId, "orden-1", "d1") } returns
+        coEvery { repository.applyDiscount(venueId, "orden-1", "d1", any(), any(), any()) } returns
             Result.success(TablesRepository.DiscountOutcome(queued = true, amount = null, newOrderTotal = null))
         val viewModel = createViewModel()
 
@@ -1804,7 +1804,7 @@ class TableCheckoutViewModelTest {
 
         assertThat(viewModel.state.value.notice).contains("Sin conexión")
         assertThat(viewModel.state.value.errorMessage).isNull()
-        coVerify(exactly = 1) { repository.applyDiscount(venueId, "orden-1", "d1") }
+        coVerify(exactly = 1) { repository.applyDiscount(venueId, "orden-1", "d1", any(), any(), any()) }
     }
 
     // D2 (hz:2a215c44:D2): un descuento de categoría sin red ya no dice «guardado»: dice que no se pudo confirmar y que revise la cuenta.
@@ -1821,7 +1821,7 @@ class TableCheckoutViewModelTest {
                 ),
             ),
         )
-        coEvery { repository.applyDiscount(venueId, "orden-1", "d2", false) } returns
+        coEvery { repository.applyDiscount(venueId, "orden-1", "d2", false, any(), any()) } returns
             Result.failure(TablesRepository.ScopedDiscountRequiresConnectionException())
         val viewModel = createViewModel()
         viewModel.loadAvailableDiscounts()
@@ -1835,7 +1835,7 @@ class TableCheckoutViewModelTest {
             .isEqualTo("Sin conexión: no pudimos confirmar el descuento. Cuando la cuenta se sincronice, revisa el total: si el descuento falta y todavía corresponde, dalo otra vez.")
         assertThat(viewModel.state.value.notice ?: "").doesNotContain("guardado")
         assertThat(viewModel.state.value.errorMessage).isNull()
-        coVerify(exactly = 1) { repository.applyDiscount(venueId, "orden-1", "d2", false) }
+        coVerify(exactly = 1) { repository.applyDiscount(venueId, "orden-1", "d2", false, any(), any()) }
         viewModel.loadAvailableDiscounts()
         assertThat(viewModel.state.value.descuentoSinConexion).isNotNull()
 
@@ -1851,7 +1851,7 @@ class TableCheckoutViewModelTest {
         coEvery { repository.getOrder(venueId, "orden-1") } returns
             Result.success(OrderDetail(id = "orden-1", total = BigDecimal("100.00"), amountLeft = BigDecimal("100.00")))
         val enCamino = kotlinx.coroutines.CompletableDeferred<Result<TablesRepository.DiscountOutcome>>()
-        coEvery { repository.applyDiscount(venueId, "orden-1", "d1") } coAnswers { enCamino.await() }
+        coEvery { repository.applyDiscount(venueId, "orden-1", "d1", any(), any(), any()) } coAnswers { enCamino.await() }
         val viewModel = createViewModel()
         viewModel.applyDiscount("d1")
 
@@ -1869,7 +1869,7 @@ class TableCheckoutViewModelTest {
         coEvery { repository.getOrder(venueId, "orden-1") } returns
             Result.success(OrderDetail(id = "orden-1", total = BigDecimal("100.00"), amountLeft = BigDecimal("100.00")))
         val enCamino = kotlinx.coroutines.CompletableDeferred<Result<TablesRepository.DiscountOutcome>>()
-        coEvery { repository.applyDiscount(venueId, "orden-1", "d1") } coAnswers { enCamino.await() }
+        coEvery { repository.applyDiscount(venueId, "orden-1", "d1", any(), any(), any()) } coAnswers { enCamino.await() }
         val viewModel = createViewModel()
         var ahora = 1_000L
         viewModel.reloj = { ahora }
@@ -1899,7 +1899,7 @@ class TableCheckoutViewModelTest {
         tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal("100.00")))
         coEvery { repository.getOrder(venueId, "orden-1") } returns
             Result.success(OrderDetail(id = "orden-1", total = BigDecimal("100.00"), amountLeft = BigDecimal("100.00")))
-        coEvery { repository.applyDiscount(venueId, "orden-1", "d1") } returns
+        coEvery { repository.applyDiscount(venueId, "orden-1", "d1", any(), any(), any()) } returns
             Result.failure(com.jaac.avoqado_tpv.core.data.network.BackendHttpException(statusCode = 400, message = "Ese descuento ya está aplicado a la cuenta"))
         val viewModel = createViewModel()
 
@@ -3040,7 +3040,7 @@ class TableCheckoutViewModelTest {
         val lecturas = List(3) { CompletableDeferred<Result<OrderDetail>>() }
         var van = 0
         coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { lecturas[van++].await() }
-        coEvery { repository.applyDiscount(venueId, "orden-1", "d1") } returns
+        coEvery { repository.applyDiscount(venueId, "orden-1", "d1", any(), any(), any()) } returns
             Result.success(TablesRepository.DiscountOutcome(queued = false, amount = BigDecimal("10.00"), newOrderTotal = BigDecimal("90.00")))
         lecturas[0].complete(cuentaD92("100.00"))
         val viewModel = createViewModel()
@@ -3111,7 +3111,7 @@ class TableCheckoutViewModelTest {
     fun D92_aplicar_descuento_con_exito_y_la_relectura_falla_no_cobra_con_la_cuenta_de_antes() = runTest {
         tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal("100.00")))
         coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(cuentaD92("100.00"), Result.failure(IOException("sin red")))
-        coEvery { repository.applyDiscount(venueId, "orden-1", "d1") } returns
+        coEvery { repository.applyDiscount(venueId, "orden-1", "d1", any(), any(), any()) } returns
             Result.success(TablesRepository.DiscountOutcome(queued = false, amount = BigDecimal("10.00"), newOrderTotal = BigDecimal("90.00")))
         val viewModel = createViewModel()
 

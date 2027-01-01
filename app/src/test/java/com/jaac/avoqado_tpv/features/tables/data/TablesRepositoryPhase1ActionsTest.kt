@@ -6,6 +6,7 @@ import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.core.data.network.PermisoRequeridoException
 import com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository
 import com.jaac.avoqado_tpv.features.tables.data.api.TablesApiService
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.ApplyDiscountRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.ApplyDiscountResponse
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.AvailableDiscountDto
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.AvailableDiscountsResponse
@@ -20,6 +21,7 @@ import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.coVerifyOrder
+import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import kotlinx.coroutines.test.runTest
@@ -55,6 +57,7 @@ class TablesRepositoryPhase1ActionsTest {
         clearMocks(api, outbox)
         coEvery { outbox.enqueue(any(), any(), any(), any()) } returns "intent-id"
         coEvery { outbox.vivasQueMencionan(any(), any()) } returns emptyList()
+        every { outbox.identidadUuid } returns null
         repo = TablesRepository(api, outbox, permissions, mockk(relaxed = true), mockk(relaxed = true))
     }
 
@@ -96,6 +99,52 @@ class TablesRepositoryPhase1ActionsTest {
 
         assertThat(result.isFailure).isTrue()
         coVerify(exactly = 0) { outbox.enqueue(any(), any(), any(), any()) }
+    }
+
+    // hz:nube0000:na12cf2a: la llave del toque, igual que el cargo por servicio (hz:6d7988af:D4).
+    @Test
+    fun applyDiscount_el_POST_lleva_la_llave_del_toque_y_la_cola_usa_ESE_id() = runTest {
+        val identidad = "0a1b2c3d-4e5f-3a6b-8c7d-9e0f1a2b3c4d"
+        every { outbox.identidadUuid } returns identidad
+        val cuerpo = slot<ApplyDiscountRequest>()
+        coEvery { api.applyDiscount(venueId, orderId, capture(cuerpo)) } throws IOException("sin respuesta")
+        val id = slot<String>()
+        coEvery { outbox.enqueue(venueId, SyncIntentTypes.APPLY_DISCOUNT, any(), capture(id)) } returns "intent-id"
+
+        assertThat(repo.applyDiscount(venueId, orderId, "d1").getOrThrow().queued).isTrue()
+
+        val llave = cuerpo.captured.httpOperation!!
+        assertThat(llave.deviceId).isEqualTo(identidad)
+        assertThat(id.captured).isEqualTo(llave.id)
+    }
+
+    @Test
+    fun applyDiscount_sin_identidad_el_cuerpo_queda_como_antes() {
+        assertThat(com.google.gson.Gson().toJson(ApplyDiscountRequest(discountId = "d1"))).isEqualTo("{\"discountId\":\"d1\"}")
+    }
+
+    /** Sin poder leer la cola no se sabe si ya espera uno: no se manda el segundo. */
+    @Test
+    fun applyDiscount_con_la_cola_ilegible_no_manda_ni_encola() = runTest {
+        coEvery { outbox.vivasQueMencionan(any(), any()) } throws IllegalStateException("cola ilegible")
+
+        assertThat(repo.applyDiscount(venueId, orderId, "d1").isFailure).isTrue()
+
+        coVerify(exactly = 0) { api.applyDiscount(any(), any(), any()) }
+        coVerify(exactly = 0) { outbox.enqueue(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun con_mas_de_500_renglones_la_lista_no_viaja_y_vacia_si() = runTest {
+        coEvery { api.compOrder(venueId, orderId, any(), null) } throws IOException("sin red")
+        val datos = mutableListOf<JsonObject>()
+        coEvery { outbox.enqueue(venueId, SyncIntentTypes.COMP_ORDER, capture(datos), any()) } returns "intent-id"
+
+        repo.compOrder(venueId, orderId, emptyList(), "Reclamo", "staff-1", vistos = List(501) { "i$it" })
+        repo.compOrder(venueId, orderId, emptyList(), "Reclamo", "staff-1", vistos = emptyList())
+
+        assertThat(datos[0].has("baseItemIds")).isFalse()
+        assertThat(datos[1].getAsJsonArray("baseItemIds")).isEmpty()
     }
 
     // D2 (hz:2a215c44:D2): el reenvío del SERVIDOR sólo sabe APLICAR descuentos de TODA la cuenta; de uno de producto, categoría,

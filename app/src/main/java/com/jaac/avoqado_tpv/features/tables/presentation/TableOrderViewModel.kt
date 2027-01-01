@@ -1280,6 +1280,7 @@ class TableOrderViewModel @Inject constructor(
         if (_isComping.value) return
 
         _isComping.value = true
+        val vistos = _check.value?.let { cuenta -> cuenta.items.map { it.id } + pendingCart.llavesPorLlegar(session.orderId) }
         viewModelScope.launch {
             try {
                 val resultado = conGerente(
@@ -1291,7 +1292,9 @@ class TableOrderViewModel @Inject constructor(
                         separarCuenta.cobroPorSubir(vId, session, _check.value)?.let { Autorizacion.Negada(it) }
                             ?: autorizacionDeGerente.paraCortesia(vId, MOTIVO_PIN_CORTESIA, forzar)
                     },
-                    accion = { token -> repository.compOrder(vId, session.orderId, itemIds.toList(), reason, staffId, token) },
+                    accion = { token ->
+                        repository.compOrder(vId, session.orderId, itemIds.toList(), reason, staffId, token, vistos, session.localOrderId)
+                    },
                 ) ?: return@launch
                 resultado.fold(
                     onSuccess = { outcome ->

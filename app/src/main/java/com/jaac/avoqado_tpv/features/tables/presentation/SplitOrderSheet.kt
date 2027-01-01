@@ -24,8 +24,8 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.pesos
 import java.math.BigDecimal
 
 /** «3 productos»: las piezas, no los renglones («2× Café» son dos). */
-internal fun contarProductos(items: List<OrderDetailItem>): String =
-    items.sumOf { it.quantity }.let { if (it == 1) "1 producto" else "$it productos" }
+internal fun contarProductos(items: List<OrderDetailItem>, otros: Int = 0): String =
+    (items.sumOf { it.quantity } + otros).let { if (it == 1) "1 producto" else "$it productos" }
 
 /** Lo que pagan en total los [items]; lo regalado, nada. */
 internal fun sumaDe(items: List<OrderDetailItem>): BigDecimal =

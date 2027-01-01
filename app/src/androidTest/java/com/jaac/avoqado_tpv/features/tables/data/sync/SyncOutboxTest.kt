@@ -44,7 +44,8 @@ class SyncOutboxTest {
         outbox = SyncOutbox(
             dao = dao,
             api = UnimplementedTablesApiService,
-            secureStorage = storage, shiftRepository = shifts)
+            secureStorage = storage, shiftRepository = shifts,
+            reloj = RelojDeLaCola().apply { ahora = { 0L } }) // sin hora: 1, 2, 3…
     }
 
     @After

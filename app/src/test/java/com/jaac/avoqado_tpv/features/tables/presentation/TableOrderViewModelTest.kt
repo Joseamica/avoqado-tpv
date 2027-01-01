@@ -1140,7 +1140,7 @@ class TableOrderViewModelTest {
     fun compWholeOrder_encolado_sin_red_se_ve_como_pendiente_NUNCA_error() = runTest {
         tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
         coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1"))
-        coEvery { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo del cliente", "staff-1") } returns
+        coEvery { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo del cliente", "staff-1", null, any(), any()) } returns
             Result.success(TablesRepository.CompOutcome(queued = true, total = null, version = null))
         val viewModel = createViewModel()
 
@@ -1187,7 +1187,7 @@ class TableOrderViewModelTest {
     fun compItems_sin_red_se_rechaza_con_razon_clara_NUNCA_se_ve_como_pendiente() = runTest {
         tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
         coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1"))
-        coEvery { repository.compOrder(venueId, "orden-1", listOf("i1"), "Error de entrada", "staff-1") } returns
+        coEvery { repository.compOrder(venueId, "orden-1", listOf("i1"), "Error de entrada", "staff-1", null, any(), any()) } returns
             Result.failure(TablesRepository.ItemCompRequiresConnectionException())
         val viewModel = createViewModel()
 
@@ -1205,7 +1205,7 @@ class TableOrderViewModelTest {
 
         viewModel.compItems(emptySet(), "Error de entrada")
 
-        coVerify(exactly = 0) { repository.compOrder(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repository.compOrder(any(), any(), any(), any(), any(), any(), any(), any()) }
         assertThat(viewModel.error.value).isNotNull()
     }
 
@@ -2319,20 +2319,20 @@ class TableOrderViewModelTest {
 
     @Test
     fun con_permiso_no_pide_pin_ni_manda_header() = runTest {
-        coEvery { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", null) } returns okComp
+        coEvery { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", null, any(), any()) } returns okComp
         val viewModel = conCuenta()
 
         viewModel.compWholeOrder("Reclamo")
 
         coVerify(exactly = 1) { autorizacion.paraCortesia(venueId, "Para dar esta cortesía", false) }
-        coVerify(exactly = 1) { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", null) }
+        coVerify(exactly = 1) { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", null, any(), any()) }
         assertThat(viewModel.notice.value).isEqualTo("Cortesía aplicada")
     }
 
     /** hz:9a3fa1e1:D4 (N86, 23-dic): con internet lento, «Cortesía aplicada» salía junto a «Cobrar $119.00» mientras se releía. */
     @Test
     fun D4_tras_la_cortesia_la_cuenta_de_antes_no_vale_hasta_releerla() = runTest {
-        coEvery { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", null) } returns okComp
+        coEvery { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", null, any(), any()) } returns okComp
         val viewModel = conCuenta()
         val relectura = CompletableDeferred<Result<OrderDetail>>()
         coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { relectura.await() }
@@ -2348,7 +2348,7 @@ class TableOrderViewModelTest {
     /** Auditoría r5 #2: la lectura que ya iba en camino al dar la cortesía trae la cuenta de antes; la que la confirma es la siguiente. */
     @Test
     fun D4_una_lectura_que_salio_antes_de_la_cortesia_no_la_da_por_releida() = runTest {
-        coEvery { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", null) } returns okComp
+        coEvery { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", null, any(), any()) } returns okComp
         val viewModel = conCuenta()
         val lecturas = ArrayDeque(List(2) { CompletableDeferred<Result<OrderDetail>>() })
         val pedidas = lecturas.toList()
@@ -2366,12 +2366,12 @@ class TableOrderViewModelTest {
     @Test
     fun sin_permiso_pide_pin_y_manda_token() = runTest {
         coEvery { autorizacion.paraCortesia(venueId, any(), false) } returns Autorizacion.ConPin("tok-1")
-        coEvery { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", "tok-1") } returns okComp
+        coEvery { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", "tok-1", any(), any()) } returns okComp
         val viewModel = conCuenta()
 
         viewModel.compWholeOrder("Reclamo")
 
-        coVerify(exactly = 1) { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", "tok-1") }
+        coVerify(exactly = 1) { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", "tok-1", any(), any()) }
         assertThat(viewModel.error.value).isNull()
     }
 
@@ -2382,7 +2382,7 @@ class TableOrderViewModelTest {
 
         viewModel.compWholeOrder("Reclamo")
 
-        coVerify(exactly = 0) { repository.compOrder(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repository.compOrder(any(), any(), any(), any(), any(), any(), any(), any()) }
         assertThat(viewModel.error.value).isEqualTo("Esta cortesía la da un gerente con su sesión")
         assertThat(viewModel.isComping.value).isFalse()
     }
@@ -2394,21 +2394,21 @@ class TableOrderViewModelTest {
 
         viewModel.compWholeOrder("Reclamo")
 
-        coVerify(exactly = 0) { repository.compOrder(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repository.compOrder(any(), any(), any(), any(), any(), any(), any(), any()) }
         assertThat(viewModel.error.value).isNull()
         assertThat(viewModel.isComping.value).isFalse()
 
         // una segunda cortesía sí arranca
         coEvery { autorizacion.paraCortesia(venueId, any(), false) } returns Autorizacion.NoHaceFalta
-        coEvery { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", null) } returns okComp
+        coEvery { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", null, any(), any()) } returns okComp
         viewModel.compWholeOrder("Reclamo")
-        coVerify(exactly = 1) { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", null) }
+        coVerify(exactly = 1) { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", null, any(), any()) }
     }
 
     @Test
     fun no_confirmada_muestra_el_texto_y_recarga_la_cuenta() = runTest {
         coEvery { autorizacion.paraCortesia(venueId, any(), false) } returns Autorizacion.ConPin("tok-1")
-        coEvery { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", "tok-1") } returns
+        coEvery { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", "tok-1", any(), any()) } returns
             Result.failure(TablesRepository.NoConfirmadaException())
         val viewModel = conCuenta()
         clearMocks(repository, answers = false, recordedCalls = true)
@@ -2422,31 +2422,31 @@ class TableOrderViewModelTest {
 
     @Test
     fun `403_orders_comp_tras_NoHaceFalta_pide_pin_forzado_y_reintenta_una_vez`() = runTest {
-        coEvery { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", null) } returns
+        coEvery { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", null, any(), any()) } returns
             Result.failure(PermisoRequeridoException("orders:comp", true, "x"))
         coEvery { autorizacion.paraCortesia(venueId, any(), true) } returns Autorizacion.ConPin("tok-2")
-        coEvery { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", "tok-2") } returns okComp
+        coEvery { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", "tok-2", any(), any()) } returns okComp
         val viewModel = conCuenta()
 
         viewModel.compWholeOrder("Reclamo")
 
         coVerify(exactly = 1) { autorizacion.paraCortesia(venueId, "Para dar esta cortesía", true) }
-        coVerify(exactly = 1) { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", "tok-2") }
+        coVerify(exactly = 1) { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", "tok-2", any(), any()) }
         assertThat(viewModel.notice.value).isEqualTo("Cortesía aplicada")
     }
 
     @Test
     fun segundo_403_no_reintenta_otra_vez_y_muestra_el_texto() = runTest {
         val e = PermisoRequeridoException("orders:comp", true, "Esta cortesía la da un gerente con su sesión")
-        coEvery { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", null) } returns Result.failure(e)
+        coEvery { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", null, any(), any()) } returns Result.failure(e)
         coEvery { autorizacion.paraCortesia(venueId, any(), true) } returns Autorizacion.ConPin("tok-2")
-        coEvery { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", "tok-2") } returns Result.failure(e)
+        coEvery { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", "tok-2", any(), any()) } returns Result.failure(e)
         val viewModel = conCuenta()
 
         viewModel.compWholeOrder("Reclamo")
 
         coVerify(exactly = 1) { autorizacion.paraCortesia(venueId, any(), true) }
-        coVerify(exactly = 2) { repository.compOrder(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 2) { repository.compOrder(any(), any(), any(), any(), any(), any(), any(), any()) }
         assertThat(viewModel.error.value).isEqualTo("No pudimos confirmar la cortesía. Revisa la cuenta")
         assertThat(viewModel.isComping.value).isFalse()
     }
@@ -2454,7 +2454,7 @@ class TableOrderViewModelTest {
     @Test
     fun conPin_primer_intento_403_es_NoConfirmada_recarga_y_no_pide_otra_vez() = runTest {
         coEvery { autorizacion.paraCortesia(venueId, any(), false) } returns Autorizacion.ConPin("tok-1")
-        coEvery { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", "tok-1") } returns
+        coEvery { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", "tok-1", any(), any()) } returns
             Result.failure(PermisoRequeridoException("orders:comp", true, "x"))
         val viewModel = conCuenta()
         clearMocks(repository, answers = false, recordedCalls = true)
@@ -2470,9 +2470,9 @@ class TableOrderViewModelTest {
     @Test
     fun NoHaceFalta_403_luego_ConPin_403_es_NoConfirmada_recarga_y_sin_tercera_llamada() = runTest {
         val e = PermisoRequeridoException("orders:comp", true, "x")
-        coEvery { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", null) } returns Result.failure(e)
+        coEvery { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", null, any(), any()) } returns Result.failure(e)
         coEvery { autorizacion.paraCortesia(venueId, any(), true) } returns Autorizacion.ConPin("tok-2")
-        coEvery { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", "tok-2") } returns Result.failure(e)
+        coEvery { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", "tok-2", any(), any()) } returns Result.failure(e)
         val viewModel = conCuenta()
         clearMocks(repository, answers = false, recordedCalls = true)
 
@@ -2480,12 +2480,12 @@ class TableOrderViewModelTest {
 
         assertThat(viewModel.error.value).isEqualTo("No pudimos confirmar la cortesía. Revisa la cuenta")
         coVerify(atLeast = 1) { repository.getOrder(venueId, "orden-1") }
-        coVerify(exactly = 2) { repository.compOrder(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 2) { repository.compOrder(any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
     fun forzada_cancelada_es_silenciosa_e_isComping_false() = runTest {
-        coEvery { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", null) } returns
+        coEvery { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", null, any(), any()) } returns
             Result.failure(PermisoRequeridoException("orders:comp", true, "x"))
         coEvery { autorizacion.paraCortesia(venueId, any(), true) } returns Autorizacion.Cancelada
         val viewModel = conCuenta()
@@ -2494,7 +2494,7 @@ class TableOrderViewModelTest {
 
         assertThat(viewModel.error.value).isNull()
         assertThat(viewModel.isComping.value).isFalse()
-        coVerify(exactly = 1) { repository.compOrder(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { repository.compOrder(any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -2556,7 +2556,7 @@ class TableOrderViewModelTest {
         runCurrent()
         assertThat(terminadas).containsExactly(0, 1, 2, 3).inOrder()
         assertThat(avisos).containsExactly(null, textoNegada, null, textoNegada).inOrder()
-        coVerify(exactly = 0) { repository.compOrder(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repository.compOrder(any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test

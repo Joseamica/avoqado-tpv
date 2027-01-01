@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.ordering.data.repository
 
+import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.features.ordering.data.api.CustomerApiService
 import com.jaac.avoqado_tpv.features.ordering.data.dto.AnticiposSinUsarResponse
 import com.jaac.avoqado_tpv.features.ordering.data.dto.QuickCreateCustomerRequest
@@ -107,7 +108,7 @@ class CustomerRepositoryImpl @Inject constructor(
             } else {
                 val error = "Failed to search customers: HTTP ${response.code()}"
                 Timber.e("❌ $error")
-                Result.failure(Exception(error))
+                Result.failure(BackendHttpException(response.code(), error))
             }
         } catch (e: Exception) {
             Timber.e(e, "❌ Error searching customers")
@@ -158,7 +159,7 @@ class CustomerRepositoryImpl @Inject constructor(
             } else {
                 val error = "Failed to get recent customers: HTTP ${response.code()}"
                 Timber.e("❌ $error")
-                Result.failure(Exception(error))
+                Result.failure(BackendHttpException(response.code(), error))
             }
         } catch (e: Exception) {
             Timber.e(e, "❌ Error getting recent customers")

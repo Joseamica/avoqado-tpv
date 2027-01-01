@@ -131,10 +131,10 @@ class PaymentTransactionsViewModel @Inject constructor(
             _uiState.value = _uiState.value.copy(isLoading = true, message = null)
             val result = adapter.sendTicketEmail(transaction, email)
             result.fold(
-                onSuccess = { response ->
+                onSuccess = {
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
-                        message = "Email enviado: $response",
+                        message = "Ticket enviado por correo",
                     )
                 },
                 onFailure = { error ->

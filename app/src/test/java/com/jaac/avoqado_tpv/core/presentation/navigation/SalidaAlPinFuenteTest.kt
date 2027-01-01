@@ -72,10 +72,10 @@ class SalidaAlPinFuenteTest {
         assertTrue(devolucion.contains("if (salidaAlPinPendiente != null)"))
     }
 
-    @Test fun `Email y WhatsApp se apagan con su razon si la sesion se cerro`() {
+    @Test fun `Correo y WhatsApp se apagan con su razon si la sesion se cerro`() {
         val pantalla = File("src/main/java/com/jaac/avoqado_tpv/features/payment/presentation/PaymentScreen.kt").readText()
         assertTrue(pantalla.contains("val receiptActionsAwaitingSync = pendingSyncMessage != null || sesionCerrada"))
-        assertTrue(pantalla.contains("Para enviarlo por Email o WhatsApp, entra con tu PIN"))
+        assertTrue(pantalla.contains("Para enviarlo por correo o WhatsApp, entra con tu PIN"))
         assertTrue(navegacion.contains("sesionCerrada = salidaAlPinPendiente != null"))
     }
 

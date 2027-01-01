@@ -1,5 +1,8 @@
 package com.jaac.avoqado_tpv.features.checkout.presentation
 
+import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
+import com.jaac.avoqado_tpv.features.payment.presentation.components.NO_SE_PUDO_BUSCAR_CLIENTE
+import com.jaac.avoqado_tpv.features.payment.presentation.components.SIN_PERMISO_DE_VER_CLIENTES
 import com.jaac.avoqado_tpv.soltarMain
 import androidx.lifecycle.viewModelScope
 import com.jaac.avoqado_tpv.core.data.local.dao.PendingPaymentDao
@@ -641,6 +644,89 @@ class CheckoutViewModelTest {
 
         assertEquals("", viewModel.customerSearchQuery.value)
         assertTrue(viewModel.customerResults.value.isEmpty())
+
+        viewModel.viewModelScope.cancel()
+    }
+
+    // hz:2d85d6fc:D13: con el servidor sin contestar, la hoja decía «Sin resultados», como si la clienta no estuviera registrada.
+    @Test
+    fun `una busqueda de cliente que falla lo dice, y Reintentar repite lo escrito`() = runTest {
+        coEvery { customerRepository.searchCustomers("venue-1", "Lupita", any()) } returns
+            Result.failure(java.net.SocketTimeoutException("timeout"))
+        val viewModel = createViewModel()
+
+        viewModel.updateCustomerSearchQuery("Lupita")
+        assertEquals(NO_SE_PUDO_BUSCAR_CLIENTE, viewModel.falloBusquedaDeClientes.value)
+        assertFalse(viewModel.isSearchingCustomers.value)
+
+        coEvery { customerRepository.searchCustomers("venue-1", "Lupita", any()) } returns
+            Result.success(listOf(fakeCustomer(id = "c-9", firstName = "Lupita", phone = "555")))
+        viewModel.reintentarBusquedaDeClientes()
+        assertNull(viewModel.falloBusquedaDeClientes.value)
+        assertEquals("c-9", viewModel.customerResults.value.single().id)
+
+        viewModel.viewModelScope.cancel()
+    }
+
+    // Sin el permiso «ver clientes» también decía «Sin resultados», y «revisa la conexión» sería falso.
+    @Test
+    fun `sin permiso de ver clientes se dice eso, no que falle la conexion`() = runTest {
+        coEvery { customerRepository.searchCustomers("venue-1", "Lupita", any()) } returns
+            Result.failure(BackendHttpException(403, "HTTP 403"))
+        val viewModel = createViewModel()
+
+        viewModel.updateCustomerSearchQuery("Lupita")
+        assertEquals(SIN_PERMISO_DE_VER_CLIENTES, viewModel.falloBusquedaDeClientes.value)
+
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `los recientes que fallan tambien lo dicen, y una lista vacia de verdad no`() = runTest {
+        coEvery { customerRepository.getRecentCustomers("venue-1", any()) } returns Result.failure(java.io.IOException("sin respuesta"))
+        val viewModel = createViewModel()
+
+        viewModel.loadRecentCustomers()
+        assertEquals(NO_SE_PUDO_BUSCAR_CLIENTE, viewModel.falloBusquedaDeClientes.value)
+
+        viewModel.updateCustomerSearchQuery("Nadie") // el servidor contesta que no hay nadie
+        assertNull(viewModel.falloBusquedaDeClientes.value)
+        assertTrue(viewModel.customerResults.value.isEmpty())
+
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `si la red se cae a media busqueda tampoco dice que no existe`() = runTest {
+        coEvery { customerRepository.getRecentCustomers("venue-1", any()) } returns
+            Result.success(listOf(fakeCustomer(id = "c-1", firstName = "Nadia", phone = "555")))
+        val respuesta = CompletableDeferred<Result<List<Customer>>>()
+        coEvery { customerRepository.searchCustomers("venue-1", "Lupita", any()) } coAnswers { respuesta.await() }
+        val viewModel = createViewModel()
+
+        viewModel.loadRecentCustomers()
+        assertEquals("Nadia", viewModel.customerResults.value.single().firstName)
+        viewModel.updateCustomerSearchQuery("Lupita")
+        connectionStateManager.setInternetConnected(false)
+        respuesta.complete(Result.success(emptyList()))
+        assertEquals(NO_SE_PUDO_BUSCAR_CLIENTE, viewModel.falloBusquedaDeClientes.value)
+        assertTrue("los recientes no son la respuesta de «Lupita»", viewModel.customerResults.value.isEmpty())
+
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `cerrar la hoja corta la busqueda, y lo que llega tarde no cae en la siguiente`() = runTest {
+        val respuesta = CompletableDeferred<Result<List<Customer>>>()
+        coEvery { customerRepository.searchCustomers("venue-1", "Lupita", any()) } coAnswers { respuesta.await() }
+        val viewModel = createViewModel()
+
+        viewModel.updateCustomerSearchQuery("Lupita")
+        assertTrue(viewModel.isSearchingCustomers.value)
+        viewModel.clearCustomerSearch()
+        assertFalse(viewModel.isSearchingCustomers.value)
+        respuesta.complete(Result.failure(java.net.SocketTimeoutException("timeout")))
+        assertNull(viewModel.falloBusquedaDeClientes.value)
 
         viewModel.viewModelScope.cancel()
     }

@@ -335,6 +335,8 @@ fun WhatsAppReceiptDialog(
                                     .padding(vertical = 4.dp),
                                 textAlign = TextAlign.Center,
                             )
+                        } else if (searchQuery.length >= 2 && customerSearchState is CustomerSearchState.Error) {
+                            FalloAlBuscarCliente(customerSearchState.message, onReintentar = { onSearchCustomer(searchQuery) })
                         }
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

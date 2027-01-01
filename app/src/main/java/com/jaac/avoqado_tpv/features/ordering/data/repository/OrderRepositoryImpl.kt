@@ -1043,7 +1043,7 @@ class OrderRepositoryImpl @Inject constructor(
                 }
             } else {
                 val errorMessage = when (response.code()) {
-                    400 -> "Se requiere al menos nombre, teléfono o email."
+                    400 -> "Se requiere al menos nombre, teléfono o correo."
                     401 -> "No autorizado. Por favor inicia sesión nuevamente."
                     403 -> "No tienes permiso para modificar esta cuenta."
                     404 -> "Cuenta no encontrada."

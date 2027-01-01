@@ -161,7 +161,7 @@ fun AngelPayPaymentScreen(
      * quien sabe el origen del cobro (mesa / carrito / cobro rapido) — igual que
      * `resolveSuccessRouting` en el riel Blumon.
      */
-    newPaymentLabel: String = "Nuevo Pago",
+    newPaymentLabel: String = "Nuevo pago",
     /**
      * D36: en una venta de Cobrar, el atrás del SISTEMA hace lo mismo que la flecha de arriba en el asistente y tras un error,
      * cancelado o la espera inicial (antes salía directo a Cobrar sin pasar por [onNavigateBack]). Los demás flujos (Pago rápido,

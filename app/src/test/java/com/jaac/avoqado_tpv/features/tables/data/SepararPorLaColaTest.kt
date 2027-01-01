@@ -347,7 +347,9 @@ class SepararPorLaColaTest {
     fun `P1 si la cola no se puede leer, el descuento no se adelanta`() = runBlocking<Unit> {
         coEvery { dao.vivasQueMencionan(any(), any()) } throws SQLiteException("no abre")
 
-        assertThat(repo.applyDiscount(VENUE, ORIGINAL, "descuento").getOrThrow().queued).isTrue()
+        // hz:nube0000:na12cf2a: ni sale ni se guarda. Sin leerla no se sabe si ya espera uno igual, ni qué se veía.
+        assertThat(repo.applyDiscount(VENUE, ORIGINAL, "descuento").isFailure).isTrue()
+        assertThat(dao.allForVenue(VENUE)).isEmpty()
     }
 
     @Test

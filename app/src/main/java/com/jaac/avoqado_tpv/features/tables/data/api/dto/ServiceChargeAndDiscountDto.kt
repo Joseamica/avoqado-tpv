@@ -92,6 +92,8 @@ data class ApplyDiscountRequest(
     val discountId: String,
     /** Requerido solo si el descuento exige aprobación (`Discount.requiresApproval`). */
     val authorizedById: String? = null,
+    /** hz:nube0000:na12cf2a: la llave del toque, como en [ApplyServiceChargeRequest.httpOperation]. */
+    val httpOperation: HttpOperationToken? = null,
 )
 
 /**

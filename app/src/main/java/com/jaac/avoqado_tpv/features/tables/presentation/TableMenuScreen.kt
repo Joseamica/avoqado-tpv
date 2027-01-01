@@ -236,8 +236,10 @@ fun TableMenuScreen(
     }
 
     productoConExtras?.let { tocado ->
-        // Se decide al ABRIR la hoja: entra el que enseñó, aunque llegue otro menú o pase su hora antes de «Agregar».
-        val automatico = remember(tocado.id) { viewModel.automaticoDe(tocado) }
+        // Se decide al ABRIR la hoja: entra el que enseñó, aunque llegue otro menú o pase su hora antes de «Agregar». Otra vez sólo si la
+        // cuenta cambia de cliente con ella abierta (hz:2eb4740a:D14).
+        val grupo by viewModel.pendingCart.grupo.collectAsStateWithLifecycle()
+        val (delGrupo, automatico) = remember(tocado.id, grupo) { grupo to viewModel.automaticoDe(tocado, grupo) }
         // El menú del SERVIDOR puede llegar con la hoja abierta: se sigue con el producto de AHORA y, si ya no está, se cierra y se dice.
         val product = uiState.products.firstOrNull { it.id == tocado.id }
         if (product == null) {
@@ -250,7 +252,7 @@ fun TableMenuScreen(
                 product = product,
                 onDismiss = { productoConExtras = null },
                 onConfirm = { quantity, selected ->
-                    viewModel.addWithModifiers(product, quantity, selected, automatico)
+                    viewModel.addWithModifiers(product, quantity, selected, automatico, delGrupo)
                     productoConExtras = null
                 },
                 automatico = automatico,

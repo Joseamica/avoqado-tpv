@@ -8,6 +8,7 @@ import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
 import com.jaac.avoqado_tpv.features.checkout.domain.model.ExtraDeTicket
 import com.jaac.avoqado_tpv.features.checkout.domain.model.RenglonDeTicket
 import com.jaac.avoqado_tpv.features.checkout.domain.model.grossLineCents
+import com.jaac.avoqado_tpv.features.checkout.domain.model.quitadas
 import com.jaac.avoqado_tpv.features.ordering.domain.ModifierType
 import com.jaac.avoqado_tpv.features.ordering.domain.Product
 
@@ -131,6 +132,8 @@ private fun lineaDelPedido(item: CartItem, externalId: String): JsonObject {
     item.automaticoVigente?.let {
         linea.add("autoDiscount", JsonObject().apply { addProperty("firma", it.firma); addProperty("addedAt", it.agregadoEn) })
     }
+    item.agregadoEn?.let { linea.addProperty("addedAt", it) }
+    if (item.quitadas.isNotEmpty()) linea.add("removedAutoDiscounts", JsonArray().apply { item.quitadas.forEach(::add) })
     return linea
 }
 

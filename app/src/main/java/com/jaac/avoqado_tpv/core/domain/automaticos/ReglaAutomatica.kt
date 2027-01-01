@@ -6,8 +6,9 @@ import timber.log.Timber
 
 /**
  * Un descuento que el dueño marcó «se pone solo en la caja» (hz:2eb4740a:D13): en % ([value]) o en pesos por pieza ([montoCents], D14),
- * uno solo de los dos. Baja con el catálogo. La [firma] la pone el SERVIDOR y regresa tal cual en la venta; [daysOfWeek] empieza en
- * 0 = domingo y las horas son «HH:mm» del negocio.
+ * uno solo de los dos. Con [customerGroupId] es sólo para los clientes de ese grupo, y su % viene en [porcentaje]: así las terminales que no
+ * saben de grupos la saltan. Baja con el catálogo. La [firma] la pone el SERVIDOR y regresa tal cual en la venta; [daysOfWeek] empieza
+ * en 0 = domingo y las horas son «HH:mm» del negocio.
  */
 data class ReglaAutomatica(
     val id: String,
@@ -24,7 +25,12 @@ data class ReglaAutomatica(
     val timeFrom: String? = null,
     val timeUntil: String? = null,
     val firma: String,
-)
+    val customerGroupId: String? = null,
+    val porcentaje: Double? = null,
+) {
+    /** Su %, sea general o de un grupo. */
+    val porCiento: Double? get() = value ?: porcentaje
+}
 
 /**
  * Lo que bajó en UNA respuesta del catálogo: las reglas y la hora del SERVIDOR ([catalogAt]), en pareja con los dos relojes del aparato
@@ -53,14 +59,18 @@ fun leerReglas(json: JsonElement?): List<ReglaAutomatica>? {
 /**
  * A mano y no por reflexión: Gson ignora los valores de fábrica de Kotlin y deja `null` donde el tipo no lo admite. Lo obligatorio que
  * falta truena aquí; un `null` explícito en una lista también, porque una lista vacía significa «todos». `requiere` trae lo que la caja
- * tiene que saber revisar antes de ponerla: esta versión no sabe nada, así que con algo ahí también truena.
+ * tiene que saber revisar antes de ponerla: esta versión sólo sabe de «GRUPO» (hz:2eb4740a:D14), así que con otra cosa ahí también truena.
  */
 private fun JsonObject.aRegla(): ReglaAutomatica {
     val value = opcional("value")?.asDouble
     val montoCents = opcional("montoCents")?.asBigDecimal?.intValueExact() // `asInt` volvería 10.5 en 10
-    require((value == null) != (montoCents == null)) { "lleva % o monto, uno solo" }
+    val porcentaje = opcional("porcentaje")?.asDouble
+    val grupo = opcional("customerGroupId")?.asString
+    val requiere = opcional("requiere")?.asJsonArray?.map { it.asString }.orEmpty()
+    require(listOfNotNull(value, porcentaje, montoCents).size == 1) { "lleva % o monto, uno solo" }
     require(montoCents == null || montoCents > 0) { "monto de $montoCents centavos" }
-    opcional("requiere")?.asJsonArray?.let { require(it.isEmpty) { "requiere $it" } }
+    require(requiere == if (grupo == null) emptyList() else listOf("GRUPO")) { "con grupo $grupo requiere $requiere" }
+    require((if (grupo == null) porcentaje else value) == null) { "el % viene en el campo que no es" }
     return ReglaAutomatica(
         id = get("id").asString,
         name = get("name").asString,
@@ -76,6 +86,8 @@ private fun JsonObject.aRegla(): ReglaAutomatica {
         timeFrom = opcional("timeFrom")?.asString,
         timeUntil = opcional("timeUntil")?.asString,
         firma = get("firma").asString,
+        customerGroupId = grupo,
+        porcentaje = porcentaje,
     )
 }
 

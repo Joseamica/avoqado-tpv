@@ -1,5 +1,7 @@
 package com.jaac.avoqado_tpv.features.checkout
 
+import com.google.gson.Gson
+import com.google.gson.JsonObject
 import com.jaac.avoqado_tpv.core.data.local.ReglasDeCaja
 import com.jaac.avoqado_tpv.core.domain.automaticos.AutomaticoDelRenglon
 import com.jaac.avoqado_tpv.core.domain.automaticos.AutomaticosGuardados
@@ -8,6 +10,11 @@ import com.jaac.avoqado_tpv.core.domain.automaticos.ReglaAutomatica
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.features.checkout.data.ActiveCartState
 import com.jaac.avoqado_tpv.features.checkout.presentation.CheckoutViewModel
+import com.jaac.avoqado_tpv.features.ordering.data.api.OrderApiService
+import com.jaac.avoqado_tpv.features.ordering.data.dto.ApiResponse
+import com.jaac.avoqado_tpv.features.ordering.data.dto.OrderDto
+import com.jaac.avoqado_tpv.features.ordering.data.dto.TpvCreateOrderWithItemsRequest
+import com.jaac.avoqado_tpv.features.ordering.data.repository.OrderRepositoryImpl
 import com.jaac.avoqado_tpv.features.ordering.domain.DiscountRepository
 import com.jaac.avoqado_tpv.features.ordering.domain.Order
 import com.jaac.avoqado_tpv.features.ordering.domain.OrderRepository
@@ -17,10 +24,18 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
+import okhttp3.ResponseBody.Companion.toResponseBody
+import retrofit2.Response
 import java.math.BigDecimal
 
 /** Un negocio sin descuentos que se ponen solos. Un mock relajado devolvería uno falso en cada producto. */
-internal fun sinAutomaticos(): PonAutomaticos = mockk { every { para(any(), any(), any(), any()) } returns null }
+internal fun sinAutomaticos(): PonAutomaticos = mockk {
+    every { para(any(), any(), any(), any(), any()) } returns null
+    every { horaDeAgregar() } returns HORA_DE_AGREGAR
+    every { hayDeGrupo() } returns false
+}
+
+internal const val HORA_DE_AGREGAR = "2026-12-29T19:05:00Z"
 
 /** Codex código r1 #1 (hz:2eb4740a:D14): recortados a 32 bits, el primero se comparaba como $7.04 y el segundo como negativo, y ganaban los $10. */
 internal val preciosQueNoCabenEnUnInt = listOf(BigDecimal("42949680.00"), BigDecimal("21474836.48"))
@@ -48,6 +63,19 @@ internal fun cafe(centavos: Int = 5000, catalogAt: String? = "2026-12-29T17:00:0
     id = "p-1", name = "Café", sku = "CF", price = BigDecimal(centavos).movePointLeft(2), categoryId = "cat-1", categoryName = "Bebidas",
     description = null, emoji = "☕", imageUrl = null, available = true, catalogAt = catalogAt,
 )
+
+/** El repositorio de verdad: anota en [mandados] el cuerpo tal como sale de la terminal. */
+internal fun ordenesQueAnotan(mandados: MutableList<JsonObject>, contesta: () -> Response<ApiResponse<OrderDto>>) = OrderRepositoryImpl(
+    mockk<OrderApiService> {
+        coEvery { createOrderWithItems(any(), any(), any()) } coAnswers {
+            mandados += Gson().toJsonTree(secondArg<TpvCreateOrderWithItemsRequest>()).asJsonObject
+            contesta()
+        }
+    },
+    mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true),
+)
+
+internal fun rechazo(codigo: Int, json: String) = Response.error<ApiResponse<OrderDto>>(codigo, json.toResponseBody())
 
 /** La orden como la contesta el SERVIDOR al crearla. */
 internal fun ordenCreada(importe: String): Order = mockk(relaxed = true) {

@@ -45,6 +45,9 @@ data class AddOrderItemRequest(
     val catalogAt: String? = null,
     /** El descuento que la terminal le puso solo (hz:2eb4740a:D13). Los precios de arriba siguen completos: la rebaja la calcula el SERVIDOR. */
     @SerializedName("autoDiscount") val autoDiscount: AutoDiscountRequest? = null,
+    /** hz:2eb4740a:D14: cuándo se agregó, lleve o no descuento, y los automáticos que se le quitaron, si hay. Como se guardaron al tocar. */
+    @SerializedName("addedAt") val addedAt: String? = null,
+    @SerializedName("removedAutoDiscounts") val removedAutoDiscounts: List<String>? = null,
 )
 
 /** La [firma] de la regla, tal como la mandó el SERVIDOR, y su hora al agregar el producto (ISO-8601): con eso comprueba que sí le tocaba. */

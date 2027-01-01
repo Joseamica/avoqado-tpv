@@ -1,8 +1,13 @@
 package com.jaac.avoqado_tpv.features.checkout.domain.model
 
+import com.jaac.avoqado_tpv.core.domain.automaticos.EN_HORA_FELIZ
+import com.jaac.avoqado_tpv.core.domain.automaticos.ponDeLaTabla
+import com.jaac.avoqado_tpv.core.util.VenueTimeZone
 import com.jaac.avoqado_tpv.features.checkout.horaFeliz
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Before
 import org.junit.Test
 
 /** hz:2eb4740a:D13 · El descuento que se pone solo, en un renglón de Cobrar. */
@@ -62,4 +67,41 @@ class CartItemTest {
         Triple(18270, 15.0, 2741), Triple(2135, 10.0, 214), Triple(375, 9.2, 34), Triple(3333, 33.33, 1111), Triple(20000, 12.5, 2500),
         Triple(105, 50.0, 53), Triple(5, 10.0, 1), Triple(4, 10.0, 0),
     ).forEach { (base, porcentaje, rebaja) -> comprobar(porcentaje, cafe(porcentaje, base), base, rebaja) }
+
+    // --- hz:2eb4740a:D14: al elegir, quitar o cambiar al cliente
+
+    private val feliz = cafe().copy(agregadoEn = EN_HORA_FELIZ, automatico = horaFeliz.copy(id = "HF", agregadoEn = EN_HORA_FELIZ))
+
+    @Before @After fun limpiar() = VenueTimeZone.invalidateCache()
+
+    /** Lo tapado no se ve, pero es lo que vuelve al deshacer la cortesía o el precio a mano: ya tiene que ser el de este cliente. */
+    @Test
+    fun `al cambiar de cliente tambien se decide por debajo de una cortesia, un descuento del renglon o un precio a mano`() {
+        for ((tapado, total) in listOf(
+            feliz.copy(isCortesia = true, cortesiaReason = "VIP") to 0,
+            feliz.copy(itemDiscountId = "d-1") to 5000,
+            feliz.copy(priceAdjustmentCents = 9000) to 9000, // sobre 9000 ganaría el 20 %; al deshacerlo vuelve a costar 5000
+        )) {
+            val conCliente = tapado.alCambiarDeCliente(ponDeLaTabla(), "C")
+            assertEquals("C12" to "C", conCliente.automatico?.id to conCliente.automatico?.grupoId)
+            assertEquals(total, conCliente.totalPriceCents)
+        }
+    }
+
+    @Test
+    fun `al cambiar de cliente cuenta el renglon completo, y recuerda lo que se le quito`() {
+        val conExtra = feliz.copy(selectedModifiers = cafe(extra = 2000).selectedModifiers)
+        assertEquals(conExtra, conExtra.alCambiarDeCliente(ponDeLaTabla(), "C")) // 20 % de $70 contra $12
+        assertEquals(15000 - 3600, feliz.copy(quantity = 3).alCambiarDeCliente(ponDeLaTabla(), "C").totalPriceCents)
+
+        val quitado = feliz.copy(automaticoQuitado = true).alCambiarDeCliente(ponDeLaTabla(), "A")
+        assertEquals(Triple("A30", false, setOf("HF")), Triple(quitado.automatico?.id, quitado.automaticoQuitado, quitado.automaticosQuitados))
+        assertEquals(3500, quitado.totalPriceCents)
+    }
+
+    @Test
+    fun `un importe libre no cambia con el cliente`() {
+        val libre = CartItem(type = CartItemType.CustomAmount, name = "Importe", unitPriceCents = 5000)
+        assertEquals(libre, libre.alCambiarDeCliente(ponDeLaTabla(), "A"))
+    }
 }

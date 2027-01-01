@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
+import com.jaac.avoqado_tpv.features.checkout.sinAutomaticos
 import com.jaac.avoqado_tpv.soltarMain
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.core.domain.variantes.AccionAlElegir
@@ -277,7 +278,7 @@ class TableMenuFamiliasTest {
         deviceInfoManager = deviceInfoManager,
         catalogoGuardado = io.mockk.mockk<com.jaac.avoqado_tpv.core.data.local.CatalogoGuardado>().also { io.mockk.coEvery { it.disponibles(any()) } returns emptyList() },
         conexion = com.jaac.avoqado_tpv.core.util.ConnectionStateManager(),
-        ponAutomaticos = io.mockk.mockk { io.mockk.every { para(any(), any(), any(), any()) } returns null },
+        ponAutomaticos = sinAutomaticos(),
     )
 
     private fun servidorResponde(vararg productos: MenuProduct) {

@@ -46,7 +46,8 @@ fun CompOrderSheet(
     onConfirmWhole: (reason: String) -> Unit,
     onConfirmItems: (itemIds: Set<String>, reason: String) -> Unit,
     modifier: Modifier = Modifier,
-    /** Lo ya mandado que la cuenta todavía no trae («Por sincronizar»): también se regala con toda la cuenta (hz:nube0000:na12cf2a). */
+    /** Lo ya mandado que la cuenta todavía no trae («Por sincronizar»): sin internet también se regala (hz:nube0000:na12cf2a). Con internet
+     * la cortesía sale sin esperar a la cola y puede entrar antes que ella: no se promete. */
     porLlegar: List<PendingRoundCart.Line> = emptyList(),
 ) {
     val seCobran = check?.items.orEmpty().filter { !it.isCortesia }
@@ -66,7 +67,7 @@ fun CompOrderSheet(
         titulo = "Cortesía",
         explicacion = when {
             isComping -> "Aplicando la cortesía…"
-            todaLaCuenta -> "Todo lo de esta cuenta (${contarProductos(seCobran, porLlegar.sumOf { it.quantity })}) queda en $0.00."
+            todaLaCuenta -> "Todo lo de esta cuenta (${contarProductos(seCobran, if (isOnline) 0 else porLlegar.sumOf { it.quantity })}) queda en $0.00."
             else -> "Lo que elijas se queda en la cuenta, en $0.00."
         },
         onDismiss = onDismiss,

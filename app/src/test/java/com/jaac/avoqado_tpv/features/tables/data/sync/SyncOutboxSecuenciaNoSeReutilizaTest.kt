@@ -49,7 +49,7 @@ class SyncOutboxSecuenciaNoSeReutilizaTest {
             .build()
             .also { abiertas += it }
 
-    private fun outboxDe(db: AvoqadoDatabase) = SyncOutbox(db.syncIntentDao(), mockk(relaxed = true), secureStorage, shiftRepository = com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture())
+    private fun outboxDe(db: AvoqadoDatabase) = SyncOutbox(db.syncIntentDao(), mockk(relaxed = true), secureStorage, shiftRepository = com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture(), reloj = SIN_HORA)
 
     private suspend fun SyncOutbox.encola(): String = enqueue(VENUE, SyncIntentTypes.PAY_CASH, JsonObject())
 

@@ -183,7 +183,7 @@ class LegacyTablesImportRoomTest {
             assertThat(dao.maxSeq("v1")).isEqualTo(1000L)
             assertThat(dao.discardPending("wal-row")).isEqualTo(1)
             val seq = dao.insertWithSeq(com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity(
-                "new-row", "v1", 0, "PAY_CASH", "{}"))
+                "new-row", "v1", 0, "PAY_CASH", "{}", createdAt = 0L)) // sin hora: se ve que sigue de la importada
             assertThat(seq).isEqualTo(1001L)
             assertThat(sourceBytes()).isEqualTo(before)
         } finally { db.close() }

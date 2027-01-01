@@ -84,6 +84,8 @@ import com.jaac.avoqado_tpv.features.referrals.domain.model.ValidationResult as 
 import com.jaac.avoqado_tpv.features.referrals.domain.usecase.ValidateReferralUseCase
 import com.jaac.avoqado_tpv.features.referrals.presentation.ReferralCaptureUiState
 import dagger.hilt.android.lifecycle.HiltViewModel
+import com.jaac.avoqado_tpv.features.payment.presentation.components.NO_SE_PUDO_BUSCAR_CLIENTE
+import com.jaac.avoqado_tpv.features.payment.presentation.components.porQueNoSeBusco
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineDispatcher
@@ -477,6 +479,10 @@ class CheckoutViewModel @Inject constructor(
 
     private val _isSearchingCustomers = MutableStateFlow(false)
     val isSearchingCustomers: StateFlow<Boolean> = _isSearchingCustomers.asStateFlow()
+
+    /** hz:2d85d6fc:D13: la última búsqueda no se pudo hacer. Con la lista vacía, no se sabe si el cliente existe. */
+    private val _falloBusquedaDeClientes = MutableStateFlow<String?>(null)
+    val falloBusquedaDeClientes: StateFlow<String?> = _falloBusquedaDeClientes.asStateFlow()
 
     // ─────────────────────────────────────────────────────────────────────
     // Referral capture (Plan 5A)
@@ -1184,7 +1190,12 @@ class CheckoutViewModel @Inject constructor(
         searchCustomers(query)
     }
 
+    fun reintentarBusquedaDeClientes() = searchCustomers(_customerSearchQuery.value)
+
     fun clearCustomerSearch() {
+        customerSearchJob?.cancel()
+        _isSearchingCustomers.value = false
+        _falloBusquedaDeClientes.value = null
         _customerSearchQuery.value = ""
         _customerResults.value = emptyList()
     }
@@ -1197,9 +1208,13 @@ class CheckoutViewModel @Inject constructor(
      */
     private var customerSearchJob: kotlinx.coroutines.Job? = null
     private fun searchCustomers(query: String) {
-        if (necesitaInternet()) return
+        if (necesitaInternet()) {
+            _falloBusquedaDeClientes.value = NO_SE_PUDO_BUSCAR_CLIENTE
+            return
+        }
         val venueId = secureStorage.getVenueId() ?: return
         customerSearchJob?.cancel()
+        _falloBusquedaDeClientes.value = null
         customerSearchJob = viewModelScope.launch {
             _isSearchingCustomers.value = true
             val trimmed = query.trim()
@@ -1208,11 +1223,16 @@ class CheckoutViewModel @Inject constructor(
             } else {
                 customerRepository.searchCustomers(venueId, trimmed)
             }
+            currentCoroutineContext().ensureActive() // otra búsqueda la reemplazó, o se cerró la hoja
             result.fold(
-                onSuccess = { if (connectionStateManager.hasInternet()) _customerResults.value = it },
+                onSuccess = {
+                    if (connectionStateManager.hasInternet()) _customerResults.value = it
+                    else _falloBusquedaDeClientes.value = NO_SE_PUDO_BUSCAR_CLIENTE
+                },
                 onFailure = { e ->
                     Timber.e(e, "🛒 Customer search failed")
                     _customerResults.value = emptyList()
+                    _falloBusquedaDeClientes.value = porQueNoSeBusco(e)
                 },
             )
             _isSearchingCustomers.value = false

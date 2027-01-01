@@ -3441,7 +3441,7 @@ fun AppNavigation(
                 // mesa decia eso y te mandaba al PLANO DE MESAS. ("Nueva Venta" del caso
                 // serializado la resuelve la pantalla, que es quien conoce isSerializedFlow;
                 // el carrito se queda en "Nuevo Pago", igual que Blumon.)
-                newPaymentLabel = if (folio != null) "Pedidos por pagar" else if (cameFromCuentas) "Cuentas por cobrar" else if (cameFromTables) "Nueva venta" else "Nuevo Pago",
+                newPaymentLabel = if (folio != null) "Pedidos por pagar" else if (cameFromCuentas) "Cuentas por cobrar" else if (cameFromTables) "Nueva venta" else "Nuevo pago",
             )
         }
 

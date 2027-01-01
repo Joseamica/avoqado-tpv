@@ -46,6 +46,7 @@ import com.jaac.avoqado_tpv.features.checkout.presentation.CheckoutViewModel
 import com.jaac.avoqado_tpv.features.ordering.domain.Customer
 import com.jaac.avoqado_tpv.features.ordering.domain.ayudaParaBuscar
 import com.jaac.avoqado_tpv.features.payment.presentation.components.AvisoDeNombreRepetido
+import com.jaac.avoqado_tpv.features.payment.presentation.components.FalloAlBuscarCliente
 
 /**
  * Customer picker shown when the operator taps the "Agregar cliente" header
@@ -71,6 +72,7 @@ fun CustomerSelectorSheet(
     val query by viewModel.customerSearchQuery.collectAsState()
     val results by viewModel.customerResults.collectAsState()
     val isSearching by viewModel.isSearchingCustomers.collectAsState()
+    val fallo by viewModel.falloBusquedaDeClientes.collectAsState()
     // La hoja abre con los recientes, así que ya se sabe antes de la primera búsqueda.
     var seOcultanContactos by remember { mutableStateOf(false) }
     LaunchedEffect(results) { if (results.any { it.contactoOculto != null }) seOcultanContactos = true }
@@ -111,7 +113,7 @@ fun CustomerSelectorSheet(
             value = query,
             onValueChange = { viewModel.updateCustomerSearchQuery(it) },
             modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("Buscar por nombre, teléfono o email") },
+            placeholder = { Text("Buscar por nombre, teléfono o correo") },
             leadingIcon = {
                 Icon(imageVector = Icons.Filled.Search, contentDescription = null)
             },
@@ -123,6 +125,9 @@ fun CustomerSelectorSheet(
 
         when {
             isSearching && results.isEmpty() -> LoadingRow()
+            results.isEmpty() && fallo != null -> {
+                FalloAlBuscarCliente(fallo.orEmpty(), viewModel::reintentarBusquedaDeClientes, Modifier.padding(vertical = 24.dp))
+            }
             results.isEmpty() && query.isBlank() -> {
                 EmptyRecentsState()
             }

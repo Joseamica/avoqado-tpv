@@ -3,6 +3,7 @@ package com.jaac.avoqado_tpv.features.payment.presentation
 import androidx.annotation.VisibleForTesting
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
+import com.jaac.avoqado_tpv.features.payment.presentation.components.porQueNoSeBusco
 import com.jaac.avoqado_tpv.features.tables.data.TARJETA_REGISTRANDOSE
 import com.jaac.avoqado_tpv.features.checkout.domain.model.VentaLocal
 import com.jaac.avoqado_tpv.features.checkout.domain.model.RenglonDeTicket
@@ -9633,13 +9634,16 @@ class PaymentViewModel @Inject constructor(
      *
      * @param query Search query (min 2 characters)
      */
+    private var busquedaDelTicket: Job? = null
+
     fun searchCustomersForReceipt(query: String) {
+        busquedaDelTicket?.cancel() // la respuesta de lo que ya se corrigió no tapa la nueva
         if (query.length < 2) {
             _customerSearchState.value = CustomerSearchState.Idle
             return
         }
 
-        viewModelScope.launch {
+        busquedaDelTicket = viewModelScope.launch {
             _customerSearchState.value = CustomerSearchState.Loading
             Timber.d("🔍 [CustomerSearch] Searching for: $query")
 
@@ -9651,9 +9655,7 @@ class PaymentViewModel @Inject constructor(
                 _customerSearchState.value = CustomerSearchState.Success(customers)
                 Timber.d("✅ [CustomerSearch] Found ${customers.size} customers")
             }.onFailure { error ->
-                _customerSearchState.value = CustomerSearchState.Error(
-                    error.message ?: "Error buscando clientes"
-                )
+                _customerSearchState.value = CustomerSearchState.Error(porQueNoSeBusco(error))
                 Timber.e(error, "❌ [CustomerSearch] Failed to search")
             }
         }

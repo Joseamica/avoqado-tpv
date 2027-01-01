@@ -9,6 +9,7 @@ import android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
 import android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
 import android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -156,6 +157,70 @@ class TecladoDeLaPantallaTest {
         barrasYTecladoALaVez(ventana, teclado)
     }
 
+    /**
+     * hz:2d85d6fc:D10 (N86, 1-ene, 4 de 73): en un mismo pase, Android 9 reparte las medidas ANTES de anotar que ya nada tapa la ventana. Si ese
+     * pase no reacomoda nada (las barras se esconden), nadie lo corregía y la hoja se quedaba a la mitad hasta el siguiente toque.
+     */
+    @Test
+    @OptIn(ExperimentalMaterial3Api::class)
+    fun `una hoja se entera de que el teclado se fue aunque ese pase no reacomode nada`() {
+        lateinit var teclado: WindowInsets
+        nodos(enVentana = true) {
+            ModalBottomSheet(onDismissRequest = {}, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+                ImmersiveSystemUiEffect()
+                teclado = WindowInsets.ime
+                Text("Carrito")
+            }
+        }
+
+        elTecladoSeVaSinReacomodar(ShadowDialog.getLatestDialog().window!!, teclado)
+    }
+
+    @Test
+    fun `una pantalla tambien se entera`() {
+        lateinit var teclado: WindowInsets
+        val cobrar = Robolectric.buildActivity(ComponentActivity::class.java)
+        cobrar.get().setTheme(android.R.style.Theme_Material_Light_NoActionBar) // como la app: con barra de título, Android no reparte este cambio
+        cobrar.setup().get().setContent {
+            teclado = WindowInsets.ime
+            Text("Cobrar")
+        }
+        esperar()
+        val ventana = cobrar.get().window
+        applyTpvImmersiveMode(ventana)
+        avisarCuandoSeGuardeElTeclado(ventana)
+
+        elTecladoSeVaSinReacomodar(ventana, teclado)
+        cobrar.pause().stop().destroy()
+    }
+
+    private fun elTecladoSeVaSinReacomodar(ventana: Window, teclado: WindowInsets) {
+        val vista = ventana.decorView
+        val adjunto = ReflectionHelpers.getField<Any>(vista, "mAttachInfo")
+        val raiz = ReflectionHelpers.getField<Any>(adjunto, "mViewRootImpl")
+        fun contesta(barra: Int, teclado: Int) {
+            ReflectionHelpers.getField<Rect>(raiz, "mPendingContentInsets").set(0, barra, 0, 0) // el teclado sólo tapa: no cambia el contenido
+            ReflectionHelpers.getField<Rect>(raiz, "mPendingVisibleInsets").set(0, barra, 0, teclado)
+        }
+        esperar()
+        contesta(barra = 48, teclado = 446)
+        vista.requestLayout()
+        vista.requestApplyInsets()
+        esperar()
+        assertThat(teclado.getBottom(Density(1f))).isEqualTo(446)
+        contesta(barra = 0, teclado = 446)
+        vista.requestLayout()
+        esperar()
+
+        // El pase es el de Android, no uno imitado: esconder las barras le pregunta al sistema, y en la respuesta ya no viene el teclado.
+        contesta(barra = 0, teclado = 0)
+        ReflectionHelpers.setField(raiz, "mForceNextWindowRelayout", true)
+        ReflectionHelpers.callInstanceMethod<Unit>(raiz, "scheduleTraversals")
+        esperar()
+
+        assertThat(teclado.getBottom(Density(1f))).isEqualTo(0)
+    }
+
     private fun barrasYTecladoALaVez(ventana: Window, teclado: WindowInsets) {
         val vista = ventana.decorView
         val adjunto = ReflectionHelpers.getField<Any>(vista, "mAttachInfo")
@@ -207,7 +272,7 @@ class TecladoDeLaPantallaTest {
         fun teclado(alto: Int): Int {
             preguntas = 0
             tapado.bottom = alto
-            vista.viewTreeObserver.dispatchOnGlobalLayout()
+            vista.viewTreeObserver.dispatchOnPreDraw()
             esperar()
             return preguntas
         }

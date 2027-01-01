@@ -67,10 +67,13 @@ fun avisarCuandoSeGuardeElTeclado(ventana: Window) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) return
     val vista = ventana.decorView
     var puesto = false
-    vista.viewTreeObserver.addOnGlobalLayoutListener {
+    // Antes de dibujar, y no al reacomodar: en un mismo pase Android reparte las medidas ANTES de anotar que el teclado ya no tapa, y si sólo cambia
+    // eso no reacomoda nada. Nadie lo corregía y la hoja se quedaba a la mitad hasta el siguiente toque (N86, 4 de 73).
+    vista.viewTreeObserver.addOnPreDrawListener {
         val ahora = ViewCompat.getRootWindowInsets(vista)?.isVisible(WindowInsetsCompat.Type.ime()) == true
         if (puesto && !ahora) vista.requestApplyInsets()
         puesto = ahora
+        true
     }
     // Ahí mismo, la librería anima cada cambio de medidas desde la que recuerda, y cada vista recuerda la suya: la de Compose se quedaba con el
     // teclado puesto y, al moverse las barras, la pantalla se encogía otra vez, a veces para siempre. Sin esa animación, a Compose le llega la medida

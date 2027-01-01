@@ -582,4 +582,7 @@ data class TpvCreateOrderWithItemsItem(
     val catalogAt: String? = null,
     /** hz:2eb4740a:D13: el descuento que se puso solo, si rebaja este renglón. El precio y el subtotal van completos: lo calcula el SERVIDOR. */
     val automatico: AutomaticoDelRenglon? = null,
+    /** hz:2eb4740a:D14: cuándo se agregó y los automáticos que se le quitaron, como se guardaron al tocar: un reintento manda lo mismo. */
+    val agregadoEn: String? = null,
+    val quitados: List<String>? = null,
 )

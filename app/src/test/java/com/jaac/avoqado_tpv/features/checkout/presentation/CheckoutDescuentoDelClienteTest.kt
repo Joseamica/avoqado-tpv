@@ -181,6 +181,8 @@ class CheckoutDescuentoDelClienteTest {
         notes = null, createdAt = java.time.Instant.now(), updatedAt = java.time.Instant.now(), version = 1,
     )
 
+    private fun CheckoutViewModel.borrarElUltimo() = removeItem(cartState.value.items.single().id)
+
     private fun sinPermisoDeDescuento() {
         coEvery { permisos.hasPermission("discounts:apply") } returns false
     }
@@ -674,16 +676,16 @@ class CheckoutDescuentoDelClienteTest {
     }
 
     // ─────────────────────────────────────────────────────────────────────
-    // Tras limpiar el carrito con el cliente todavía elegido, la venta que sigue trae su descuento
+    // Tras borrar el último producto con el cliente todavía elegido, la venta que sigue trae su descuento («Vaciar» sí lo quita, D14)
     // ─────────────────────────────────────────────────────────────────────
 
     @Test
-    fun `tras limpiar el carrito con Cecilia elegida su descuento vuelve para la venta que sigue`() = runTest {
+    fun `tras borrar el ultimo producto con Cecilia elegida su descuento vuelve para la venta que sigue`() = runTest {
         val vm = createViewModel()
         vm.addProduct(producto())
         vm.selectCustomer(cecilia)
 
-        vm.clearCart()
+        vm.borrarElUltimo()
         vm.addCustomAmount("Importe", 10000)
 
         assertEquals(cecilia, vm.selectedCustomer.value)
@@ -693,13 +695,13 @@ class CheckoutDescuentoDelClienteTest {
     }
 
     @Test
-    fun `tras limpiar el carrito sin permiso vuelve su aviso`() = runTest {
+    fun `tras borrar el ultimo producto sin permiso vuelve su aviso`() = runTest {
         sinPermisoDeDescuento()
         val vm = createViewModel()
         vm.addProduct(producto())
         vm.selectCustomer(cecilia)
 
-        vm.clearCart()
+        vm.borrarElUltimo()
         assertEquals(AvisoDescuentoDelCliente.SinPermiso("Cecilia", "10 %", true), vm.avisoDescuentoDelCliente.value)
         vm.addCustomAmount("Importe", 10000)
 
@@ -708,13 +710,13 @@ class CheckoutDescuentoDelClienteTest {
     }
 
     @Test
-    fun `tras limpiar el carrito sin red no se pone solo`() = runTest {
+    fun `tras borrar el ultimo producto sin red no se pone solo`() = runTest {
         val vm = createViewModel()
         vm.addProduct(producto())
         vm.selectCustomer(cecilia)
         connectionStateManager.setInternetConnected(false)
 
-        vm.clearCart()
+        vm.borrarElUltimo()
 
         assertNull(vm.cartState.value.orderDiscount)
         assertFalse(vm.cartState.value.descuentoEsDelCliente)
@@ -722,7 +724,7 @@ class CheckoutDescuentoDelClienteTest {
     }
 
     @Test
-    fun `tras guardar una venta en 0 pesos con Cecilia elegida su descuento vuelve al soltarse la venta`() = runTest {
+    fun `tras guardar una venta en 0 pesos Cecilia ya no esta elegida y su descuento no pasa a la que sigue`() = runTest {
         val vm = createViewModel()
         vm.selectCustomer(cecilia)
         vm.quitarDescuentoDelCliente()
@@ -733,8 +735,9 @@ class CheckoutDescuentoDelClienteTest {
 
         assertTrue("Salió $payload", payload is PaymentNavigationPayload.VentaEnCeroGuardada)
         assertTrue(vm.cartState.value.isEmpty)
-        assertEquals(diez.comoDescuento(), vm.cartState.value.orderDiscount)
-        assertTrue(vm.cartState.value.descuentoEsDelCliente)
+        assertNull(vm.selectedCustomer.value)
+        assertNull(vm.cartState.value.orderDiscount)
+        assertFalse(vm.cartState.value.descuentoEsDelCliente)
         vm.viewModelScope.cancel()
     }
 
@@ -1197,7 +1200,7 @@ class CheckoutDescuentoDelClienteTest {
     }
 
     @Test
-    fun `SinRedParaPin - elegirla otra vez o limpiar el carrito regresa al aviso normal`() = runTest {
+    fun `SinRedParaPin - elegirla otra vez o borrar el ultimo producto regresa al aviso normal`() = runTest {
         sinPermisoDeDescuento()
         val vm = createViewModel()
         vm.addProduct(producto())
@@ -1213,7 +1216,7 @@ class CheckoutDescuentoDelClienteTest {
         connectionStateManager.setInternetConnected(false)
         vm.pedirAutorizacionDescuentoDelCliente()
         connectionStateManager.setInternetConnected(true)
-        vm.clearCart()
+        vm.borrarElUltimo()
         assertEquals(normal, vm.avisoDescuentoDelCliente.value)
         coVerify(exactly = 0) { autorizacion.paraPermiso(any(), any(), any(), any(), any(), any()) }
         vm.viewModelScope.cancel()

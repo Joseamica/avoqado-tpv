@@ -5,6 +5,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import timber.log.Timber
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 
 /** Las reglas que bajan con el catálogo (hz:2eb4740a:D13): una ilegible se salta y no tumba a las demás. */
 class ReglaAutomaticaTest {
@@ -28,6 +31,41 @@ class ReglaAutomaticaTest {
             ),
             leer("[$completa,$minima]"),
         )
+    }
+
+    private fun deGrupo(id: String, campos: String) = """{"id":"$id","name":"Empleados","priority":9,"scope":"ITEM","firma":"f"$campos}"""
+
+    /** hz:2eb4740a:D14: como baja una de un grupo de clientes. Sin nadie de ese grupo en la venta no se le pone a cualquiera. */
+    @Test
+    fun `la de un grupo de clientes se lee, en porciento o en pesos, y sin ese grupo no se aplica`() {
+        val treinta = deGrupo("g30", ""","customerGroupId":"g1","porcentaje":30,"requiere":["GRUPO"]""")
+        val diez = deGrupo("g10", ""","customerGroupId":"g2","montoCents":1000,"value":null,"requiere":["GRUPO"]""")
+        val reglas = leer("[$treinta,$minima,$diez]")!!
+
+        val base = ReglaAutomatica(id = "g30", name = "Empleados", value = null, priority = 9, scope = "ITEM", firma = "f")
+        assertEquals(base.copy(customerGroupId = "g1", porcentaje = 30.0), reglas[0])
+        assertEquals(base.copy(id = "g10", customerGroupId = "g2", montoCents = 1000), reglas[2])
+        assertEquals(listOf(30.0, 10.0, null), reglas.map { it.porCiento })
+
+        fun toca(grupo: String?) = AutomaticosDeCaja.elegir(reglas, "p1", null, 5000, Instant.EPOCH, ZoneOffset.UTC, grupo)?.id
+        assertEquals(listOf("r2", "g30", "g10", "r2"), listOf(null, "g1", "g2", "g3").map { toca(it) })
+    }
+
+    /** Leída a medias se le pondría a cualquiera, o con la rebaja que no es: precio completo. */
+    @Test
+    fun `la de un grupo va completa o se salta`() {
+        val requiere = ""","requiere":["GRUPO"]"""
+        val grupo = ""","customerGroupId":"g1""""
+        val seSaltan = listOf(
+            """$grupo,"porcentaje":30""", """$grupo,"porcentaje":30,"requiere":[]""", ""","porcentaje":30$requiere""",
+            """$grupo,"porcentaje":30,"requiere":["GRUPO","MINIMO"]""", """$grupo,"porcentaje":30,"requiere":["MINIMO"]""",
+            """$grupo,"porcentaje":30,"requiere":"GRUPO"""", """$grupo,"value":30$requiere""", """$grupo,"value":30,"porcentaje":30$requiere""",
+            """$grupo,"value":30,"montoCents":1000$requiere""", """$grupo,"porcentaje":30,"montoCents":1000$requiere""", "$grupo$requiere",
+            """$grupo,"montoCents":0$requiere""", """$grupo,"porcentaje":"mucho"$requiere""", ""","value":10$requiere""",
+            ""","porcentaje":30""", ""","value":10,"porcentaje":30""",
+        ).map { deGrupo("mal", it) }
+
+        assertEquals(listOf("r2"), leer((seSaltan + minima).joinToString(",", "[", "]"))?.map { it.id })
     }
 
     @Test
@@ -99,7 +137,7 @@ class ReglaAutomaticaTest {
 
         assertEquals(listOf("m", "c", "s"), reglas.map { it.id })
         fun toca(producto: String) = AutomaticosDeCaja.elegir(
-            reglas, producto, "cat", 5000, java.time.Instant.parse("2026-12-28T18:00:00.000Z"), java.time.ZoneId.of("America/Mexico_City"),
+            reglas, producto, "cat", 5000, Instant.parse("2026-12-28T18:00:00.000Z"), ZoneId.of("America/Mexico_City"), null,
         )?.id
         assertEquals("m", toca("cr"))
         assertEquals("s", toca("pa"))

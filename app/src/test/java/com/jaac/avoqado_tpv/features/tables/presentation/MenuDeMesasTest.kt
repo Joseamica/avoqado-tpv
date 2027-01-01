@@ -6,7 +6,9 @@ import androidx.compose.ui.semantics.getOrNull
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.core.domain.automaticos.AutomaticoDelRenglon
 import com.jaac.avoqado_tpv.core.domain.automaticos.PonAutomaticos
+import com.jaac.avoqado_tpv.core.domain.automaticos.ponDeLaTabla
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
+import com.jaac.avoqado_tpv.core.util.VenueTimeZone
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.domain.ExtraElegido
@@ -31,7 +33,10 @@ import java.math.BigDecimal
 class MenuDeMesasTest {
 
     @After
-    fun cerrar() = cerrarPantallas()
+    fun cerrar() {
+        cerrarPantallas()
+        VenueTimeZone.invalidateCache()
+    }
 
     private val verde = MenuModifier(id = "verde", name = "Verde")
     private val roja = MenuModifier(id = "roja", name = "Roja", price = BigDecimal("5.00"))
@@ -247,19 +252,14 @@ class MenuDeMesasTest {
     fun D13_la_hoja_conserva_el_descuento_con_que_se_abrio_y_al_abrirla_otra_vez_mira_la_hora() {
         val tacos = MenuProduct(id = "p", name = "Tacos", price = BigDecimal("50.00"), modifierGroups = listOf(salsas()))
         var delServidor = tacos
-        val pon = mockk<PonAutomaticos> { every { para(any(), any(), any(), any()) } returns feliz }
+        val pon = mockk<PonAutomaticos> { every { para(any(), any(), any(), any(), any()) } returns feliz; every { horaDeAgregar() } returns "2026-12-26T01:01:00Z" }
         val carrito = PendingRoundCart()
-        val vm = TableMenuViewModel(
-            repository = mockk { coEvery { getProducts(any()) } answers { Result.success(listOf(delServidor)) }; coEvery { getCategories(any()) } returns Result.success(emptyList()) },
-            tableSession = TableSession(), pendingCart = carrito, deviceInfoManager = mockk { every { getVenueId() } returns "v" },
-            catalogoGuardado = mockk { coEvery { disponibles(any()) } returns emptyList(); coEvery { refrescar(any()) } returns Result.success(emptyList()) },
-            conexion = ConnectionStateManager(), ponAutomaticos = pon,
-        )
+        val vm = menuDeMesas(carrito, pon) { delServidor }
         nodos { TableMenuScreen(onNavigateBack = {}, onEnviarRonda = {}, viewModel = vm) }
         laPantallaAhora().queSeTocan().single { it.dice("Tacos") }.tocar()
         assertThat(laVentanaAhora().textos()).contains("Agregar · $40.00")
 
-        every { pon.para(any(), any(), any(), any()) } returns null
+        every { pon.para(any(), any(), any(), any(), any()) } returns null
         delServidor = tacos.copy(price = BigDecimal("40.00"))
         vm.load()
         laVentanaAhora().queSeTocan().single { it.dice("Agregar · $32.00") }.tocar()
@@ -268,4 +268,47 @@ class MenuDeMesasTest {
         laPantallaAhora().queSeTocan().single { it.dice("Tacos") }.tocar()
         assertThat(laVentanaAhora().textos()).contains("Agregar · $40.00")
     }
+
+    /** hz:2eb4740a:D14: con la hoja abierta se lee la cuenta y ya es de alguien de un grupo (o la tablet la acaba de poner). */
+    @Test
+    fun D14_si_cambia_el_grupo_del_cliente_con_la_hoja_abierta_ensena_y_agrega_el_suyo() {
+        val tacos = MenuProduct(id = "p", name = "Tacos", price = BigDecimal("50.00"), modifierGroups = listOf(salsas()))
+        val pon = mockk<PonAutomaticos> { every { para(any(), any(), any(), any(), null) } returns null; every { para(any(), any(), any(), any(), "A") } returns feliz }
+        val carrito = PendingRoundCart()
+        val vm = menuDeMesas(carrito, pon) { tacos }
+        nodos { TableMenuScreen(onNavigateBack = {}, onEnviarRonda = {}, viewModel = vm) }
+        laPantallaAhora().queSeTocan().single { it.dice("Tacos") }.tocar()
+        assertThat(laVentanaAhora().textos()).contains("Agregar · $50.00")
+
+        carrito.cambiarDeCliente("", "A", pon)
+        laVentanaAhora().queSeTocan().single { it.dice("Agregar · $40.00") }.tocar()
+
+        assertThat(carrito.lines.value.single().automatico).isEqualTo(feliz)
+    }
+
+    /** Entre que llega la lectura y se pinta el cuadro nuevo cabe un toque: entra lo que la hoja enseñaba, y la siguiente lectura lo corrige. */
+    @Test
+    fun D14_si_tocan_Agregar_antes_de_que_se_pinte_el_grupo_nuevo_la_siguiente_lectura_lo_corrige() {
+        val tacos = MenuProduct(id = "p", name = "Tacos", price = BigDecimal("50.00"), modifierGroups = listOf(salsas()))
+        val pon = ponDeLaTabla()
+        val carrito = PendingRoundCart()
+        val vm = menuDeMesas(carrito, pon) { tacos }
+        nodos { TableMenuScreen(onNavigateBack = {}, onEnviarRonda = {}, viewModel = vm) }
+        laPantallaAhora().queSeTocan().single { it.dice("Tacos") }.tocar()
+        val agregar = laVentanaAhora().queSeTocan().single { it.dice("Agregar · $45.00") }
+
+        carrito.cambiarDeCliente("", "A", pon)
+        agregar.tocar()
+        assertThat(carrito.lines.value.single().automatico?.id).isEqualTo("G10")
+        carrito.cambiarDeCliente("", "A", pon)
+
+        assertThat(carrito.lines.value.single().automatico?.id).isEqualTo("A30")
+    }
+
+    private fun menuDeMesas(carrito: PendingRoundCart, pon: PonAutomaticos, delServidor: () -> MenuProduct) = TableMenuViewModel(
+        repository = mockk { coEvery { getProducts(any()) } answers { Result.success(listOf(delServidor())) }; coEvery { getCategories(any()) } returns Result.success(emptyList()) },
+        tableSession = TableSession(), pendingCart = carrito, deviceInfoManager = mockk { every { getVenueId() } returns "v" },
+        catalogoGuardado = mockk { coEvery { disponibles(any()) } returns emptyList(); coEvery { refrescar(any()) } returns Result.success(emptyList()) },
+        conexion = ConnectionStateManager(), ponAutomaticos = pon,
+    )
 }

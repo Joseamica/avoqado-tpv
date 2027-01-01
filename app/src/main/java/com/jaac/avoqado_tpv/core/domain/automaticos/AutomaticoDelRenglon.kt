@@ -4,8 +4,10 @@ import java.math.BigDecimal
 import java.util.Locale
 
 /**
- * El descuento automático que le tocó a un renglón al agregarlo (hz:2eb4740a:D13): se decide esa vez y nada lo recalcula. La [firma] es la
- * del SERVIDOR y [agregadoEn], su hora (ISO-8601) en ese momento. Con [montoCents] (pesos por pieza, D14) el [porcentaje] es 0.
+ * El descuento automático que le tocó a un renglón al agregarlo (hz:2eb4740a:D13): sólo se vuelve a decidir si cambia el cliente
+ * ([PonAutomaticos.alCambiarDeCliente]). La [firma] es la del SERVIDOR y [agregadoEn], su hora (ISO-8601) al agregar el producto, aunque
+ * el descuento haya entrado después. Con [montoCents] (pesos por pieza, D14) el [porcentaje] es 0. [grupoId] = de qué grupo de clientes es;
+ * `null` = general.
  */
 data class AutomaticoDelRenglon(
     val id: String,
@@ -14,6 +16,7 @@ data class AutomaticoDelRenglon(
     val firma: String,
     val agregadoEn: String,
     val montoCents: Int? = null,
+    val grupoId: String? = null,
 ) {
 
     /**

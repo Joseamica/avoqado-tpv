@@ -208,6 +208,9 @@ data class TpvCreateOrderWithItemsItemDto(
     @SerializedName("catalogAt") val catalogAt: String? = null,
     // hz:2eb4740a:D13: el descuento que la terminal le puso solo, como en Mesas. Gson omite el nulo.
     @SerializedName("autoDiscount") val autoDiscount: AutoDiscountRequest? = null,
+    // hz:2eb4740a:D14: cuándo se agregó, lleve o no descuento, y los que se le quitaron, si hay. Gson omite los nulos.
+    @SerializedName("addedAt") val addedAt: String? = null,
+    @SerializedName("removedAutoDiscounts") val removedAutoDiscounts: List<String>? = null,
 )
 
 /**

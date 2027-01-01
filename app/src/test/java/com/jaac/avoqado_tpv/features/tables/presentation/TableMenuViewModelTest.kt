@@ -1,7 +1,9 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
+import com.jaac.avoqado_tpv.features.checkout.sinAutomaticos
 import com.jaac.avoqado_tpv.soltarMain
 import com.google.common.truth.Truth.assertThat
+import com.google.gson.JsonParser
 import com.jaac.avoqado_tpv.core.domain.automaticos.AutomaticoDelRenglon
 import com.jaac.avoqado_tpv.core.domain.automaticos.PonAutomaticos
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
@@ -13,6 +15,7 @@ import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.data.TablesRepository
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuCategory
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuProduct
+import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.every
@@ -65,7 +68,7 @@ class TableMenuViewModelTest {
         ponAutomaticos = ponAutomaticos,
     )
 
-    private val ponAutomaticos = mockk<PonAutomaticos> { every { para(any(), any(), any(), any()) } returns null }
+    private val ponAutomaticos = sinAutomaticos()
 
     private val conexion = ConnectionStateManager()
 
@@ -399,7 +402,7 @@ class TableMenuViewModelTest {
     @Test
     fun D13_el_producto_entra_con_el_descuento_de_su_menu_y_la_cuadricula_sigue_con_su_precio() = runTest {
         val hora = "2026-12-29T18:00:00.000Z"
-        every { ponAutomaticos.para("Agua", "cat-1", 4500, hora) } returns feliz
+        every { ponAutomaticos.para("Agua", "cat-1", 4500, hora, null) } returns feliz
         coEvery { repository.getProducts(venueId) } returns Result.success(listOf(producto("Agua", "cat-1").copy(catalogAt = hora), producto("Pan", "cat-1")))
         coEvery { repository.getCategories(venueId) } returns Result.success(emptyList())
         val vm = createViewModel()
@@ -420,11 +423,57 @@ class TableMenuViewModelTest {
         val agua = vm.productoVigente("Agua")!!
 
         vm.addWithModifiers(agua, 1, emptyList(), automatico = feliz)
-        every { ponAutomaticos.para(any(), any(), any(), any()) } returns feliz
+        every { ponAutomaticos.para(any(), any(), any(), any(), any()) } returns feliz
         vm.addWithModifiers(agua, 1, emptyList(), automatico = null)
 
         assertThat(pendingCart.lines.value.map { it.automatico }).containsExactly(feliz, null).inOrder()
     }
+
+    /** hz:2eb4740a:D14: con la hora de «Agregar» (19:05), al quitar al cliente se perdería la hora feliz con que se abrió la hoja (18:59). */
+    @Test
+    fun D14_lo_que_entra_por_la_hoja_lleva_la_hora_de_la_hoja_y_no_la_de_Agregar() = runTest {
+        coEvery { repository.getProducts(venueId) } returns Result.success(listOf(producto("Agua", "cat-1")))
+        coEvery { repository.getCategories(venueId) } returns Result.success(emptyList())
+        val vm = createViewModel()
+
+        vm.addWithModifiers(vm.productoVigente("Agua")!!, 1, emptyList(), automatico = feliz)
+
+        assertThat(pendingCart.lines.value.single().agregadoEn).isEqualTo("2026-12-29T18:59:00Z")
+    }
+
+    /** hz:2eb4740a:D14: con las reglas de antes no hacía falta preguntar; la primera de un grupo llega con este menú. */
+    @Test
+    fun D14_si_la_regla_de_un_grupo_llega_con_el_menu_ahi_pregunta_de_quien_es_la_cuenta() = runTest {
+        var hay = false
+        every { ponAutomaticos.hayDeGrupo() } answers { hay }
+        coEvery { repository.getProducts(venueId) } coAnswers { hay = true; Result.success(emptyList()) }
+        coEvery { repository.getCategories(venueId) } returns Result.success(emptyList())
+        coEvery { repository.getOrder(venueId, "o1") } returns Result.success(deAlguienDelGrupoA)
+        tableSession.start(cuentaO1)
+
+        createViewModel()
+
+        assertThat(pendingCart.grupo.value).isEqualTo("A")
+        io.mockk.coVerify(exactly = 1) { repository.getOrder(any(), any()) }
+    }
+
+    @Test
+    fun D14_de_quien_es_la_cuenta_se_lee_una_sola_vez_y_otra_si_fallo() = runTest {
+        every { ponAutomaticos.hayDeGrupo() } returns true
+        coEvery { repository.getProducts(venueId) } returns Result.success(emptyList())
+        coEvery { repository.getCategories(venueId) } returns Result.success(emptyList())
+        coEvery { repository.getOrder(venueId, "o1") } returns Result.failure(IOException("sin respuesta")) andThen Result.success(deAlguienDelGrupoA)
+        tableSession.start(cuentaO1)
+
+        val vm = createViewModel() // la primera falla; al llegar el menú, la repite
+        assertThat(pendingCart.grupo.value).isEqualTo("A")
+        vm.load()
+
+        io.mockk.coVerify(exactly = 2) { repository.getOrder(any(), any()) }
+    }
+
+    private val cuentaO1 = TableSession.Active(tableId = "t1", tableNumber = "4", orderId = "o1", version = 1)
+    private val deAlguienDelGrupoA = OrderDetail(id = "o1", customerGroup = JsonParser.parseString("""{"id":"A","name":"Grupo A"}"""))
 
     @Test
     fun D14_con_un_precio_que_no_cabe_en_32_bits_gana_el_mismo_que_en_el_SERVIDOR() = runTest {

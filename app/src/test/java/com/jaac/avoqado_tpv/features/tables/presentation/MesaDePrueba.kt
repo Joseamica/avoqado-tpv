@@ -13,6 +13,7 @@ import com.google.gson.JsonParser
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.realtime.SocketManager
+import com.jaac.avoqado_tpv.core.domain.automaticos.ponDeLaTabla
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.core.util.NetworkInfo
@@ -31,6 +32,7 @@ import com.jaac.avoqado_tpv.features.tables.data.SepararCuenta
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.data.TablesRepository
 import com.jaac.avoqado_tpv.features.tables.data.api.TablesApiService
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.AddItemsRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.ApplyDiscountResponse
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.ApplyServiceChargeResponse
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.CompOrderResponse
@@ -113,6 +115,7 @@ internal class MesaDePrueba(antes: MesaDePrueba? = null) {
     private val api = mockk<TablesApiService>().also { api ->
         coEvery { api.syncIntents(VENUE, any()) } coAnswers { servidor.recibir(secondArg()) }
         coEvery { api.getOrder(VENUE, any()) } coAnswers { servidor.leer(secondArg()) }
+        coEvery { api.addItems(VENUE, any(), any()) } coAnswers { servidor.agregar(secondArg(), thirdArg()) }
         coEvery { api.clearTable(VENUE, any()) } coAnswers { servidor.liberar() }
         coEvery { api.mergeOrders(VENUE, any(), any(), any()) } coAnswers { servidor.juntar(secondArg(), thirdArg(), arg(3)) }
         coEvery { api.getTables(VENUE) } answers { servidor.plano() }
@@ -146,6 +149,9 @@ internal class MesaDePrueba(antes: MesaDePrueba? = null) {
     private val aparato = mockk<DeviceInfoManager>().also { every { it.getVenueId() } returns VENUE }
     private val socket = mockk<SocketManager>().also { every { it.events } returns MutableSharedFlow() }
     private val conexion = ConnectionStateManager()
+
+    /** hz:2eb4740a:D14: el que decide los descuentos automáticos de verdad, con las reglas de la tabla compartida. */
+    private val pon = ponDeLaTabla()
     private val abiertas = mutableListOf<ViewModel>()
 
     fun cerrar() {
@@ -185,7 +191,13 @@ internal class MesaDePrueba(antes: MesaDePrueba? = null) {
         repository = repository, tableSession = session, pendingCart = pendingCart, tableSyncCoordinator = coordinador, syncOutbox = outbox,
         deviceInfoManager = aparato, secureStorage = secureStorage, networkMonitor = red, autorizacionDeGerente = gerente,
         saldoDeMesaSinRed = saldos, envioDeRondas = EnvioDeRondas(pendingCart, session, repository, outbox), socketManager = socket,
-        connectionStateManager = conexion, separarCuenta = separarCuenta,
+        connectionStateManager = conexion, separarCuenta = separarCuenta, ponAutomaticos = pon,
+    ).also { abiertas += it }
+
+    /** «Agregar productos»: el catálogo no hace falta, cada prueba toca el producto que quiere. */
+    fun entrarAlMenu() = TableMenuViewModel(
+        repository = repository, tableSession = session, pendingCart = pendingCart, deviceInfoManager = aparato,
+        catalogoGuardado = mockk(relaxed = true) { coEvery { disponibles(any()) } returns emptyList() }, conexion = conexion, ponAutomaticos = pon,
     ).also { abiertas += it }
 
     /** «Por producto» con [seVan] y «Separar y cobrar»: regresa el «Cobrar» de la cuenta nueva. */
@@ -455,6 +467,18 @@ internal class ServidorDeMesas {
         val quedo = cuentas.getValue(destino).run { OrderMoneySummary(destino, folio, BigDecimal.valueOf(total, 2), version) }
         val seFue = cuentas.getValue(pedido.sourceOrderId).run { MergedOrderSummary(pedido.sourceOrderId, folio) }
         return Response.success(MergeOrdersResponse(data = MergeOrdersResult(quedo, seFue)))
+    }
+
+    /** Las rondas que llegaron por la ruta directa, tal como viajan. */
+    val rondas = mutableListOf<JsonObject>()
+    var alAgregar: suspend () -> Unit = {}
+
+    /** La ruta directa de «Enviar ronda». Como la de verdad, contesta la cuenta sin lo que sólo trae su lectura completa. */
+    suspend fun agregar(id: String, pedido: AddItemsRequest): Response<OrderDetailResponse> {
+        if (!conRed) throw IOException("sin red")
+        rondas += Gson().toJsonTree(pedido).asJsonObject
+        alAgregar()
+        return Response.success(OrderDetailResponse(data = Gson().fromJson(json("""{"id":"$id","version":${++cuentas.getValue(id).version}}"""), OrderDetail::class.java)))
     }
 
     suspend fun leer(id: String): Response<OrderDetailResponse> {

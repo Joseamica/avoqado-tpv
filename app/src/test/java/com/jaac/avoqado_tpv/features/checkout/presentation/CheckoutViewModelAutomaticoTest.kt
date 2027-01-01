@@ -3,6 +3,7 @@ package com.jaac.avoqado_tpv.features.checkout.presentation
 import androidx.lifecycle.viewModelScope
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.core.domain.automaticos.PonAutomaticos
+import com.jaac.avoqado_tpv.features.checkout.HORA_DE_AGREGAR
 import com.jaac.avoqado_tpv.features.checkout.cafe
 import com.jaac.avoqado_tpv.features.checkout.cobrarDePrueba
 import com.jaac.avoqado_tpv.features.checkout.diezMenos
@@ -37,7 +38,10 @@ import java.math.BigDecimal
 @OptIn(ExperimentalCoroutinesApi::class)
 class CheckoutViewModelAutomaticoTest {
 
-    private val pon = mockk<PonAutomaticos> { every { para(any(), any(), any(), any()) } returns horaFeliz }
+    private val pon = mockk<PonAutomaticos> {
+        every { para(any(), any(), any(), any(), any()) } returns horaFeliz
+        every { horaDeAgregar() } returns HORA_DE_AGREGAR
+    }
     private val ordenes = mockk<OrderRepository>(relaxed = true)
     private val vm by lazy { cobrarDePrueba(pon, ordenes) }
     private val renglon get() = vm.cartState.value.items.single()
@@ -55,7 +59,7 @@ class CheckoutViewModelAutomaticoTest {
         CheckoutViewModel.despachadorDelCatalogo = Dispatchers.Default
     }
 
-    private fun yaPasoLaHora() = every { pon.para(any(), any(), any(), any()) } returns null
+    private fun yaPasoLaHora() = every { pon.para(any(), any(), any(), any(), any()) } returns null
 
     @Test
     fun `el cafe entra rebajado con el menu de ese producto, y una pieza mas no lo decide otra vez`() {
@@ -66,8 +70,8 @@ class CheckoutViewModelAutomaticoTest {
         yaPasoLaHora()
         vm.incrementQuantity(renglon.id)
         assertThat(vm.cartState.value.totalCents).isEqualTo(8000)
-        verify(exactly = 1) { pon.para("p-1", "cat-1", 5000, "2026-12-29T17:00:00.000Z") }
-        verify(exactly = 1) { pon.para(any(), any(), any(), any()) }
+        verify(exactly = 1) { pon.para("p-1", "cat-1", 5000, "2026-12-29T17:00:00.000Z", null) }
+        verify(exactly = 1) { pon.para(any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -97,7 +101,7 @@ class CheckoutViewModelAutomaticoTest {
     @Test
     fun `el precio que decide va en centavos y redondeado, no recortado`() {
         vm.automaticoPara(cafe().copy(price = BigDecimal("49.995")))
-        verify { pon.para("p-1", "cat-1", 5000, any()) }
+        verify { pon.para("p-1", "cat-1", 5000, any(), null) }
     }
 
     @Test
@@ -118,7 +122,7 @@ class CheckoutViewModelAutomaticoTest {
 
         vm.clearCart()
         val sinDescuento = vm.automaticoPara(cafe())
-        every { pon.para(any(), any(), any(), any()) } returns horaFeliz
+        every { pon.para(any(), any(), any(), any(), any()) } returns horaFeliz
         vm.addProduct(cafe(), automatico = sinDescuento)
         assertThat(renglon.totalPriceCents).isEqualTo(5000)
     }
@@ -128,7 +132,7 @@ class CheckoutViewModelAutomaticoTest {
         vm.addCustomAmount("Otro importe", 5000)
         assertThat(renglon.automatico).isNull()
         assertThat(vm.cartState.value.totalCents).isEqualTo(5000)
-        verify(exactly = 0) { pon.para(any(), any(), any(), any()) }
+        verify(exactly = 0) { pon.para(any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -156,7 +160,7 @@ class CheckoutViewModelAutomaticoTest {
 
     @Test
     fun `una venta que el automatico deja en cero no se anuncia como cortesia`() = runTest {
-        every { pon.para(any(), any(), any(), any()) } returns horaFeliz.copy(porcentaje = 100.0)
+        every { pon.para(any(), any(), any(), any(), any()) } returns horaFeliz.copy(porcentaje = 100.0)
         vm.addProduct(cafe())
         assertThat(avisoAlCobrarEnCero()).isEqualTo("Venta T-1 completada en $0.00")
     }
@@ -164,7 +168,7 @@ class CheckoutViewModelAutomaticoTest {
     /** hz:2eb4740a:D14 */
     @Test
     fun `los pesos por pieza siguen a las piezas con mas y con menos`() {
-        every { pon.para(any(), any(), any(), any()) } returns diezMenos
+        every { pon.para(any(), any(), any(), any(), any()) } returns diezMenos
         vm.addProduct(cafe(), quantity = 3)
         assertThat(vm.cartState.value.totalCents).isEqualTo(12000)
         vm.incrementQuantity(renglon.id)
@@ -175,7 +179,7 @@ class CheckoutViewModelAutomaticoTest {
 
     @Test
     fun `un producto que cuesta menos que el monto queda en cero, nunca negativo, y sus extras si se cobran`() = runTest {
-        every { pon.para(any(), any(), any(), any()) } returns diezMenos
+        every { pon.para(any(), any(), any(), any(), any()) } returns diezMenos
         vm.addProduct(cafe(centavos = 800))
         assertThat(vm.cartState.value.totalCents).isEqualTo(0)
         assertThat(vm.cartState.value.enCeroPorAutomatico).isTrue()
@@ -188,7 +192,7 @@ class CheckoutViewModelAutomaticoTest {
 
     @Test
     fun `con una cortesia de verdad el aviso sigue igual`() = runTest {
-        every { pon.para(any(), any(), any(), any()) } returns horaFeliz.copy(porcentaje = 100.0)
+        every { pon.para(any(), any(), any(), any(), any()) } returns horaFeliz.copy(porcentaje = 100.0)
         vm.addProduct(cafe())
         vm.addProduct(cafe())
         vm.applyCortesiaToItem(vm.cartState.value.items.first().id, "Se cayó")

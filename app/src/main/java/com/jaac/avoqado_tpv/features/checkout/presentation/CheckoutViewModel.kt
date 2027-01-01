@@ -49,7 +49,9 @@ import com.jaac.avoqado_tpv.features.checkout.domain.model.SavedCartItem
 import com.jaac.avoqado_tpv.features.checkout.domain.model.SavedDiscount
 import com.jaac.avoqado_tpv.features.checkout.domain.model.SelectedModifier
 import com.jaac.avoqado_tpv.features.checkout.domain.model.VentaLocal
+import com.jaac.avoqado_tpv.features.checkout.domain.model.alCambiarDeCliente
 import com.jaac.avoqado_tpv.features.checkout.domain.model.hasProductItems
+import com.jaac.avoqado_tpv.features.checkout.domain.model.quitadas
 import com.jaac.avoqado_tpv.features.checkout.domain.repository.MosaicRepository
 import com.jaac.avoqado_tpv.features.checkout.domain.repository.SavedCartsRepository
 import com.jaac.avoqado_tpv.features.checkout.domain.repository.CuentasDelAparato
@@ -625,6 +627,8 @@ class CheckoutViewModel @Inject constructor(
             // Se congela al agregar: un refresco posterior del catálogo no mueve lo que el cliente vio.
             catalogAt = product.catalogAt,
             automatico = automatico,
+            // hz:2eb4740a:D14: con la ficha abierta a las 6:59, la hora es la de su descuento, no la de «Agregar».
+            agregadoEn = automatico?.agregadoEn ?: ponAutomaticos.horaDeAgregar(),
         )
         _cartState.update { it.copy(items = it.items + item) }
     }
@@ -634,7 +638,9 @@ class CheckoutViewModel @Inject constructor(
      * entra, aunque la hora pase antes de «Agregar».
      */
     fun automaticoPara(product: Product): AutomaticoDelRenglon? =
-        ponAutomaticos.para(product.id, product.categoryId, product.price.enCentavosLong(), product.catalogAt)
+        ponAutomaticos.para(
+            product.id, product.categoryId, product.price.enCentavosLong(), product.catalogAt, _selectedCustomer.value?.customerGroup?.id,
+        )
 
     fun quitarAutomatico(itemId: String) = cambiarAutomatico(itemId, quitado = true)
 
@@ -941,8 +947,10 @@ class CheckoutViewModel @Inject constructor(
     /** El borrado del carrito a medias que lanzó el último «vaciar»: la siguiente venta lo espera antes de escribir el suyo. */
     private var borradoDelCarrito: Job? = null
 
+    /** También quita al cliente: si no, la venta de la persona que sigue nace con el descuento de su grupo (hz:2eb4740a:D14). */
     fun clearCart() {
         if (candado.rechaza("vaciar el carrito")) return
+        _selectedCustomer.value = null
         reiniciarCarrito()
     }
 
@@ -960,8 +968,8 @@ class CheckoutViewModel @Inject constructor(
         // ActiveCartState is updated by the collector in init.
         // Venta nueva = llave nueva (la huella ya lo garantizaría; esto es higiene).
         olvidarLlave()
-        // D1: el cliente sigue elegido; la venta que sigue trae su descuento (o su aviso), como al elegirlo. Sólo con red, como al
-        // elegirlo. La venta en $0 reinicia con el candado puesto: se espera a que se suelte.
+        // D1: al borrar el último producto el cliente sigue elegido, y lo que se agregue trae su descuento (o su aviso), como al elegirlo.
+        // Sólo con red, como al elegirlo. Quien vacía o termina la venta lo quita antes de llegar aquí.
         if (_selectedCustomer.value?.descuentoDelCliente != null && connectionStateManager.hasInternet()) {
             viewModelScope.launch {
                 candado.activo.first { !it }
@@ -1040,6 +1048,11 @@ class CheckoutViewModel @Inject constructor(
                     autorizacionDelDescuento = null,
                 )
             }
+        }
+        // hz:2eb4740a:D14: sólo si cambió el GRUPO; con otra persona del mismo, nada se mueve. Antes que el suyo, que va sobre lo que quede.
+        val grupoId = customer?.customerGroup?.id
+        if (previous?.customerGroup?.id != grupoId) {
+            _cartState.update { c -> c.copy(items = c.items.map { it.alCambiarDeCliente(ponAutomaticos, grupoId) }) }
         }
         viewModelScope.launch { revisarDescuentoDelCliente() }
     }
@@ -1628,6 +1641,7 @@ class CheckoutViewModel @Inject constructor(
                 onSuccess = {
                     // El carrito ya terminó: una recreación de la pantalla conserva SU ticket, nunca permite cobrarlo otra vez.
                     _ventaEnCeroGuardada.value = venta
+                    _selectedCustomer.value = null // [venta] ya lleva el suyo
                     reiniciarCarrito()
                     Result.success(PaymentNavigationPayload.VentaEnCeroGuardada(amountPesos, venta))
                 },
@@ -1791,6 +1805,8 @@ class CheckoutViewModel @Inject constructor(
                     .takeIf { it.isNotEmpty() && productId != null && item.catalogAt != null },
                 catalogAt = item.catalogAt.takeIf { productId != null },
                 automatico = item.automaticoVigente,
+                agregadoEn = item.agregadoEn,
+                quitados = item.quitadas.toList().ifEmpty { null },
             )
         }
 

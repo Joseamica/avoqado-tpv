@@ -70,6 +70,17 @@ data class SyncIntentEntity(
     @ColumnInfo(name = "cash_drawer_session_id") val cashDrawerSessionId: String? = null,
 ) {
     companion object {
+        /** 1-ene-2026 en segundos: con este origen el número cabe en el `Int` del SERVIDOR (`PosSyncIntent.seq`), que con el epoch se llena en 2038. */
+        private const val ORIGEN_S = 1_767_225_600L
+        private const val TOPE = 1_000_000_000L // año 2057
+
+        /**
+         * hz:72be07e6:D7: el número más chico que puede llevar lo creado en [createdAt]: segundos desde 2026. Con el reloj en una fecha
+         * imposible (antes de 2026 o después de 2057) es 1: se cuenta como antes y, si choca con la instalación anterior, queda la
+         * renumeración de D6 ([SyncIntentDao.renumerarPendientesSobre]).
+         */
+        fun numeroPorReloj(createdAt: Long): Long = (createdAt / 1000 - ORIGEN_S).takeIf { it in 1..TOPE } ?: 1L
+
         const val STATUS_PENDING = "PENDING"
         const val STATUS_ACKED = "ACKED"
         const val STATUS_REJECTED = "REJECTED"

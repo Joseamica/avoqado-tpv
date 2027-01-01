@@ -28,11 +28,15 @@ interface SyncIntentDao {
      * su OPEN_TABLE y el reducer lo rechazaría. `@Transaction` serializa el par
      * lectura+escritura.
      *
+     * hz:72be07e6:D7: el número sale del reloj ([SyncIntentEntity.numeroPorReloj]) y nunca baja del siguiente. El SERVIDOR lleva la cuenta
+     * por serial, que sobrevive a una reinstalación: contando desde 1, una app recién instalada repetía los números de la anterior y su
+     * efectivo salía rechazado.
+     *
      * @return el seq asignado.
      */
     @Transaction
     suspend fun insertWithSeq(intent: SyncIntentEntity): Long {
-        val next = (maxSeq(intent.venueId) ?: 0L) + 1
+        val next = maxOf((maxSeq(intent.venueId) ?: 0L) + 1, SyncIntentEntity.numeroPorReloj(intent.createdAt))
         insert(intent.copy(seq = next))
         return next
     }

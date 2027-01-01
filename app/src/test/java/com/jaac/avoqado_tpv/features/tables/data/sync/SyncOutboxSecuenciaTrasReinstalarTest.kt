@@ -50,7 +50,7 @@ class SyncOutboxSecuenciaTrasReinstalarTest {
         .allowMainThreadQueries()
         .build()
     private val dao = db.syncIntentDao()
-    private val outbox = SyncOutbox(dao, api, secureStorage, shiftRepository = com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture())
+    private val outbox = SyncOutbox(dao, api, secureStorage, shiftRepository = com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture(), reloj = SIN_HORA)
 
     @After
     fun cerrar() = db.close()

@@ -149,6 +149,27 @@ class CortesiaSinRedDeLoQueSeVeTest {
         assertThat(datos(APPLY_DISCOUNT).map { it.get("discountId").asString }).containsExactly("d-1", "d-2").inOrder()
     }
 
+    /** Con otro motivo el SERVIDOR la rechazaría: ya no queda nada por regalar. Con una ronda nueva sí hace falta otra. */
+    @Test
+    fun `P1 otra cortesía de la cuenta mientras espera una que ya la cubre no crea otra, y con una ronda nueva sí`() {
+        val ver = abrirVerCuenta()
+        m.ponerInternet(false)
+        fun regalar(motivo: String) {
+            ver.compWholeOrder(motivo)
+            m.hasta("contesta") { !ver.isComping.value }
+        }
+        regalar("Reclamo del cliente")
+        regalar("Amigos y familia")
+        assertThat(datos(COMP_ORDER)).hasSize(1)
+        assertThat(ver.notice.value).isEqualTo("Sin conexión — cortesía guardada; se sincronizará sola")
+
+        m.pendingCart.addSimple("p-1", "Agua", BigDecimal("30.00"))
+        ver.sendRound()
+        m.hasta("la ronda queda en la cola") { ADD_ITEMS in m.tiposEnLaCola() && !m.pendingCart.vaEnCamino(ORIGINAL) }
+        regalar("Amigos y familia")
+        assertThat(datos(COMP_ORDER)).hasSize(2)
+    }
+
     /** Con lo que se fue en la lista, el SERVIDOR lo hallaría en la otra cuenta y rechazaría la cortesía entera. */
     @Test
     fun `P1 con una separación sin subir lleva sólo lo que quedó en esta cuenta`() {

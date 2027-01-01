@@ -1057,6 +1057,8 @@ class TablesRepository @Inject constructor(
             .filter { (_, datos) -> (datos.texto("orderId") ?: datos.texto("localOrderId")) in ids }
     }
 
+    private fun JsonObject.lista(campo: String): List<String>? = getAsJsonArray(campo)?.map { it.asString }
+
     /**
      * hz:nube0000:na12cf2a: `baseItemIds`, lo que la CAJERA veía al regalar la cuenta: [deLaPantalla] (ids del SERVIDOR) y los renglones de sus rondas
      * que siguen en la cola, con su llave. Al subir, el SERVIDOR regala ésos y cobra lo que otra caja agregó mientras tanto. Vacía también
@@ -1314,6 +1316,15 @@ class TablesRepository @Inject constructor(
         // La cola sólo sabe regalar la cuenta entera, y sin el permiso del gerente: lo demás pide conexión y el permiso no se gasta.
         if (detras && (itemIds.isNotEmpty() || overrideToken != null)) return Result.failure(ItemCompRequiresConnectionException(CAMBIO_POR_SINCRONIZAR))
         val conLoVisto = JsonObject().apply { if (itemIds.isEmpty() && overrideToken == null) ponerLoVisto(venueId, orderId, localOrderId, vistos) }
+        // Un gesto, una llave: si la que espera ya regala todo lo que se ve, otra saldría «por revisar». Con una ronda nueva sí va otra: la cubre.
+        val queSeVe = conLoVisto.lista("baseItemIds")
+        if (itemIds.isEmpty() && overrideToken == null && deLaCuenta(venueId, orderId, null, SyncIntentTypes.COMP_ORDER).any { (_, datos) ->
+                val cubre = datos.lista("baseItemIds")
+                cubre == null || (queSeVe != null && cubre.containsAll(queSeVe))
+            }
+        ) {
+            return Result.success(CompOutcome(queued = true, total = null, version = null))
+        }
         val onlineResult = if (detras) detrasDeSuSeparacion() else callCompOrder(venueId, orderId, itemIds, reason, staffId, overrideToken)
         onlineResult.onSuccess { result ->
             return Result.success(CompOutcome(queued = false, total = result.total, version = result.version))

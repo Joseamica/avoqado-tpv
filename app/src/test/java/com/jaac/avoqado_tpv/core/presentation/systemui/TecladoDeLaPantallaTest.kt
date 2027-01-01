@@ -3,7 +3,6 @@ package com.jaac.avoqado_tpv.core.presentation.systemui
 import android.app.Activity
 import android.app.Application
 import android.graphics.Rect
-import android.os.Looper
 import android.view.View
 import android.view.Window
 import android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
@@ -36,14 +35,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowChoreographer
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.util.ReflectionHelpers
 import java.io.File
 import java.time.Duration
-import java.util.concurrent.TimeUnit
 
 /**
  * hz:9a3fa1e1:D4 (N86, 23-dic): con la propina a medio escribir, la terminal se dormía; al despertarla y cerrar el teclado, «Cobrar» se quedaba
@@ -164,25 +161,27 @@ class TecladoDeLaPantallaTest {
         val vista = ventana.decorView
         val adjunto = ReflectionHelpers.getField<Any>(vista, "mAttachInfo")
         val raiz = ReflectionHelpers.getField<Any>(adjunto, "mViewRootImpl")
-        fun llegan(barra: Int, alto: Int, ms: Long): Int {
+        fun llegan(barra: Int, alto: Int) {
             // Lo que el sistema le dice a la ventana: de ahí sale lo que se reparte a cada vista.
             ReflectionHelpers.getField<Rect>(adjunto, "mContentInsets").set(0, barra, 0, alto)
             ReflectionHelpers.getField<Rect>(raiz, "mPendingContentInsets").set(0, barra, 0, alto)
             vista.requestApplyInsets()
-            shadowOf(Looper.getMainLooper()).idle()
-            vista.viewTreeObserver.dispatchOnPreDraw() // aquí nada se dibuja, y las animaciones arrancan al dibujar
-            shadowOf(Looper.getMainLooper()).idleFor(ms, TimeUnit.MILLISECONDS)
-            return teclado.getBottom(Density(1f))
+            vista.post { vista.viewTreeObserver.dispatchOnPreDraw() } // aquí una hoja no se dibuja, y las animaciones arrancan al dibujar
         }
         vista.measure(View.MeasureSpec.makeMeasureSpec(720, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1280, View.MeasureSpec.EXACTLY))
         vista.layout(0, 0, 720, 1280)
-        // Robolectric corre cada animación completa al instante; así van cuadro por cuadro y se enciman, como en la terminal.
-        ShadowChoreographer.setPaused(true)
-        ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
-
-        llegan(barra = 48, alto = 446, ms = 1_000)
-        assertThat(llegan(barra = 0, alto = 446, ms = 50)).isEqualTo(446)
-        assertThat(llegan(barra = 0, alto = 0, ms = 1_000)).isEqualTo(0)
+        ShadowChoreographer.setFrameDelay(Duration.ofMillis(16)) // los cuadros de la terminal; Robolectric no lo regresa solo
+        try {
+            llegan(barra = 48, alto = 446)
+            esperar()
+            assertThat(teclado.getBottom(Density(1f))).isEqualTo(446)
+            llegan(barra = 0, alto = 446)
+            vista.postDelayed({ llegan(barra = 0, alto = 0) }, 50) // a media animación de las barras
+            esperar()
+            assertThat(teclado.getBottom(Density(1f))).isEqualTo(0)
+        } finally {
+            ShadowChoreographer.setFrameDelay(Duration.ofMillis(1))
+        }
     }
 
     private fun alGuardarElTecladoPregunta(ventana: Window) {

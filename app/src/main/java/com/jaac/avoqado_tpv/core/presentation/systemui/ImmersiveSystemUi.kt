@@ -58,7 +58,8 @@ fun TecladoSinEmpujarEffect() {
 
 /**
  * Hasta Android 10, si el teclado se guarda mientras es Android el que empuja la pantalla (`adjustPan`), nadie le avisa a Compose:
- * `imePadding()` se queda con el alto del teclado y media pantalla en blanco, también al volver a entrar (N86, 23-dic). Una vez por ventana.
+ * `imePadding()` se queda con el alto del teclado y media pantalla en blanco, también al volver a entrar (N86, 23-dic). Una vez por ventana: la de
+ * la app, desde `MainActivity`; la de cada hoja o diálogo, desde [ImmersiveSystemUiEffect] (hz:2d85d6fc:D10).
  */
 fun avisarCuandoSeGuardeElTeclado(ventana: Window) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) return
@@ -92,6 +93,7 @@ fun ImmersiveSystemUiEffect() {
             }
 
             applyTpvImmersiveMode(dialogWindow)
+            avisarCuandoSeGuardeElTeclado(dialogWindow)
             dialogWindow.decorView.viewTreeObserver
                 .addOnWindowFocusChangeListener(focusListener)
 

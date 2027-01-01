@@ -8,6 +8,10 @@ import android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
 import android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
 import android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST
 import androidx.activity.ComponentActivity
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,6 +32,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 import org.robolectric.util.ReflectionHelpers
 import java.io.File
 
@@ -89,7 +94,30 @@ class TecladoDeLaPantallaTest {
 
     @Test
     fun `cuando el teclado se guarda se le vuelve a preguntar a Android cuanto mide`() {
-        val vista = Robolectric.buildActivity(ComponentActivity::class.java).setup().get().window.also(::avisarCuandoSeGuardeElTeclado).decorView
+        val ventana = Robolectric.buildActivity(ComponentActivity::class.java).setup().get().window.also(::avisarCuandoSeGuardeElTeclado)
+
+        alGuardarElTecladoPregunta(ventana)
+    }
+
+    /**
+     * hz:2d85d6fc:D10 (N86, 31-dic): en «Cobrar», al elegir un cliente escribiendo su nombre, la hoja del carrito se quedaba a la mitad, sin
+     * productos y con otro «Cobrar» debajo. Cada hoja es otra ventana, con su propio `imePadding()`.
+     */
+    @Test
+    @OptIn(ExperimentalMaterial3Api::class)
+    fun `una hoja tambien vuelve a preguntar cuando el teclado se guarda`() {
+        nodos(enVentana = true) {
+            ModalBottomSheet(onDismissRequest = {}, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+                ImmersiveSystemUiEffect()
+                Text("Carrito")
+            }
+        }
+
+        alGuardarElTecladoPregunta(ShadowDialog.getLatestDialog().window!!)
+    }
+
+    private fun alGuardarElTecladoPregunta(ventana: Window) {
+        val vista = ventana.decorView
         var preguntas = 0
         vista.setOnApplyWindowInsetsListener { v, margenes -> v.onApplyWindowInsets(margenes).also { preguntas++ } }
         val tapado = ReflectionHelpers.getField<Rect>(ReflectionHelpers.getField(vista, "mAttachInfo"), "mVisibleInsets")

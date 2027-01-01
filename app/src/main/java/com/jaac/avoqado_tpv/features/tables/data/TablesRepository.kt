@@ -2,6 +2,7 @@ package com.jaac.avoqado_tpv.features.tables.data
 
 import android.os.SystemClock
 import com.google.gson.Gson
+import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.jaac.avoqado_tpv.core.data.local.ReglasDeCaja
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
@@ -1047,6 +1048,44 @@ class TablesRepository @Inject constructor(
         true
     }
 
+    /** Las filas de [tipo] de la cuenta que siguen en la cola, en orden: su id y sus datos. */
+    private suspend fun deLaCuenta(venueId: String, orderId: String, localOrderId: String?, tipo: String): List<Pair<String, JsonObject>> {
+        val ids = listOfNotNull(orderId, localOrderId)
+        return ids.flatMap { syncOutbox.vivasQueMencionan(venueId, it) }.distinctBy { it.id }
+            .filter { it.type == tipo && it.status == SyncIntentEntity.STATUS_PENDING }
+            .map { it.id to gson.fromJson(it.payloadJson, JsonObject::class.java) }
+            .filter { (_, datos) -> (datos.texto("orderId") ?: datos.texto("localOrderId")) in ids }
+    }
+
+    private fun JsonObject.lista(campo: String): List<String>? = getAsJsonArray(campo)?.map { it.asString }
+
+    /**
+     * hz:nube0000:na12cf2a: `baseItemIds`, lo que la CAJERA veía al regalar la cuenta: [deLaPantalla] (ids del SERVIDOR) y los renglones de sus rondas
+     * que siguen en la cola, con su llave. Al subir, el SERVIDOR regala ésos y cobra lo que otra caja agregó mientras tanto. Vacía también
+     * viaja: no se veía nada, no se regala nada.
+     *
+     * Con una separación de esta cuenta sin subir se veía lo que quedó en ella: con lo que se fue, el SERVIDOR lo hallaría en la otra cuenta y
+     * rechazaría la cortesía entera.
+     *
+     * No viaja, y entonces regala todo lo que haya, si no se sabe qué se veía o con más de lo que el SERVIDOR acepta.
+     */
+    private suspend fun JsonObject.ponerLoVisto(venueId: String, orderId: String, localOrderId: String?, deLaPantalla: List<String>?) {
+        val filas = syncOutbox.vivasQueMencionan(venueId, orderId)
+        val vistos = if (separacionesPorSubir(orderId, filas).isEmpty()) deLaPantalla else {
+            // También las que no procedieron: sin ellas la foto puede estar corta.
+            val todas = (filas + syncOutbox.separacionesQueMencionan(venueId, orderId)).distinctBy { it.id }.sortedBy { it.seq }
+            cuentaSeparadaDe(orderId, todas)?.renglones?.map { it.id }?.ifEmpty { null }
+        }
+        if (vistos == null) return
+        val enLaCola = deLaCuenta(venueId, orderId, localOrderId, SyncIntentTypes.ADD_ITEMS)
+            .flatMap { (ronda, datos) ->
+                // La de una mesa abierta sin internet se guarda sin llave: el SERVIDOR le pone ésta al recibirla.
+                (datos.getAsJsonArray("items") ?: JsonArray()).mapIndexed { n, renglon -> renglon.asJsonObject.texto("externalId") ?: "sync:$ronda:$n" }
+            }
+        val lista = (vistos.filterNot { it.startsWith(OPTIMISTIC_ITEM_ID_PREFIX) } + enLaCola).distinct()
+        if (lista.size <= TOPE_DE_LO_VISTO) add("baseItemIds", gson.toJsonTree(lista))
+    }
+
     /** Lo que se manda detrás de su separación cae en la misma rama que «sin red»: se encola y sube en orden (ver [esperaSuSeparacion]). */
     private fun detrasDeSuSeparacion(): Result<Nothing> = Result.failure(IOException("detrás de la separación que esta terminal tiene sin subir"))
 
@@ -1119,14 +1158,38 @@ class TablesRepository @Inject constructor(
         discountId: String,
         /** D2 (hz:2a215c44:D2): false = de producto, categoría, grupo de clientes o 2x1: sin red no se da por guardado. */
         deCuenta: Boolean = true,
+        /** Lo que la CAJERA veía al tocar, sin lo que sigue en la cola: ver [ponerLoVisto]. */
+        vistos: List<String>? = null,
+        /** La llave con que esta terminal abrió la cuenta sin internet, si fue ella: sus rondas pueden seguir en la cola con ese id. */
+        localOrderId: String? = null,
     ): Result<DiscountOutcome> {
         val detras = esperaSuSeparacion(venueId, orderId)
         // Uno con ámbito no lo aplica la cola, y aquí no hay duda de si entró: no salió. Sin fila que frene el cobro.
         if (detras && !deCuenta) {
             return Result.failure(ScopedDiscountRequiresConnectionException(CAMBIO_POR_SINCRONIZAR))
         }
+        // hz:nube0000:na12cf2a, un gesto, una llave: si ese descuento ya espera en la cola de esta cuenta, otro toque no crea otro. Sin poder
+        // leer la cola no se manda: podría ser el segundo.
+        val conLoVisto = JsonObject()
+        val yaEspera = try {
+            if (deCuenta) conLoVisto.ponerLoVisto(venueId, orderId, localOrderId, vistos)
+            deLaCuenta(venueId, orderId, null, SyncIntentTypes.APPLY_DISCOUNT).any { (_, datos) -> datos.texto("discountId") == discountId }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.e(e, "❌ [Tables] No se pudo leer la cola: el descuento no sale (venue=%s, order=%s)", venueId, orderId)
+            return Result.failure(e)
+        }
+        if (yaEspera) {
+            return if (deCuenta) Result.success(DiscountOutcome(queued = true, amount = null, newOrderTotal = null)) else Result.failure(ScopedDiscountRequiresConnectionException())
+        }
+        // La misma llave en el POST y en la cola, como [applyServiceCharge]: si el POST entró y se perdió la respuesta, el SERVIDOR contesta el
+        // reenvío con su recibo. No revive lo que un gerente quitó ni regala lo que llegó después.
+        val toque = UUID.randomUUID().toString()
+        val llave = syncOutbox.identidadUuid?.let { HttpOperationToken(id = toque, deviceId = it) }
         val onlineResult = if (detras) detrasDeSuSeparacion() else try {
-            api.applyDiscount(venueId, orderId, ApplyDiscountRequest(discountId = discountId)).toApplyDiscountResult(conTextoDePermiso = true)
+            api.applyDiscount(venueId, orderId, ApplyDiscountRequest(discountId = discountId, httpOperation = llave))
+                .toApplyDiscountResult(conTextoDePermiso = true)
         } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {
@@ -1143,11 +1206,11 @@ class TablesRepository @Inject constructor(
 
         return when (classifyTablesSyncFailure(onlineResult.exceptionOrNull())) {
             is TablesSyncOutcome.Retryable -> {
-                val payload = JsonObject().apply {
+                val payload = conLoVisto.apply {
                     addProperty("orderId", orderId)
                     addProperty("discountId", discountId)
                 }
-                syncOutbox.enqueue(venueId, SyncIntentTypes.APPLY_DISCOUNT, payload)
+                syncOutbox.enqueue(venueId, SyncIntentTypes.APPLY_DISCOUNT, payload, id = toque)
                 if (!deCuenta) {
                     Timber.i("📤 [Tables] Sin conexión — descuento con ámbito encolado: sólo se acepta si la cuenta ya lo trae (venue=%s, order=%s)", venueId, orderId)
                     return Result.failure(ScopedDiscountRequiresConnectionException())
@@ -1245,10 +1308,23 @@ class TablesRepository @Inject constructor(
         reason: String,
         staffId: String,
         overrideToken: String? = null,
+        /** Ver [applyDiscount]. */
+        vistos: List<String>? = null,
+        localOrderId: String? = null,
     ): Result<CompOutcome> {
         val detras = esperaSuSeparacion(venueId, orderId)
         // La cola sólo sabe regalar la cuenta entera, y sin el permiso del gerente: lo demás pide conexión y el permiso no se gasta.
         if (detras && (itemIds.isNotEmpty() || overrideToken != null)) return Result.failure(ItemCompRequiresConnectionException(CAMBIO_POR_SINCRONIZAR))
+        val conLoVisto = JsonObject().apply { if (itemIds.isEmpty() && overrideToken == null) ponerLoVisto(venueId, orderId, localOrderId, vistos) }
+        // Un gesto, una llave: si la que espera ya regala todo lo que se ve, otra saldría «por revisar». Con una ronda nueva sí va otra: la cubre.
+        val queSeVe = conLoVisto.lista("baseItemIds")
+        if (itemIds.isEmpty() && overrideToken == null && deLaCuenta(venueId, orderId, null, SyncIntentTypes.COMP_ORDER).any { (_, datos) ->
+                val cubre = datos.lista("baseItemIds")
+                cubre == null || (queSeVe != null && cubre.containsAll(queSeVe))
+            }
+        ) {
+            return Result.success(CompOutcome(queued = true, total = null, version = null))
+        }
         val onlineResult = if (detras) detrasDeSuSeparacion() else callCompOrder(venueId, orderId, itemIds, reason, staffId, overrideToken)
         onlineResult.onSuccess { result ->
             return Result.success(CompOutcome(queued = false, total = result.total, version = result.version))
@@ -1273,7 +1349,7 @@ class TablesRepository @Inject constructor(
 
         return when (classifyTablesSyncFailure(onlineResult.exceptionOrNull())) {
             is TablesSyncOutcome.Retryable -> {
-                val payload = JsonObject().apply {
+                val payload = conLoVisto.apply {
                     addProperty("orderId", orderId)
                     addProperty("reason", reason)
                 }
@@ -2184,6 +2260,9 @@ class TablesRepository @Inject constructor(
         internal const val JUNTAR_FALTA_SUBIR = "No se juntaron: falta subir lo de estas cuentas. Intenta otra vez en un momento"
 
         private const val OPTIMISTIC_ITEM_ID_PREFIX = "pending-"
+
+        /** El tope de `baseItemIds` en el SERVIDOR (`TOPE_BASE_DE_LA_COLA`): con más, rechaza la fila. */
+        private const val TOPE_DE_LO_VISTO = 500
 
         private const val VERSION_CONFLICT = "VERSION_CONFLICT"
 

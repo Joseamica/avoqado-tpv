@@ -359,6 +359,12 @@ class PendingRoundCart @Inject constructor() {
     @Synchronized
     fun idsPorSincronizar(id: String): Set<String> = enLaCola[id].orEmpty().mapTo(mutableSetOf()) { it.intentId }
 
+    /** hz:nube0000:na12cf2a: la llave de cada renglón ya enviado de la cuenta [id] que ella todavía no trae: también está a la vista. */
+    @Synchronized
+    fun llavesPorLlegar(id: String): List<String> =
+        (enLaCola[id].orEmpty().map { it.intentId to it.lineas } + rondasEnCamino.filter { it.cuenta == id }.map { it.intentId to it.lineas })
+            .flatMap { (ronda, lineas) -> lineas.indices.map { "sync:$ronda:$it" } }
+
     /** Estas rondas de la cuenta [id] ya salieron de la cola y la lectura que se pinta es de después: ya vienen en ella. */
     @Synchronized
     fun yaSubieron(id: String, intentIds: Set<String>) {

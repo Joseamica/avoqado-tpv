@@ -3,11 +3,15 @@ package com.jaac.avoqado_tpv.core.presentation.systemui
 import android.app.Activity
 import android.app.Application
 import android.graphics.Rect
+import android.os.Looper
+import android.view.View
 import android.view.Window
 import android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
 import android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
 import android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -17,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Density
 import androidx.lifecycle.Lifecycle.State.RESUMED
 import androidx.lifecycle.Lifecycle.State.STARTED
 import androidx.lifecycle.LifecycleOwner
@@ -31,10 +36,14 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowChoreographer
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.util.ReflectionHelpers
 import java.io.File
+import java.time.Duration
+import java.util.concurrent.TimeUnit
 
 /**
  * hz:9a3fa1e1:D4 (N86, 23-dic): con la propina a medio escribir, la terminal se dormía; al despertarla y cerrar el teclado, «Cobrar» se quedaba
@@ -114,6 +123,66 @@ class TecladoDeLaPantallaTest {
         }
 
         alGuardarElTecladoPregunta(ShadowDialog.getLatestDialog().window!!)
+    }
+
+    /**
+     * hz:2d85d6fc:D10 (N86, 1-ene): hasta Android 10 cada cambio de medidas corre su propia animación. Si las barras empiezan a esconderse con el
+     * teclado puesto (250 ms) y el teclado se guarda en ese rato (160 ms), la de las barras acababa después y regresaba la medida CON teclado:
+     * la hoja crecía y se volvía a encoger.
+     */
+    @Test
+    @OptIn(ExperimentalMaterial3Api::class)
+    fun `una hoja no regresa a la medida del teclado si las barras se esconden al mismo tiempo`() {
+        lateinit var teclado: WindowInsets
+        nodos(enVentana = true) {
+            ModalBottomSheet(onDismissRequest = {}, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+                ImmersiveSystemUiEffect()
+                teclado = WindowInsets.ime
+                Text("Carrito")
+            }
+        }
+
+        barrasYTecladoALaVez(ShadowDialog.getLatestDialog().window!!, teclado)
+    }
+
+    @Test
+    fun `una pantalla tampoco`() {
+        lateinit var teclado: WindowInsets
+        lateinit var ventana: Window
+        nodos {
+            ventana = (LocalContext.current as Activity).window
+            teclado = WindowInsets.ime
+            Text("Cobrar")
+        }
+        applyTpvImmersiveMode(ventana)
+        avisarCuandoSeGuardeElTeclado(ventana)
+
+        barrasYTecladoALaVez(ventana, teclado)
+    }
+
+    private fun barrasYTecladoALaVez(ventana: Window, teclado: WindowInsets) {
+        val vista = ventana.decorView
+        val adjunto = ReflectionHelpers.getField<Any>(vista, "mAttachInfo")
+        val raiz = ReflectionHelpers.getField<Any>(adjunto, "mViewRootImpl")
+        fun llegan(barra: Int, alto: Int, ms: Long): Int {
+            // Lo que el sistema le dice a la ventana: de ahí sale lo que se reparte a cada vista.
+            ReflectionHelpers.getField<Rect>(adjunto, "mContentInsets").set(0, barra, 0, alto)
+            ReflectionHelpers.getField<Rect>(raiz, "mPendingContentInsets").set(0, barra, 0, alto)
+            vista.requestApplyInsets()
+            shadowOf(Looper.getMainLooper()).idle()
+            vista.viewTreeObserver.dispatchOnPreDraw() // aquí nada se dibuja, y las animaciones arrancan al dibujar
+            shadowOf(Looper.getMainLooper()).idleFor(ms, TimeUnit.MILLISECONDS)
+            return teclado.getBottom(Density(1f))
+        }
+        vista.measure(View.MeasureSpec.makeMeasureSpec(720, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1280, View.MeasureSpec.EXACTLY))
+        vista.layout(0, 0, 720, 1280)
+        // Robolectric corre cada animación completa al instante; así van cuadro por cuadro y se enciman, como en la terminal.
+        ShadowChoreographer.setPaused(true)
+        ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
+
+        llegan(barra = 48, alto = 446, ms = 1_000)
+        assertThat(llegan(barra = 0, alto = 446, ms = 50)).isEqualTo(446)
+        assertThat(llegan(barra = 0, alto = 0, ms = 1_000)).isEqualTo(0)
     }
 
     private fun alGuardarElTecladoPregunta(ventana: Window) {

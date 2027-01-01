@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -70,6 +71,14 @@ fun avisarCuandoSeGuardeElTeclado(ventana: Window) {
         if (puesto && !ahora) vista.requestApplyInsets()
         puesto = ahora
     }
+    // Ahí mismo, cada cambio de medidas corre su propia animación: la de esconder las barras, empezada con el teclado puesto, acababa después que la
+    // del teclado y regresaba la medida CON teclado. Quien va arriba de Compose se queda las animaciones y a él le llega sólo la medida final.
+    ViewCompat.setWindowInsetsAnimationCallback(
+        ventana.findViewById(android.R.id.content),
+        object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_STOP) {
+            override fun onProgress(insets: WindowInsetsCompat, runningAnimations: List<WindowInsetsAnimationCompat>) = insets
+        },
+    )
 }
 
 @Composable

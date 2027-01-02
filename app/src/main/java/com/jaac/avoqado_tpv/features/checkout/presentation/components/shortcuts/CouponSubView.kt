@@ -133,7 +133,9 @@ fun CouponSubView(
             OutlinedTextField(
                 value = code,
                 onValueChange = { raw ->
-                    code = raw.uppercase().filter { it.isLetterOrDigit() || it == '-' }.take(32)
+                    // hz:9c525806:D1 · Lo que el panel deja crear: letras, números, - y _. Las mayúsculas las pone el ViewModel:
+                    // convertir mientras se escribe se come letras con algunos teclados.
+                    code = raw.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(32)
                     error = null
                 },
                 label = { Text("Código") },
@@ -142,6 +144,7 @@ fun CouponSubView(
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Text,
                     capitalization = KeyboardCapitalization.Characters,
+                    autoCorrectEnabled = false,
                 ),
                 enabled = !isValidating, // lo que se lee es lo que se está validando
                 isError = error != null,

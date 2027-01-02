@@ -81,4 +81,24 @@ class CuponMientrasSeValidaTest {
         assertThat(laPantallaAhora().any { it.dice(TEXTO_CUPON_DE_OTRA_VENTA) }).isFalse()
         assertThat(laPantallaAhora().any { it.dice("Aplicar cupón") }).isTrue()
     }
+
+    /** hz:9c525806:D1 · El panel deja crear `VERANO_20` y el campo lo mandaba como `VERANO20`. */
+    @Test
+    fun `el codigo se manda con su guion bajo y sin lo que ningun cupon lleva`() {
+        nodos { CouponSubView(venta, onValidate = { pedidos += it; respuesta.await() }, onClear = {}, onBack = {}) }
+        codigo().config[SemanticsActions.SetText].action!!(AnnotatedString("VERANO_20-A !"))
+
+        assertThat(escrito()).isEqualTo("VERANO_20-A")
+        laPantallaAhora().first { it.dice("Aplicar cupón") }.config[SemanticsActions.OnClick].action!!()
+        assertThat(pedidos).containsExactly("VERANO_20-A")
+    }
+
+    /** Cambiarlo a mayúsculas al escribir se come letras con algunos teclados (visto en la D3, hz:9520ac8a:D2): las pone el ViewModel. */
+    @Test
+    fun `el campo no le cambia las letras al teclado`() {
+        nodos { CouponSubView(venta, onValidate = { pedidos += it; respuesta.await() }, onClear = {}, onBack = {}) }
+        codigo().config[SemanticsActions.SetText].action!!(AnnotatedString("verano_20"))
+
+        assertThat(escrito()).isEqualTo("verano_20")
+    }
 }

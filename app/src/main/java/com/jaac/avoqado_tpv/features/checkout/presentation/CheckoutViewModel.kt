@@ -1584,7 +1584,7 @@ class CheckoutViewModel @Inject constructor(
             return ventaLocal(current, amountPesos, llaveYaUsada = llave)
         }
         val order = creada.getOrThrow()
-        loYaPagado(order)?.let { return Result.failure(IllegalStateException(it)) }
+        loYaPagado(order, llave)?.let { return Result.failure(IllegalStateException(it)) }
         // La venta en línea terminó de prepararse: la orden ya existe y el cobro sigue en la pantalla de pago.
         ventaSinRed.borrarCarrito(venueId, llave)
         // D5 (Codex r1 #7): con cupón manda el total del SERVIDOR, que acepta un centavo de redondeo: ése se cobra, y sólo es cortesía si
@@ -1623,12 +1623,16 @@ class CheckoutViewModel @Inject constructor(
     /** Lo que falta de una venta con abono, tal como se le dijo a la cajera: el segundo «Cobrar» cobra eso, y sólo si no cambió. */
     private var saldoAvisado: Pair<String, BigDecimal>? = null
 
+    /** La venta que el SERVIDOR ya dijo que tiene dinero: sin red no puede seguir como venta local, que cobraría el total (auditoría r1, raro 1). */
+    private var llaveConDinero: String? = null
+
     /**
      * hz:nube0000:na9d2cff (DINERO): el reintento encontró la venta por su llave y ya tenía dinero de otro aparato. Antes se pedía el total
      * del carrito, aunque ya estuviera pagada. `null` = se puede abrir el cobro; si no, lo que lee la cajera (el carrito y su llave se quedan).
      */
-    private fun loYaPagado(order: Order): String? {
+    private fun loYaPagado(order: Order, llave: String): String? {
         if (order.paidAmount.signum() <= 0) return null
+        llaveConDinero = llave
         if (order.remainingBalance.signum() <= 0) return "Esta venta ya se cobró. Vacía el carrito para empezar otra."
         val saldo = order.id to order.remainingBalance
         if (saldoAvisado == saldo) return null
@@ -1652,6 +1656,7 @@ class CheckoutViewModel @Inject constructor(
         val staffId = staffDe(current) ?: return Result.failure(IllegalStateException("No staffId in secure storage"))
         val cliente = _selectedCustomer.value
         val llave = llaveYaUsada ?: llaveDelIntento(pedidoEnLinea(current, staffId, cliente?.id))
+        if (llave == llaveConDinero) return Result.failure(IllegalStateException(TEXTO_CON_DINERO_SIN_RED))
         if (!guardarCarrito(venueId, llave, current, cliente)) {
             return Result.failure(IllegalStateException(TEXTO_NO_SE_GUARDO_LA_VENTA))
         }
@@ -2328,6 +2333,7 @@ private fun Discount.toSaved(): SavedDiscount = SavedDiscount(
 const val TEXTO_DESCUENTO_SIN_RED = "Necesitas conexión para pedir autorización. Quita el descuento o cobra cuando vuelva la red"
 
 /** 🔴 El cupón es online a propósito: necesita validarse. Sin red se dice, y se reintenta o se quita. El mismo texto que **ANDROID**. */
+const val TEXTO_CON_DINERO_SIN_RED = "Sin conexión: esta venta ya tiene un pago. Toca Cobrar otra vez cuando vuelva el internet."
 const val TEXTO_CUPON_SIN_RED = "Sin conexión: el cupón necesita internet. Reintenta cuando vuelva la conexión, o quita el cupón para cobrar sin él."
 
 /** hz:0dc01bdd:D16 · La venta, el cliente o el descuento cambiaron antes de que contestara el cupón: la cajera decide si lo vuelve a poner. */

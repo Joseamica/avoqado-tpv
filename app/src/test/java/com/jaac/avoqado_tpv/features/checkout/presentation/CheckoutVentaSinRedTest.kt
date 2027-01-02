@@ -497,6 +497,30 @@ class CheckoutVentaSinRedTest {
         vm.viewModelScope.cancel()
     }
 
+    /** Auditoría r1, raro 1: ya se le dijo «faltan $85»; si la red vuelve a fallar no se le cobran $135 como venta local. */
+    @Test
+    fun `na9d2cff con el abono ya avisado, sin respuesta o sin red no sigue como venta local por el total`() = runTest {
+        servidorConAbonos("135.00", "85.00")
+        val vm = viewModel()
+        vm.addProduct(producto(centavos = 13500))
+        vm.prepareForPayment()
+
+        connectionStateManager.setServerConnected(false)
+        assertEquals(TEXTO_CON_DINERO_SIN_RED, vm.prepareForPayment().exceptionOrNull()?.message)
+        connectionStateManager.setServerConnected(true)
+        coEvery { orderRepository.createOrderWithItems(any(), any()) } returns Result.failure(ApiException.NetworkError(java.io.IOException("timeout")))
+        assertEquals(TEXTO_CON_DINERO_SIN_RED, vm.prepareForPayment().exceptionOrNull()?.message)
+
+        // Vuelve la red: la misma venta, sólo lo que falta. Y otro carrito sin red sí sigue como venta local.
+        servidorConAbonos("135.00", "85.00")
+        assertEquals("ord-1", (vm.prepareForPayment().getOrThrow() as PaymentNavigationPayload.Order).orderId)
+        vm.clearCart()
+        vm.addProduct(producto(centavos = 13500))
+        connectionStateManager.setServerConnected(false)
+        assertEquals(13500, ventaDe(vm.prepareForPayment().getOrThrow()).totalCents)
+        vm.viewModelScope.cancel()
+    }
+
     @Test
     fun `na9d2cff si el abono cambia entre los dos toques lo vuelve a decir`() = runTest {
         servidorConAbonos("135.00", "85.00", "35.00")

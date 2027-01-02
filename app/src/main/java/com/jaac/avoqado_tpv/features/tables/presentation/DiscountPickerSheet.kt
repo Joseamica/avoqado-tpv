@@ -116,8 +116,9 @@ fun DiscountPickerSheet(
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 OutlinedTextField(
                     value = codigo,
-                    // Las mismas letras que «Cobrar», hasta el máximo que acepta el SERVIDOR.
-                    onValueChange = { crudo -> codigo = crudo.uppercase().filter { it.isLetterOrDigit() || it == '-' }.take(CUPON_MAXIMO) },
+                    // Lo que el panel deja crear (letras, números, - y _), hasta el máximo del SERVIDOR. Las mayúsculas las pone el
+                    // ViewModel: convertir mientras se escribe puede comerse letras con algunos teclados.
+                    onValueChange = { crudo -> codigo = crudo.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(CUPON_MAXIMO) },
                     label = { Text("Código del cupón") },
                     singleLine = true,
                     enabled = !isApplying,

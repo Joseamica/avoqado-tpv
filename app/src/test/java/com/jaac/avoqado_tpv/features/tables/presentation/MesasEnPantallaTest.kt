@@ -214,6 +214,18 @@ class MesasEnPantallaTest {
         assertThat(laVentanaAhora().textos()).containsAtLeast("Código del cupón", "Aplicar cupón")
     }
 
+    /** hz:3f9045b4:D3 (auditoría r1): el panel deja crear códigos con guion bajo; el campo no se lo puede comer. */
+    @Test
+    fun D3_el_campo_del_cupon_deja_escribir_todo_lo_que_el_panel_deja_crear() {
+        var mandado: String? = null
+        nodos(enVentana = true) {
+            DiscountPickerSheet(emptyList(), isLoading = false, isApplying = false, onDismiss = {}, onSelect = {}, onRetry = {}, onApplyCoupon = { mandado = it })
+        }.queSeTocan().single { it.dice("Cupón") }.tocar()
+        laVentanaAhora().single { it.config.getOrNull(SemanticsActions.SetText) != null }.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("verano_20-a"))
+        laVentanaAhora().queSeTocan().single { it.dice("Aplicar cupón") }.tocar()
+        assertThat(mandado).isEqualTo("verano_20-a")
+    }
+
     @Test
     fun D4_sin_cuentas_sin_mesa_se_dice() {
         assertThat(pantalla(TableViewMode.LIST, area = SIN_MESA, mesas = listOf(m1, lugarLibre)).textos()).contains("No hay cuentas sin mesa")

@@ -2700,6 +2700,7 @@ fun AppNavigation(
             route = NavRoute.RefundConfirmation.route,
             arguments = listOf(navArgument("paymentId") { type = NavType.StringType })
         ) { backStackEntry ->
+            if (navController.cerrarSiYaSeDevolvio(backStackEntry)) return@composable
             val paymentId = backStackEntry.arguments?.getString("paymentId") ?: ""
 
             // Retrieve payment data from savedStateHandle (stored in PaymentsScreen)
@@ -2820,6 +2821,7 @@ fun AppNavigation(
 
                             result.fold(
                                 onSuccess = { approval ->
+                                    backStackEntry.anotarQueYaSeDevolvio()
                                     val message = approval.message
                                     // SDK refund OK → now record in backend so Pagos
                                     // shows it as "Reembolsado" and reports reflect it.

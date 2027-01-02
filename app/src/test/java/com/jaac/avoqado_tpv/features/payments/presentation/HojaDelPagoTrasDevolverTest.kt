@@ -14,6 +14,9 @@ import com.jaac.avoqado_tpv.core.domain.models.Result
 import com.jaac.avoqado_tpv.core.presentation.navigation.NavRoute
 import com.jaac.avoqado_tpv.core.presentation.navigation.SafeNavigationHelper
 import com.jaac.avoqado_tpv.core.presentation.navigation.abrirReembolsoDeLaCaja
+import com.jaac.avoqado_tpv.core.presentation.navigation.anotarQueYaSeDevolvio
+import com.jaac.avoqado_tpv.core.presentation.navigation.cerrarSiYaSeDevolvio
+import com.jaac.avoqado_tpv.core.presentation.navigation.safePopBackStack
 import com.jaac.avoqado_tpv.core.presentation.navigation.salirDeLaDevolucion
 import com.jaac.avoqado_tpv.features.payment.data.InitializationManager
 import com.jaac.avoqado_tpv.features.payment.data.repository.RefundRecorder
@@ -106,7 +109,11 @@ class HojaDelPagoTrasDevolverTest {
                         onNavigateToRefund = { cual, pedido -> paraDevolver = pedido; nav.navigate(NavRoute.RefundConfirmation.createRoute(cual.id)) },
                     )
                 }
-                composable(NavRoute.RefundConfirmation.route) { devolucion = it; Text("Confirmar reembolso") }
+                composable(NavRoute.RefundConfirmation.route) {
+                    devolucion = it
+                    if (nav.cerrarSiYaSeDevolvio(it)) return@composable
+                    Text("Confirmar reembolso")
+                }
                 composable("tarjeta") { Text("Acerca o inserta la tarjeta") }
             }
         }
@@ -143,6 +150,71 @@ class HojaDelPagoTrasDevolverTest {
         assertThat(nav.currentDestination?.route).isEqualTo(NavRoute.Payments.route)
         assertThat(laLista().isFullyRefunded).isTrue()
         assertThat(laHoja()).isNull()
+    }
+
+    /** La tablet manda un cobro encima de la confirmación y la cajera lo cancela con «Atrás», que deja corriendo el freno de 300 ms. */
+    private fun unCobroDeLaTabletLaTapaYSeCancela(mientras: () -> Unit = {}) {
+        nav.navigate("tarjeta")
+        esperar()
+        mientras()
+        assertThat(nav.currentDestination?.route).isEqualTo("tarjeta") // Ruling 116: el cobro nuevo se queda
+        SafeNavigationHelper.resetForTesting()
+        nav.safePopBackStack()
+        esperar()
+    }
+
+    /** hz:736a17d8:D5 · AngelPay ya devolvió y, mientras Avoqado lo registra, entra un cobro: al cancelarlo reaparecía «Confirmar reembolso». */
+    @Test
+    fun `tapada por un cobro, la devolucion que se registro mientras tanto regresa a Pagos ya reembolsada`() {
+        abrirDesdeVerEnPagos()
+        entrarADevolver()
+        devolucion.anotarQueYaSeDevolvio()
+        esperar()
+        assertThat(nav.currentDestination?.route).isEqualTo(NavRoute.RefundConfirmation.route) // sigue ahí mientras se registra
+
+        unCobroDeLaTabletLaTapaYSeCancela { seRegistraLaDevolucion() }
+
+        assertThat(nav.currentDestination?.route).isEqualTo(NavRoute.Payments.route)
+        assertThat(laLista().isFullyRefunded).isTrue()
+        assertThat(laHoja()).isNull()
+    }
+
+    @Test
+    fun `tapada por un cobro, la devolucion hecha que se sigue registrando tambien regresa a Pagos`() {
+        abrirDesdeVerEnPagos()
+        entrarADevolver()
+        devolucion.anotarQueYaSeDevolvio()
+        unCobroDeLaTabletLaTapaYSeCancela()
+        assertThat(nav.currentDestination?.route).isEqualTo(NavRoute.Payments.route)
+    }
+
+    @Test
+    fun `tapada por un cobro, una devolucion que no se hizo se puede confirmar al volver`() {
+        abrirDesdeVerEnPagos()
+        entrarADevolver()
+        unCobroDeLaTabletLaTapaYSeCancela()
+        assertThat(nav.currentDestination?.route).isEqualTo(NavRoute.RefundConfirmation.route)
+    }
+
+    @Test
+    fun `un «Atras» impaciente justo al cerrarse sola no saca tambien Pagos`() {
+        abrirDesdeVerEnPagos()
+        entrarADevolver()
+        SafeNavigationHelper.resetForTesting()
+        nav.salirDeLaDevolucion(devolucion, refrescarPagos = true)
+        assertThat(nav.safePopBackStack()).isFalse()
+        esperar()
+        assertThat(nav.currentDestination?.route).isEqualTo(NavRoute.Payments.route)
+    }
+
+    /** Se anota antes de registrar: el registro tarda hasta 25 s, y ahí es cuando entra el cobro. La ruta real no se puede montar aquí: se lee. */
+    @Test
+    fun `la confirmacion de la Nexgo anota la devolucion antes de registrarla y se cierra antes de pintarse`() {
+        val ruta = java.io.File("src/main/java/com/jaac/avoqado_tpv/core/presentation/navigation/AppNavigation.kt").readText()
+            .substringAfter("route = NavRoute.RefundConfirmation.route,")
+        assertThat(ruta.substringBefore("RefundConfirmationScreen(")).contains("if (navController.cerrarSiYaSeDevolvio(backStackEntry)) return@composable")
+        val aprobada = ruta.substringAfter("onSuccess = { approval ->").substringBefore("recordAngelPayRefundUseCase.recordInBackend(")
+        assertThat(aprobada).contains("backStackEntry.anotarQueYaSeDevolvio()")
     }
 
     @Test

@@ -8,6 +8,7 @@
 ## [Unreleased]
 
 ### **Changed**
+- **Nexgo: una devolución ya hecha no vuelve a pedir «Confirmar reembolso» (hz:736a17d8:D5)**: si la tablet mandaba un cobro mientras Avoqado registraba la devolución, al cancelarlo reaparecía la confirmación con el botón activo. Ahora regresa a «Pagos». El cobro nuevo se queda enfrente, como antes.
 - **Cobrar: el aviso del anticipo ya no manda a «Mesas» si esa terminal lo tiene apagado (hz:6099256e:D1)**: si la cuenta de la cita o reserva está en una mesa y el Inicio no enseña «Mesas», dice que se cobra en la terminal o la tablet donde se atienden las mesas.
 - **Buscar un cliente sin conexión ya no dice «Sin resultados» (hz:2d85d6fc:D13)**: si la búsqueda no se pudo hacer, en «Cobrar» y al mandar el ticket dice «No se pudo buscar. Revisa la conexión y vuelve a intentar.» con «Reintentar»; si falta el permiso, «No tienes permiso para ver clientes. Pídeselo a tu gerente.». «Sin resultados» sale sólo cuando el servidor contestó que no hay nadie.
 - **«Correo» en lugar de «Email», y «Nuevo pago» (hz:2d85d6fc:D11)**: en el recibo, sus avisos, Pagos y Soporte, igual que en las demás apps.

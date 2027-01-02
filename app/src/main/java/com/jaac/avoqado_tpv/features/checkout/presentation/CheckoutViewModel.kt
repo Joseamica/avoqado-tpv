@@ -2011,7 +2011,8 @@ class CheckoutViewModel @Inject constructor(
             val aviso = listOfNotNull(avisoDeCambioDePrecio(it.cambios), "Revisa el total y toca «$boton» otra vez.").joinToString("\n")
             return Result.failure(IllegalStateException(aviso))
         }
-        return resultado.onSuccess { olvidarLlave() }
+        // na9d2cff: una venta con dinero conserva su llave hasta vaciar el carrito; sin ella, el segundo «Cobrar» crearía OTRA venta completa.
+        return resultado.onSuccess { if (it.paidAmount.signum() <= 0) olvidarLlave() }
     }
 
     /** `null` = el coordinador falló (no se pudo autorizar). */

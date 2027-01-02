@@ -45,6 +45,7 @@ import com.jaac.avoqado_tpv.features.referrals.presentation.ReferralCaptureUiSta
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
+import io.mockk.slot
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.launch
@@ -452,14 +453,30 @@ class CheckoutVentaSinRedTest {
         vm.viewModelScope.cancel()
     }
 
-    /** La venta que el reintento encuentra por su llave, con dinero que entró por otro aparato. */
     private fun ordenConAbono(total: String, falta: String) = orden().copy(
         total = BigDecimal(total), remainingBalance = BigDecimal(falta), paidAmount = BigDecimal(total) - BigDecimal(falta),
     )
 
+    /**
+     * Como el SERVIDOR: la misma llave devuelve la venta de antes (con lo que otro aparato le haya cobrado, [faltas] en orden), y una
+     * llave nueva crea OTRA venta completa. Con un doble que contestaba siempre lo mismo, la segunda venta no se veía (N86, 2-ene).
+     */
+    private fun servidorConAbonos(total: String, vararg faltas: String): MutableList<String> {
+        val llaves = mutableListOf<String>()
+        val pedido = slot<TpvCreateOrderWithItemsRequest>()
+        coEvery { orderRepository.createOrderWithItems("venue-1", capture(pedido)) } answers {
+            llaves += pedido.captured.externalId!!
+            Result.success(
+                if (llaves.last() == llaves.first()) ordenConAbono(total, faltas[minOf(llaves.size, faltas.size) - 1])
+                else orden(id = "ord-OTRA").copy(total = BigDecimal(total), remainingBalance = BigDecimal(total)),
+            )
+        }
+        return llaves
+    }
+
     @Test
-    fun `na9d2cff la venta ya tenia un abono ⇒ primero lo dice, y el segundo toque cobra solo lo que falta`() = runTest {
-        coEvery { orderRepository.createOrderWithItems("venue-1", any()) } returns Result.success(ordenConAbono("135.00", "85.00"))
+    fun `na9d2cff la venta ya tenia un abono ⇒ primero lo dice, y el segundo toque cobra solo lo que falta de ESA venta`() = runTest {
+        val llaves = servidorConAbonos("135.00", "85.00")
         val vm = viewModel()
         vm.addProduct(producto(centavos = 13500))
 
@@ -469,16 +486,20 @@ class CheckoutVentaSinRedTest {
         assertNotNull("y su llave también", aparato.carritos["venue-1"])
 
         val segundo = vm.prepareForPayment().getOrThrow() as PaymentNavigationPayload.Order
-        assertEquals(0, BigDecimal("85.00").compareTo(BigDecimal(segundo.amountPesosString)))
         assertEquals("ord-1", segundo.orderId)
+        assertEquals(0, BigDecimal("85.00").compareTo(BigDecimal(segundo.amountPesosString)))
+        assertEquals("una sola llave: no nace otra venta", 1, llaves.toSet().size)
+
+        // Regresa de «Propina» sin cobrar y vuelve a tocar: sigue siendo la misma venta y el mismo saldo.
+        val tercero = vm.prepareForPayment().getOrThrow() as PaymentNavigationPayload.Order
+        assertEquals("ord-1", tercero.orderId)
+        assertEquals(1, llaves.toSet().size)
         vm.viewModelScope.cancel()
     }
 
     @Test
     fun `na9d2cff si el abono cambia entre los dos toques lo vuelve a decir`() = runTest {
-        coEvery { orderRepository.createOrderWithItems("venue-1", any()) } returnsMany listOf(
-            Result.success(ordenConAbono("135.00", "85.00")), Result.success(ordenConAbono("135.00", "35.00")),
-        )
+        servidorConAbonos("135.00", "85.00", "35.00")
         val vm = viewModel()
         vm.addProduct(producto(centavos = 13500))
 
@@ -488,14 +509,19 @@ class CheckoutVentaSinRedTest {
     }
 
     @Test
-    fun `na9d2cff la venta ya se pago completa en otro aparato ⇒ nunca se vuelve a cobrar`() = runTest {
-        coEvery { orderRepository.createOrderWithItems("venue-1", any()) } returns Result.success(ordenConAbono("135.00", "0.00"))
+    fun `na9d2cff la venta ya se pago completa en otro aparato ⇒ no se vuelve a cobrar, y al vaciar empieza otra`() = runTest {
+        val llaves = servidorConAbonos("135.00", "0.00")
         val vm = viewModel()
         vm.addProduct(producto(centavos = 13500))
 
-        repeat(2) {
+        repeat(3) {
             assertEquals("Esta venta ya se cobró. Vacía el carrito para empezar otra.", vm.prepareForPayment().exceptionOrNull()?.message)
         }
+        assertEquals(1, llaves.toSet().size)
+
+        vm.clearCart()
+        vm.addProduct(producto(centavos = 13500))
+        assertEquals("ord-OTRA", (vm.prepareForPayment().getOrThrow() as PaymentNavigationPayload.Order).orderId)
         vm.viewModelScope.cancel()
     }
 

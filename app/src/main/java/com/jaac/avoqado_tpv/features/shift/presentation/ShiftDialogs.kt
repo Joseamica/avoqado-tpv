@@ -1,5 +1,9 @@
 package com.jaac.avoqado_tpv.features.shift.presentation
 
+import com.jaac.avoqado_tpv.core.presentation.systemui.FondoOscuroEffect
+import com.jaac.avoqado_tpv.core.presentation.systemui.ImmersiveSystemUiEffect
+import com.jaac.avoqado_tpv.core.presentation.systemui.VentanaDondeSeEscribe
+import com.jaac.avoqado_tpv.core.presentation.systemui.enLoQueDejaElTeclado
 import com.jaac.avoqado_tpv.core.util.CurrencyFormatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -95,8 +99,10 @@ fun OpenShiftDialog(
     var startingCashText by remember { mutableStateOf("") }
     var isError by remember { mutableStateOf(false) }
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(onDismissRequest = onDismiss, properties = VentanaDondeSeEscribe) {
+        ImmersiveSystemUiEffect()
         Card(
+            modifier = Modifier.enLoQueDejaElTeclado(onDismiss),
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surface
@@ -104,8 +110,11 @@ fun OpenShiftDialog(
             elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
         ) {
             Column(
+                // Se desplaza lo de arriba; «Abrir caja» y «Cancelar» se quedan a la vista con el teclado puesto.
                 modifier = Modifier
-                    .padding(24.dp)
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 24.dp, top = 24.dp, end = 24.dp)
                     .fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -213,33 +222,33 @@ fun OpenShiftDialog(
                         }
                     }
                 }
+            }
 
-                Spacer(modifier = Modifier.height(24.dp))
+            // Action buttons - ⭐ Stacked vertically (world-class pattern)
+            // Primary action first, secondary below
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                AvoqadoButton(
+                    text = "Abrir caja",
+                    onClick = {
+                        val amount = startingCashText.toDoubleOrNull()
+                        if (amount != null && amount >= 0) {
+                            onConfirm(amount)
+                        }
+                    },
+                    enabled = !isError && startingCashText.isNotEmpty(),
+                    modifier = Modifier.fillMaxWidth()  // ⭐ Full width
+                )
 
-                // Action buttons - ⭐ Stacked vertically (world-class pattern)
-                // Primary action first, secondary below
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    AvoqadoButton(
-                        text = "Abrir caja",
-                        onClick = {
-                            val amount = startingCashText.toDoubleOrNull()
-                            if (amount != null && amount >= 0) {
-                                onConfirm(amount)
-                            }
-                        },
-                        enabled = !isError && startingCashText.isNotEmpty(),
-                        modifier = Modifier.fillMaxWidth()  // ⭐ Full width
-                    )
-
-                    AvoqadoSecondaryButton(
-                        text = "Cancelar",
-                        onClick = onDismiss,
-                        modifier = Modifier.fillMaxWidth()  // ⭐ Full width
-                    )
-                }
+                AvoqadoSecondaryButton(
+                    text = "Cancelar",
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth()  // ⭐ Full width
+                )
             }
         }
     }
@@ -457,6 +466,8 @@ private fun CashReconciliationCloseDialog(
             decorFitsSystemWindows = false
         )
     ) {
+        ImmersiveSystemUiEffect()
+        FondoOscuroEffect()
         val focusManager = LocalFocusManager.current
 
         Card(

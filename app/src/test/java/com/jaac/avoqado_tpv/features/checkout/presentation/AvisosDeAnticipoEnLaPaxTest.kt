@@ -247,6 +247,17 @@ class AvisosDeAnticipoEnLaPaxTest {
         )
     }
 
+    /** hz:6099256e:D1 · Con «Mesas» apagado en esta terminal, la hoja no manda a un botón que no está en el Inicio. */
+    @Test
+    fun `sin Mesas en la terminal, la hoja dice donde se atienden las mesas`() {
+        hoja(listOf(aviso().copy(conMesas = false)))
+        assertThat(pintados()).contains(
+            "Ana trae $300.00 de anticipo (cita de hoy, 4:00 p. m.). Pide que marquen su llegada; luego cobra su cuenta en «Cuentas por " +
+                "cobrar» (o en la terminal o la tablet donde se atienden las mesas, si es de una mesa), ya con el anticipo descontado. Si no " +
+                "pueden marcarla, cóbrale lo que falta y pide que en el panel contesten «Le cobramos sólo lo que faltaba».",
+        )
+    }
+
     /** hz:0e9fdf20:D4 · Una cita con anticipo y otra con depósito: cada recuadro usa su palabra, también en qué hacer. */
     @Test
     fun `en la hoja, el anticipo y el deposito se dicen cada uno con su palabra`() {

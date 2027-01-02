@@ -23,6 +23,7 @@ import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Warning
 import com.jaac.avoqado_tpv.features.checkout.presentation.AvisoDeAnticipo
 import com.jaac.avoqado_tpv.features.checkout.presentation.AvisoDescuentoDelCliente
+import com.jaac.avoqado_tpv.features.checkout.presentation.DONDE_SE_ATIENDEN_LAS_MESAS
 
 /** D1 · «Descuento (<nombre>)  −$10.00  Quitar»: el descuento que el negocio le asignó al cliente. */
 @Composable
@@ -75,8 +76,9 @@ fun AvisoDescuentoDelClienteCard(
 }
 
 // Marcar la llegada y contestar piden `reservations:update`: por eso «pide que…».
-private fun queHacerCon(palabra: String) =
-    "Pide que marquen su llegada; luego cobra su cuenta en «Cuentas por cobrar» (o en «Mesas», si es de una mesa), ya con el $palabra " +
+private fun queHacerCon(palabra: String, conMesas: Boolean) =
+    "Pide que marquen su llegada; luego cobra su cuenta en «Cuentas por cobrar» (o ${if (conMesas) "en «Mesas»" else DONDE_SE_ATIENDEN_LAS_MESAS}, " +
+        "si es de una mesa), ya con el $palabra " +
         "descontado. Si no pueden marcarla, cóbrale lo que falta y pide que en el panel contesten «Le cobramos sólo lo que faltaba»."
 
 /** hz:0e9fdf20:D1 · En la hoja, uno por cada cita de hoy con anticipo; qué hacer se dice una sola vez, en el último sin usar y con su palabra. */
@@ -85,7 +87,7 @@ fun AvisosDeAnticipo(avisos: List<AvisoDeAnticipo>) {
     val ultimoSinUsar = avisos.indexOfLast { it.sinUsar }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         avisos.forEachIndexed { i, aviso ->
-            CajaDeAviso(if (i == ultimoSinUsar) "${aviso.completo} ${queHacerCon(aviso.palabra)}" else aviso.completo)
+            CajaDeAviso(if (i == ultimoSinUsar) "${aviso.completo} ${queHacerCon(aviso.palabra, aviso.conMesas)}" else aviso.completo)
         }
     }
 }

@@ -13,6 +13,7 @@ import com.jaac.avoqado_tpv.features.checkout.domain.model.conPreciosDeHoy
 import com.jaac.avoqado_tpv.features.checkout.domain.model.VentaGuardadaVista
 import com.jaac.avoqado_tpv.core.data.network.PermisoRequeridoException
 import com.jaac.avoqado_tpv.core.data.network.textoDePermiso
+import com.jaac.avoqado_tpv.features.payment.domain.model.shouldShowTablesTile
 import com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository
 import com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizacion
 import com.jaac.avoqado_tpv.features.permissions.presentation.override.AutorizacionDeGerente
@@ -169,7 +170,12 @@ data class AvisoDeAnticipo(
     val sinUsar: Boolean = true,
     val soloCon: List<String>? = null,
     val palabra: String = "anticipo",
+    /** Si el Inicio de esta terminal enseña «Mesas»: sin él no se le manda a tocarlo (hz:6099256e:D1). */
+    val conMesas: Boolean = true,
 )
+
+/** hz:6099256e:D1 · A dónde va la cuenta de una mesa cuando esta terminal tiene «Mesas» apagado. */
+internal const val DONDE_SE_ATIENDEN_LAS_MESAS = "en la terminal o la tablet donde se atienden las mesas"
 
 /** hz:0e9fdf20:D4 · Lo que se paga al reservar es un «depósito»; lo que se paga después, un «anticipo». */
 private fun palabra(pagadoAlReservar: Boolean) = if (pagadoAlReservar) "depósito" else "anticipo"
@@ -188,7 +194,9 @@ fun textoDelValor(d: DescuentoDelCliente): String = when (d.tipo) {
  * hz:0e9fdf20:D1 · Lo que lee quien va a cobrarle a un cliente que ya pagó en línea el anticipo de su cita de hoy, con la hora del
  * negocio. `null` si el importe o la hora no se leen (Gson deja en null lo que no venga): sin dato seguro no hay aviso.
  */
-internal fun textoDelAnticipo(a: AnticipoSinUsarDto, zona: ZoneId, cosa: String = "cita"): AvisoDeAnticipo? = runCatching {
+internal fun textoDelAnticipo(
+    a: AnticipoSinUsarDto, zona: ZoneId, cosa: String = "cita", conMesas: Boolean = true,
+): AvisoDeAnticipo? = runCatching {
     val importe = ReportPaymentBlock.money(BigDecimal(a.amount))
     val hora = horaDeLaCita(a.startsAt, zona)
     val nombre = a.guestName?.trim()?.takeIf { it.isNotEmpty() }
@@ -197,6 +205,7 @@ internal fun textoDelAnticipo(a: AnticipoSinUsarDto, zona: ZoneId, cosa: String 
         corto = "No le cobres completo: ${nombre ?: "este cliente"} trae $importe de $palabra de su $cosa de hoy.",
         completo = "${nombre ?: "Este cliente"} trae $importe de $palabra ($cosa de hoy, $hora).",
         palabra = palabra,
+        conMesas = conMesas,
     )
 }.getOrNull()
 
@@ -210,18 +219,26 @@ private fun horaDeLaCita(startsAt: String, zona: ZoneId): String = Instant.parse
  * por cobrar, sale siempre; ya cobrada, sólo si la venta trae un servicio de la cita o un importe suelto. El SERVIDOR también manda «0» si
  * lo cobrado se reembolsó: por eso dice qué hacer entonces. `null` como en [textoDelAnticipo].
  */
-internal fun textoDeLaCuenta(c: CuentaDeCitaDto, zona: ZoneId, cosa: String = "cita"): AvisoDeAnticipo? = runCatching {
+internal fun textoDeLaCuenta(
+    c: CuentaDeCitaDto, zona: ZoneId, cosa: String = "cita", conMesas: Boolean = true,
+): AvisoDeAnticipo? = runCatching {
     val falta = BigDecimal(c.remaining)
     val hora = horaDeLaCita(c.startsAt, zona)
     val cita = "$cosa de ${c.guestName?.trim()?.takeIf { it.isNotEmpty() } ?: "este cliente"}"
     val citaConHora = "$cita de hoy ${if (hora.startsWith("1:")) "a la" else "a las"} $hora"
     if (falta.signum() > 0) {
-        val donde = if (c.isTableOrder == true) "«Mesas»" else "«Cuentas por cobrar»"
+        val sinBoton = c.isTableOrder == true && !conMesas
+        val donde = when {
+            sinBoton -> "una mesa"
+            c.isTableOrder == true -> "«Mesas»"
+            else -> "«Cuentas por cobrar»"
+        }
+        val cobrala = if (sinBoton) "Esta terminal no tiene «Mesas»: cóbrala $DONDE_SE_ATIENDEN_LAS_MESAS" else "En el inicio, toca $donde y cóbrala ahí"
         val folio = c.orderNumber?.trim()?.takeIf { it.isNotEmpty() }?.let { " ($it)" }.orEmpty()
         AvisoDeAnticipo(
             corto = "No cobres aquí la $cita: su cuenta está en $donde.",
             completo = "La cuenta de la $citaConHora ya está abierta, con su ${palabra(c.paidWhenBooking)} descontado: " +
-                "faltan ${ReportPaymentBlock.money(falta)}. En el inicio, toca $donde y cóbrala ahí$folio. " +
+                "faltan ${ReportPaymentBlock.money(falta)}. $cobrala$folio. " +
                 "Si ${if (cosa == "reserva") "algo de esa cuenta" else "su servicio"} está en esta venta, quítalo.",
             sinUsar = false,
         )
@@ -338,8 +355,9 @@ class CheckoutViewModel @Inject constructor(
                 val citas = withTimeoutOrNull(5_000) { customerRepository.anticiposSinUsar(venueId, clienteId) }?.getOrNull()
                 val zona = VenueTimeZone.get(secureStorage)
                 val cosa = cosaQueSeReserva(secureStorage.getVenueType())
-                citas?.deposits.orEmpty().mapNotNull { textoDelAnticipo(it, zona, cosa) } +
-                    citas?.accounts.orEmpty().mapNotNull { textoDeLaCuenta(it, zona, cosa) }.sortedBy { it.soloCon != null }
+                val conMesas = shouldShowTablesTile(secureStorage.getTpvSettings())
+                citas?.deposits.orEmpty().mapNotNull { textoDelAnticipo(it, zona, cosa, conMesas) } +
+                    citas?.accounts.orEmpty().mapNotNull { textoDeLaCuenta(it, zona, cosa, conMesas) }.sortedBy { it.soloCon != null }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

@@ -20,6 +20,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.jaac.avoqado_tpv.core.presentation.systemui.ImmersiveSystemUiEffect
+import com.jaac.avoqado_tpv.core.presentation.systemui.VentanaDondeSeEscribe
+import com.jaac.avoqado_tpv.core.presentation.systemui.enLoQueDejaElTeclado
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.features.payment.domain.processor.ProcessorType
 import com.jaac.avoqado_tpv.features.payment.domain.processor.RefundLocation
@@ -376,8 +379,11 @@ fun PaymentDetailBottomSheet(
     if (showEmailDialog) {
         AlertDialog(
             onDismissRequest = { showEmailDialog = false },
+            modifier = Modifier.enLoQueDejaElTeclado { showEmailDialog = false },
+            properties = VentanaDondeSeEscribe,
             title = { Text("Enviar ticket") },
             text = {
+                ImmersiveSystemUiEffect()
                 Column {
                     Text(
                         text = "Ingresa el correo electrónico donde deseas enviar el ticket:",

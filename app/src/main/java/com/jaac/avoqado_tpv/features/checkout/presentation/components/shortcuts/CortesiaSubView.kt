@@ -46,6 +46,9 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.jaac.avoqado_tpv.core.presentation.components.LineaDeRebaja
+import com.jaac.avoqado_tpv.core.presentation.systemui.ImmersiveSystemUiEffect
+import com.jaac.avoqado_tpv.core.presentation.systemui.VentanaDondeSeEscribe
+import com.jaac.avoqado_tpv.core.presentation.systemui.enLoQueDejaElTeclado
 import com.jaac.avoqado_tpv.core.util.CurrencyFormatter
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItem
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
@@ -217,7 +220,7 @@ internal fun ProductoPorConfirmar(item: CartItem) {
 }
 
 @Composable
-private fun ReasonDialog(
+internal fun ReasonDialog(
     item: CartItem,
     onDismiss: () -> Unit,
     onConfirm: (reason: String) -> Unit,
@@ -227,8 +230,11 @@ private fun ReasonDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.enLoQueDejaElTeclado(onDismiss),
+        properties = VentanaDondeSeEscribe,
         title = { Text("Marcar cortesía") },
         text = {
+            ImmersiveSystemUiEffect()
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 ProductoPorConfirmar(item)
                 Text("Se deja de cobrar: ${CurrencyFormatter.format(item.totalPriceCents / 100.0)}.")

@@ -26,6 +26,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.jaac.avoqado_tpv.core.presentation.systemui.ImmersiveSystemUiEffect
+import com.jaac.avoqado_tpv.core.presentation.systemui.VentanaDondeSeEscribe
+import com.jaac.avoqado_tpv.core.presentation.systemui.enLoQueDejaElTeclado
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.features.verification.presentation.NumberCaptureController
 import com.jaac.avoqado_tpv.features.verification.presentation.NumberKind
@@ -181,8 +184,13 @@ fun LinkingNumberDialog(
     val checking by (capture?.checking ?: NOT_CHECKING).collectAsStateWithLifecycle()
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.enLoQueDejaElTeclado(onDismiss),
+        properties = VentanaDondeSeEscribe,
         title = { Text(CORRECT_NUMBER_TEXT) },
-        text = { LinkingNumberField(label = kind.label, value = value, onValueChange = { value = it }, locked = false) },
+        text = {
+            ImmersiveSystemUiEffect()
+            LinkingNumberField(label = kind.label, value = value, onValueChange = { value = it }, locked = false)
+        },
         confirmButton = {
             TextButton(
                 onClick = { scope.submitLinkingNumber(value, kind, verificationId, capture, onConfirm) },

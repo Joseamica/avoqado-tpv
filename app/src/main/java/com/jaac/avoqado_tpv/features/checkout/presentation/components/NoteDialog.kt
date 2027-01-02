@@ -21,6 +21,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.jaac.avoqado_tpv.core.presentation.systemui.ImmersiveSystemUiEffect
+import com.jaac.avoqado_tpv.core.presentation.systemui.VentanaDondeSeEscribe
+import com.jaac.avoqado_tpv.core.presentation.systemui.enLoQueDejaElTeclado
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 
 /**
@@ -43,6 +45,8 @@ fun NoteDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.enLoQueDejaElTeclado(onDismiss),
+        properties = VentanaDondeSeEscribe,
         shape = RoundedCornerShape(16.dp),
         title = {
             Text(

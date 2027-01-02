@@ -39,6 +39,8 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoButton
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTextField
 import com.jaac.avoqado_tpv.core.presentation.systemui.ImmersiveSystemUiEffect
+import com.jaac.avoqado_tpv.core.presentation.systemui.VentanaDondeSeEscribe
+import com.jaac.avoqado_tpv.core.presentation.systemui.enLoQueDejaElTeclado
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.remotepayment.AvisoDeCobrosPendientes
 import com.jaac.avoqado_tpv.core.remotepayment.ObligacionPendiente
@@ -409,6 +411,8 @@ private fun PinDeGerenteDialog(
     }
     AlertDialog(
         onDismissRequest = onCerrar,
+        modifier = Modifier.enLoQueDejaElTeclado(onCerrar),
+        properties = VentanaDondeSeEscribe,
         title = {
             ImmersiveSystemUiEffect()
             Text("Pide a un gerente que ingrese su PIN")
@@ -420,7 +424,7 @@ private fun PinDeGerenteDialog(
                 label = "PIN de gerente",
                 errorMessage = if (pinRechazado) "Ese PIN no tiene permiso para confirmarlo." else null,
                 enabled = !enviando,
-                // Con el teclado abierto no se ve «Confirmar» (QA en la N86): la palomita del teclado también confirma.
+                // La palomita del teclado también confirma.
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { if (pinDeGerenteValido(pin) && !enviando) onConfirmar(pin) }),
                 isPassword = true,

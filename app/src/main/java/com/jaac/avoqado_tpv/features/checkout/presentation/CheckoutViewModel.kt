@@ -2332,8 +2332,10 @@ private fun Discount.toSaved(): SavedDiscount = SavedDiscount(
 /** 4d: el descuento a mano sin permiso lo autoriza un gerente con su PIN, y pedirlo necesita red. */
 const val TEXTO_DESCUENTO_SIN_RED = "Necesitas conexión para pedir autorización. Quita el descuento o cobra cuando vuelva la red"
 
-/** 🔴 El cupón es online a propósito: necesita validarse. Sin red se dice, y se reintenta o se quita. El mismo texto que **ANDROID**. */
+/** hz:nube0000:na9d2cff: el SERVIDOR ya dijo que esta venta tiene un pago; sin red no se cobra el total. */
 const val TEXTO_CON_DINERO_SIN_RED = "Sin conexión: esta venta ya tiene un pago. Toca Cobrar otra vez cuando vuelva el internet."
+
+/** 🔴 El cupón es online a propósito: necesita validarse. Sin red se dice, y se reintenta o se quita. El mismo texto que **ANDROID**. */
 const val TEXTO_CUPON_SIN_RED = "Sin conexión: el cupón necesita internet. Reintenta cuando vuelva la conexión, o quita el cupón para cobrar sin él."
 
 /** hz:0dc01bdd:D16 · La venta, el cliente o el descuento cambiaron antes de que contestara el cupón: la cajera decide si lo vuelve a poner. */

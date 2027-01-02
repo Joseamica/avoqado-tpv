@@ -7,6 +7,9 @@
 
 ## [Unreleased]
 
+### **Added**
+- **Mesas: «Cupón» en la hoja de descuento (hz:3f9045b4:D3)**: al cobrar la cuenta de una mesa se teclea el código y se toca «Aplicar cupón». Sólo con internet y nunca se encola; sin el permiso «Canjear cupones» el botón sale en gris con su razón.
+
 ### **Changed**
 - **Buscar un cliente sin conexión ya no dice «Sin resultados» (hz:2d85d6fc:D13)**: si la búsqueda no se pudo hacer, en «Cobrar» y al mandar el ticket dice «No se pudo buscar. Revisa la conexión y vuelve a intentar.» con «Reintentar»; si falta el permiso, «No tienes permiso para ver clientes. Pídeselo a tu gerente.». «Sin resultados» sale sólo cuando el servidor contestó que no hay nadie.
 - **«Correo» en lugar de «Email», y «Nuevo pago» (hz:2d85d6fc:D11)**: en el recibo, sus avisos, Pagos y Soporte, igual que en las demás apps.

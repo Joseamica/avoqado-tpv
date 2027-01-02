@@ -197,11 +197,33 @@ class MesasEnPantallaTest {
         val cargos = porCiento.map { (n, valor) -> AvailableServiceCharge(n, n, "PERCENTAGE", valor, taxable = true, autoApplyMinCovers = null) }
 
         revisa { guardando, alTocar ->
-            DiscountPickerSheet(descuentos, isLoading = false, isApplying = guardando, onDismiss = {}, onSelect = alTocar, onRetry = {})
+            DiscountPickerSheet(descuentos, isLoading = false, isApplying = guardando, onDismiss = {}, onSelect = alTocar, onRetry = {}, onApplyCoupon = {})
         }
         revisa { guardando, alTocar ->
             ServiceChargePickerSheet(cargos, isLoading = false, isApplying = guardando, onDismiss = {}, onSelect = alTocar, onRetry = {})
         }
+    }
+
+    /** hz:3f9045b4:D3: un negocio que sólo da cupones tiene la lista vacía, y el botón tiene que seguir ahí. */
+    @Test
+    fun D3_sin_ningun_descuento_el_cupon_sigue_a_la_mano_y_abre_su_campo() {
+        val hoja = nodos(enVentana = true) {
+            DiscountPickerSheet(emptyList(), isLoading = false, isApplying = false, onDismiss = {}, onSelect = {}, onRetry = {}, onApplyCoupon = {})
+        }
+        hoja.queSeTocan().single { it.dice("Cupón") }.tocar()
+        assertThat(laVentanaAhora().textos()).containsAtLeast("Código del cupón", "Aplicar cupón")
+    }
+
+    /** hz:3f9045b4:D3 (auditoría r1): el panel deja crear códigos con guion bajo; el campo no se lo puede comer. */
+    @Test
+    fun D3_el_campo_del_cupon_deja_escribir_todo_lo_que_el_panel_deja_crear() {
+        var mandado: String? = null
+        nodos(enVentana = true) {
+            DiscountPickerSheet(emptyList(), isLoading = false, isApplying = false, onDismiss = {}, onSelect = {}, onRetry = {}, onApplyCoupon = { mandado = it })
+        }.queSeTocan().single { it.dice("Cupón") }.tocar()
+        laVentanaAhora().single { it.config.getOrNull(SemanticsActions.SetText) != null }.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("verano_20-a"))
+        laVentanaAhora().queSeTocan().single { it.dice("Aplicar cupón") }.tocar()
+        assertThat(mandado).isEqualTo("verano_20-a")
     }
 
     @Test

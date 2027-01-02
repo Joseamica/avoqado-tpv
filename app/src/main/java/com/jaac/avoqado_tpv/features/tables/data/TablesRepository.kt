@@ -18,6 +18,7 @@ import com.jaac.avoqado_tpv.features.tables.data.api.TablesApiService
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.AddItemsRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.AddOrderItemRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.ApplyDiscountRequest
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.ApplyTableCouponRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.ApplyServiceChargeRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.HttpOperationToken
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.CancelOrderRequest
@@ -1268,6 +1269,34 @@ class TablesRepository @Inject constructor(
         }
     }
 
+    /**
+     * hz:3f9045b4:D3: el cupón que el MESERO teclea. SÓLO en línea, como [removeDiscount], y NUNCA se encola: el SERVIDOR lo valida y
+     * aparta su uso. Sin respuesta no se sabe si entró; teclearlo otra vez no lo pone dos veces («ya está en la cuenta»).
+     */
+    suspend fun applyCoupon(venueId: String, orderId: String, codigo: String): Result<DiscountOutcome> {
+        if (esperaSuSeparacion(venueId, orderId)) return Result.failure(CuponSinConfirmarException(CAMBIO_POR_SINCRONIZAR))
+        val onlineResult = try {
+            api.applyCoupon(venueId, orderId, ApplyTableCouponRequest(codigo)).toApplyDiscountResult(conTextoDePermiso = true)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            Timber.w(e, "⚠️ [Tables] Sin respuesta en applyCoupon (venue=%s, order=%s)", venueId, orderId)
+            Result.failure(e)
+        } catch (e: Exception) {
+            Timber.e(e, "❌ [Tables] Fallo inesperado en applyCoupon (venue=%s, order=%s)", venueId, orderId)
+            Result.failure(e)
+        }
+
+        onlineResult.onSuccess { result ->
+            return Result.success(DiscountOutcome(queued = false, amount = result.amount, newOrderTotal = result.newOrderTotal))
+        }
+
+        return when (classifyTablesSyncFailure(onlineResult.exceptionOrNull())) {
+            is TablesSyncOutcome.Retryable -> Result.failure(CuponSinConfirmarException())
+            else -> Result.failure(onlineResult.exceptionOrNull() ?: IllegalStateException("applyCoupon sin causa"))
+        }
+    }
+
     private fun Response<com.jaac.avoqado_tpv.features.tables.data.api.dto.ApplyDiscountResponse>.toApplyDiscountResult(conTextoDePermiso: Boolean = false):
         Result<com.jaac.avoqado_tpv.features.tables.data.api.dto.DiscountApplyResult> {
         val body = body()
@@ -2125,6 +2154,11 @@ class TablesRepository @Inject constructor(
     /** Quitar un descuento aplicado falló y NO es un rechazo de negocio del server — nunca se encola, ver KDoc de [removeDiscount]. */
     class RemoveDiscountRequiresConnectionException(
         mensaje: String = "Quitar un descuento aplicado necesita conexión — inténtalo cuando el equipo esté en línea.",
+    ) : Exception(mensaje)
+
+    /** El cupón no se pudo confirmar (red o SERVIDOR): pudo haber entrado, así que se revisa la cuenta. Ver [applyCoupon]. */
+    class CuponSinConfirmarException(
+        mensaje: String = "No pudimos confirmar el cupón. Revisa la cuenta antes de volver a aplicarlo.",
     ) : Exception(mensaje)
 
     /** Quitar un cargo por servicio aplicado falló y NO es un rechazo de negocio del server — nunca se encola, ver KDoc de [removeServiceCharge]. */

@@ -13,6 +13,7 @@ import com.jaac.avoqado_tpv.features.payment.presentation.RevisionDelLector
 import com.jaac.avoqado_tpv.features.tables.data.SIN_CUENTA_SIN_RED
 import com.jaac.avoqado_tpv.features.tables.data.COBRO_CON_LO_DE_ESTA_TERMINAL
 import com.jaac.avoqado_tpv.features.tables.data.SALDO_NO_RECUPERADO
+import com.jaac.avoqado_tpv.features.tables.data.CAMBIOS_SIN_SINCRONIZAR
 import com.jaac.avoqado_tpv.features.tables.data.CUENTA_SE_ACTUALIZA
 import com.jaac.avoqado_tpv.features.tables.data.DESHACER_SIN_RED
 import com.jaac.avoqado_tpv.features.tables.data.MESA_COBRO_POR_REVISAR
@@ -425,6 +426,9 @@ data class TableCheckoutState(
 
     val error: String? get() = errorMessage
 }
+
+/** hz:3f9045b4:D3: el mismo texto que «Cobrar» cuando el cupón no se puede validar sin red. */
+private const val CUPON_SIN_RED = "Sin conexión: el cupón necesita internet para validarse. Reintenta cuando vuelva la conexión."
 
 /**
  * `TableCheckoutScreen` (Plan C, Task 8) — la costura hacia el pago. Pantalla
@@ -2426,6 +2430,55 @@ class TableCheckoutViewModel @Inject constructor(
                             it.copy(errorMessage = (e as? BackendHttpException)?.message ?: "No se pudo aplicar el descuento")
                         }
                     }
+                    cuentaPorConfirmar(releerYa = false)
+                },
+            )
+        }
+    }
+
+    /**
+     * hz:3f9045b4:D3: el cupón tecleado. Sólo en línea y con la cuenta al día, y nunca se encola: el SERVIDOR lo valida contra SU cuenta,
+     * así que algo propio sin subir (o una mesa que todavía no existe allá) daría un descuento sobre otra cosa.
+     */
+    fun applyCoupon(codigo: String) {
+        val limpio = codigo.trim().uppercase()
+        val s = _state.value
+        val session = tableSession.current() ?: return
+        // Antes de entrar a [cambiarElImporte]: ahí este cupón ya cuenta como cambio en camino.
+        val freno = when {
+            !s.isOnline -> CUPON_SIN_RED
+            session.isProvisional || s.cambiosEnCamino > 0 -> CUENTA_SE_ACTUALIZA
+            else -> null
+        }
+        if (freno != null) {
+            _state.update { it.copy(errorMessage = freno) }
+            return
+        }
+        cambiarElImporte(_isApplyingDiscount) { vId, orderId ->
+            val pendiente = pendienteDeSubirSeguro(vId, session)
+            if (pendiente != null) {
+                _isApplyingDiscount.value = false
+                terminaUnCambio()
+                // «cóbrala cuando se sincronicen» no es lo que estaba haciendo.
+                val texto = if (pendiente == CAMBIOS_SIN_SINCRONIZAR) TablesRepository.CAMBIO_POR_SINCRONIZAR else pendiente
+                _state.update { it.copy(errorMessage = texto) }
+                return@cambiarElImporte
+            }
+            repository.applyCoupon(vId, orderId, limpio).fold(
+                onSuccess = {
+                    _isApplyingDiscount.value = false
+                    terminaUnCambio()
+                    _state.update { it.copy(notice = "Cupón aplicado") }
+                    cuentaPorConfirmar(releerYa = true)
+                },
+                onFailure = { e ->
+                    _isApplyingDiscount.value = false
+                    terminaUnCambio()
+                    if (e is CancellationException) throw e
+                    val motivo = (e as? BackendHttpException)?.message
+                        ?: (e as? TablesRepository.CuponSinConfirmarException)?.message
+                        ?: "No se pudo aplicar el cupón"
+                    _state.update { it.copy(errorMessage = motivo) }
                     cuentaPorConfirmar(releerYa = false)
                 },
             )

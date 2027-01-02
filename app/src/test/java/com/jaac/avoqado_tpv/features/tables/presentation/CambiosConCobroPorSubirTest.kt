@@ -57,6 +57,10 @@ class CambiosConCobroPorSubirTest {
     @Test
     fun `P1 un descuento no sale`() = noSale(DESCUENTO)
 
+    /** hz:3f9045b4:D3: el cupón tecleado también rebaja la cuenta. */
+    @Test
+    fun `P1 un cupón no sale`() = noSale(CUPON)
+
     /** Cobrada completa aquí, quitarlo dejaba un resto que el cliente no debe. */
     @Test
     fun `P1 quitar un descuento no sale`() = noSale(SIN_DESCUENTO)
@@ -98,6 +102,7 @@ class CambiosConCobroPorSubirTest {
     @Test
     fun `sin un cobro por subir todo sale igual, también con una ronda en la cola o el cobro de otra cuenta`() {
         for (cambio in CAMBIOS) for (caso in listOf("nada", "ronda", "cobro de otra")) {
+            if (cambio == CUPON && caso == "ronda") continue // espera: ver la prueba de abajo
             val m = otraMesa()
             m.servidor.enCurso = { true }
             m.tocarEnElPlano()
@@ -108,6 +113,20 @@ class CambiosConCobroPorSubirTest {
             m.hasta("$cambio con $caso sale") { m.salieron() == 1 }
             assertWithMessage("$cambio con $caso").that(dice()).isNoneOf(ESPERA, REVISA, NO_SE_SABE)
         }
+    }
+
+    /** hz:3f9045b4:D3: el cupón se valida contra la cuenta del SERVIDOR, así que espera a la ronda que todavía no tiene. */
+    @Test
+    fun `P1 con una ronda por subir el cupón no sale y lo dice`() {
+        val m = otraMesa()
+        m.servidor.enCurso = { true }
+        m.tocarEnElPlano()
+        val (hacer, dice) = m.abrirPara(CUPON)
+        m.encolar(ADD_ITEMS, """{"orderId":"$ORIGINAL","items":[]}""")
+        hacer()
+        m.hasta("contesta") { dice() != null || m.salieron() > 0 }
+        assertThat(dice()).isEqualTo(TablesRepository.CAMBIO_POR_SINCRONIZAR)
+        assertThat(m.salieron()).isEqualTo(0)
     }
 
     /** El nombre, mover y asignar no tocan el dinero; cancelar con un cobro POR REVISAR es la salida de una cuenta cuyo cobro nunca entró. */
@@ -290,7 +309,7 @@ class CambiosConCobroPorSubirTest {
      */
     @Test
     fun `toda función nueva de TablesRepository dice si cambia el dinero de una cuenta`() {
-        val preguntanAntes = setOf("compOrder", "applyDiscount", "removeDiscount", "applyServiceCharge", "removeServiceCharge", "updateOrderDetails")
+        val preguntanAntes = setOf("compOrder", "applyDiscount", "applyCoupon", "removeDiscount", "applyServiceCharge", "removeServiceCharge", "updateOrderDetails")
         val conSuPropiaGuarda = setOf("separarCuenta", "splitOrderBySeat", "mergeOrders", "cancelOrder", "payCash", "cerrarEnCero", "clearTable")
         val noTocanElDinero = setOf(
             "getTables", "getFloorElements", "getOrder", "getProducts", "getCategories", "getAvailableDiscounts", "getAvailableServiceCharges",
@@ -355,6 +374,7 @@ class CambiosConCobroPorSubirTest {
         val hacer = {
             when (cambio) {
                 DESCUENTO -> cobrar.applyDiscount("d-1")
+                CUPON -> cobrar.applyCoupon("VERANO20")
                 SIN_DESCUENTO -> cobrar.removeDiscount("d-1")
                 CARGO -> cobrar.applyServiceCharge("c-1")
                 else -> cobrar.removeServiceCharge("c-1")
@@ -372,11 +392,12 @@ class CambiosConCobroPorSubirTest {
         const val CORTESIA = "Cortesía de la cuenta"
         const val CORTESIA_DE_UNO = "Cortesía de un producto"
         const val DESCUENTO = "Descuento"
+        const val CUPON = "Cupón"
         const val SIN_DESCUENTO = "Quitar descuento"
         const val CARGO = "Cargo"
         const val SIN_CARGO = "Quitar cargo"
         const val PERSONAS = "Personas"
-        val CAMBIOS = listOf(CORTESIA, CORTESIA_DE_UNO, DESCUENTO, SIN_DESCUENTO, CARGO, SIN_CARGO, PERSONAS)
+        val CAMBIOS = listOf(CORTESIA, CORTESIA_DE_UNO, DESCUENTO, CUPON, SIN_DESCUENTO, CARGO, SIN_CARGO, PERSONAS)
 
         const val EN_ESPERA = "efectivo en espera"
         const val POR_REVISAR = "efectivo por revisar"

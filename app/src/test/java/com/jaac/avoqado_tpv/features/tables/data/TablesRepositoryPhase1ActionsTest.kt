@@ -8,6 +8,7 @@ import com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepo
 import com.jaac.avoqado_tpv.features.tables.data.api.TablesApiService
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.ApplyDiscountRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.ApplyDiscountResponse
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.ApplyTableCouponRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.AvailableDiscountDto
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.AvailableDiscountsResponse
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.CompOrderRequest
@@ -358,6 +359,54 @@ class TablesRepositoryPhase1ActionsTest {
         assertThat(result.isFailure).isTrue()
         assertThat(result.exceptionOrNull()).isInstanceOf(BackendHttpException::class.java)
         coVerify(exactly = 0) { outbox.enqueue(any(), any(), any(), any()) }
+    }
+
+    // ── hz:3f9045b4:D3 · cupón tecleado en la mesa: SÓLO en línea, nunca se encola ──
+
+    private suspend fun cupon() = api.applyCoupon(venueId, orderId, ApplyTableCouponRequest("VERANO20"))
+
+    @Test
+    fun applyCoupon_online_exitoso_no_encola_nada() = runTest {
+        coEvery { cupon() } returns Response.success(
+            ApplyDiscountResponse(data = DiscountApplyResult(amount = BigDecimal("20.00"), newOrderTotal = BigDecimal("80.00"))),
+        )
+
+        val result = repo.applyCoupon(venueId, orderId, "VERANO20")
+
+        assertThat(result.getOrThrow().queued).isFalse()
+        assertThat(result.getOrThrow().newOrderTotal).isEqualTo(BigDecimal("80.00"))
+        coVerify(exactly = 0) { outbox.enqueue(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun applyCoupon_sin_respuesta_NUNCA_se_encola_y_pide_revisar_la_cuenta() = runTest {
+        coEvery { cupon() } throws IOException("se perdió la respuesta")
+
+        val result = repo.applyCoupon(venueId, orderId, "VERANO20")
+
+        assertThat(result.exceptionOrNull()).isInstanceOf(TablesRepository.CuponSinConfirmarException::class.java)
+        assertThat(result.exceptionOrNull()?.message).contains("Revisa la cuenta")
+        coVerify(exactly = 0) { outbox.enqueue(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun applyCoupon_rechazado_dice_el_motivo_del_servidor() = runTest {
+        coEvery { cupon() } returns errorResponse<ApplyDiscountResponse>(400, "{\"success\":false,\"error\":\"El cupón ya venció\"}")
+
+        val result = repo.applyCoupon(venueId, orderId, "VERANO20")
+
+        assertThat(result.exceptionOrNull()?.message).isEqualTo("El cupón ya venció")
+        coVerify(exactly = 0) { outbox.enqueue(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun applyCoupon_403_usa_el_texto_de_permiso_de_cupones() = runTest {
+        coEvery { cupon() } returns
+            errorResponse<ApplyDiscountResponse>(403, "{\"message\":\"no\",\"required\":\"coupons:redeem\"}")
+
+        val result = repo.applyCoupon(venueId, orderId, "VERANO20")
+
+        assertThat(result.exceptionOrNull()?.message).isEqualTo("Este cupón lo canjea alguien con permiso de cupones")
     }
 
     // ══════════════════════════════════════════════════════════════════

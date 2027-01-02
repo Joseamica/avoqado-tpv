@@ -1910,6 +1910,96 @@ class TableCheckoutViewModelTest {
 
     // endregion
 
+    // region — hz:3f9045b4:D3 · cupón tecleado en la mesa
+
+    private fun mesaDeCienParaCupon(provisional: Boolean = false) {
+        tableSession.start(
+            TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal("100.00"), isProvisional = provisional),
+        )
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            Result.success(OrderDetail(id = "orden-1", total = BigDecimal("100.00"), amountLeft = BigDecimal("100.00")))
+    }
+
+    @Test
+    fun applyCoupon_manda_el_codigo_limpio_y_avisa() = runTest {
+        mesaDeCienParaCupon()
+        coEvery { repository.applyCoupon(venueId, "orden-1", "VERANO20") } returns
+            Result.success(TablesRepository.DiscountOutcome(queued = false, amount = BigDecimal("20.00"), newOrderTotal = BigDecimal("80.00")))
+        val viewModel = createViewModel()
+
+        viewModel.applyCoupon("  verano20 ")
+
+        coVerify(exactly = 1) { repository.applyCoupon(venueId, "orden-1", "VERANO20") }
+        assertThat(viewModel.state.value.notice).isEqualTo("Cupón aplicado")
+        assertThat(viewModel.state.value.cambiosEnCamino).isEqualTo(0)
+        assertThat(viewModel.isApplyingDiscount.value).isFalse()
+    }
+
+    @Test
+    fun applyCoupon_sin_red_no_se_manda_y_dice_que_necesita_internet() = runTest {
+        mesaDeCienParaCupon()
+        val viewModel = createViewModel()
+        viewModel.onConnectivityChanged(online = false)
+
+        viewModel.applyCoupon("VERANO20")
+
+        coVerify(exactly = 0) { repository.applyCoupon(any(), any(), any()) }
+        assertThat(viewModel.state.value.errorMessage).contains("el cupón necesita internet")
+    }
+
+    @Test
+    fun applyCoupon_con_una_tarjeta_por_subir_no_se_manda_y_dice_por_que() = runTest {
+        mesaDeCienParaCupon()
+        coEvery { dineroDeTarjeta.motivo(venueId, "orden-1") } returns "Hay una tarjeta aprobada sin subir"
+        val viewModel = createViewModel()
+
+        viewModel.applyCoupon("VERANO20")
+
+        coVerify(exactly = 0) { repository.applyCoupon(any(), any(), any()) }
+        assertThat(viewModel.state.value.errorMessage).isEqualTo("Hay una tarjeta aprobada sin subir")
+        assertThat(viewModel.state.value.cambiosEnCamino).isEqualTo(0)
+    }
+
+    @Test
+    fun applyCoupon_con_otro_cambio_en_camino_no_se_manda() = runTest {
+        mesaDeCienParaCupon()
+        val enCamino = CompletableDeferred<Result<TablesRepository.DiscountOutcome>>()
+        coEvery { repository.applyDiscount(venueId, "orden-1", "d1", any(), any(), any()) } coAnswers { enCamino.await() }
+        val viewModel = createViewModel()
+        viewModel.applyDiscount("d1")
+
+        viewModel.applyCoupon("VERANO20")
+
+        coVerify(exactly = 0) { repository.applyCoupon(any(), any(), any()) }
+        enCamino.complete(Result.success(TablesRepository.DiscountOutcome(queued = false, amount = null, newOrderTotal = null)))
+    }
+
+    @Test
+    fun applyCoupon_en_una_mesa_abierta_sin_red_no_se_manda() = runTest {
+        mesaDeCienParaCupon(provisional = true)
+        val viewModel = createViewModel()
+
+        viewModel.applyCoupon("VERANO20")
+
+        coVerify(exactly = 0) { repository.applyCoupon(any(), any(), any()) }
+        assertThat(viewModel.state.value.errorMessage).isNotNull()
+    }
+
+    @Test
+    fun applyCoupon_rechazado_ensena_el_motivo() = runTest {
+        mesaDeCienParaCupon()
+        coEvery { repository.applyCoupon(venueId, "orden-1", "NOEXISTE") } returns
+            Result.failure(com.jaac.avoqado_tpv.core.data.network.BackendHttpException(statusCode = 400, message = "Cupón no encontrado"))
+        val viewModel = createViewModel()
+
+        viewModel.applyCoupon("NOEXISTE")
+
+        assertThat(viewModel.state.value.errorMessage).isEqualTo("Cupón no encontrado")
+        assertThat(viewModel.isApplyingDiscount.value).isFalse()
+    }
+
+    // endregion
+
     // region — removeDiscount: paridad Android 2026-08-06 (paridad-android-tpv.md,
     // Hallazgo #4). SIEMPRE online — a diferencia de applyDiscount arriba,
     // aquí NUNCA hay una rama "queued".

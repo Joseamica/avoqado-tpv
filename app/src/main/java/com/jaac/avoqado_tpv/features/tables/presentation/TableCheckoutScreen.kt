@@ -462,6 +462,11 @@ fun TableCheckoutScreen(
                 viewModel.applyDiscount(discountId)
             },
             onRetry = viewModel::loadAvailableDiscounts,
+            onApplyCoupon = { codigo ->
+                discountTriggered = true
+                viewModel.applyCoupon(codigo)
+            },
+            motivoSinCupon = rememberMotivoSinCupon(),
         )
     }
 

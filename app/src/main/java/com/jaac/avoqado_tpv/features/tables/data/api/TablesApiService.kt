@@ -4,6 +4,7 @@ import com.jaac.avoqado_tpv.features.tables.data.api.dto.ActiveStaffResponse
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.AddItemsRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.ApplyDiscountRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.ApplyDiscountResponse
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.ApplyTableCouponRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.ApplyServiceChargeRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.ApplyServiceChargeResponse
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.AvailableDiscountsResponse
@@ -192,6 +193,14 @@ interface TablesApiService {
         @Path("venueId") venueId: String,
         @Path("orderId") orderId: String,
         @Body body: ApplyDiscountRequest,
+    ): Response<ApplyDiscountResponse>
+
+    /** hz:3f9045b4:D3: el cupón que el MESERO teclea. Contesta `amount` y `newOrderTotal` como [applyDiscount]. */
+    @POST("tpv/venues/{venueId}/orders/{orderId}/discounts/coupon")
+    suspend fun applyCoupon(
+        @Path("venueId") venueId: String,
+        @Path("orderId") orderId: String,
+        @Body body: ApplyTableCouponRequest,
     ): Response<ApplyDiscountResponse>
 
     /**

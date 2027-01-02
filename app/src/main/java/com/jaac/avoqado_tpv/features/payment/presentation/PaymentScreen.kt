@@ -1,5 +1,7 @@
 package com.jaac.avoqado_tpv.features.payment.presentation
 
+import com.jaac.avoqado_tpv.core.presentation.systemui.FondoOscuroEffect
+import com.jaac.avoqado_tpv.core.presentation.systemui.ImmersiveSystemUiEffect
 import com.jaac.avoqado_tpv.core.printer.TotalesDelCobro
 import com.jaac.avoqado_tpv.core.printer.QrDelRecibo
 import androidx.compose.foundation.BorderStroke
@@ -3218,6 +3220,8 @@ internal fun EmailReceiptDialog(
             decorFitsSystemWindows = false
         )
     ) {
+        ImmersiveSystemUiEffect()
+        FondoOscuroEffect()
         // ✅ STEP 2: Capture FocusManager INSIDE Dialog
         val focusManager = LocalFocusManager.current
 

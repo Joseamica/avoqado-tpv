@@ -5,6 +5,8 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.jaac.avoqado_tpv.core.presentation.systemui.FondoOscuroEffect
+import com.jaac.avoqado_tpv.core.presentation.systemui.ImmersiveSystemUiEffect
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
@@ -817,7 +819,7 @@ private fun ContactInfoDialog(
  * with venue slug and device info.
  */
 @Composable
-private fun FeedbackDialog(
+internal fun FeedbackDialog(
     title: String,
     subtitle: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -848,6 +850,8 @@ private fun FeedbackDialog(
             decorFitsSystemWindows = false     // Handle keyboard properly
         )
     ) {
+        ImmersiveSystemUiEffect()
+        FondoOscuroEffect()
         // ✅ Capture FocusManager INSIDE Dialog (not outside)
         val focusManager = LocalFocusManager.current
 
@@ -863,9 +867,10 @@ private fun FeedbackDialog(
         ) {
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .fillMaxWidth()
+                    .weight(1f)
                     .verticalScroll(rememberScrollState())
-                    .padding(24.dp)
+                    .padding(start = 24.dp, top = 24.dp, end = 24.dp)
                     // ✅ Detect taps outside TextField to hide keyboard
                     .pointerInput(Unit) {
                         detectTapGestures(onTap = {
@@ -940,61 +945,61 @@ private fun FeedbackDialog(
                         )
                     }
                 }
+            }
 
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // Buttons Row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End)
+            // Fuera de lo que se desplaza: con el teclado puesto también se ven.
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(24.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End)
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    enabled = !isLoading
                 ) {
-                    TextButton(
-                        onClick = onDismiss,
-                        enabled = !isLoading
-                    ) {
-                        Text("Cancelar")
-                    }
+                    Text("Cancelar")
+                }
 
-                    Button(
-                        onClick = {
-                            // Validate locally first
-                            when {
-                                message.isBlank() -> {
-                                    errorMessage = "El mensaje no puede estar vacío"
-                                }
-                                message.length < 10 -> {
-                                    errorMessage = "El mensaje debe tener al menos 10 caracteres"
-                                }
-                                else -> {
-                                    // Clear focus before sending
-                                    focusManager.clearFocus()
-                                    isLoading = true
-
-                                    onSend(
-                                        message,
-                                        { error ->
-                                            isLoading = false
-                                            errorMessage = error
-                                        },
-                                        {
-                                            isLoading = false
-                                            // Dialog will be dismissed by parent
-                                        }
-                                    )
-                                }
+                Button(
+                    onClick = {
+                        // Validate locally first
+                        when {
+                            message.isBlank() -> {
+                                errorMessage = "El mensaje no puede estar vacío"
                             }
-                        },
-                        enabled = message.isNotBlank() && !isLoading
-                    ) {
-                        if (isLoading) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                color = LocalContentColor.current,
-                                strokeWidth = 2.dp
-                            )
-                        } else {
-                            Text("Enviar")
+                            message.length < 10 -> {
+                                errorMessage = "El mensaje debe tener al menos 10 caracteres"
+                            }
+                            else -> {
+                                // Clear focus before sending
+                                focusManager.clearFocus()
+                                isLoading = true
+
+                                onSend(
+                                    message,
+                                    { error ->
+                                        isLoading = false
+                                        errorMessage = error
+                                    },
+                                    {
+                                        isLoading = false
+                                        // Dialog will be dismissed by parent
+                                    }
+                                )
+                            }
                         }
+                    },
+                    enabled = message.isNotBlank() && !isLoading
+                ) {
+                    if (isLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            color = LocalContentColor.current,
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Text("Enviar")
                     }
                 }
             }

@@ -7,10 +7,32 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.Window
 import android.view.WindowManager
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.exclude
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -90,6 +112,50 @@ fun avisarCuandoSeGuardeElTeclado(ventana: Window) {
 private fun View.sinAnimarMedidas() {
     if (getTag(androidx.core.R.id.tag_window_insets_animation_callback) != null) ViewCompat.setWindowInsetsAnimationCallback(this, null)
     (this as? ViewGroup)?.children?.forEach { it.sinAnimarMedidas() }
+}
+
+/**
+ * Para una ventana con botones donde se escribe, junto con [enLoQueDejaElTeclado]: con lo de fábrica, Android 9 la deja centrada y el teclado tapa
+ * los botones; «Guardar» de la nota no se veía sin tocar «Atrás» (N86, 1-ene, hz:2d85d6fc:D19). Va con [ImmersiveSystemUiEffect].
+ */
+val VentanaDondeSeEscribe = DialogProperties(decorFitsSystemWindows = false)
+
+/** Con `decorFitsSystemWindows = false`, Android 9 no oscurece lo que queda detrás y la ventana se confunde con la pantalla (N86, 2-ene). */
+@Composable
+fun FondoOscuroEffect() {
+    val view = LocalView.current
+    DisposableEffect(view) {
+        (view.parent as? DialogWindowProvider)?.window?.run {
+            setDimAmount(0.6f) // lo que pone Android en las demás
+            addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        }
+        onDispose {}
+    }
+}
+
+/**
+ * La ventana mide lo alto de la pantalla, sin que se note, y lo suyo se centra en lo que deja libre el teclado. Con `imePadding()` a secas no crecía
+ * al salir el teclado, y lo que éste tapaba se le quitaba a la casilla: se veían los botones, pero no lo que se escribía (N86, 2-ene).
+ */
+fun Modifier.enLoQueDejaElTeclado(alTocarFuera: () -> Unit): Modifier = composed {
+    FondoOscuroEffect()
+    val cerrar by rememberUpdatedState(alTocarFuera)
+    var loSuyo by remember { mutableStateOf(Rect.Zero) }
+    fillMaxHeight()
+        .pointerInput(Unit) { detectTapGestures { if (it.y < loSuyo.top || it.y > loSuyo.bottom) cerrar() } }
+        .imePadding()
+        .wrapContentHeight()
+        .onGloballyPositioned { loSuyo = it.boundsInRoot() }
+}
+
+/**
+ * `imePadding()` para un pedazo de pantalla que tiene algo debajo (en «Cobrar», la barra del total): sube sólo lo que el teclado le tapa a él, no el
+ * teclado entero. Va con [TecladoSinEmpujarEffect].
+ */
+fun Modifier.arribaDelTeclado(): Modifier = composed {
+    var loDeAbajo by remember { mutableIntStateOf(0) }
+    onGloballyPositioned { loDeAbajo = (it.findRootCoordinates().size.height - it.boundsInRoot().bottom.toInt()).coerceAtLeast(0) }
+        .windowInsetsPadding(WindowInsets.ime.exclude(WindowInsets(bottom = loDeAbajo)))
 }
 
 @Composable

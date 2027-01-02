@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.jaac.avoqado_tpv.core.presentation.systemui.ImmersiveSystemUiEffect
 import com.jaac.avoqado_tpv.features.verification.presentation.NumberCaptureController
 import com.jaac.avoqado_tpv.features.verification.presentation.NumberKind
 import com.jaac.avoqado_tpv.features.verification.presentation.components.DuplicatePromptDialog
@@ -229,6 +230,7 @@ fun ProofOfSalePhotoPreviewDialog(
         onDismissRequest = onDismiss,
         properties = proofPreviewDialogProperties(withNumberField),
     ) {
+        if (withNumberField) ImmersiveSystemUiEffect()
         Surface(
             modifier = Modifier
                 .fillMaxSize()

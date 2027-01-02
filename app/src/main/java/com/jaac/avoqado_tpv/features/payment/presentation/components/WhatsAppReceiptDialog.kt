@@ -64,6 +64,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.jaac.avoqado_tpv.core.presentation.systemui.FondoOscuroEffect
+import com.jaac.avoqado_tpv.core.presentation.systemui.ImmersiveSystemUiEffect
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.features.ordering.domain.Customer
 import com.jaac.avoqado_tpv.features.ordering.domain.CustomerSearchState
@@ -172,6 +174,8 @@ fun WhatsAppReceiptDialog(
             decorFitsSystemWindows = false,
         ),
     ) {
+        ImmersiveSystemUiEffect()
+        FondoOscuroEffect()
         val focusManager = LocalFocusManager.current
 
         Card(

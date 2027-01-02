@@ -33,6 +33,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.jaac.avoqado_tpv.core.presentation.systemui.TecladoSinEmpujarEffect
+import com.jaac.avoqado_tpv.core.presentation.systemui.arribaDelTeclado
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
@@ -63,7 +65,8 @@ fun CouponSubView(
     var error by remember(carritoVacio) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
-    Column(modifier = modifier.fillMaxSize()) {
+    TecladoSinEmpujarEffect()
+    Column(modifier = modifier.fillMaxSize().arribaDelTeclado()) {
         SubViewHeader(title = "Cupón", onBack = onBack)
         if (loAutorizaUnGerente) {
             Text(
@@ -85,8 +88,9 @@ fun CouponSubView(
         // hz:0e9fdf20:D1 · Se desplaza, igual que «Descuento»: con los avisos del cliente abajo, «Aplicar cupón» se quedaba sin lugar.
         Column(
             modifier = Modifier
+                .weight(1f, fill = false)
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp)
+                .padding(start = 16.dp, top = 16.dp, end = 16.dp)
                 .fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -148,31 +152,32 @@ fun CouponSubView(
                 supportingText = error?.let { { Text(it, color = MaterialTheme.colorScheme.error) } },
                 modifier = Modifier.fillMaxWidth(),
             )
+        }
 
-            Button(
-                onClick = {
-                    if (code.isBlank() || isValidating) return@Button // dos toques seguidos: una sola validación
-                    isValidating = true
-                    error = null
-                    // UNDISPATCHED: queda pedido en este mismo toque; si otro botón lo suelta enseguida, ya hay qué soltar.
-                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                        onValidate(code).fold(
-                            onSuccess = {
-                                isValidating = false
-                                onBack()
-                            },
-                            onFailure = { e ->
-                                isValidating = false
-                                error = e.message ?: "Cupón no válido"
-                            },
-                        )
-                    }
-                },
-                enabled = code.isNotBlank() && !isValidating,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(if (isValidating) "Validando…" else "Aplicar cupón")
-            }
+        // Fuera de lo que se desplaza: con el teclado puesto también se ve.
+        Button(
+            onClick = {
+                if (code.isBlank() || isValidating) return@Button // dos toques seguidos: una sola validación
+                isValidating = true
+                error = null
+                // UNDISPATCHED: queda pedido en este mismo toque; si otro botón lo suelta enseguida, ya hay qué soltar.
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    onValidate(code).fold(
+                        onSuccess = {
+                            isValidating = false
+                            onBack()
+                        },
+                        onFailure = { e ->
+                            isValidating = false
+                            error = e.message ?: "Cupón no válido"
+                        },
+                    )
+                }
+            },
+            enabled = code.isNotBlank() && !isValidating,
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+        ) {
+            Text(if (isValidating) "Validando…" else "Aplicar cupón")
         }
     }
 }

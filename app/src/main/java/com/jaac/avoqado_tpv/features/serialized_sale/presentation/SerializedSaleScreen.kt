@@ -14,6 +14,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import com.jaac.avoqado_tpv.core.presentation.systemui.ImmersiveSystemUiEffect
+import com.jaac.avoqado_tpv.core.presentation.systemui.VentanaDondeSeEscribe
+import com.jaac.avoqado_tpv.core.presentation.systemui.enLoQueDejaElTeclado
 import com.jaac.avoqado_tpv.core.presentation.theme.Size
 import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
@@ -970,8 +973,10 @@ fun CreateCategoryDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        modifier = modifier
+        modifier = modifier.enLoQueDejaElTeclado(onDismiss),
+        properties = VentanaDondeSeEscribe,
     ) {
+        ImmersiveSystemUiEffect()
         Surface(
             shape = MaterialTheme.shapes.large,
             tonalElevation = 6.dp
@@ -979,6 +984,7 @@ fun CreateCategoryDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(24.dp)
             ) {
                 // Title

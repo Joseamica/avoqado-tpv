@@ -8,9 +8,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,9 +32,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.jaac.avoqado_tpv.core.presentation.systemui.TecladoSinEmpujarEffect
+import com.jaac.avoqado_tpv.core.presentation.systemui.arribaDelTeclado
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
 import com.jaac.avoqado_tpv.features.checkout.domain.model.porcentajeEnCentavos
 import com.jaac.avoqado_tpv.features.plan.domain.model.PlanTier
@@ -73,7 +78,8 @@ fun ManualDiscountSubView(
     /** Sin red no hay PIN que lo autorice: sólo se puede quitar el que ya está. */
     soloQuitar: Boolean = false,
 ) {
-    Column(modifier = modifier.fillMaxSize()) {
+    TecladoSinEmpujarEffect()
+    Column(modifier = modifier.fillMaxSize().arribaDelTeclado()) {
         SubViewHeader(title = "Descuento", onBack = onBack)
         if (loAutorizaUnGerente) {
             Text(
@@ -131,12 +137,15 @@ private fun ManualDiscountFormBody(
             return@Column
         }
 
+        val computedCents = computeManualDiscountCents(mode, input, cartState.subtotalCents)
+
         // 4d (QA en la N86): con un descuento puesto, la línea del PIN y el «Descuento: −…» empujaban «Reemplazar descuento» debajo de
-        // la barra de «Cobrar» en una pantalla de 1280. La forma se desplaza para que el botón siempre se alcance.
+        // la barra de «Cobrar» en una pantalla de 1280. Los campos se desplazan y el botón queda fijo abajo.
         Column(
             modifier = Modifier
+                .weight(1f, fill = false)
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp)
+                .padding(start = 16.dp, top = 16.dp, end = 16.dp)
                 .fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -157,10 +166,7 @@ private fun ManualDiscountFormBody(
                 )
             }
 
-            if (soloQuitar) {
-                BotonQuitarDescuento(onClear, onBack)
-                return@Column
-            }
+            if (soloQuitar) return@Column
 
             // Mode selector
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -209,7 +215,6 @@ private fun ManualDiscountFormBody(
             )
 
             // Computed preview
-            val computedCents = computeManualDiscountCents(mode, input, cartState.subtotalCents)
             if (computedCents > 0) {
                 Text(
                     text = "Descuento: −$${String.format(java.util.Locale.US, "%,.2f", computedCents / 100.0)}",
@@ -218,23 +223,31 @@ private fun ManualDiscountFormBody(
                     color = Color(0xFFE61F6B),
                 )
             }
-
-            // Action buttons
-            Button(
-                onClick = {
-                    if (computedCents > 0) {
-                        val motivo = reason.trim().takeIf { it.isNotEmpty() }
-                        if (mode == DiscountMode.PERCENT) onApplyPercent(porcentajeEscrito(input), motivo) else onApply(computedCents, motivo)
-                        onBack()
-                    }
-                },
-                enabled = computedCents > 0,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(if (cartState.hayDescuentoAMano) "Reemplazar descuento" else "Aplicar")
+        }
+        // Fuera de lo que se desplaza: con el teclado puesto también se ve. «Quitar descuento» espera a que se guarde: con letra grande, los dos no
+        // dejaban ver la casilla.
+        val escribiendo = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (!soloQuitar) {
+                Button(
+                    onClick = {
+                        if (computedCents > 0) {
+                            val motivo = reason.trim().takeIf { it.isNotEmpty() }
+                            if (mode == DiscountMode.PERCENT) onApplyPercent(porcentajeEscrito(input), motivo) else onApply(computedCents, motivo)
+                            onBack()
+                        }
+                    },
+                    enabled = computedCents > 0,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(if (cartState.hayDescuentoAMano) "Reemplazar descuento" else "Aplicar")
+                }
             }
 
-            if (cartState.hayDescuentoDeCuenta) BotonQuitarDescuento(onClear, onBack)
+            if (soloQuitar || (cartState.hayDescuentoDeCuenta && !escribiendo)) BotonQuitarDescuento(onClear, onBack)
         }
     }
 }

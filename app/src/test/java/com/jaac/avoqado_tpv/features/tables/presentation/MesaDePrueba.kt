@@ -122,6 +122,7 @@ internal class MesaDePrueba(antes: MesaDePrueba? = null) {
         coEvery { api.cancelOrder(VENUE, any(), any()) } throws IOException("sin red")
         coEvery { api.compOrder(VENUE, any(), any(), any()) } coAnswers { servidor.cambiar("cortesía", CompOrderResponse(data = CompOrderResult(secondArg()))) }
         coEvery { api.applyDiscount(VENUE, any(), any()) } coAnswers { servidor.cambiar("descuento", ApplyDiscountResponse(data = DiscountApplyResult())) }
+        coEvery { api.applyCoupon(VENUE, any(), any()) } coAnswers { servidor.cambiar("cupón", ApplyDiscountResponse(data = DiscountApplyResult())) }
         coEvery { api.removeDiscount(VENUE, any(), any()) } coAnswers { servidor.cambiar("sin descuento", ApplyDiscountResponse(data = DiscountApplyResult())) }
         coEvery { api.applyServiceCharge(VENUE, any(), any()) } coAnswers { servidor.cambiar("cargo", ApplyServiceChargeResponse(data = OrderTotals())) }
         coEvery { api.removeServiceCharge(VENUE, any(), any()) } coAnswers { servidor.cambiar("sin cargo", ApplyServiceChargeResponse(data = OrderTotals())) }

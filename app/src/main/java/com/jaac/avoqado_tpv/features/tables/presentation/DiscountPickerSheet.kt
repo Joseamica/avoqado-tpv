@@ -7,25 +7,39 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -57,32 +71,93 @@ fun DiscountPickerSheet(
     onDismiss: () -> Unit,
     onSelect: (discountId: String) -> Unit,
     onRetry: () -> Unit,
+    /** hz:3f9045b4:D3: el código que el MESERO teclea. */
+    onApplyCoupon: (codigo: String) -> Unit,
     modifier: Modifier = Modifier,
+    /** Por qué quien tiene la sesión no puede poner un cupón; con texto, «Cupón» sale en gris. */
+    motivoSinCupon: String? = null,
 ) {
     var tocado by remember { mutableStateOf<String?>(null) }
-    HojaDeMesas(titulo = "Aplicar descuento", onDismiss = onDismiss, modifier = modifier, loQueSeVe = isLoading to discounts) {
-        ListaDeLaHoja(
-            cargando = isLoading,
-            fallo = loadError.takeIf { discounts.isEmpty() },
-            vacio = "No hay descuentos disponibles para esta cuenta.".takeIf { discounts.isEmpty() },
-            onRetry = onRetry,
-        ) {
-            ListaQueSeDesliza {
-                items(discounts, key = { it.id }) { discount ->
-                    DiscountRow(
-                        discount = discount,
-                        enabled = discount.razonApagado == null && !isApplying,
-                        enCamino = isApplying && discount.id == tocado,
-                        onClick = {
-                            tocado = discount.id
-                            onSelect(discount.id)
-                        },
-                    )
+    var conCupon by rememberSaveable { mutableStateOf(false) }
+    var codigo by rememberSaveable { mutableStateOf("") }
+    HojaDeMesas(
+        titulo = if (conCupon) "Cupón" else "Aplicar descuento",
+        onDismiss = onDismiss,
+        modifier = modifier,
+        loQueSeVe = Triple(isLoading, discounts, conCupon),
+        // Fuera de la lista: un negocio que sólo da cupones la tiene vacía.
+        boton = {
+            if (conCupon) {
+                Button(
+                    onClick = { onApplyCoupon(codigo) },
+                    enabled = codigo.length >= CUPON_MINIMO && !isApplying,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    if (isApplying) AvoqadoInlineLoading() else Text("Aplicar cupón")
+                }
+            } else {
+                Column {
+                    OutlinedButton(
+                        onClick = { conCupon = true },
+                        enabled = motivoSinCupon == null && !isApplying,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) { Text("Cupón") }
+                    motivoSinCupon?.let {
+                        Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        },
+    ) {
+        if (conCupon) {
+            // Lo único que sigue es escribirlo: se abre ya con el teclado.
+            val foco = remember { FocusRequester() }
+            LaunchedEffect(Unit) { foco.requestFocus() }
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                OutlinedTextField(
+                    value = codigo,
+                    // Las mismas letras que «Cobrar», hasta el máximo que acepta el SERVIDOR.
+                    onValueChange = { crudo -> codigo = crudo.uppercase().filter { it.isLetterOrDigit() || it == '-' }.take(CUPON_MAXIMO) },
+                    label = { Text("Código del cupón") },
+                    singleLine = true,
+                    enabled = !isApplying,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Characters,
+                        autoCorrectEnabled = false,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { if (codigo.length >= CUPON_MINIMO && !isApplying) onApplyCoupon(codigo) }),
+                    modifier = Modifier.fillMaxWidth().focusRequester(foco),
+                )
+            }
+        } else {
+            ListaDeLaHoja(
+                cargando = isLoading,
+                fallo = loadError.takeIf { discounts.isEmpty() },
+                vacio = "No hay descuentos disponibles para esta cuenta.".takeIf { discounts.isEmpty() },
+                onRetry = onRetry,
+            ) {
+                ListaQueSeDesliza {
+                    items(discounts, key = { it.id }) { discount ->
+                        DiscountRow(
+                            discount = discount,
+                            enabled = discount.razonApagado == null && !isApplying,
+                            enCamino = isApplying && discount.id == tocado,
+                            onClick = {
+                                tocado = discount.id
+                                onSelect(discount.id)
+                            },
+                        )
+                    }
                 }
             }
         }
     }
 }
+
+/** Los límites del código en el SERVIDOR (`applyCouponCodeSchema`). */
+private const val CUPON_MINIMO = 3
+private const val CUPON_MAXIMO = 30
 
 @Composable
 private fun DiscountRow(discount: AvailableDiscount, enabled: Boolean, enCamino: Boolean, onClick: () -> Unit) {
@@ -164,6 +239,7 @@ private fun DiscountPickerSheetPreview() {
             onDismiss = {},
             onSelect = {},
             onRetry = {},
+            onApplyCoupon = {},
         )
     }
 }

@@ -156,3 +156,8 @@ data class AvailableDiscountDto(
      */
     val missingPermission: String? = null,
 )
+
+/** `POST orders/{orderId}/discounts/coupon` (hz:3f9045b4:D3). Mesas no importa de `ordering`: por eso el cuerpo vive aquí. */
+data class ApplyTableCouponRequest(
+    @com.google.gson.annotations.SerializedName("couponCode") val couponCode: String,
+)

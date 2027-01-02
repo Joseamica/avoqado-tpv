@@ -6,6 +6,7 @@ import com.jaac.avoqado_tpv.features.tables.data.api.dto.ApplyDiscountRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.ApplyDiscountResponse
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.ApplyServiceChargeRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.ApplyServiceChargeResponse
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.ApplyTableCouponRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.CancelOrderRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.CancelOrderResponse
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.FloorElementsResponse
@@ -70,6 +71,8 @@ object UnimplementedTablesApiService : TablesApiService {
         body: ApplyServiceChargeRequest,
     ): Response<ApplyServiceChargeResponse> = boom()
     override suspend fun applyDiscount(venueId: String, orderId: String, body: ApplyDiscountRequest): Response<ApplyDiscountResponse> =
+        boom()
+    override suspend fun applyCoupon(venueId: String, orderId: String, body: ApplyTableCouponRequest): Response<ApplyDiscountResponse> =
         boom()
     override suspend fun syncIntents(venueId: String, body: SyncIntentsRequest): Response<SyncIntentsResponse> = boom()
 }

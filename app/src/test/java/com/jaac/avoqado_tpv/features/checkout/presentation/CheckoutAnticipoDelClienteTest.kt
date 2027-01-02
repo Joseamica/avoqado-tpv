@@ -30,6 +30,7 @@ import com.jaac.avoqado_tpv.features.ordering.domain.OrderType
 import com.jaac.avoqado_tpv.features.ordering.domain.PaymentStatus
 import com.jaac.avoqado_tpv.features.ordering.domain.Product
 import com.jaac.avoqado_tpv.features.ordering.domain.TpvCreateOrderWithItemsRequest
+import com.jaac.avoqado_tpv.features.payment.domain.model.TpvSettings
 import com.jaac.avoqado_tpv.soltarMain
 import io.mockk.Called
 import io.mockk.coEvery
@@ -98,6 +99,7 @@ class CheckoutAnticipoDelClienteTest {
             every { getStaffId() } returns "staff-1"
             every { getStaffName() } returns "María"
             every { getVenueTimezone() } returns "America/Mexico_City"
+            every { getTpvSettings() } returns TpvSettings(restaurantModeEnabled = true)
         }
         conexion = ConnectionStateManager() // arranca con red
         aparato = VentaSinRedEnMemoria()
@@ -245,6 +247,26 @@ class CheckoutAnticipoDelClienteTest {
         val deMesa = textoDeLaCuenta(cuenta("500").copy(isTableOrder = true), zona)!!
         assertEquals("No cobres aquí la cita de Ana: su cuenta está en «Mesas».", deMesa.corto)
         assertTrue(deMesa.completo, "En el inicio, toca «Mesas» y cóbrala ahí (RES-12241430)." in deMesa.completo)
+    }
+
+    /** hz:6099256e:D1 · El Inicio enseña «Mesas» sólo si la terminal lo tiene prendido: sin él, el aviso mandaba a un botón que no existe. */
+    @Test
+    fun `sin Mesas en esta terminal, la cuenta de una mesa se cobra donde se atienden las mesas`() = runTest {
+        every { almacen.getTpvSettings() } returns TpvSettings(restaurantModeEnabled = false)
+        trae(ana, anticipo("Ana"), cuentas = listOf(cuenta("500").copy(isTableOrder = true), cuenta("300")))
+        val vm = viewModel()
+        vm.selectCustomer(ana)
+
+        val (sinUsar, deMesa, deCita) = vm.avisosDeAnticipo.value
+        assertEquals("No cobres aquí la cita de Ana: su cuenta está en una mesa.", deMesa.corto)
+        assertEquals(
+            "La cuenta de la cita de Ana de hoy a las 10:00 a. m. ya está abierta, con su anticipo descontado: faltan $500.00. Esta terminal " +
+                "no tiene «Mesas»: cóbrala en la terminal o la tablet donde se atienden las mesas (RES-12241430). Si su servicio está en " +
+                "esta venta, quítalo.",
+            deMesa.completo,
+        )
+        assertTrue(deCita.completo, "En el inicio, toca «Cuentas por cobrar» y cóbrala ahí (RES-12241430)." in deCita.completo)
+        assertFalse(sinUsar.conMesas)
     }
 
     @Test

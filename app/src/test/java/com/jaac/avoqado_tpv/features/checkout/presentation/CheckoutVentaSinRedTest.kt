@@ -45,6 +45,7 @@ import com.jaac.avoqado_tpv.features.referrals.presentation.ReferralCaptureUiSta
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
+import io.mockk.slot
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.launch
@@ -449,6 +450,102 @@ class CheckoutVentaSinRedTest {
         assertEquals("ord-1", (payload as PaymentNavigationPayload.Order).orderId)
         assertEquals(enviados.single().externalId, llaveGuardadaAlLlamar)
         assertNull("La venta en línea terminó: no queda carrito a medias", aparato.carritos["venue-1"])
+        vm.viewModelScope.cancel()
+    }
+
+    private fun ordenConAbono(total: String, falta: String) = orden().copy(
+        total = BigDecimal(total), remainingBalance = BigDecimal(falta), paidAmount = BigDecimal(total) - BigDecimal(falta),
+    )
+
+    /**
+     * Como el SERVIDOR: la misma llave devuelve la venta de antes (con lo que otro aparato le haya cobrado, [faltas] en orden), y una
+     * llave nueva crea OTRA venta completa. Con un doble que contestaba siempre lo mismo, la segunda venta no se veía (N86, 2-ene).
+     */
+    private fun servidorConAbonos(total: String, vararg faltas: String): MutableList<String> {
+        val llaves = mutableListOf<String>()
+        val pedido = slot<TpvCreateOrderWithItemsRequest>()
+        coEvery { orderRepository.createOrderWithItems("venue-1", capture(pedido)) } answers {
+            llaves += pedido.captured.externalId!!
+            Result.success(
+                if (llaves.last() == llaves.first()) ordenConAbono(total, faltas[minOf(llaves.size, faltas.size) - 1])
+                else orden(id = "ord-OTRA").copy(total = BigDecimal(total), remainingBalance = BigDecimal(total)),
+            )
+        }
+        return llaves
+    }
+
+    @Test
+    fun `na9d2cff la venta ya tenia un abono ⇒ primero lo dice, y el segundo toque cobra solo lo que falta de ESA venta`() = runTest {
+        val llaves = servidorConAbonos("135.00", "85.00")
+        val vm = viewModel()
+        vm.addProduct(producto(centavos = 13500))
+
+        val primero = vm.prepareForPayment()
+        assertEquals("Esta venta ya tiene un abono: faltan $85.00. Toca Cobrar otra vez para cobrar sólo eso.", primero.exceptionOrNull()?.message)
+        assertEquals("el carrito se queda", 1, vm.cartState.value.items.size)
+        assertNotNull("y su llave también", aparato.carritos["venue-1"])
+
+        val segundo = vm.prepareForPayment().getOrThrow() as PaymentNavigationPayload.Order
+        assertEquals("ord-1", segundo.orderId)
+        assertEquals(0, BigDecimal("85.00").compareTo(BigDecimal(segundo.amountPesosString)))
+        assertEquals("una sola llave: no nace otra venta", 1, llaves.toSet().size)
+
+        // Regresa de «Propina» sin cobrar y vuelve a tocar: sigue siendo la misma venta y el mismo saldo.
+        val tercero = vm.prepareForPayment().getOrThrow() as PaymentNavigationPayload.Order
+        assertEquals("ord-1", tercero.orderId)
+        assertEquals(1, llaves.toSet().size)
+        vm.viewModelScope.cancel()
+    }
+
+    /** Auditoría r1, raro 1: ya se le dijo «faltan $85»; si la red vuelve a fallar no se le cobran $135 como venta local. */
+    @Test
+    fun `na9d2cff con el abono ya avisado, sin respuesta o sin red no sigue como venta local por el total`() = runTest {
+        servidorConAbonos("135.00", "85.00")
+        val vm = viewModel()
+        vm.addProduct(producto(centavos = 13500))
+        vm.prepareForPayment()
+
+        connectionStateManager.setServerConnected(false)
+        assertEquals(TEXTO_CON_DINERO_SIN_RED, vm.prepareForPayment().exceptionOrNull()?.message)
+        connectionStateManager.setServerConnected(true)
+        coEvery { orderRepository.createOrderWithItems(any(), any()) } returns Result.failure(ApiException.NetworkError(java.io.IOException("timeout")))
+        assertEquals(TEXTO_CON_DINERO_SIN_RED, vm.prepareForPayment().exceptionOrNull()?.message)
+
+        // Vuelve la red: la misma venta, sólo lo que falta. Y otro carrito sin red sí sigue como venta local.
+        servidorConAbonos("135.00", "85.00")
+        assertEquals("ord-1", (vm.prepareForPayment().getOrThrow() as PaymentNavigationPayload.Order).orderId)
+        vm.clearCart()
+        vm.addProduct(producto(centavos = 13500))
+        connectionStateManager.setServerConnected(false)
+        assertEquals(13500, ventaDe(vm.prepareForPayment().getOrThrow()).totalCents)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `na9d2cff si el abono cambia entre los dos toques lo vuelve a decir`() = runTest {
+        servidorConAbonos("135.00", "85.00", "35.00")
+        val vm = viewModel()
+        vm.addProduct(producto(centavos = 13500))
+
+        vm.prepareForPayment()
+        assertTrue(vm.prepareForPayment().exceptionOrNull()?.message.orEmpty().contains("faltan $35.00"))
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `na9d2cff la venta ya se pago completa en otro aparato ⇒ no se vuelve a cobrar, y al vaciar empieza otra`() = runTest {
+        val llaves = servidorConAbonos("135.00", "0.00")
+        val vm = viewModel()
+        vm.addProduct(producto(centavos = 13500))
+
+        repeat(3) {
+            assertEquals("Esta venta ya se cobró. Vacía el carrito para empezar otra.", vm.prepareForPayment().exceptionOrNull()?.message)
+        }
+        assertEquals(1, llaves.toSet().size)
+
+        vm.clearCart()
+        vm.addProduct(producto(centavos = 13500))
+        assertEquals("ord-OTRA", (vm.prepareForPayment().getOrThrow() as PaymentNavigationPayload.Order).orderId)
         vm.viewModelScope.cancel()
     }
 

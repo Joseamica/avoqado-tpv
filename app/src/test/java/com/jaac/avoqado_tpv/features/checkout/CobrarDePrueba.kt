@@ -83,6 +83,7 @@ internal fun ordenCreada(importe: String): Order = mockk(relaxed = true) {
     every { orderNumber } returns "T-1"
     every { total } returns BigDecimal(importe)
     every { remainingBalance } returns BigDecimal(importe)
+    every { paidAmount } returns BigDecimal.ZERO
 }
 
 /** El Cobrar de verdad con lo de alrededor de mentiras. Otro con el mismo [aparato] es la app que murió y se reabrió. */

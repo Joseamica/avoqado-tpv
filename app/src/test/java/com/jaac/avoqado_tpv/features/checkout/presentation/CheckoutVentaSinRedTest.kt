@@ -452,6 +452,53 @@ class CheckoutVentaSinRedTest {
         vm.viewModelScope.cancel()
     }
 
+    /** La venta que el reintento encuentra por su llave, con dinero que entró por otro aparato. */
+    private fun ordenConAbono(total: String, falta: String) = orden().copy(
+        total = BigDecimal(total), remainingBalance = BigDecimal(falta), paidAmount = BigDecimal(total) - BigDecimal(falta),
+    )
+
+    @Test
+    fun `na9d2cff la venta ya tenia un abono ⇒ primero lo dice, y el segundo toque cobra solo lo que falta`() = runTest {
+        coEvery { orderRepository.createOrderWithItems("venue-1", any()) } returns Result.success(ordenConAbono("135.00", "85.00"))
+        val vm = viewModel()
+        vm.addProduct(producto(centavos = 13500))
+
+        val primero = vm.prepareForPayment()
+        assertEquals("Esta venta ya tiene un abono: faltan $85.00. Toca Cobrar otra vez para cobrar sólo eso.", primero.exceptionOrNull()?.message)
+        assertEquals("el carrito se queda", 1, vm.cartState.value.items.size)
+        assertNotNull("y su llave también", aparato.carritos["venue-1"])
+
+        val segundo = vm.prepareForPayment().getOrThrow() as PaymentNavigationPayload.Order
+        assertEquals(0, BigDecimal("85.00").compareTo(BigDecimal(segundo.amountPesosString)))
+        assertEquals("ord-1", segundo.orderId)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `na9d2cff si el abono cambia entre los dos toques lo vuelve a decir`() = runTest {
+        coEvery { orderRepository.createOrderWithItems("venue-1", any()) } returnsMany listOf(
+            Result.success(ordenConAbono("135.00", "85.00")), Result.success(ordenConAbono("135.00", "35.00")),
+        )
+        val vm = viewModel()
+        vm.addProduct(producto(centavos = 13500))
+
+        vm.prepareForPayment()
+        assertTrue(vm.prepareForPayment().exceptionOrNull()?.message.orEmpty().contains("faltan $35.00"))
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `na9d2cff la venta ya se pago completa en otro aparato ⇒ nunca se vuelve a cobrar`() = runTest {
+        coEvery { orderRepository.createOrderWithItems("venue-1", any()) } returns Result.success(ordenConAbono("135.00", "0.00"))
+        val vm = viewModel()
+        vm.addProduct(producto(centavos = 13500))
+
+        repeat(2) {
+            assertEquals("Esta venta ya se cobró. Vacía el carrito para empezar otra.", vm.prepareForPayment().exceptionOrNull()?.message)
+        }
+        vm.viewModelScope.cancel()
+    }
+
     @Test
     fun `guardar el carrito en el aparato falla ⇒ no sale a la red y se ve un error claro`() = runTest {
         aparato.guardarCarritoFalla = true
